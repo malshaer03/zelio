@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { ChevronsLeft } from "lucide-react";
 import type { ChatMessage, DraftCard, Plan } from "../orchestrator/types.js";
 
 import { createApi, readToken, type RepoStatus } from "./lib/api";
@@ -9,14 +10,32 @@ import { PlanPanel } from "./components/plan-panel";
 import { TokenGate } from "./components/token-gate";
 import { TopBar } from "./components/top-bar";
 
+/** Session-only: a folded sidebar is a preference for this tab, not a setting. */
+const PANEL_KEY = "zelio.panel";
+
 export function App() {
   const [token, setToken] = useState(readToken);
   const { tickets, error, connected, unauthorized, turnStatus } = useBoard(token);
 
   const api = useMemo(() => createApi(token), [token]);
-  // Planning is what this board is for, so the panel starts open. Closing it is
-  // still one click, and still remembered for the session.
-  const [panelOpen, setPanelOpen] = useState(true);
+  // Planning is what this board is for, so the panel starts open. Minimising it
+  // is one click on the arrows, and the choice is remembered for the session:
+  // someone who folded it away to read five columns does not want it back on
+  // the next reload.
+  const [panelOpen, setPanelOpen] = useState(() => {
+    try {
+      return window.sessionStorage.getItem(PANEL_KEY) !== "collapsed";
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(PANEL_KEY, panelOpen ? "open" : "collapsed");
+    } catch {
+      // Storage blocked: the fold simply is not remembered, nothing breaks.
+    }
+  }, [panelOpen]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [planning, setPlanning] = useState(false);
@@ -143,13 +162,7 @@ export function App() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <TopBar
-        connected={connected}
-        repo="zelio"
-        total={tickets.length}
-        planOpen={panelOpen}
-        onPlan={() => setPanelOpen((open) => !open)}
-      />
+      <TopBar connected={connected} repo="zelio" total={tickets.length} />
 
       {error && (
         <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-[13px] text-red-800">
@@ -169,7 +182,7 @@ export function App() {
           ))}
         </main>
 
-        {panelOpen && (
+        {panelOpen ? (
           <PlanPanel
             messages={messages}
             plan={plan}
@@ -181,8 +194,24 @@ export function App() {
             onConfirm={confirm}
             onSavePlan={savePlan}
             onReset={reset}
-            onClose={() => setPanelOpen(false)}
+            onMinimize={() => setPanelOpen(false)}
           />
+        ) : (
+          // Folded away, not gone. The rail is the way back, so hiding the
+          // panel never costs a trip to the top bar.
+          <button
+            type="button"
+            onClick={() => setPanelOpen(true)}
+            className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+            aria-label="Open orchestrator"
+            aria-expanded={false}
+            title="Open orchestrator"
+          >
+            <ChevronsLeft className="size-4" />
+            <span className="rotate-180 text-[11.5px] font-medium tracking-wide [writing-mode:vertical-rl]">
+              Orchestrator
+            </span>
+          </button>
         )}
       </div>
     </div>
