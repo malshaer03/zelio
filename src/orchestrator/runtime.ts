@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 
 import { ORCHESTRATOR_PROMPT } from "./prompt.js";
-import type { ChatMessage, DraftCard, Plan } from "./types.js";
+import type { ChatMessage, DraftCard, Plan, TurnStatus } from "./types.js";
 
 /**
  * Runs the orchestrator as a subprocess and returns its plan.
@@ -48,6 +48,11 @@ export interface RunOptions {
   /** Defaults to ZELIO_HARNESS or `pi`. */
   command?: string;
   timeoutMs?: number;
+  /**
+   * Called as the harness reports what the planner is doing. The panel prints
+   * these lines, so they come from tool events and never from a phase name.
+   */
+  onStatus?: (status: TurnStatus) => void;
 }
 
 // Read-only tools only. `bash`, `edit` and `write` are absent on purpose: a
@@ -59,6 +64,58 @@ const TOOLS = "read,grep,find,ls,web_search,web_fetch";
 /** The compiled extension beside this file; a source run (tests) has no dist. */
 const EXTENSION = new URL("./web.js", import.meta.url);
 export const MAX_CARDS = 7;
+
+/** Long paths and queries are clipped: a status line is one line, not a paragraph. */
+const clip = (value: string, max: number): string => {
+  const text = value.replace(/\s+/g, " ").trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+};
+
+/**
+ * The label for one tool call, built from the tool's own name and arguments.
+ * pi emits `tool_execution_start` with both, so the panel can say what is
+ * happening instead of guessing at a phase. An unknown tool keeps its raw
+ * name: inventing a friendlier word for it would be the bug this replaced.
+ */
+export function toolLabel(tool: string, args: unknown): string {
+  const fields = (args ?? {}) as Record<string, unknown>;
+  const text = (key: string): string =>
+    typeof fields[key] === "string" ? (fields[key] as string) : "";
+
+  switch (tool) {
+    case "read": {
+      const path = text("path") || text("file_path");
+      return path ? `Reading ${clip(path, 46)}` : "Reading a file";
+    }
+    case "grep": {
+      const pattern = text("pattern") || text("query");
+      return pattern ? `Searching the repo for “${clip(pattern, 32)}”` : "Searching the repo";
+    }
+    case "find": {
+      const pattern = text("pattern");
+      return pattern ? `Finding files matching “${clip(pattern, 32)}”` : "Finding files";
+    }
+    case "ls": {
+      const path = text("path");
+      return path ? `Listing ${clip(path, 46)}` : "Listing the repo";
+    }
+    case "web_search": {
+      const query = text("query") || text("q");
+      return query ? `Searching the web for “${clip(query, 32)}”` : "Searching the web";
+    }
+    case "web_fetch": {
+      const url = text("url");
+      if (!url) return "Fetching a page";
+      try {
+        return `Fetching ${clip(new URL(url).host, 40)}`;
+      } catch {
+        return `Fetching ${clip(url, 40)}`;
+      }
+    }
+    default:
+      return clip(tool, 40);
+  }
+}
 
 export function buildPrompt(
   messages: ChatMessage[],
@@ -209,6 +266,10 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
   let stderr = "";
   let timedOut = false;
 
+  // The model is between tool calls or about to make one: that gap is the only
+  // honest meaning of "thinking", and it is where every turn starts.
+  options.onStatus?.({ label: "Thinking", tool: null });
+
   const done = new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       timedOut = true;
@@ -232,18 +293,38 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
         buffer = buffer.slice(newline + 1);
         if (!line.trim()) continue;
 
-        let record: { type?: string; assistantMessageEvent?: { type?: string; delta?: string } };
+        let record: {
+          type?: string;
+          assistantMessageEvent?: { type?: string; delta?: string };
+          toolName?: string;
+          args?: unknown;
+        };
         try {
           record = JSON.parse(line) as typeof record;
         } catch {
           continue;
         }
 
+        // Text deltas are not status. The planner narrates before it calls a
+        // tool ("I'll read that file"), so mapping prose to a label makes the
+        // line flicker Writing → Reading → Thinking within one turn.
         if (
           record.type === "message_update" &&
           record.assistantMessageEvent?.type === "text_delta"
         ) {
           text += record.assistantMessageEvent.delta ?? "";
+        }
+
+        if (record.type === "tool_execution_start" && record.toolName) {
+          options.onStatus?.({
+            label: toolLabel(record.toolName, record.args),
+            tool: record.toolName,
+          });
+        }
+
+        // The tool is done and the model is thinking about what it found.
+        if (record.type === "tool_execution_end") {
+          options.onStatus?.({ label: "Thinking", tool: null });
         }
 
         // `agent_end` is not the end: retries and compaction can follow.
