@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 
 import type { ChatMessage, Conversation } from "../orchestrator/types.js";
+import type { RepoIndex } from "../repo/index.js";
 import {
   canTransition,
   checkSpec,
@@ -92,6 +93,18 @@ const MIGRATIONS: readonly string[] = [
 
   CREATE INDEX IF NOT EXISTS idx_orchestrator_messages
     ON orchestrator_messages(conversation_id, created_at);
+  `,
+  `
+  -- A cache, not a record: one row, rewritten whenever the repo moves. Keeping
+  -- it in the database means the second message of a session does not pay for
+  -- the repo tour the first one already did.
+  CREATE TABLE IF NOT EXISTS repo_index (
+    id         INTEGER PRIMARY KEY CHECK (id = 1),
+    head_sha   TEXT,
+    indexed_at TEXT NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    json       TEXT NOT NULL
+  );
   `,
 ];
 
@@ -378,6 +391,28 @@ export class ZelioDb {
           ? null
           : (JSON.parse(String(row.plan)) as Conversation["plan"]),
     };
+  }
+
+  getRepoIndex(): RepoIndex | null {
+    const row = this.db.prepare("SELECT json FROM repo_index WHERE id = 1").get() as
+      | { json: string }
+      | undefined;
+    if (!row) return null;
+    try {
+      return JSON.parse(row.json) as RepoIndex;
+    } catch {
+      return null;
+    }
+  }
+
+  saveRepoIndex(index: RepoIndex): void {
+    this.db
+      .prepare(
+        `INSERT INTO repo_index (id, head_sha, indexed_at, duration_ms, json) VALUES (1, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET head_sha = excluded.head_sha, indexed_at = excluded.indexed_at,
+           duration_ms = excluded.duration_ms, json = excluded.json`,
+      )
+      .run(index.head, index.indexed_at, index.duration_ms, JSON.stringify(index));
   }
 
   /** Tickets in a state where something is (or is about to be) running. */

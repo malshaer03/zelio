@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, ArrowUp, Loader2, MessageSquarePlus, Sparkles, X } from "lucide-react";
 import type { ChatMessage, DraftCard, Plan } from "../../orchestrator/types.js";
-import { checkSpecGaps } from "../lib/api";
+import { checkSpecGaps, type RepoStatus } from "../lib/api";
 import { cn } from "../lib/utils";
 
 /**
@@ -19,6 +19,7 @@ export function PlanPanel({
   plan,
   busy,
   error,
+  repo,
   onSend,
   onConfirm,
   onReset,
@@ -27,6 +28,7 @@ export function PlanPanel({
   messages: ChatMessage[];
   plan: Plan | null;
   busy: boolean;
+  repo: RepoStatus | null;
   error: string | null;
   onSend: (text: string) => void;
   onConfirm: (cards: { card: DraftCard; checked: boolean }[]) => Promise<void>;
@@ -97,6 +99,8 @@ export function PlanPanel({
         </button>
       </header>
 
+      <RepoStrip repo={repo} />
+
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         {messages.length === 0 && !plan && !busy ? (
           <EmptyState onStart={() => input.current?.focus()} />
@@ -109,7 +113,7 @@ export function PlanPanel({
             {busy && (
               <p className="flex items-center gap-2 text-[13px] text-ink-faint">
                 <Loader2 className="size-3.5 animate-spin" />
-                Reading the repo…
+                {repo?.indexing ? "Indexing the repo, then planning…" : "Reading the repo…"}
               </p>
             )}
 
@@ -246,6 +250,40 @@ function EmptyState({ onStart }: { onStart: () => void }) {
       </button>
     </div>
   );
+}
+
+/**
+ * The repo map's state, always visible: ready with a timestamp, or working.
+ * A 100ms job deserves a line of text, not a modal or a toast.
+ */
+function RepoStrip({ repo }: { repo: RepoStatus | null }) {
+  if (!repo) return null;
+
+  return (
+    <div className="flex shrink-0 items-center gap-1.5 border-b border-line bg-canvas px-3 py-1.5 text-[11.5px] text-ink-faint">
+      {repo.indexing ? (
+        <>
+          <Loader2 className="size-3 animate-spin" />
+          Indexing the repo…
+        </>
+      ) : repo.index ? (
+        <>
+          <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden />
+          {repo.index.file_count} files indexed {ago(repo.index.indexed_at)}
+        </>
+      ) : (
+        "Repo not indexed yet"
+      )}
+    </div>
+  );
+}
+
+function ago(iso: string): string {
+  const seconds = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (seconds < 60) return `${seconds}s ago`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`;
+  if (seconds < 86_400) return `${Math.round(seconds / 3600)}h ago`;
+  return `${Math.round(seconds / 86_400)}d ago`;
 }
 
 function Turn({ message }: { message: ChatMessage }) {

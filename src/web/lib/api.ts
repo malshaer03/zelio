@@ -27,6 +27,16 @@ export interface Ticket {
   confirmed_at: string | null;
 }
 
+export interface RepoStatus {
+  indexing: boolean;
+  index: {
+    head: string | null;
+    indexed_at: string;
+    file_count: number;
+    duration_ms: number;
+  } | null;
+}
+
 export type BoardEvent =
   | { type: "ticket_created"; ticket: Ticket }
   | { type: "ticket_updated"; ticket: Ticket }
@@ -113,6 +123,14 @@ export function createApi(token: string) {
 
     events(): EventSource {
       return new EventSource(`/api/events?t=${encodeURIComponent(token)}`);
+    },
+
+    /** Whether the repo map is ready, and what it covers. */
+    async repo(): Promise<RepoStatus> {
+      const response = await fetch("/api/repo", { headers });
+      if (!response.ok)
+        throw new BoardError(`repo status failed (${response.status})`, response.status);
+      return (await response.json()) as RepoStatus;
     },
 
     /** The transcript and the plan under review, as the server has them. */

@@ -7,6 +7,7 @@ import type { ZelioDb, BoardEvent, NewTicket } from "../db/db.js";
 import { TransitionError, type State } from "../db/lifecycle.js";
 import { OrchestratorError, runOrchestrator } from "../orchestrator/runtime.js";
 import type { ChatMessage, Plan } from "../orchestrator/types.js";
+import { buildIndex, readHead, renderBrief, type RepoIndex } from "../repo/index.js";
 import { createAuth } from "./auth.js";
 
 export interface AppOptions {
@@ -18,7 +19,11 @@ export interface AppOptions {
   /** Repo the orchestrator reads. Defaults to the process cwd. */
   repoRoot?: string;
   /** Injected in tests so no subprocess is spawned. */
-  plan?: (messages: ChatMessage[]) => Promise<Plan>;
+  plan?: (messages: ChatMessage[], brief: string) => Promise<Plan>;
+  /** Injected in tests so the index does not touch the real filesystem. */
+  index?: () => Promise<RepoIndex>;
+  /** Warm the index as soon as the server starts. The CLI asks for it. */
+  indexOnStart?: boolean;
 }
 
 const BOARD_COLUMNS: readonly State[] = ["todo", "in_progress", "blocked", "review", "done"];
@@ -32,9 +37,19 @@ const asCount = (value: unknown) =>
 
 const MAX_MESSAGES = 20;
 const MAX_MESSAGE_CHARS = 4000;
-export function createApp({ db, token, port, webRoot, repoRoot, plan }: AppOptions) {
+export function createApp({
+  db,
+  token,
+  port,
+  webRoot,
+  repoRoot,
+  plan,
+  index: indexOverride,
+  indexOnStart,
+}: AppOptions) {
   const app = new Hono();
   const auth = createAuth({ token, port });
+  const root = repoRoot ?? process.cwd();
 
   // One planning run at a time. Two in flight would cost twice and race on
   // creating the same cards.
@@ -42,8 +57,60 @@ export function createApp({ db, token, port, webRoot, repoRoot, plan }: AppOptio
 
   const runPlan =
     plan ??
-    ((messages: ChatMessage[]) =>
-      runOrchestrator({ repoRoot: repoRoot ?? process.cwd(), messages }));
+    ((messages: ChatMessage[], brief: string) =>
+      runOrchestrator({ repoRoot: root, messages, brief }));
+
+  /**
+   * The repo map, cached against `git HEAD`. Built once at startup, rebuilt
+   * when the commit changes, and never allowed to fail a plan: a stale map is
+   * better than a refused message.
+   */
+  let indexing: Promise<RepoIndex | null> | null = null;
+
+  function ensureIndex(force = false): Promise<RepoIndex | null> {
+    if (indexing) return indexing;
+
+    indexing = (async () => {
+      try {
+        if (indexOverride) {
+          const built = await indexOverride();
+          db.saveRepoIndex(built);
+          return built;
+        }
+
+        const stored = db.getRepoIndex();
+        const head = await readHead(root);
+        if (!force && stored && stored.head === head) return stored;
+
+        const built = await buildIndex(root);
+        db.saveRepoIndex(built);
+        return built;
+      } catch {
+        return db.getRepoIndex();
+      } finally {
+        indexing = null;
+      }
+    })();
+
+    return indexing;
+  }
+
+  if (indexOnStart) void ensureIndex();
+
+  const repoStatus = () => {
+    const stored = db.getRepoIndex();
+    return {
+      indexing: indexing !== null,
+      index: stored
+        ? {
+            head: stored.head,
+            indexed_at: stored.indexed_at,
+            file_count: stored.file_count,
+            duration_ms: stored.duration_ms,
+          }
+        : null,
+    };
+  };
 
   app.onError((error, c) => {
     if (error instanceof TransitionError) {
@@ -120,6 +187,14 @@ export function createApp({ db, token, port, webRoot, repoRoot, plan }: AppOptio
 
   app.get("/api/orchestrator", (c) => c.json({ conversation: db.activeConversation() }));
 
+  app.get("/api/repo", (c) => c.json(repoStatus()));
+
+  /** Manual rebuild, for when the map is wrong and the person knows better. */
+  app.post("/api/repo/reindex", async (c) => {
+    await ensureIndex(true);
+    return c.json(repoStatus());
+  });
+
   /**
    * The server owns the transcript. The client sends one message and gets the
    * whole conversation back, so a second tab, a reload, or a failed run all end
@@ -140,7 +215,11 @@ export function createApp({ db, token, port, webRoot, repoRoot, plan }: AppOptio
 
     planning = true;
     try {
-      const drafted = await runPlan(conversation.messages);
+      // Waiting here is usually free: the index is built at startup and the
+      // head check is one git call. It is the difference between a warm map and
+      // a 30s repo tour, so it is worth the wait.
+      const index = await ensureIndex();
+      const drafted = await runPlan(conversation.messages, index ? renderBrief(index) : "");
       // The assistant turn is the prose plus the questions: what a person
       // actually reads. The cards live in `plan`, not in the transcript.
       const said = [drafted.reply, ...drafted.questions].filter(Boolean).join("\n\n");
