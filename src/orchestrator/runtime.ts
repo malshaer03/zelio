@@ -40,7 +40,7 @@ export interface RunOptions {
 // Read-only tools only. `bash`, `edit` and `write` are absent on purpose: a
 // planner that can run commands is a planner that can "just fix it".
 const TOOLS = "read,grep,find,ls";
-const MAX_CARDS = 7;
+export const MAX_CARDS = 7;
 
 export function buildPrompt(messages: ChatMessage[], brief = "", plan: Plan | null = null): string {
   const last = messages.at(-1);
@@ -290,7 +290,7 @@ function* jsonCandidates(text: string): Generator<string> {
 const asStrings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
-function normaliseCard(card: Partial<DraftCard>): DraftCard {
+export function normaliseCard(card: Partial<DraftCard>): DraftCard {
   return {
     // Empty here is normal: the server hands out ids, the model only echoes them.
     id: String(card.id ?? "").trim(),

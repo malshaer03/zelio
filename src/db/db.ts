@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 
-import type { ChatMessage, Conversation } from "../orchestrator/types.js";
+import type { ChatMessage, Conversation, DraftCard } from "../orchestrator/types.js";
 import type { RepoIndex } from "../repo/index.js";
 import {
   canTransition,
@@ -386,10 +386,24 @@ export class ZelioDb {
         role: message.role === "user" ? "user" : "assistant",
         content: message.content,
       })),
-      plan:
-        row.plan === null || row.plan === undefined
-          ? null
-          : (JSON.parse(String(row.plan)) as Conversation["plan"]),
+      plan: this.readPlan(row.plan),
+    };
+  }
+
+  /**
+   * A draft was stored before cards had ids, and a plan is not a schema you can
+   * migrate lazily at write time: every read has to be usable. A card without
+   * an id gets `""`, which the next turn replaces with a real one.
+   */
+  private readPlan(raw: unknown): Conversation["plan"] {
+    if (raw === null || raw === undefined) return null;
+
+    const plan = JSON.parse(String(raw)) as NonNullable<Conversation["plan"]>;
+    return {
+      ...plan,
+      cards: (plan.cards ?? []).map((card: Partial<DraftCard>) =>
+        Object.assign({}, card, { id: String(card.id ?? "") }),
+      ) as DraftCard[],
     };
   }
 

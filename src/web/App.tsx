@@ -41,8 +41,9 @@ export function App() {
     };
   }, [api, token]);
 
-  // The repo map is built at startup. While it is building, poll; once ready it
-  // stays ready until the next commit.
+  // The repo map is built at startup, and rebuilt when a turn finds the commit
+  // moved. Poll while either is possible: a rebuild during a message is exactly
+  // when the strip has something to say, and a stale "ready" would hide it.
   useEffect(() => {
     if (!token) return;
     let live = true;
@@ -53,7 +54,9 @@ export function App() {
         const status = await api.repo();
         if (!live) return;
         setRepo(status);
-        if (status.indexing) timer = window.setTimeout(() => void tick(), 700);
+        if (status.indexing || planning) {
+          timer = window.setTimeout(() => void tick(), status.indexing ? 700 : 1500);
+        }
       } catch {
         // The strip simply stays empty; sending surfaces the real error.
       }
@@ -64,27 +67,7 @@ export function App() {
       live = false;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [api, token]);
-
-  // The conversation lives on the server, so a reload (or a closed lid) comes
-  // back to the same transcript and the same draft plan.
-  useEffect(() => {
-    if (!token) return;
-    let live = true;
-    api
-      .conversation()
-      .then((conversation) => {
-        if (!live) return;
-        setMessages(conversation.messages);
-        setPlan(conversation.plan);
-      })
-      .catch(() => {
-        // An empty panel is a fine fallback; sending will surface the real error.
-      });
-    return () => {
-      live = false;
-    };
-  }, [api, token]);
+  }, [api, token, planning]);
 
   const send = async (text: string) => {
     // Optimistic: the message appears before the round-trip. The server keeps
@@ -120,6 +103,11 @@ export function App() {
     } catch (cause) {
       setPlanError(cause instanceof Error ? cause.message : "could not start a new chat");
     }
+  };
+
+  const savePlan = async (cards: DraftCard[]) => {
+    const conversation = await api.savePlan(cards);
+    setPlan(conversation.plan);
   };
 
   const confirm = async (items: { card: DraftCard; checked: boolean }[]) => {
@@ -188,6 +176,7 @@ export function App() {
             repo={repo}
             onSend={send}
             onConfirm={confirm}
+            onSavePlan={savePlan}
             onReset={reset}
             onClose={() => setPanelOpen(false)}
           />

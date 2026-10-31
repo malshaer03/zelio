@@ -73,6 +73,12 @@ describe("card identity across turns", () => {
     expect(next.cards.map((item) => item.id)).toEqual(["c1", "c3"]);
   });
 
+  it("survives a draft stored before cards had ids", () => {
+    const legacy = { ...card({ id: "c1" }), id: undefined } as unknown as DraftCard;
+    const next = assignIds(plan([card()]), plan([legacy]));
+    expect(next.cards[0]!.id).toBe("c1");
+  });
+
   it("does not let two cards claim one id", () => {
     const next = assignIds(plan([card({ id: "c1" }), card({ id: "c1", title: "Copy" })]), previous);
     expect(new Set(next.cards.map((item) => item.id)).size).toBe(2);
@@ -94,6 +100,53 @@ function post(app: ReturnType<typeof createApp>, path: string, token: string, bo
     body: JSON.stringify(body),
   });
 }
+
+function put(app: ReturnType<typeof createApp>, path: string, token: string, body: unknown) {
+  return app.request(`http://${HOST}${path}`, {
+    method: "PUT",
+    headers: { host: HOST, "x-zelio-token": token, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+async function draftOnTheTable() {
+  const db = new ZelioDb(":memory:");
+  const token = generateToken();
+  const app = createApp({
+    db,
+    token,
+    port: PORT,
+    plan: async () => plan([card()], { reply: "One card." }),
+  });
+  await post(app, "/api/orchestrator/messages", token, { text: "the board is cramped" });
+  return { app, token };
+}
+
+describe("edits made in the review sheet", () => {
+  it("are saved on the draft, so the next turn reads the person's wording", async () => {
+    const { app, token } = await draftOnTheTable();
+
+    const response = await put(app, "/api/orchestrator/plan", token, {
+      cards: [card({ id: "c1", acceptance: "300px wide, checked in DevTools." })],
+    });
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      conversation: { plan: Plan; messages: { content: string }[] };
+    };
+    expect(body.conversation.plan.cards[0]!.acceptance).toBe("300px wide, checked in DevTools.");
+    // An edit is not a turn: it must not add a message to the transcript.
+    expect(body.conversation.messages).toHaveLength(2);
+  });
+
+  it("refuse a card that lost its id, rather than minting a new one", async () => {
+    const { app, token } = await draftOnTheTable();
+    const response = await put(app, "/api/orchestrator/plan", token, {
+      cards: [card({ id: "", title: "Widen the board columns" })],
+    });
+    expect(response.status).toBe(409);
+  });
+});
 
 describe("what the server hands to the next run", () => {
   it("passes the stored draft in, so the second turn edits the first turn's cards", async () => {
