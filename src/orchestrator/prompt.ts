@@ -77,6 +77,7 @@ Reply in plain prose for the person: what you found, what you are unsure about, 
 \`\`\`
 
 Rules for the block:
+- A greeting or a question about you is still a turn: answer it in prose and still end with the block, with \`questions: []\` and \`cards: []\`. The block is how the board knows you looked, even when there is nothing to plan.
 - \`questions\`: non-empty only when you are not drafting cards. Either ask or draft, not both.
 - \`cards\`: at most 5. Empty array if you are only answering a question.
 - Every field is a string except \`likely_files\` and \`assumed\`, which are arrays of strings.
