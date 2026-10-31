@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+
+import { ZelioDb } from "../src/db/db.js";
+
+function withTickets() {
+  const db = new ZelioDb(":memory:");
+  const draft = db.createTicket({ title: "Search the board" });
+  const running = db.createTicket({
+    title: "Add a dark theme",
+    goal: "Dark board",
+    out_of_scope: "Per-card themes",
+    acceptance: "Toggle flips the board",
+    likely_files: ["src/web/styles.css"],
+  });
+  db.confirmTicket(running.id);
+  db.transition(running.id, "queued", { profile: "developer" });
+  db.transition(running.id, "in_progress");
+  db.addComment({ ticket_id: draft.id, type: "decision", text: "Keep it client-side." });
+  return { db, draft, running };
+}
+
+describe("resetting the board", () => {
+  it("empties tickets and comments and reports what it removed", () => {
+    const { db } = withTickets();
+
+    expect(db.stats()).toEqual({ tickets: 2, comments: 1 });
+    expect(db.reset()).toEqual({ tickets: 2, comments: 1 });
+    expect(db.stats()).toEqual({ tickets: 0, comments: 0 });
+  });
+
+  it("names the tickets that would be lost, so the CLI can refuse", () => {
+    const { db, running } = withTickets();
+    expect(db.runningTickets().map((ticket) => ticket.id)).toEqual([running.id]);
+  });
+});

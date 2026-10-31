@@ -285,4 +285,46 @@ export class ZelioDb {
       .all(ticketId) as unknown as Comment[];
     return rows;
   }
+
+  /** Tickets in a state where something is (or is about to be) running. */
+  runningTickets(): Ticket[] {
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM tickets WHERE state IN ('queued', 'in_progress') ORDER BY created_at ASC",
+      )
+      .all() as Row[];
+    return rows.map(toTicket);
+  }
+
+  /**
+   * Empties the board. Throws away the whole record of what happened, which is
+   * why the CLI asks first and why it refuses while work is in flight: a
+   * worktree on disk with no ticket pointing at it is worse than a bad ticket.
+   */
+  stats(): { tickets: number; comments: number } {
+    return {
+      tickets: (this.db.prepare("SELECT count(*) AS n FROM tickets").get() as { n: number }).n,
+      comments: (this.db.prepare("SELECT count(*) AS n FROM comments").get() as { n: number }).n,
+    };
+  }
+
+  reset(): { tickets: number; comments: number } {
+    const counts = this.stats();
+
+    this.db.exec("BEGIN");
+    try {
+      // Explicit, not trusting ON DELETE CASCADE: foreign_keys is per
+      // connection and this must not depend on a pragma someone drops later.
+      this.db.exec("DELETE FROM comments");
+      this.db.exec("DELETE FROM tickets");
+      this.db.exec("COMMIT");
+    } catch (cause) {
+      this.db.exec("ROLLBACK");
+      throw cause;
+    }
+
+    // No event: reset runs in its own process, so listeners in a running server
+    // would never hear it. An open board clears on reload.
+    return counts;
+  }
 }
