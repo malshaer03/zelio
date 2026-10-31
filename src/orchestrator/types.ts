@@ -19,3 +19,14 @@ export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
 }
+
+/**
+ * What the panel renders: the transcript plus the plan it is reviewing. The
+ * plan is part of the conversation, not the request, because a reload in the
+ * middle of a review must not throw the draft away.
+ */
+export interface Conversation {
+  id: string;
+  messages: ChatMessage[];
+  plan: Plan | null;
+}

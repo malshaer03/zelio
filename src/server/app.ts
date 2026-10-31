@@ -26,9 +26,12 @@ const BOARD_COLUMNS: readonly State[] = ["todo", "in_progress", "blocked", "revi
 /** Only strings survive into the database; anything else becomes an empty spec field. */
 const asText = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
+/** A card count from the client: anything but a non-negative integer is zero. */
+const asCount = (value: unknown) =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;
+
 const MAX_MESSAGES = 20;
 const MAX_MESSAGE_CHARS = 4000;
-
 export function createApp({ db, token, port, webRoot, repoRoot, plan }: AppOptions) {
   const app = new Hono();
   const auth = createAuth({ token, port });
@@ -115,35 +118,62 @@ export function createApp({ db, token, port, webRoot, repoRoot, plan }: AppOptio
     return c.json({ ticket });
   });
 
+  app.get("/api/orchestrator", (c) => c.json({ conversation: db.activeConversation() }));
+
+  /**
+   * The server owns the transcript. The client sends one message and gets the
+   * whole conversation back, so a second tab, a reload, or a failed run all end
+   * up reading the same record instead of a client-side copy of it.
+   */
   app.post("/api/orchestrator/messages", async (c) => {
-    const body = await c.req
-      .json<{ messages?: unknown }>()
-      .catch(() => ({}) as { messages?: unknown });
+    const body = await c.req.json<{ text?: unknown }>().catch(() => ({}) as { text?: unknown });
+    const text = typeof body.text === "string" ? body.text.trim() : "";
 
-    const messages = Array.isArray(body.messages)
-      ? body.messages.filter(
-          (message): message is ChatMessage =>
-            typeof message === "object" &&
-            message !== null &&
-            (message as ChatMessage).role === "user" &&
-            typeof (message as ChatMessage).content === "string",
-        )
-      : [];
-
-    if (messages.length === 0) return c.json({ error: "messages is required" }, 400);
-    if (messages.length > MAX_MESSAGES) return c.json({ error: "too many messages" }, 400);
-    if (messages.some((message) => message.content.length > MAX_MESSAGE_CHARS)) {
-      return c.json({ error: "message too long" }, 400);
-    }
-
+    if (!text) return c.json({ error: "text is required" }, 400);
+    if (text.length > MAX_MESSAGE_CHARS) return c.json({ error: "message too long" }, 400);
     if (planning) return c.json({ error: "the orchestrator is already planning" }, 409);
+
+    const conversation = db.appendMessage("user", text);
+    if (conversation.messages.length > MAX_MESSAGES) {
+      return c.json({ error: "too many messages, start a new chat" }, 400);
+    }
 
     planning = true;
     try {
-      return c.json({ plan: await runPlan(messages) });
+      const drafted = await runPlan(conversation.messages);
+      // The assistant turn is the prose plus the questions: what a person
+      // actually reads. The cards live in `plan`, not in the transcript.
+      const said = [drafted.reply, ...drafted.questions].filter(Boolean).join("\n\n");
+      if (said) db.appendMessage("assistant", said);
+      return c.json({ conversation: db.setPlan(drafted) });
     } finally {
       planning = false;
     }
+  });
+
+  /** "New chat": a new row, so the old transcript can still be read later. */
+  app.post("/api/orchestrator/reset", (c) => c.json({ conversation: db.newConversation() }));
+
+  /**
+   * The cards were created (or kept as drafts), so the review is over. Say so in
+   * the transcript: the panel goes back to being a chat, and six weeks later the
+   * conversation explains where those tickets came from.
+   */
+  app.post("/api/orchestrator/confirmed", async (c) => {
+    const body = await c.req
+      .json<{ created?: unknown; kept?: unknown }>()
+      .catch(() => ({}) as { created?: unknown; kept?: unknown });
+
+    const created = asCount(body.created);
+    const kept = asCount(body.kept);
+
+    const parts: string[] = [];
+    if (created > 0) parts.push(`Started ${created} card${created === 1 ? "" : "s"}.`);
+    if (kept > 0) parts.push(`Kept ${kept} as draft${kept === 1 ? "" : "s"}.`);
+    if (parts.length === 0) parts.push("Nothing was selected; the plan was dropped.");
+
+    db.appendMessage("assistant", parts.join(" "));
+    return c.json({ conversation: db.setPlan(null) });
   });
 
   app.post("/api/tickets/:id/transition", async (c) => {

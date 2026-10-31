@@ -1,4 +1,4 @@
-import type { ChatMessage, Plan } from "../../orchestrator/types.js";
+import type { Conversation } from "../../orchestrator/types.js";
 
 export type State =
   | "proposed"
@@ -115,18 +115,51 @@ export function createApi(token: string) {
       return new EventSource(`/api/events?t=${encodeURIComponent(token)}`);
     },
 
-    /** Runs the orchestrator. Slow by nature: it reads the repo first. */
-    async plan(messages: ChatMessage[]): Promise<Plan> {
+    /** The transcript and the plan under review, as the server has them. */
+    async conversation(): Promise<Conversation> {
+      const response = await fetch("/api/orchestrator", { headers });
+      if (!response.ok) {
+        throw new BoardError(
+          `could not load the conversation (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { conversation: Conversation }).conversation;
+    },
+
+    /** One message in; the whole conversation back. Slow: it reads the repo first. */
+    async send(text: string): Promise<Conversation> {
       const response = await fetch("/api/orchestrator/messages", {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ messages }),
+        body: JSON.stringify({ text }),
       });
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
         throw new BoardError(body.error ?? `plan failed (${response.status})`, response.status);
       }
-      return ((await response.json()) as { plan: Plan }).plan;
+      return ((await response.json()) as { conversation: Conversation }).conversation;
+    },
+
+    async newChat(): Promise<Conversation> {
+      const response = await fetch("/api/orchestrator/reset", { method: "POST", headers });
+      if (!response.ok) {
+        throw new BoardError(`could not start a new chat (${response.status})`, response.status);
+      }
+      return ((await response.json()) as { conversation: Conversation }).conversation;
+    },
+
+    /** Closes the review: the cards exist now, so the plan is no longer a draft. */
+    async planConfirmed(counts: { created: number; kept: number }): Promise<Conversation> {
+      const response = await fetch("/api/orchestrator/confirmed", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify(counts),
+      });
+      if (!response.ok) {
+        throw new BoardError(`could not close the plan (${response.status})`, response.status);
+      }
+      return ((await response.json()) as { conversation: Conversation }).conversation;
     },
 
     async createTicket(card: SpecCandidate & { title: string }): Promise<Ticket> {

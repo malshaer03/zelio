@@ -38,6 +38,15 @@ export function PlanPanel({
   const [checked, setChecked] = useState<Set<number>>(new Set());
   const [saving, setSaving] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+
+  // A chat that does not follow its own tail is a chat you scroll by hand.
+  // The cards arrive one render after the plan, so they count as a reason to
+  // scroll again.
+  useEffect(() => {
+    const element = scroller.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  }, [messages.length, plan, cards.length, busy]);
 
   useEffect(() => {
     setCards(plan?.cards ?? []);
@@ -88,7 +97,7 @@ export function PlanPanel({
         </button>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         {messages.length === 0 && !plan && !busy ? (
           <EmptyState onStart={() => input.current?.focus()} />
         ) : (
@@ -243,7 +252,7 @@ function Turn({ message }: { message: ChatMessage }) {
   if (message.role === "user") {
     return (
       <div className="flex justify-end">
-        <p className="max-w-[85%] whitespace-pre-wrap rounded-lg rounded-br-sm bg-[#f1f1f3] px-2.5 py-1.5 text-[13px] text-ink">
+        <p className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-ink px-3 py-2 text-[13px] leading-relaxed text-white">
           {message.content}
         </p>
       </div>
@@ -251,7 +260,7 @@ function Turn({ message }: { message: ChatMessage }) {
   }
 
   return (
-    <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-ink-soft">
+    <p className="max-w-[92%] whitespace-pre-wrap rounded-2xl rounded-bl-md border border-line bg-canvas px-3 py-2 text-[13px] leading-relaxed text-ink-soft">
       {message.content}
     </p>
   );

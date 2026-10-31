@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ChatMessage, DraftCard, Plan } from "../orchestrator/types.js";
 
 import { createApi, readToken } from "./lib/api";
@@ -20,16 +20,36 @@ export function App() {
   const [planning, setPlanning] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);
 
+  // The conversation lives on the server, so a reload (or a closed lid) comes
+  // back to the same transcript and the same draft plan.
+  useEffect(() => {
+    if (!token) return;
+    let live = true;
+    api
+      .conversation()
+      .then((conversation) => {
+        if (!live) return;
+        setMessages(conversation.messages);
+        setPlan(conversation.plan);
+      })
+      .catch(() => {
+        // An empty panel is a fine fallback; sending will surface the real error.
+      });
+    return () => {
+      live = false;
+    };
+  }, [api, token]);
+
   const send = async (text: string) => {
-    const next: ChatMessage[] = [...messages, { role: "user", content: text }];
-    setMessages(next);
+    // Optimistic: the message appears before the round-trip. The server keeps
+    // it too, so a failed run leaves an honest record of what was asked.
+    setMessages((current) => [...current, { role: "user", content: text }]);
     setPlanning(true);
     setPlanError(null);
     try {
-      const result = await api.plan(next);
-      setPlan(result);
-      const said = [result.reply, ...result.questions].filter(Boolean).join("\n\n");
-      if (said) setMessages([...next, { role: "assistant", content: said }]);
+      const conversation = await api.send(text);
+      setMessages(conversation.messages);
+      setPlan(conversation.plan);
     } catch (cause) {
       setPlanError(cause instanceof Error ? cause.message : "the orchestrator failed");
     } finally {
@@ -37,10 +57,17 @@ export function App() {
     }
   };
 
-  const reset = () => {
+  const reset = async () => {
     setMessages([]);
     setPlan(null);
     setPlanError(null);
+    try {
+      const conversation = await api.newChat();
+      setMessages(conversation.messages);
+      setPlan(conversation.plan);
+    } catch (cause) {
+      setPlanError(cause instanceof Error ? cause.message : "could not start a new chat");
+    }
   };
 
   const confirm = async (items: { card: DraftCard; checked: boolean }[]) => {
@@ -54,8 +81,11 @@ export function App() {
       // oxlint-disable-next-line no-await-in-loop
       if (item.checked) await api.confirmTicket(ticket.id);
     }
-    setPlan(null);
-    setMessages([]);
+
+    const created = items.filter((item) => item.checked).length;
+    const conversation = await api.planConfirmed({ created, kept: items.length - created });
+    setMessages(conversation.messages);
+    setPlan(conversation.plan);
   };
 
   const byColumn = useMemo(() => {
