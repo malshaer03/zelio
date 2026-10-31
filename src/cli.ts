@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { serve } from "@hono/node-server";
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 import { ZelioDb } from "./db/db.js";
@@ -41,12 +41,82 @@ function usage(): string {
     "zelio — supervise a crew of coding agents from a kanban board",
     "",
     "Usage: zelio [options]",
+    "       zelio reset [--root <dir>] [--yes]",
     "",
     "  --port <n>     port for the local board (default 7400)",
     "  --root <dir>   repo the board belongs to (default: cwd)",
     "  --demo         fill the board with sample tickets (dev only)",
     "  --no-open      don't try to open a browser",
+    "",
+    "zelio reset      delete every ticket and comment on this board",
+    "  --yes          skip the confirmation prompt",
   ].join("\n");
+}
+
+/**
+ * Destructive, so it is terminal-only and it asks. Keeps `.zelio/token`, which
+ * means an open tab survives instead of turning into a 401.
+ */
+async function resetCommand(argv: string[]): Promise<number> {
+  let root = process.cwd();
+  let yes = false;
+
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--yes" || argv[i] === "-y") yes = true;
+    else if (argv[i] === "--root") root = resolve(argv[++i] ?? root);
+  }
+
+  const file = join(resolve(root), ".zelio", "zelio.db");
+  if (!existsSync(file)) {
+    console.log(`No board at ${file} — nothing to reset.`);
+    return 0;
+  }
+
+  const db = new ZelioDb(file);
+  try {
+    const running = db.runningTickets();
+    const { tickets, comments } = db.stats();
+
+    if (tickets === 0) {
+      console.log("Board is already empty.");
+      return 0;
+    }
+
+    // A warning, not a block. Until M3 there is no process to check against, so
+    // `in_progress` is a claim in the database rather than a fact. Once tickets
+    // really run, this becomes a hard stop unless --force.
+    if (running.length > 0) {
+      console.log(`Warning: ${running.length} ticket(s) are marked queued or running:`);
+      for (const ticket of running) console.log(`  ${ticket.id}  ${ticket.state}  ${ticket.title}`);
+      console.log("If an agent is actually working on one, this throws its work away.\n");
+    }
+
+    if (!yes) {
+      if (!process.stdin.isTTY) {
+        console.log(
+          `Would delete ${tickets} tickets and ${comments} comments. Re-run with --yes to confirm.`,
+        );
+        return 1;
+      }
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      const answer = await rl.question(
+        `Delete ${tickets} tickets and ${comments} comments? [y/N] `,
+      );
+      rl.close();
+      if (!/^y(es)?$/i.test(answer.trim())) {
+        console.log("Nothing deleted.");
+        return 0;
+      }
+    }
+
+    const removed = db.reset();
+    console.log(
+      `Deleted ${removed.tickets} tickets and ${removed.comments} comments. Reload any open board.`,
+    );
+    return 0;
+  } finally {
+    db.close();
+  }
 }
 
 function openBrowser(url: string): void {
@@ -57,7 +127,13 @@ function openBrowser(url: string): void {
   });
 }
 
-const options = parseArgs(process.argv.slice(2));
+const argv = process.argv.slice(2);
+if (argv[0] === "reset") {
+  process.exitCode = await resetCommand(argv.slice(1));
+  process.exit(process.exitCode);
+}
+
+const options = parseArgs(argv);
 const zelioDir = join(options.root, ".zelio");
 const token = loadOrCreateToken(zelioDir);
 
@@ -71,6 +147,7 @@ const app = createApp({
   token,
   port: options.port,
   webRoot: existsSync(webRoot) ? webRoot : undefined,
+  repoRoot: options.root,
 });
 
 const url = `http://127.0.0.1:${options.port}/?t=${token}`;
