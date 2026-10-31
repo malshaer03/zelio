@@ -25,6 +25,8 @@ export class OrchestratorError extends Error {
 export interface RunOptions {
   repoRoot: string;
   messages: ChatMessage[];
+  /** The cached repo map, prepended to the prompt. Empty falls back to reading. */
+  brief?: string;
   /** Defaults to ZELIO_HARNESS or `pi`. */
   command?: string;
   timeoutMs?: number;
@@ -35,14 +37,19 @@ export interface RunOptions {
 const TOOLS = "read,grep,find,ls";
 const MAX_CARDS = 7;
 
-export function buildPrompt(messages: ChatMessage[]): string {
+export function buildPrompt(messages: ChatMessage[], brief = ""): string {
   const last = messages.at(-1);
-  if (!last || messages.length === 1) return last?.content ?? "";
+  const opening = last?.content ?? "";
 
-  const transcript = messages
-    .map((message) => `${message.role === "user" ? "Person" : "You"}: ${message.content}`)
-    .join("\n\n");
-  return `Conversation so far:\n\n${transcript}\n\nRespond to the last message. Keep every earlier constraint.`;
+  const transcript =
+    messages.length <= 1
+      ? opening
+      : `Conversation so far:\n\n${messages
+          .map((message) => `${message.role === "user" ? "Person" : "You"}: ${message.content}`)
+          .join("\n\n")}\n\nRespond to the last message. Keep every earlier constraint.`;
+
+  if (!brief.trim()) return transcript;
+  return `${transcript}\n\n<repo-index>\n${brief}\n</repo-index>\n\nThe index above is the repo as of the last commit. Trust it for paths and manifests; read a file only when the detail matters to a card.`;
 }
 
 export async function runOrchestrator(options: RunOptions): Promise<Plan> {

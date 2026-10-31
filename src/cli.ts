@@ -148,6 +148,9 @@ const app = createApp({
   port: options.port,
   webRoot: existsSync(webRoot) ? webRoot : undefined,
   repoRoot: options.root,
+  // Warm the repo map while the person is still looking at the board, so the
+  // first message does not pay for it.
+  indexOnStart: true,
 });
 
 const url = `http://127.0.0.1:${options.port}/?t=${token}`;

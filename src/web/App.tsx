@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ChatMessage, DraftCard, Plan } from "../orchestrator/types.js";
 
-import { createApi, readToken } from "./lib/api";
+import { createApi, readToken, type RepoStatus } from "./lib/api";
 import { useBoard } from "./lib/use-board";
 import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
@@ -19,6 +19,52 @@ export function App() {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [planning, setPlanning] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);
+  const [repo, setRepo] = useState<RepoStatus | null>(null);
+
+  // The conversation lives on the server, so a reload (or a closed lid) comes
+  // back to the same transcript and the same draft plan.
+  useEffect(() => {
+    if (!token) return;
+    let live = true;
+    api
+      .conversation()
+      .then((conversation) => {
+        if (!live) return;
+        setMessages(conversation.messages);
+        setPlan(conversation.plan);
+      })
+      .catch(() => {
+        // An empty panel is a fine fallback; sending will surface the real error.
+      });
+    return () => {
+      live = false;
+    };
+  }, [api, token]);
+
+  // The repo map is built at startup. While it is building, poll; once ready it
+  // stays ready until the next commit.
+  useEffect(() => {
+    if (!token) return;
+    let live = true;
+    let timer: number | undefined;
+
+    const tick = async () => {
+      try {
+        const status = await api.repo();
+        if (!live) return;
+        setRepo(status);
+        if (status.indexing) timer = window.setTimeout(() => void tick(), 700);
+      } catch {
+        // The strip simply stays empty; sending surfaces the real error.
+      }
+    };
+
+    void tick();
+    return () => {
+      live = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [api, token]);
 
   // The conversation lives on the server, so a reload (or a closed lid) comes
   // back to the same transcript and the same draft plan.
@@ -50,6 +96,12 @@ export function App() {
       const conversation = await api.send(text);
       setMessages(conversation.messages);
       setPlan(conversation.plan);
+      // The run may have rebuilt the map (a new commit), and it has just left
+      // the "indexing" state either way.
+      void api
+        .repo()
+        .then(setRepo)
+        .catch(() => undefined);
     } catch (cause) {
       setPlanError(cause instanceof Error ? cause.message : "the orchestrator failed");
     } finally {
@@ -133,6 +185,7 @@ export function App() {
             plan={plan}
             busy={planning}
             error={planError}
+            repo={repo}
             onSend={send}
             onConfirm={confirm}
             onReset={reset}
