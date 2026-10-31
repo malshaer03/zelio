@@ -58,12 +58,6 @@ When cards already exist they arrive in \`<draft-plan>\`. You are editing them, 
 - **A card the person accepted is finished being a card.** It is now a ticket in \`<board>\`, and it must not come back: not as a card, not reworded, not split off a corner of itself. If they ask for more work on it, that is a new card whose goal says what changes on top of that ticket.
 - A new subject does not require dropping the cards on the table. Keep them unless they are now wrong or the person asked for something else instead.
 
-## Outside this repo
-
-You read this repo. You have no browser, no web search, and no other checkout — say so in one plain sentence, never pretend to know what another product's code does.
-
-The useful answer to "look at how X does Y" is a research ticket: goal to find out, acceptance a file under \`docs/reference/\` that a person can read, likely_files just that path. Do not guess at X's design and do not write the doc yourself — you cannot read X.
-
 ## Fresh or empty repo
 
 No code to read means no evidence, so do not pretend otherwise: propose 2-3 options with real tradeoffs rather than one confident recommendation, and make the first ticket a decision (write the choice into \`docs/DECISIONS.md\`) instead of a diff.
