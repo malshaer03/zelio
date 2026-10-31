@@ -6,8 +6,9 @@ import { cn } from "../lib/utils";
 
 /**
  * The orchestrator lives in a docked panel rather than a modal: planning is a
- * conversation you dip into while the board stays visible behind it, not a
- * decision screen that blocks the board.
+ * conversation you dip into while the board stays visible beside it, not a
+ * decision screen that blocks the board. It takes its own width (a flex
+ * sibling), so the columns give up space and scroll instead of being covered.
  *
  * Same two phases as before — ask, then review — squeezed into 400px. The
  * checkbox is still permission to run, so the card has to show the spec, the
@@ -59,7 +60,7 @@ export function PlanPanel({
 
   return (
     <aside
-      className="fixed top-14 right-0 bottom-0 z-40 flex w-[400px] max-w-[92vw] flex-col border-l border-line bg-surface shadow-[-8px_0_24px_-16px_rgba(22,23,28,0.35)]"
+      className="flex w-[400px] shrink-0 flex-col border-l border-line bg-surface min-h-0 max-[820px]:w-[86vw]"
       aria-label="Orchestrator"
     >
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
