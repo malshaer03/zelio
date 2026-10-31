@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
-import { createApi, type BoardEvent, type Ticket } from "./api";
+import { BoardError, createApi, type BoardEvent, type Ticket } from "./api";
 
 /**
  * The board's only source of truth is the server. Mutations arrive as events,
@@ -11,35 +11,46 @@ export function useBoard(token: string) {
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
+  const [unauthorized, setUnauthorized] = useState(false);
 
-  const api = createApi(token);
+  // Memoised: a new client per render would retrigger both effects below on
+  // every render, reopening the event stream in a loop.
+  const api = useMemo(() => createApi(token), [token]);
 
-  const upsert = useCallback((ticket: Ticket) => {
-    setTickets((current) => {
-      const index = current.findIndex((t) => t.id === ticket.id);
-      if (index === -1) return [...current, ticket];
-      const next = current.slice();
-      next[index] = ticket;
-      return next;
-    });
+  const upsert = useMemo(() => {
+    return (ticket: Ticket) => {
+      setTickets((current) => {
+        const index = current.findIndex((t) => t.id === ticket.id);
+        if (index === -1) return [...current, ticket];
+        const next = current.slice();
+        next[index] = ticket;
+        return next;
+      });
+    };
   }, []);
 
   useEffect(() => {
+    if (!token) return;
     let cancelled = false;
     api
       .tickets()
       .then((loaded) => {
-        if (!cancelled) setTickets(loaded);
+        if (cancelled) return;
+        setTickets(loaded);
+        setUnauthorized(false);
       })
       .catch((cause: unknown) => {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : "board unavailable");
+        if (cancelled) return;
+        if (cause instanceof BoardError && cause.status === 401) setUnauthorized(true);
+        else setError(cause instanceof Error ? cause.message : "board unavailable");
       });
     return () => {
       cancelled = true;
     };
-  }, [api]);
+  }, [api, token]);
 
   useEffect(() => {
+    if (!token) return;
     const source = api.events();
 
     source.addEventListener("hello", () => setConnected(true));
@@ -54,7 +65,7 @@ export function useBoard(token: string) {
     source.addEventListener("ticket_updated", onEvent as EventListener);
 
     return () => source.close();
-  }, [api, upsert]);
+  }, [api, token, upsert]);
 
-  return { tickets, error, connected };
+  return { tickets, error, connected, unauthorized };
 }

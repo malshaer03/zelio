@@ -1,8 +1,11 @@
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
 import { createApp } from "../src/server/app.js";
-import { generateToken } from "../src/server/auth.js";
+import { generateToken, loadOrCreateToken } from "../src/server/auth.js";
 
 const PORT = 7400;
 const HOST = `127.0.0.1:${PORT}`;
@@ -83,6 +86,39 @@ describe("local server guard", () => {
       headers: { host: HOST, "x-zelio-token": token },
     });
     expect(response.status).toBe(200);
+  });
+  it("serves the board document without a token so a reload isn't a 401 wall", async () => {
+    const webRoot = mkdtempSync(join(tmpdir(), "zelio-web-"));
+    writeFileSync(join(webRoot, "index.html"), "<!doctype html><title>zelio</title>");
+    const db = new ZelioDb(":memory:");
+    const app = createApp({ db, token: generateToken(), port: PORT, webRoot });
+
+    const page = await call(app, "/");
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("zelio");
+
+    // The document is public; the data behind it is not.
+    const api = await call(app, "/api/tickets");
+    expect(api.status).toBe(401);
+
+    rmSync(webRoot, { recursive: true, force: true });
+  });
+});
+
+// A per-launch token invalidated every open tab on restart, and the token is
+// stripped from the URL after the first load, so there was no way back.
+describe("token on disk", () => {
+  it("survives a restart and stays owner-only", () => {
+    const dir = mkdtempSync(join(tmpdir(), "zelio-token-"));
+
+    const first = loadOrCreateToken(dir);
+    const second = loadOrCreateToken(dir);
+
+    expect(second).toBe(first);
+    expect(first.length).toBeGreaterThanOrEqual(32);
+    expect(statSync(join(dir, "token")).mode & 0o777).toBe(0o600);
+
+    rmSync(dir, { recursive: true, force: true });
   });
 });
 

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { ZelioDb } from "./db/db.js";
 import { createApp } from "./server/app.js";
-import { generateToken } from "./server/auth.js";
+import { loadOrCreateToken } from "./server/auth.js";
 import { seedDemoBoard } from "./server/demo.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -58,10 +58,11 @@ function openBrowser(url: string): void {
 }
 
 const options = parseArgs(process.argv.slice(2));
-const token = generateToken();
+const zelioDir = join(options.root, ".zelio");
+const token = loadOrCreateToken(zelioDir);
 
-mkdirSync(join(options.root, ".zelio"), { recursive: true });
-const db = new ZelioDb(join(options.root, ".zelio", "zelio.db"));
+mkdirSync(zelioDir, { recursive: true });
+const db = new ZelioDb(join(zelioDir, "zelio.db"));
 if (options.demo) seedDemoBoard(db);
 
 const webRoot = join(here, "web");

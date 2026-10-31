@@ -1,15 +1,15 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import { readToken } from "./lib/api";
 import { useBoard } from "./lib/use-board";
 import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
+import { TokenGate } from "./components/token-gate";
 import { TopBar } from "./components/top-bar";
 
-const token = readToken();
-
 export function App() {
-  const { tickets, error, connected } = useBoard(token);
+  const [token, setToken] = useState(readToken);
+  const { tickets, error, connected, unauthorized } = useBoard(token);
 
   const byColumn = useMemo(() => {
     return COLUMNS.map((column) => ({
@@ -17,6 +17,10 @@ export function App() {
       tickets: tickets.filter((ticket) => column.states.includes(ticket.state)),
     }));
   }, [tickets]);
+
+  if (!token || unauthorized) {
+    return <TokenGate expired={unauthorized} onToken={setToken} />;
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
