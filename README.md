@@ -16,7 +16,7 @@ One agent and one task at a time is fine in a chat window. The moment you have t
 
 So the work drifts toward writing longer and longer prompts, then reading longer and longer answers. You spend the day chatting about work instead of reviewing work.
 
-The fix isn't a better chat. It's giving work *state*: somewhere it can sit, be owned, be blocked, and be reviewed. People solved this for human teams decades ago, and the answer was a board.
+The fix isn't a better chat. It's giving work _state_: somewhere it can sit, be owned, be blocked, and be reviewed. People solved this for human teams decades ago, and the answer was a board.
 
 ## What Zelio is
 
@@ -24,17 +24,17 @@ A local board where every card is a unit of work an agent owns.
 
 You capture intents, promote the real ones into tickets, assign an agent, and watch. The agent moves its own ticket as it works and leaves typed comments. You review the diff and decide. In five seconds the board tells you where everything stands; the ticket tells you why.
 
-**Not a swarm.** Zelio runs a small crew of agents you chose, each on one ticket, each in its own worktree. Agents don't talk to each other, nothing self-organises, and nothing merges without you. The interesting problem isn't making agents autonomous — it's making them *supervisable*.
+**Not a swarm.** Zelio runs a small crew of agents you chose, each on one ticket, each in its own worktree. Agents don't talk to each other, nothing self-organises, and nothing merges without you. The interesting problem isn't making agents autonomous — it's making them _supervisable_.
 
 ### Chat vs. board
 
-| | Chat | Zelio |
-|---|---|---|
-| Where the record lives | scrollback | the ticket |
-| Who owns the task | your memory | the agent, visibly |
-| Parallel work | one thread, interleaved | one ticket each |
-| Reviewing output | read the transcript | read the diff |
-| When an agent stalls | you notice hours later | Blocked, with a reason |
+|                        | Chat                    | Zelio                  |
+| ---------------------- | ----------------------- | ---------------------- |
+| Where the record lives | scrollback              | the ticket             |
+| Who owns the task      | your memory             | the agent, visibly     |
+| Parallel work          | one thread, interleaved | one ticket each        |
+| Reviewing output       | read the transcript     | read the diff          |
+| When an agent stalls   | you notice hours later  | Blocked, with a reason |
 
 ## The flow
 
@@ -71,7 +71,7 @@ Manual mode is the default. Later, the same loop with a planner in front:
 3. You edit the plan — cut, reorder, rewrite.
 4. Approve, and agents start.
 
-The orchestrator plans. It never executes and never merges. The plan stays an editable artifact so you can see *why* the work was split that way.
+The orchestrator plans. It never executes and never merges. The plan stays an editable artifact so you can see _why_ the work was split that way.
 
 ## Design rules
 

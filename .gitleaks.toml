@@ -7,8 +7,4 @@ useDefault = true
 
 [allowlist]
 description = "Generated output and dependency trees are never scanned."
-paths = [
-  '''node_modules/''',
-  '''dist/''',
-  '''coverage/''',
-]
+paths = ['''node_modules/''', '''dist/''', '''coverage/''']
