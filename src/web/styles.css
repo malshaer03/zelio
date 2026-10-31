@@ -102,3 +102,39 @@
   border-style: dashed;
   border-color: color-mix(in oklab, var(--color-line-strong) 80%, var(--accent));
 }
+
+/*
+ * The turn status line, borrowed from the AI Elements loader: shimmering text
+ * instead of a spinner. A label that changes every second with a spinner that
+ * restarts reads as broken; a moving highlight just reads as busy.
+ */
+@utility shimmer-text {
+  background-image: linear-gradient(
+    90deg,
+    var(--color-ink-faint) 0%,
+    var(--color-ink-soft) 45%,
+    var(--color-ink-faint) 90%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: zelio-shimmer 1.6s linear infinite;
+}
+
+@keyframes zelio-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shimmer-text {
+    animation: none;
+    background: none;
+    color: var(--color-ink-faint);
+  }
+}

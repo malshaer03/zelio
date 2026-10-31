@@ -11,10 +11,12 @@ import { TopBar } from "./components/top-bar";
 
 export function App() {
   const [token, setToken] = useState(readToken);
-  const { tickets, error, connected, unauthorized } = useBoard(token);
+  const { tickets, error, connected, unauthorized, turnStatus } = useBoard(token);
 
   const api = useMemo(() => createApi(token), [token]);
-  const [panelOpen, setPanelOpen] = useState(false);
+  // Planning is what this board is for, so the panel starts open. Closing it is
+  // still one click, and still remembered for the session.
+  const [panelOpen, setPanelOpen] = useState(true);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [planning, setPlanning] = useState(false);
@@ -171,9 +173,10 @@ export function App() {
           <PlanPanel
             messages={messages}
             plan={plan}
-            busy={planning}
+            busy={planning || turnStatus !== null}
             error={planError}
             repo={repo}
+            status={turnStatus}
             onSend={send}
             onConfirm={confirm}
             onSavePlan={savePlan}

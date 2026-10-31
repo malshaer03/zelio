@@ -13,7 +13,7 @@ import {
   runOrchestrator,
   type BoardTicket,
 } from "../orchestrator/runtime.js";
-import type { ChatMessage, DraftCard, Plan } from "../orchestrator/types.js";
+import type { ChatMessage, DraftCard, Plan, TurnStatus } from "../orchestrator/types.js";
 import { buildIndex, readHead, renderBrief, type RepoIndex } from "../repo/index.js";
 import { createAuth } from "./auth.js";
 
@@ -31,6 +31,7 @@ export interface AppOptions {
     brief: string,
     draft: Plan | null,
     board: BoardTicket[],
+    onStatus?: (status: TurnStatus) => void,
   ) => Promise<Plan>;
   /** Injected in tests so the index does not touch the real filesystem. */
   index?: () => Promise<RepoIndex>;
@@ -67,10 +68,36 @@ export function createApp({
   // creating the same cards.
   let planning = false;
 
+  /**
+   * What the turn in flight is doing. Ephemeral on purpose: it describes a
+   * subprocess that is running right now, so it lives in memory and dies with
+   * the turn instead of becoming a row nobody reads.
+   */
+  let turnStatus: TurnStatus | null = null;
+  // The turn's own clock. Stamped here rather than in the panel, so a window
+  // opened halfway through a turn still counts the turn.
+  let turnStartedAt = 0;
+  const turnWatchers = new Set<(status: TurnStatus | null) => void>();
+  const publish = (status: TurnStatus | null) => {
+    if (status === null) {
+      turnStatus = null;
+      turnStartedAt = 0;
+    } else {
+      if (turnStartedAt === 0) turnStartedAt = Date.now();
+      turnStatus = { ...status, startedAt: turnStartedAt };
+    }
+    for (const watcher of turnWatchers) watcher(turnStatus);
+  };
+
   const runPlan =
     plan ??
-    ((messages: ChatMessage[], brief: string, draft: Plan | null, board: BoardTicket[]) =>
-      runOrchestrator({ repoRoot: root, messages, brief, plan: draft, board }));
+    ((
+      messages: ChatMessage[],
+      brief: string,
+      draft: Plan | null,
+      board: BoardTicket[],
+      onStatus?: (status: TurnStatus) => void,
+    ) => runOrchestrator({ repoRoot: root, messages, brief, plan: draft, board, onStatus }));
 
   /**
    * The repo map, cached against `git HEAD`. Built once at startup, rebuilt
@@ -155,12 +182,21 @@ export function createApp({
         void stream.writeSSE({ event: event.type, data: JSON.stringify(event) });
       });
 
+      // A reload in the middle of a turn should join it rather than sit blind.
+      const onTurn = (status: TurnStatus | null) => {
+        if (closed) return;
+        void stream.writeSSE({ event: "turn_status", data: JSON.stringify({ status }) });
+      };
+      turnWatchers.add(onTurn);
+
       stream.onAbort(() => {
         closed = true;
         unsubscribe();
+        turnWatchers.delete(onTurn);
       });
 
       await stream.writeSSE({ event: "hello", data: JSON.stringify({ ok: true }) });
+      onTurn(turnStatus);
 
       // Keep the connection open; stream.onAbort is what ends it.
       for (;;) {
@@ -226,6 +262,7 @@ export function createApp({
     }
 
     planning = true;
+    publish({ label: "Thinking", tool: null });
     try {
       // Waiting here is usually free: the index is built at startup and the
       // head check is one git call. It is the difference between a warm map and
@@ -242,6 +279,7 @@ export function createApp({
           title: ticket.title,
           state: ticket.state,
         })),
+        publish,
       );
       // Card identity is the server's, not the model's: the draft it just wrote
       // has to line up with the draft a person may already be editing.
@@ -253,6 +291,7 @@ export function createApp({
       return c.json({ conversation: db.setPlan(next) });
     } finally {
       planning = false;
+      publish(null);
     }
   });
 

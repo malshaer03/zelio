@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 
-import { BoardError, createApi, type BoardEvent, type Ticket } from "./api";
+import {
+  BoardError,
+  createApi,
+  readTurnStatus,
+  type BoardEvent,
+  type Ticket,
+  type TurnStatus,
+} from "./api";
 
 /**
  * The board's only source of truth is the server. Mutations arrive as events,
@@ -12,6 +19,13 @@ export function useBoard(token: string) {
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [unauthorized, setUnauthorized] = useState(false);
+  /**
+   * What the planner is doing right now. It rides the board's event stream
+   * because that stream is already open, authenticated, and closed with the
+   * page: a second connection for one line of text would be a second thing to
+   * reconnect.
+   */
+  const [turnStatus, setTurnStatus] = useState<TurnStatus | null>(null);
 
   // Memoised: a new client per render would retrigger both effects below on
   // every render, reopening the event stream in a loop.
@@ -64,8 +78,11 @@ export function useBoard(token: string) {
     source.addEventListener("ticket_created", onEvent as EventListener);
     source.addEventListener("ticket_updated", onEvent as EventListener);
 
+    const onTurn = (message: MessageEvent<string>) => setTurnStatus(readTurnStatus(message));
+    source.addEventListener("turn_status", onTurn as EventListener);
+
     return () => source.close();
   }, [api, token, upsert]);
 
-  return { tickets, error, connected, unauthorized };
+  return { tickets, error, connected, unauthorized, turnStatus };
 }

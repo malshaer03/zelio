@@ -1,16 +1,21 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertCircle,
   ArrowUp,
-  ChevronLeft,
+  Brain,
+  FileText,
+  Folder,
+  Globe,
   ListChecks,
   Loader2,
   MessageSquarePlus,
+  Search,
   Sparkles,
   X,
 } from "lucide-react";
 import type { ChatMessage, DraftCard, Plan } from "../../orchestrator/types.js";
-import { checkSpecGaps, type RepoStatus } from "../lib/api";
+import { checkSpecGaps, type RepoStatus, type TurnStatus } from "../lib/api";
 import { cn } from "../lib/utils";
 
 /**
@@ -20,9 +25,12 @@ import { cn } from "../lib/utils";
  * sibling), so the columns give up space and scroll instead of being covered.
  *
  * Drafts are a place, not a phase. The chat stays a chat, and the cards wait
- * behind a counter in the composer until someone opens them. The checkbox is
- * still permission to run, so the sheet has to show the spec, the files, and
- * the assumptions the agent made.
+ * behind a counter in the composer until someone opens them. They open as a
+ * dialog over the board, not as a second layout inside the panel: a 400px
+ * column that swaps its whole contents is a UI inside a UI, and Esc has to put
+ * you back in the composer without a round trip. The checkbox is still
+ * permission to run, so the dialog has to show the spec, the files, and the
+ * assumptions the agent made.
  */
 
 /** Two drafts are the same draft when their fields match, including ids. */
@@ -47,6 +55,7 @@ export function PlanPanel({
   busy,
   error,
   repo,
+  status,
   onSend,
   onConfirm,
   onSavePlan,
@@ -57,6 +66,8 @@ export function PlanPanel({
   plan: Plan | null;
   busy: boolean;
   repo: RepoStatus | null;
+  /** What the harness says the turn is doing, or null between turns. */
+  status: TurnStatus | null;
   error: string | null;
   onSend: (text: string) => void;
   onConfirm: (cards: { card: DraftCard; checked: boolean }[]) => Promise<void>;
@@ -68,14 +79,16 @@ export function PlanPanel({
   const [cards, setCards] = useState<DraftCard[]>(() => plan?.cards ?? []);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
-  const [view, setView] = useState<"chat" | "review">("chat");
+  const [reviewing, setReviewing] = useState(false);
   const [seen, setSeen] = useState<string>(() => signature(plan?.cards ?? []));
 
   const input = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  // A draft loaded from the server is not news: it was already on screen last
-  // time. Only the first drafts of a live turn open themselves.
-  const autoOpened = useRef((plan?.cards ?? []).length > 0);
+  // A draft loaded from the server is not news: it was already there last time.
+  // Only the cards a turn produces while you watch open the dialog, so a reload
+  // never lands you inside one.
+  const autoOpened = useRef(false);
+  const wasBusy = useRef(false);
   const saveTimer = useRef<number | undefined>(undefined);
   const latest = useRef<DraftCard[]>(cards);
   latest.current = cards;
@@ -84,7 +97,7 @@ export function PlanPanel({
   useEffect(() => {
     const element = scroller.current;
     if (element) element.scrollTop = element.scrollHeight;
-  }, [messages.length, plan, busy, view]);
+  }, [messages.length, plan, busy]);
 
   // The server owns the draft. An edit that has already been saved comes back
   // identical, so this only replaces the local copy when the agent changed it.
@@ -93,29 +106,37 @@ export function PlanPanel({
     setCards((current) => (signature(current) === incoming ? current : (plan?.cards ?? [])));
   }, [plan]);
 
-  // Nothing to review means nothing to show: confirm closes the sheet.
+  // Nothing to review means nothing to show: confirm closes the dialog.
   useEffect(() => {
-    if (cards.length === 0) setView("chat");
+    if (cards.length === 0) setReviewing(false);
   }, [cards.length]);
 
-  // The first drafts of a chat open themselves once. After that the counter is
-  // the door — a sheet that keeps stealing focus is a sheet you stop reading.
+  // The first drafts of a chat open themselves once, when the turn that wrote
+  // them ends. After that the counter is the door — a dialog that keeps
+  // stealing focus is a dialog you stop reading.
   useEffect(() => {
-    if (autoOpened.current || cards.length === 0) return;
+    if (busy) wasBusy.current = true;
+  }, [busy]);
+
+  useEffect(() => {
+    if (!wasBusy.current || busy || autoOpened.current || cards.length === 0) return;
+    wasBusy.current = false;
     autoOpened.current = true;
-    setView("review");
+    setReviewing(true);
     setSeen(signature(cards));
-  }, [cards]);
+  }, [busy, cards]);
 
   useEffect(() => {
-    if (view !== "review") return;
+    if (!reviewing) return;
     setSeen(signature(cards));
-  }, [cards, view]);
+  }, [cards, reviewing]);
 
+  // The composer is where a session starts. Closing the dialog is not this
+  // effect's business: the dialog hands focus back to the counter that opened
+  // it, and stealing it back here would make Esc land somewhere else.
   useEffect(() => {
-    if (view !== "chat") return;
     input.current?.focus();
-  }, [view]);
+  }, []);
 
   // Leaving with an unsaved edit would hand the next turn a version of the
   // draft the person never approved.
@@ -128,7 +149,7 @@ export function PlanPanel({
     [onSavePlan],
   );
 
-  const unseen = cards.length > 0 && view === "chat" && signature(cards) !== seen;
+  const unseen = cards.length > 0 && !reviewing && signature(cards) !== seen;
   const gapped = cards.filter((card) => checkSpecGaps(card).length > 0).length;
 
   const save = (next: DraftCard[]) => {
@@ -145,6 +166,22 @@ export function PlanPanel({
     save(next);
   };
 
+  // Dropping a card is a decision, so it goes through the same autosave as an
+  // edit instead of becoming a sentence the planner has to infer next turn.
+  const remove = (index: number) => {
+    const gone = cards[index];
+    const next = cards.filter((_, i) => i !== index);
+    setCards(next);
+    if (gone) {
+      setChecked((current) => {
+        const kept = new Set(current);
+        kept.delete(gone.id);
+        return kept;
+      });
+    }
+    save(next);
+  };
+
   const send = () => {
     const text = draft.trim();
     if (!text || busy) return;
@@ -158,7 +195,7 @@ export function PlanPanel({
       saveTimer.current = undefined;
       void onSavePlan(latest.current).catch(() => undefined);
     }
-    setView("chat");
+    setReviewing(false);
   };
 
   return (
@@ -167,192 +204,267 @@ export function PlanPanel({
       aria-label="Orchestrator"
     >
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
-        {view === "review" ? (
-          <>
-            <button
-              type="button"
-              onClick={close}
-              className="grid size-6 place-items-center rounded-md text-ink-soft hover:bg-[#f1f1f3] hover:text-ink"
-              aria-label="Back to the chat"
-            >
-              <ChevronLeft className="size-4" />
-            </button>
-            <h2 className="text-[13.5px] font-semibold text-ink">Review the plan</h2>
-            <span className="ml-auto text-[12px] text-ink-faint">
-              {cards.length} card{cards.length === 1 ? "" : "s"}
-            </span>
-          </>
-        ) : (
-          <>
-            <span className="grid size-6 place-items-center rounded-md bg-[#f1f1f3]">
-              <Sparkles className="size-3.5 text-ink-soft" />
-            </span>
-            <h2 className="text-[13.5px] font-semibold text-ink">Orchestrator</h2>
+        <span className="grid size-6 place-items-center rounded-md bg-[#f1f1f3]">
+          <Sparkles className="size-3.5 text-ink-soft" />
+        </span>
+        <h2 className="text-[13.5px] font-semibold text-ink">Orchestrator</h2>
 
-            <button
-              type="button"
-              onClick={onReset}
-              disabled={messages.length === 0}
-              className="ml-auto flex items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] text-ink-soft hover:bg-[#f1f1f3] disabled:opacity-40"
-            >
-              <MessageSquarePlus className="size-3.5" />
-              New chat
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-md p-1 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
-              aria-label="Close orchestrator"
-            >
-              <X className="size-4" />
-            </button>
-          </>
-        )}
+        <button
+          type="button"
+          onClick={onReset}
+          disabled={messages.length === 0}
+          className="ml-auto flex items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] text-ink-soft hover:bg-[#f1f1f3] disabled:opacity-40"
+        >
+          <MessageSquarePlus className="size-3.5" />
+          New chat
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-md p-1 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+          aria-label="Close orchestrator"
+        >
+          <X className="size-4" />
+        </button>
       </header>
 
-      {view === "chat" ? (
-        <>
-          <RepoStrip repo={repo} />
+      <RepoStrip repo={repo} />
 
-          <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
-            {messages.length === 0 && !plan && !busy ? (
-              <EmptyState onStart={() => input.current?.focus()} />
-            ) : (
-              <div className="space-y-5 px-3 py-4">
-                {messages.map((message, index) => (
-                  <Turn key={index} message={message} />
-                ))}
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
+        {messages.length === 0 && !plan && !busy ? (
+          <EmptyState onStart={() => input.current?.focus()} />
+        ) : (
+          <div className="space-y-5 px-3 py-4">
+            {messages.map((message, index) => (
+              <Turn key={index} message={message} />
+            ))}
 
-                {busy && <Working indexing={Boolean(repo?.indexing)} />}
+            {busy && <Working indexing={Boolean(repo?.indexing)} status={status} />}
 
-                {error && (
-                  <p className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-2.5 py-2 text-[12.5px] text-red-800">
-                    <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-                    {error}
-                  </p>
-                )}
-              </div>
+            {error && (
+              <p className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-2.5 py-2 text-[12.5px] text-red-800">
+                <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                {error}
+              </p>
             )}
           </div>
+        )}
+      </div>
 
-          <footer className="shrink-0 border-t border-line p-2.5">
-            <div className="rounded-2xl border border-line bg-white p-2 transition-colors focus-within:border-ink-faint">
-              <textarea
-                ref={input}
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey) {
-                    event.preventDefault();
-                    send();
-                  }
-                }}
-                rows={2}
-                placeholder={
-                  plan?.questions?.length
-                    ? "Answer the questions…"
-                    : "Tell me what should be built…"
-                }
-                className="w-full resize-none bg-transparent px-1 py-1 text-[13.5px] text-ink outline-none placeholder:text-ink-faint"
-              />
-              <div className="flex items-center gap-2 px-1 pt-1">
-                <span className="shrink-0 whitespace-nowrap rounded-full bg-[#f1f1f3] px-1.5 py-0.5 text-[11px] font-medium text-ink-soft">
-                  repo only
-                </span>
-                <span className="truncate text-[11.5px] text-ink-faint">
-                  Enter to send · Shift+Enter for a new line
-                </span>
+      <footer className="shrink-0 border-t border-line p-2.5">
+        <div className="rounded-2xl border border-line bg-white p-2 transition-colors focus-within:border-ink-faint">
+          <textarea
+            ref={input}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                send();
+              }
+            }}
+            rows={2}
+            placeholder={
+              plan?.questions?.length ? "Answer the questions…" : "Tell me what should be built…"
+            }
+            className="w-full resize-none bg-transparent px-1 py-1 text-[13.5px] text-ink outline-none placeholder:text-ink-faint"
+          />
+          <div className="flex items-center gap-2 px-1 pt-1">
+            <span className="shrink-0 whitespace-nowrap rounded-full bg-[#f1f1f3] px-1.5 py-0.5 text-[11px] font-medium text-ink-soft">
+              repo only
+            </span>
+            <span className="min-w-0 truncate text-[11.5px] text-ink-faint">
+              Enter to send · Shift+Enter for a new line
+            </span>
 
-                <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                  {cards.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setView("review")}
-                      className="relative flex items-center gap-1 rounded-full border border-line px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-[#f1f1f3] hover:text-ink"
-                      aria-label={`Review ${cards.length} drafted card${cards.length === 1 ? "" : "s"}`}
-                    >
-                      <ListChecks className="size-3.5" />
-                      {cards.length}
-                      {unseen && (
-                        <span
-                          className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-ink"
-                          aria-hidden
-                        />
-                      )}
-                    </button>
+            <div className="ml-auto flex shrink-0 items-center gap-1.5">
+              {cards.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setReviewing(true)}
+                  className="relative flex items-center gap-1 rounded-full border border-line px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-[#f1f1f3] hover:text-ink"
+                  aria-label={`Review ${cards.length} drafted card${cards.length === 1 ? "" : "s"}`}
+                >
+                  <ListChecks className="size-3.5" />
+                  {cards.length}
+                  {unseen && (
+                    <span
+                      className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-ink"
+                      aria-hidden
+                    />
                   )}
-                  <button
-                    type="button"
-                    onClick={send}
-                    disabled={busy || !draft.trim()}
-                    aria-label="Send"
-                    className="grid size-7 place-items-center rounded-full bg-ink text-white disabled:opacity-30"
-                  >
-                    {busy ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
-                      <ArrowUp className="size-4" />
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </footer>
-        </>
-      ) : (
-        <>
-          <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
-            <p className="px-1 text-[12px] leading-snug text-ink-faint">
-              {gapped > 0
-                ? `${gapped} card${gapped === 1 ? "" : "s"} still missing a field — fix it here before running.`
-                : "Edit anything before you confirm. Ticked cards go to Todo and start; the rest are kept as drafts."}
-            </p>
-
-            {cards.map((card, index) => (
-              <CardRow
-                key={card.id || index}
-                card={card}
-                checked={checked.has(card.id)}
-                gaps={checkSpecGaps(card)}
-                onToggle={() =>
-                  setChecked((current) => {
-                    const next = new Set(current);
-                    if (next.has(card.id)) next.delete(card.id);
-                    else next.add(card.id);
-                    return next;
-                  })
-                }
-                onChange={(patch) => edit(index, patch)}
-              />
-            ))}
-          </div>
-
-          <footer className="shrink-0 border-t border-line p-2.5">
-            <div className="flex items-center gap-2">
-              <span className="text-[12.5px] text-ink-faint">
-                {checked.size} of {cards.length} selected
-                {gapped > 0 && checked.size === 0 ? " · fix gaps to select" : ""}
-              </span>
+                </button>
+              )}
               <button
                 type="button"
-                disabled={saving || checked.size === 0}
-                onClick={async () => {
-                  setSaving(true);
-                  try {
-                    await onConfirm(cards.map((card) => ({ card, checked: checked.has(card.id) })));
-                  } finally {
-                    setSaving(false);
-                  }
-                }}
-                className="ml-auto rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-white disabled:opacity-40"
+                onClick={send}
+                disabled={busy || !draft.trim()}
+                aria-label="Send"
+                className="grid size-7 place-items-center rounded-full bg-ink text-white disabled:opacity-30"
               >
-                {saving ? "Creating…" : `Confirm ${checked.size || ""}`.trim()}
+                {busy ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <ArrowUp className="size-4" />
+                )}
               </button>
             </div>
-          </footer>
-        </>
+          </div>
+        </div>
+      </footer>
+
+      {reviewing && cards.length > 0 && (
+        <DraftReview
+          cards={cards}
+          checked={checked}
+          gapped={gapped}
+          saving={saving}
+          onToggle={(id) =>
+            setChecked((current) => {
+              const next = new Set(current);
+              if (next.has(id)) next.delete(id);
+              else next.add(id);
+              return next;
+            })
+          }
+          onChange={edit}
+          onRemove={remove}
+          onConfirm={async () => {
+            setSaving(true);
+            try {
+              await onConfirm(cards.map((card) => ({ card, checked: checked.has(card.id) })));
+            } finally {
+              setSaving(false);
+            }
+          }}
+          onClose={close}
+        />
       )}
     </aside>
+  );
+}
+
+/**
+ * The draft list as a dialog: over the board, over the panel, and gone the
+ * moment it is dismissed. Esc and the close button both land you back in the
+ * composer, which is the thing #22 was trying to protect.
+ */
+function DraftReview({
+  cards,
+  checked,
+  gapped,
+  saving,
+  onToggle,
+  onChange,
+  onRemove,
+  onConfirm,
+  onClose,
+}: {
+  cards: DraftCard[];
+  checked: Set<string>;
+  gapped: number;
+  saving: boolean;
+  onToggle: (id: string) => void;
+  onChange: (index: number, patch: Partial<DraftCard>) => void;
+  onRemove: (index: number) => void;
+  onConfirm: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const opener = useRef<Element | null>(null);
+
+  // Focus goes in, and comes back to the counter that opened it: a dialog that
+  // drops focus on the floor makes the keyboard user start over from the top.
+  useEffect(() => {
+    opener.current = document.activeElement;
+    panel.current?.focus();
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+      if (opener.current instanceof HTMLElement) opener.current.focus();
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[rgb(16_18_25/0.28)] p-4"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="draft-review-title"
+        tabIndex={-1}
+        className="flex max-h-[84vh] w-full max-w-[720px] flex-col rounded-xl border border-line bg-surface shadow-xl outline-none"
+      >
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4">
+          <h2 id="draft-review-title" className="text-[14px] font-semibold text-ink">
+            Review the plan
+          </h2>
+          <span className="text-[12px] text-ink-faint">
+            {cards.length} card{cards.length === 1 ? "" : "s"}
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="ml-auto grid size-7 place-items-center rounded-md text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+            aria-label="Close review"
+          >
+            <X className="size-4" />
+          </button>
+        </header>
+
+        <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-4">
+          <p className="px-1 text-[12px] leading-snug text-ink-faint">
+            {gapped > 0
+              ? `${gapped} card${gapped === 1 ? "" : "s"} still missing a field — fix it here before running.`
+              : "Edit anything before you confirm. Ticked cards go to Todo and start; the rest are kept as drafts."}
+          </p>
+
+          {cards.map((card, index) => (
+            <CardRow
+              key={card.id || index}
+              card={card}
+              checked={checked.has(card.id)}
+              gaps={checkSpecGaps(card)}
+              onToggle={() => onToggle(card.id)}
+              onChange={(patch) => onChange(index, patch)}
+              onRemove={() => onRemove(index)}
+            />
+          ))}
+        </div>
+
+        <footer className="flex shrink-0 items-center gap-2 border-t border-line p-3">
+          <span className="text-[12.5px] text-ink-faint">
+            {checked.size} of {cards.length} selected
+            {gapped > 0 && checked.size === 0 ? " · fix gaps to select" : ""}
+          </span>
+          <button
+            type="button"
+            disabled={saving || checked.size === 0}
+            onClick={() => void onConfirm()}
+            className="ml-auto rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-white disabled:opacity-40"
+          >
+            {saving ? "Creating…" : `Confirm ${checked.size || ""}`.trim()}
+          </button>
+        </footer>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -444,25 +556,72 @@ function Turn({ message }: { message: ChatMessage }) {
 }
 
 /**
- * What the turn is doing, in the turn where it happens. "Reading the repo…"
- * was a lie once the map was cached: nothing is read, the planner is thinking
- * about a map built minutes ago. The seconds are there so a slow turn reads as
- * slow instead of dead.
+ * What the turn is doing, in the turn where it happens. Every label here comes
+ * from a tool event the harness actually emitted: "Planning with the repo map"
+ * was a phase nobody could observe, and after the planner learned to search it
+ * was usually wrong. The seconds count the turn, not the label, so a long turn
+ * reads as long instead of as chatter.
  */
-function Working({ indexing }: { indexing: boolean }) {
-  const [start] = useState(() => Date.now());
+function Working({ indexing, status }: { indexing: boolean; status: TurnStatus | null }) {
+  const [mountedAt] = useState(() => Date.now());
   const now = useNow(1000);
-  const seconds = Math.round((now - start) / 1000);
+  // The server stamps the turn, so a window that joins one late still counts
+  // from the turn's start instead of restarting the clock at 0.
+  const seconds = Math.max(0, Math.round((now - (status?.startedAt ?? mountedAt)) / 1000));
+
+  // Indexing is the one phase the server can prove, because it owns the flag.
+  // Everything else is a tool event or the honest gap between them.
+  const wanted = indexing ? "Indexing the repo" : (status?.label ?? "Thinking");
+
+  // Six fast reads would otherwise flash six labels in two seconds, which reads
+  // as chaos rather than progress. Each label is held long enough to be read.
+  const [shown, setShown] = useState(wanted);
+  const changedAt = useRef(Date.now());
+  useEffect(() => {
+    if (wanted === shown) return;
+    const wait = Math.max(0, MIN_DWELL_MS - (Date.now() - changedAt.current));
+    const timer = window.setTimeout(() => {
+      setShown(wanted);
+      changedAt.current = Date.now();
+    }, wait);
+    return () => window.clearTimeout(timer);
+  }, [wanted, shown]);
 
   return (
-    <p className="flex items-center gap-2 text-[12.5px] text-ink-faint">
-      <Loader2 className="size-3.5 animate-spin" />
-      <span>
-        {indexing ? "Indexing the repo, then planning" : "Planning with the repo map"}
-        <span className="tabular-nums"> · {seconds}s</span>
-      </span>
+    <p className="flex items-center gap-2 text-[12.5px] text-ink-faint" aria-live="polite">
+      <StatusIcon tool={indexing ? null : (status?.tool ?? null)} indexing={indexing} />
+      <span className="shimmer-text">{shown}</span>
+      <span className="tabular-nums">· {seconds}s</span>
     </p>
   );
+}
+
+/** How long one label stays on screen, however fast the next event arrives. */
+const MIN_DWELL_MS = 600;
+
+/**
+ * One icon per tool, from the tool's name. An unknown tool gets the loader glyph
+ * rather than a guessed picture: the label is the fact, the icon is decoration.
+ */
+function StatusIcon({ tool, indexing }: { tool: string | null; indexing: boolean }) {
+  const className = "size-3.5 shrink-0";
+  if (indexing) return <Folder className={className} />;
+  switch (tool) {
+    case null:
+      return <Brain className={className} />;
+    case "read":
+      return <FileText className={className} />;
+    case "grep":
+    case "find":
+      return <Search className={className} />;
+    case "ls":
+      return <Folder className={className} />;
+    case "web_search":
+    case "web_fetch":
+      return <Globe className={className} />;
+    default:
+      return <Loader2 className={className} />;
+  }
 }
 
 function CardRow({
@@ -471,12 +630,14 @@ function CardRow({
   gaps,
   onToggle,
   onChange,
+  onRemove,
 }: {
   card: DraftCard;
   checked: boolean;
   gaps: string[];
   onToggle: () => void;
   onChange: (patch: Partial<DraftCard>) => void;
+  onRemove: () => void;
 }) {
   const blocked = gaps.length > 0;
 
@@ -544,6 +705,15 @@ function CardRow({
             </div>
           )}
         </div>
+        <button
+          type="button"
+          onClick={onRemove}
+          className="grid size-6 shrink-0 place-items-center rounded-md text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+          aria-label={`Drop ${card.title}`}
+          title="Drop this card"
+        >
+          <X className="size-3.5" />
+        </button>
       </div>
     </div>
   );
