@@ -11,6 +11,7 @@ import {
   assignIds,
   normaliseCard,
   runOrchestrator,
+  type BoardTicket,
 } from "../orchestrator/runtime.js";
 import type { ChatMessage, DraftCard, Plan } from "../orchestrator/types.js";
 import { buildIndex, readHead, renderBrief, type RepoIndex } from "../repo/index.js";
@@ -25,7 +26,12 @@ export interface AppOptions {
   /** Repo the orchestrator reads. Defaults to the process cwd. */
   repoRoot?: string;
   /** Injected in tests so no subprocess is spawned. */
-  plan?: (messages: ChatMessage[], brief: string, draft: Plan | null) => Promise<Plan>;
+  plan?: (
+    messages: ChatMessage[],
+    brief: string,
+    draft: Plan | null,
+    board: BoardTicket[],
+  ) => Promise<Plan>;
   /** Injected in tests so the index does not touch the real filesystem. */
   index?: () => Promise<RepoIndex>;
   /** Warm the index as soon as the server starts. The CLI asks for it. */
@@ -63,8 +69,8 @@ export function createApp({
 
   const runPlan =
     plan ??
-    ((messages: ChatMessage[], brief: string, draft: Plan | null) =>
-      runOrchestrator({ repoRoot: root, messages, brief, plan: draft }));
+    ((messages: ChatMessage[], brief: string, draft: Plan | null, board: BoardTicket[]) =>
+      runOrchestrator({ repoRoot: root, messages, brief, plan: draft, board }));
 
   /**
    * The repo map, cached against `git HEAD`. Built once at startup, rebuilt
@@ -229,6 +235,13 @@ export function createApp({
         conversation.messages,
         index ? renderBrief(index) : "",
         conversation.plan,
+        // Accepted cards are tickets. Without them the planner re-proposes
+        // work the person already said yes to, in the same words.
+        db.listTickets().map((ticket) => ({
+          id: ticket.id,
+          title: ticket.title,
+          state: ticket.state,
+        })),
       );
       // Card identity is the server's, not the model's: the draft it just wrote
       // has to line up with the draft a person may already be editing.
