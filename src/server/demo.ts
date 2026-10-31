@@ -17,6 +17,10 @@ function spec(title: string, goal: string, acceptance: string, files: string[]) 
 }
 
 export function seedDemoBoard(db: ZelioDb): void {
+  // Seeding on every launch appended a second board: 8 cards, restart, 16.
+  // A demo board is a starting point, not a subscription.
+  if (db.listTickets().length > 0) return;
+
   // Blocked, waiting on a human.
   const signIn = db.createTicket(
     spec(
