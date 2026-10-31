@@ -145,6 +145,21 @@ export function PlanPanel({
     save(next);
   };
 
+  /**
+   * Dropping a card is a decision like any other, and it happens here rather
+   * than by rewording a message and hoping the planner notices.
+   */
+  const remove = (id: string) => {
+    const next = cards.filter((card) => card.id !== id);
+    setCards(next);
+    setChecked((current) => {
+      const still = new Set(current);
+      still.delete(id);
+      return still;
+    });
+    save(next);
+  };
+
   const send = () => {
     const text = draft.trim();
     if (!text || busy) return;
@@ -236,67 +251,17 @@ export function PlanPanel({
           </div>
 
           <footer className="shrink-0 border-t border-line p-2.5">
-            <div className="rounded-2xl border border-line bg-white p-2 transition-colors focus-within:border-ink-faint">
-              <textarea
-                ref={input}
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey) {
-                    event.preventDefault();
-                    send();
-                  }
-                }}
-                rows={2}
-                placeholder={
-                  plan?.questions?.length
-                    ? "Answer the questions…"
-                    : "Tell me what should be built…"
-                }
-                className="w-full resize-none bg-transparent px-1 py-1 text-[13.5px] text-ink outline-none placeholder:text-ink-faint"
-              />
-              <div className="flex items-center gap-2 px-1 pt-1">
-                <span className="shrink-0 whitespace-nowrap rounded-full bg-[#f1f1f3] px-1.5 py-0.5 text-[11px] font-medium text-ink-soft">
-                  repo only
-                </span>
-                <span className="truncate text-[11.5px] text-ink-faint">
-                  Enter to send · Shift+Enter for a new line
-                </span>
-
-                <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                  {cards.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setView("review")}
-                      className="relative flex items-center gap-1 rounded-full border border-line px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-[#f1f1f3] hover:text-ink"
-                      aria-label={`Review ${cards.length} drafted card${cards.length === 1 ? "" : "s"}`}
-                    >
-                      <ListChecks className="size-3.5" />
-                      {cards.length}
-                      {unseen && (
-                        <span
-                          className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-ink"
-                          aria-hidden
-                        />
-                      )}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={send}
-                    disabled={busy || !draft.trim()}
-                    aria-label="Send"
-                    className="grid size-7 place-items-center rounded-full bg-ink text-white disabled:opacity-30"
-                  >
-                    {busy ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
-                      <ArrowUp className="size-4" />
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
+            <Composer
+              input={input}
+              draft={draft}
+              onChange={setDraft}
+              onSend={send}
+              busy={busy}
+              questions={(plan?.questions?.length ?? 0) > 0}
+              cards={cards.length}
+              unseen={unseen}
+              onReview={() => setView("review")}
+            />
           </footer>
         </>
       ) : (
@@ -323,11 +288,17 @@ export function PlanPanel({
                   })
                 }
                 onChange={(patch) => edit(index, patch)}
+                onRemove={() => remove(card.id)}
               />
             ))}
           </div>
 
-          <footer className="shrink-0 border-t border-line p-2.5">
+          {/*
+            Reviewing a plan is not a mode you are trapped in. The composer
+            stays: the next thing to say about a card is usually a sentence,
+            and answering a question should never mean going back first.
+          */}
+          <footer className="shrink-0 space-y-2 border-t border-line p-2.5">
             <div className="flex items-center gap-2">
               <span className="text-[12.5px] text-ink-faint">
                 {checked.size} of {cards.length} selected
@@ -349,6 +320,17 @@ export function PlanPanel({
                 {saving ? "Creating…" : `Confirm ${checked.size || ""}`.trim()}
               </button>
             </div>
+            <Composer
+              input={input}
+              draft={draft}
+              onChange={setDraft}
+              onSend={send}
+              busy={busy}
+              questions={(plan?.questions?.length ?? 0) > 0}
+              cards={0}
+              unseen={false}
+              onReview={() => setView("review")}
+            />
           </footer>
         </>
       )}
@@ -465,29 +447,123 @@ function Working({ indexing }: { indexing: boolean }) {
   );
 }
 
+/**
+ * The one way to say something. It lives in both views on purpose: a draft is
+ * a thing you talk about, so the reply box cannot be behind a door.
+ */
+function Composer({
+  input,
+  draft,
+  onChange,
+  onSend,
+  busy,
+  questions,
+  cards,
+  unseen,
+  onReview,
+}: {
+  input: React.RefObject<HTMLTextAreaElement | null>;
+  draft: string;
+  onChange: (value: string) => void;
+  onSend: () => void;
+  busy: boolean;
+  questions: boolean;
+  cards: number;
+  unseen: boolean;
+  onReview: () => void;
+}) {
+  return (
+    <div className="rounded-2xl border border-line bg-white p-2 transition-colors focus-within:border-ink-faint">
+      <textarea
+        ref={input}
+        value={draft}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            onSend();
+          }
+        }}
+        rows={2}
+        placeholder={questions ? "Answer the questions…" : "Tell me what should be built…"}
+        className="w-full resize-none bg-transparent px-1 py-1 text-[13.5px] text-ink outline-none placeholder:text-ink-faint"
+      />
+      <div className="flex items-center gap-2 px-1 pt-1">
+        <span
+          title="I read this repo and nothing else: no web, no other checkouts."
+          className="shrink-0 whitespace-nowrap rounded-full bg-[#f1f1f3] px-1.5 py-0.5 text-[11px] font-medium text-ink-soft"
+        >
+          this repo only
+        </span>
+        <span className="truncate text-[11.5px] text-ink-faint">Enter to send</span>
+
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {cards > 0 && (
+            <button
+              type="button"
+              onClick={onReview}
+              className="relative flex items-center gap-1 rounded-full border border-line px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-[#f1f1f3] hover:text-ink"
+              aria-label={`Review ${cards} drafted card${cards === 1 ? "" : "s"}`}
+            >
+              <ListChecks className="size-3.5" />
+              {cards}
+              {unseen && (
+                <span
+                  className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-ink"
+                  aria-hidden
+                />
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onSend}
+            disabled={busy || !draft.trim()}
+            aria-label="Send"
+            className="grid size-7 place-items-center rounded-full bg-ink text-white disabled:opacity-30"
+          >
+            {busy ? <Loader2 className="size-3.5 animate-spin" /> : <ArrowUp className="size-4" />}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function CardRow({
   card,
   checked,
   gaps,
   onToggle,
   onChange,
+  onRemove,
 }: {
   card: DraftCard;
   checked: boolean;
   gaps: string[];
   onToggle: () => void;
   onChange: (patch: Partial<DraftCard>) => void;
+  onRemove: () => void;
 }) {
   const blocked = gaps.length > 0;
 
   return (
     <div
       className={cn(
-        "rounded-lg border bg-canvas p-2.5",
+        "relative rounded-lg border bg-canvas p-2.5",
         checked ? "border-ink-faint" : "border-line",
         blocked && "border-dashed",
       )}
     >
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label={`Drop ${card.title}`}
+        title="Drop this card"
+        className="absolute right-1.5 top-1.5 rounded p-1 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+      >
+        <X className="size-3.5" />
+      </button>
       <div className="flex items-start gap-2">
         <input
           type="checkbox"
@@ -496,8 +572,8 @@ function CardRow({
           onChange={onToggle}
           className="mt-1.5 size-3.5 accent-black"
         />
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <Field value={card.title} onChange={(title) => onChange({ title })} size="title" />
+        <div className="min-w-0 flex-1 space-y-1.5 pr-6">
+          <Field value={card.title} onChange={(title) => onChange({ title })} title />
           <p className="px-1 text-[12px] leading-snug text-ink-faint">{card.rationale}</p>
 
           {blocked && (
@@ -554,13 +630,14 @@ function Field({
   value,
   onChange,
   multiline,
-  size,
+  title,
 }: {
   label?: string;
   value: string;
   onChange: (value: string) => void;
   multiline?: boolean;
-  size?: "title";
+  /** The card's title: bold, and it grows instead of hiding its own tail. */
+  title?: boolean;
 }) {
   const shared =
     "w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-ink outline-none hover:border-line focus:border-ink-faint focus:bg-white";
@@ -572,18 +649,28 @@ function Field({
           {label}
         </span>
       )}
-      {multiline ? (
+      {title ? (
+        <textarea
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          rows={1}
+          className={cn(
+            shared,
+            "field-sizing-content resize-none text-[13.5px] font-semibold leading-snug",
+          )}
+        />
+      ) : multiline ? (
         <textarea
           value={value}
           onChange={(event) => onChange(event.target.value)}
           rows={2}
-          className={cn(shared, "resize-y text-[12.5px] leading-snug")}
+          className={cn(shared, "field-sizing-content resize-none text-[12.5px] leading-snug")}
         />
       ) : (
         <input
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          className={cn(shared, size === "title" ? "text-[13.5px] font-semibold" : "text-[12.5px]")}
+          className={cn(shared, "text-[12.5px]")}
         />
       )}
     </label>

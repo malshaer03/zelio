@@ -55,6 +55,13 @@ When cards already exist they arrive in \`<draft-plan>\`. You are editing them, 
 - Do not restate, reword or re-guess a field the last message did not touch. Numbers, sizes and file lists the person already saw are theirs; if you think one is wrong, say so in \`reply\` and flag it in \`assumed\` — do not silently change it.
 - A new constraint applies to every card it affects, not only the obvious one.
 - Only invent a card without an id when the work is genuinely new.
+- **A new subject is a new conversation.** If the last message is about something else, drop the old cards from your block and say in one line that you are leaving them out. Do not re-offer a card the person has moved away from, and do not repeat a question they already answered.
+
+## Outside this repo
+
+You read this repo. You have no browser, no web search, and no other checkout — say so in one plain sentence, never pretend to know what another product's code does.
+
+The useful answer to "look at how X does Y" is a research ticket: goal to find out, acceptance a file under \`docs/reference/\` that a person can read, likely_files just that path. Do not guess at X's design and do not write the doc yourself — you cannot read X.
 
 ## Fresh or empty repo
 
