@@ -1,0 +1,382 @@
+import { useEffect, useRef, useState } from "react";
+import { AlertCircle, ArrowUp, Loader2, MessageSquarePlus, Sparkles, X } from "lucide-react";
+import type { ChatMessage, DraftCard, Plan } from "../../orchestrator/types.js";
+import { checkSpecGaps } from "../lib/api";
+import { cn } from "../lib/utils";
+
+/**
+ * The orchestrator lives in a docked panel rather than a modal: planning is a
+ * conversation you dip into while the board stays visible behind it, not a
+ * decision screen that blocks the board.
+ *
+ * Same two phases as before — ask, then review — squeezed into 400px. The
+ * checkbox is still permission to run, so the card has to show the spec, the
+ * files, and the assumptions the agent made.
+ */
+export function PlanPanel({
+  messages,
+  plan,
+  busy,
+  error,
+  onSend,
+  onConfirm,
+  onReset,
+  onClose,
+}: {
+  messages: ChatMessage[];
+  plan: Plan | null;
+  busy: boolean;
+  error: string | null;
+  onSend: (text: string) => void;
+  onConfirm: (cards: { card: DraftCard; checked: boolean }[]) => Promise<void>;
+  onReset: () => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const [cards, setCards] = useState<DraftCard[]>([]);
+  const [checked, setChecked] = useState<Set<number>>(new Set());
+  const [saving, setSaving] = useState(false);
+  const input = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    setCards(plan?.cards ?? []);
+    setChecked(new Set());
+  }, [plan]);
+
+  useEffect(() => {
+    input.current?.focus();
+  }, []);
+
+  const reviewing = cards.length > 0;
+  const gapped = cards.filter((card) => checkSpecGaps(card).length > 0).length;
+
+  const send = () => {
+    const text = draft.trim();
+    if (!text || busy) return;
+    setDraft("");
+    onSend(text);
+  };
+
+  return (
+    <aside
+      className="fixed top-14 right-0 bottom-0 z-40 flex w-[400px] max-w-[92vw] flex-col border-l border-line bg-surface shadow-[-8px_0_24px_-16px_rgba(22,23,28,0.35)]"
+      aria-label="Orchestrator"
+    >
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
+        <span className="grid size-6 place-items-center rounded-md bg-[#f1f1f3]">
+          <Sparkles className="size-3.5 text-ink-soft" />
+        </span>
+        <h2 className="text-[13.5px] font-semibold text-ink">Orchestrator</h2>
+
+        <button
+          type="button"
+          onClick={onReset}
+          disabled={messages.length === 0}
+          className="ml-auto flex items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] text-ink-soft hover:bg-[#f1f1f3] disabled:opacity-40"
+        >
+          <MessageSquarePlus className="size-3.5" />
+          New chat
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-md p-1 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+          aria-label="Close orchestrator"
+        >
+          <X className="size-4" />
+        </button>
+      </header>
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {messages.length === 0 && !plan && !busy ? (
+          <EmptyState onStart={() => input.current?.focus()} />
+        ) : (
+          <div className="space-y-3 p-3">
+            {messages.map((message, index) => (
+              <Turn key={index} message={message} />
+            ))}
+
+            {busy && (
+              <p className="flex items-center gap-2 text-[13px] text-ink-faint">
+                <Loader2 className="size-3.5 animate-spin" />
+                Reading the repo…
+              </p>
+            )}
+
+            {error && (
+              <p className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-2.5 py-2 text-[12.5px] text-red-800">
+                <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                {error}
+              </p>
+            )}
+
+            {reviewing && (
+              <div className="space-y-2.5 border-t border-line pt-3">
+                <div className="flex items-baseline justify-between">
+                  <h3 className="text-[13px] font-semibold text-ink">Review the plan</h3>
+                  <span className="text-[12px] text-ink-faint">
+                    {cards.length} card{cards.length === 1 ? "" : "s"}
+                  </span>
+                </div>
+
+                {cards.map((card, index) => (
+                  <CardRow
+                    key={index}
+                    card={card}
+                    checked={checked.has(index)}
+                    gaps={checkSpecGaps(card)}
+                    onToggle={() =>
+                      setChecked((current) => {
+                        const next = new Set(current);
+                        if (next.has(index)) next.delete(index);
+                        else next.add(index);
+                        return next;
+                      })
+                    }
+                    onChange={(patch) =>
+                      setCards((current) =>
+                        current.map((item, i) => (i === index ? { ...item, ...patch } : item)),
+                      )
+                    }
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      <footer className="shrink-0 border-t border-line p-2.5">
+        {reviewing ? (
+          <div className="flex items-center gap-2">
+            <span className="text-[12.5px] text-ink-faint">
+              {checked.size} of {cards.length} selected
+              {gapped > 0 && checked.size === 0 ? " · fix gaps to select" : ""}
+            </span>
+            <button
+              type="button"
+              disabled={saving || checked.size === 0}
+              onClick={async () => {
+                setSaving(true);
+                try {
+                  await onConfirm(
+                    cards.map((card, index) => ({ card, checked: checked.has(index) })),
+                  );
+                } finally {
+                  setSaving(false);
+                }
+              }}
+              className="ml-auto rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-white disabled:opacity-40"
+            >
+              {saving ? "Creating…" : `Confirm ${checked.size || ""}`.trim()}
+            </button>
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-line bg-white p-2 transition-colors focus-within:border-ink-faint">
+            <textarea
+              ref={input}
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  send();
+                }
+              }}
+              rows={2}
+              placeholder={
+                plan?.questions?.length ? "Answer the questions…" : "Tell me what should be built…"
+              }
+              className="w-full resize-none bg-transparent px-1 py-1 text-[13.5px] text-ink outline-none placeholder:text-ink-faint"
+            />
+            <div className="flex items-center gap-2 px-1 pt-1">
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-[#f1f1f3] px-1.5 py-0.5 text-[11px] font-medium text-ink-soft">
+                repo only
+              </span>
+              <span className="truncate text-[11.5px] text-ink-faint">
+                Enter to send · Shift+Enter for a new line
+              </span>
+              <button
+                type="button"
+                onClick={send}
+                disabled={busy || !draft.trim()}
+                aria-label="Send"
+                className="ml-auto grid size-7 place-items-center rounded-full bg-ink text-white disabled:opacity-30"
+              >
+                {busy ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <ArrowUp className="size-4" />
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+      </footer>
+    </aside>
+  );
+}
+
+function EmptyState({ onStart }: { onStart: () => void }) {
+  return (
+    <div className="flex h-full flex-col items-center justify-center px-8 text-center">
+      <span className="grid size-14 place-items-center rounded-full bg-[#f1f1f3]">
+        <Sparkles className="size-6 text-ink-soft" />
+      </span>
+      <h3 className="mt-4 text-[16px] font-semibold text-ink">Hand me a goal</h3>
+      <p className="mt-1.5 text-[13px] leading-relaxed text-ink-soft">
+        I read the repo, ask what I need, and draft tickets you can edit before anything runs.
+      </p>
+      <button
+        type="button"
+        onClick={onStart}
+        className="mt-4 rounded-full border border-line px-3.5 py-1.5 text-[13px] font-medium text-ink hover:bg-[#f1f1f3]"
+      >
+        Describe what to build
+      </button>
+    </div>
+  );
+}
+
+function Turn({ message }: { message: ChatMessage }) {
+  if (message.role === "user") {
+    return (
+      <div className="flex justify-end">
+        <p className="max-w-[85%] whitespace-pre-wrap rounded-lg rounded-br-sm bg-[#f1f1f3] px-2.5 py-1.5 text-[13px] text-ink">
+          {message.content}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-ink-soft">
+      {message.content}
+    </p>
+  );
+}
+
+function CardRow({
+  card,
+  checked,
+  gaps,
+  onToggle,
+  onChange,
+}: {
+  card: DraftCard;
+  checked: boolean;
+  gaps: string[];
+  onToggle: () => void;
+  onChange: (patch: Partial<DraftCard>) => void;
+}) {
+  const blocked = gaps.length > 0;
+
+  return (
+    <div
+      className={cn(
+        "rounded-lg border bg-canvas p-2.5",
+        checked ? "border-ink-faint" : "border-line",
+        blocked && "border-dashed",
+      )}
+    >
+      <div className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={blocked}
+          onChange={onToggle}
+          className="mt-1.5 size-3.5 accent-black"
+        />
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <Field value={card.title} onChange={(title) => onChange({ title })} size="title" />
+          <p className="px-1 text-[12px] leading-snug text-ink-faint">{card.rationale}</p>
+
+          {blocked && (
+            <p className="rounded border border-dashed border-line-strong bg-surface px-2 py-1 text-[12px] text-ink-soft">
+              Can't run yet — missing {gaps.join(", ")}.
+            </p>
+          )}
+
+          <Field label="Goal" value={card.goal} onChange={(goal) => onChange({ goal })} multiline />
+          <Field
+            label="Out of scope"
+            value={card.out_of_scope}
+            onChange={(out_of_scope) => onChange({ out_of_scope })}
+            multiline
+          />
+          <Field
+            label="Acceptance"
+            value={card.acceptance}
+            onChange={(acceptance) => onChange({ acceptance })}
+            multiline
+          />
+          <Field
+            label="Likely files"
+            value={card.likely_files.join(", ")}
+            onChange={(value) =>
+              onChange({
+                likely_files: value
+                  .split(",")
+                  .map((file) => file.trim())
+                  .filter(Boolean),
+              })
+            }
+            multiline
+          />
+
+          {card.assumed.length > 0 && (
+            <div className="rounded border border-amber-200 bg-amber-50 px-2 py-1.5">
+              <p className="text-[11.5px] font-medium text-amber-900">Decided for you</p>
+              <ul className="mt-0.5 space-y-0.5 text-[12px] leading-snug text-amber-900">
+                {card.assumed.map((assumption) => (
+                  <li key={assumption}>{assumption}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Field({
+  label,
+  value,
+  onChange,
+  multiline,
+  size,
+}: {
+  label?: string;
+  value: string;
+  onChange: (value: string) => void;
+  multiline?: boolean;
+  size?: "title";
+}) {
+  const shared =
+    "w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-ink outline-none hover:border-line focus:border-ink-faint focus:bg-white";
+
+  return (
+    <label className="block">
+      {label && (
+        <span className="px-1 text-[10.5px] font-medium uppercase tracking-wide text-ink-faint">
+          {label}
+        </span>
+      )}
+      {multiline ? (
+        <textarea
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          rows={2}
+          className={cn(shared, "resize-y text-[12.5px] leading-snug")}
+        />
+      ) : (
+        <input
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          className={cn(shared, size === "title" ? "text-[13.5px] font-semibold" : "text-[12.5px]")}
+        />
+      )}
+    </label>
+  );
+}

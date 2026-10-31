@@ -5,7 +5,7 @@ import { createApi, readToken } from "./lib/api";
 import { useBoard } from "./lib/use-board";
 import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
-import { PlanDialog } from "./components/plan-dialog";
+import { PlanPanel } from "./components/plan-panel";
 import { TokenGate } from "./components/token-gate";
 import { TopBar } from "./components/top-bar";
 
@@ -14,7 +14,7 @@ export function App() {
   const { tickets, error, connected, unauthorized } = useBoard(token);
 
   const api = useMemo(() => createApi(token), [token]);
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [planning, setPlanning] = useState(false);
@@ -37,6 +37,12 @@ export function App() {
     }
   };
 
+  const reset = () => {
+    setMessages([]);
+    setPlan(null);
+    setPlanError(null);
+  };
+
   const confirm = async (items: { card: DraftCard; checked: boolean }[]) => {
     // Ticked cards go straight to Todo; unticked ones are kept as drafts,
     // because "not yet" is not "no".
@@ -48,7 +54,6 @@ export function App() {
       // oxlint-disable-next-line no-await-in-loop
       if (item.checked) await api.confirmTicket(ticket.id);
     }
-    setDialogOpen(false);
     setPlan(null);
     setMessages([]);
   };
@@ -70,7 +75,8 @@ export function App() {
         connected={connected}
         repo="zelio"
         total={tickets.length}
-        onPlan={() => setDialogOpen(true)}
+        planOpen={panelOpen}
+        onPlan={() => setPanelOpen((open) => !open)}
       />
 
       {error && (
@@ -85,15 +91,16 @@ export function App() {
         ))}
       </main>
 
-      {dialogOpen && (
-        <PlanDialog
+      {panelOpen && (
+        <PlanPanel
           messages={messages}
           plan={plan}
           busy={planning}
           error={planError}
           onSend={send}
           onConfirm={confirm}
-          onClose={() => setDialogOpen(false)}
+          onReset={reset}
+          onClose={() => setPanelOpen(false)}
         />
       )}
     </div>
