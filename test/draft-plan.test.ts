@@ -1,0 +1,127 @@
+import { describe, expect, it } from "vitest";
+
+import { ZelioDb } from "../src/db/db.js";
+import { assignIds, buildPrompt, validatePlan } from "../src/orchestrator/runtime.js";
+import type { DraftCard, Plan } from "../src/orchestrator/types.js";
+import { createApp } from "../src/server/app.js";
+import { generateToken } from "../src/server/auth.js";
+
+const PORT = 7410;
+const HOST = `127.0.0.1:${PORT}`;
+
+const card = (over: Partial<DraftCard> = {}): DraftCard => ({
+  id: "",
+  title: "Widen the board columns",
+  goal: "Columns get more horizontal room.",
+  out_of_scope: "The docked plan panel.",
+  acceptance: "Each column's rendered width is at least 300px.",
+  likely_files: ["src/web/components/column.tsx"],
+  rationale: "You said the board is cramped.",
+  assumed: [],
+  ...over,
+});
+
+const plan = (cards: DraftCard[], over: Partial<Plan> = {}): Plan => ({
+  reply: "",
+  questions: [],
+  cards,
+  ...over,
+});
+
+describe("the draft on the table", () => {
+  it("renders the stored cards into the next prompt, with their ids", () => {
+    const prompt = buildPrompt(
+      [{ role: "user", content: "and don't touch the token gate" }],
+      "",
+      plan([card({ id: "c2" })]),
+    );
+
+    expect(prompt).toContain("<draft-plan>");
+    expect(prompt).toContain("id: c2");
+    expect(prompt).toContain("Each column's rendered width is at least 300px.");
+    expect(prompt).toContain("and don't touch the token gate");
+  });
+
+  it("says nothing when there is no draft to edit", () => {
+    expect(buildPrompt([{ role: "user", content: "hello" }])).not.toContain("<draft-plan>");
+  });
+});
+
+describe("card identity across turns", () => {
+  const previous = plan([
+    card({ id: "c1", title: "Widen the columns" }),
+    card({ id: "c2", title: "Bump the card type size" }),
+  ]);
+
+  it("keeps the id the model echoed", () => {
+    const next = assignIds(
+      plan([card({ id: "c1", title: "Widen the columns", acceptance: "300px wide." })]),
+      previous,
+    );
+    expect(next.cards[0]!.id).toBe("c1");
+    expect(next.cards[0]!.acceptance).toBe("300px wide.");
+  });
+
+  it("keeps the id when the model forgets it but the title is the same card", () => {
+    expect(
+      assignIds(plan([card({ title: "Bump the card type size" })]), previous).cards[0]!.id,
+    ).toBe("c2");
+  });
+
+  it("mints a new id for new work and never reuses a dropped card's id", () => {
+    const next = assignIds(plan([card({ id: "c1" }), card({ title: "Something new" })]), previous);
+    expect(next.cards.map((item) => item.id)).toEqual(["c1", "c3"]);
+  });
+
+  it("does not let two cards claim one id", () => {
+    const next = assignIds(plan([card({ id: "c1" }), card({ id: "c1", title: "Copy" })]), previous);
+    expect(new Set(next.cards.map((item) => item.id)).size).toBe(2);
+  });
+});
+
+describe("asking and drafting in the same turn", () => {
+  it("is allowed, so a discussion can keep its draft moving", () => {
+    const mixed = plan([card({ id: "c1" })], { questions: ["Which column width?"] });
+    expect(validatePlan(mixed).cards).toHaveLength(1);
+    expect(validatePlan(mixed).questions).toEqual(["Which column width?"]);
+  });
+});
+
+function post(app: ReturnType<typeof createApp>, path: string, token: string, body: unknown) {
+  return app.request(`http://${HOST}${path}`, {
+    method: "POST",
+    headers: { host: HOST, "x-zelio-token": token, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+describe("what the server hands to the next run", () => {
+  it("passes the stored draft in, so the second turn edits the first turn's cards", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const seen: (Plan | null)[] = [];
+
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      plan: async (_messages, _brief, draft) => {
+        seen.push(draft);
+        return plan([card()], { reply: "One card." });
+      },
+    });
+
+    await post(app, "/api/orchestrator/messages", token, { text: "the board is cramped" });
+    const second = await post(app, "/api/orchestrator/messages", token, {
+      text: "don't touch the token gate",
+    });
+
+    expect(seen[0]).toBeNull();
+    expect(seen[1]?.cards[0]?.id).toBe("c1");
+    expect(seen[1]?.cards[0]?.acceptance).toBe("Each column's rendered width is at least 300px.");
+
+    const body = (await second.json()) as { conversation: { plan: Plan } };
+    // The id the model got told about is the id that comes back out.
+    expect(body.conversation.plan.cards[0]!.id).toBe("c1");
+  });
+});

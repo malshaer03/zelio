@@ -27,6 +27,11 @@ export interface RunOptions {
   messages: ChatMessage[];
   /** The cached repo map, prepended to the prompt. Empty falls back to reading. */
   brief?: string;
+  /**
+   * The draft on the table. Without it the model re-derives every card from
+   * prose each turn, so numbers and constraints drift between turns.
+   */
+  plan?: Plan | null;
   /** Defaults to ZELIO_HARNESS or `pi`. */
   command?: string;
   timeoutMs?: number;
@@ -37,7 +42,7 @@ export interface RunOptions {
 const TOOLS = "read,grep,find,ls";
 const MAX_CARDS = 7;
 
-export function buildPrompt(messages: ChatMessage[], brief = ""): string {
+export function buildPrompt(messages: ChatMessage[], brief = "", plan: Plan | null = null): string {
   const last = messages.at(-1);
   const opening = last?.content ?? "";
 
@@ -48,8 +53,89 @@ export function buildPrompt(messages: ChatMessage[], brief = ""): string {
           .map((message) => `${message.role === "user" ? "Person" : "You"}: ${message.content}`)
           .join("\n\n")}\n\nRespond to the last message. Keep every earlier constraint.`;
 
-  if (!brief.trim()) return transcript;
-  return `${transcript}\n\n<repo-index>\n${brief}\n</repo-index>\n\nThe index above is the repo as of the last commit. Trust it for paths and manifests; read a file only when the detail matters to a card.`;
+  const parts = [transcript];
+  const draft = plan ? renderDraft(plan) : "";
+  if (draft) parts.push(draft);
+  if (brief.trim()) {
+    parts.push(
+      `<repo-index>\n${brief}\n</repo-index>\n\nThe index above is the repo as of the last commit. Trust it for paths and manifests; read a file only when the detail matters to a card.`,
+    );
+  }
+  return parts.join("\n\n");
+}
+
+/** Long fields are clipped: a prompt that grows with every card is a slow turn. */
+const FIELD_LIMIT = 400;
+
+const oneLine = (value: string): string => {
+  const text = value.replace(/\s+/g, " ").trim();
+  return text.length > FIELD_LIMIT ? `${text.slice(0, FIELD_LIMIT - 1)}…` : text;
+};
+
+/**
+ * The cards already on the table, rendered so the next turn edits them instead
+ * of writing them again from scratch. The prose transcript is not enough: it
+ * carries what was said, not what was drafted.
+ */
+export function renderDraft(plan: Plan): string {
+  if (plan.cards.length === 0) return "";
+
+  const cards = plan.cards
+    .map((card) =>
+      [
+        `- id: ${card.id}`,
+        `  title: ${oneLine(card.title)}`,
+        `  goal: ${oneLine(card.goal)}`,
+        `  out_of_scope: ${oneLine(card.out_of_scope)}`,
+        `  acceptance: ${oneLine(card.acceptance)}`,
+        `  likely_files: ${card.likely_files.join(", ") || "none yet"}`,
+        `  assumed: ${card.assumed.map(oneLine).join("; ") || "none"}`,
+      ].join("\n"),
+    )
+    .join("\n");
+
+  return `<draft-plan>\nThe cards on the table right now, from earlier turns:\n\n${cards}\n</draft-plan>\n\nYour json block replaces this draft: keep the id of every card you still want, leave out the ones you are removing, and change only what the last message asks for.`;
+}
+
+const norm = (value: string): string => value.toLowerCase().replace(/\s+/g, " ").trim();
+
+/**
+ * Gives every card an id that survives turns. An id the model echoed wins; a
+ * card with no id but a title that already exists keeps that card's id, which
+ * is what happens when the model forgets to echo it; anything else is new.
+ * Ids of removed cards are never reused, so "drop card 1" stays dropped.
+ */
+export function assignIds(plan: Plan, previous: Plan | null): Plan {
+  const previousCards = previous?.cards ?? [];
+  const known = new Set(previousCards.map((card) => card.id).filter(Boolean));
+  const byTitle = new Map<string, string>();
+  for (const card of previousCards.toReversed()) {
+    if (card.id) byTitle.set(norm(card.title), card.id);
+  }
+
+  let next = 1;
+  for (const card of previousCards) {
+    const number = Number(String(card.id ?? "").replace(/^c/, ""));
+    if (Number.isInteger(number)) next = Math.max(next, number + 1);
+  }
+
+  const used = new Set<string>();
+  const mint = (): string => {
+    let id = `c${next++}`;
+    while (used.has(id) || known.has(id)) id = `c${next++}`;
+    return id;
+  };
+
+  const cards = plan.cards.map((card) => {
+    const wanted = [card.id, byTitle.get(norm(card.title))].find(
+      (id) => Boolean(id) && known.has(id as string) && !used.has(id as string),
+    );
+    const id = wanted ?? mint();
+    used.add(id);
+    return { ...card, id };
+  });
+
+  return { ...plan, cards };
 }
 
 export async function runOrchestrator(options: RunOptions): Promise<Plan> {
@@ -137,15 +223,18 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
     });
 
     child.stdin.write(
-      JSON.stringify({ id: "plan-1", type: "prompt", message: buildPrompt(options.messages) }) +
-        "\n",
+      JSON.stringify({
+        id: "plan-1",
+        type: "prompt",
+        message: buildPrompt(options.messages, options.brief ?? "", options.plan ?? null),
+      }) + "\n",
     );
   });
 
   await done;
 
   const plan = parsePlan(text);
-  return validatePlan(plan);
+  return validatePlan(assignIds(plan, options.plan ?? null));
 }
 
 /**
@@ -203,6 +292,8 @@ const asStrings = (value: unknown): string[] =>
 
 function normaliseCard(card: Partial<DraftCard>): DraftCard {
   return {
+    // Empty here is normal: the server hands out ids, the model only echoes them.
+    id: String(card.id ?? "").trim(),
     title: String(card.title ?? "").trim(),
     goal: String(card.goal ?? "").trim(),
     out_of_scope: String(card.out_of_scope ?? "").trim(),
@@ -220,10 +311,6 @@ export function validatePlan(plan: Plan): Plan {
       "output",
       `the plan asked for ${plan.cards.length} cards; the cap is ${MAX_CARDS}`,
     );
-  }
-
-  if (plan.questions.length > 0 && plan.cards.length > 0) {
-    throw new OrchestratorError("output", "the plan both asked questions and drafted cards");
   }
 
   for (const card of plan.cards) {

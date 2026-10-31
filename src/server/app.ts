@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import type { ZelioDb, BoardEvent, NewTicket } from "../db/db.js";
 import { TransitionError, type State } from "../db/lifecycle.js";
-import { OrchestratorError, runOrchestrator } from "../orchestrator/runtime.js";
+import { OrchestratorError, assignIds, runOrchestrator } from "../orchestrator/runtime.js";
 import type { ChatMessage, Plan } from "../orchestrator/types.js";
 import { buildIndex, readHead, renderBrief, type RepoIndex } from "../repo/index.js";
 import { createAuth } from "./auth.js";
@@ -19,7 +19,7 @@ export interface AppOptions {
   /** Repo the orchestrator reads. Defaults to the process cwd. */
   repoRoot?: string;
   /** Injected in tests so no subprocess is spawned. */
-  plan?: (messages: ChatMessage[], brief: string) => Promise<Plan>;
+  plan?: (messages: ChatMessage[], brief: string, draft: Plan | null) => Promise<Plan>;
   /** Injected in tests so the index does not touch the real filesystem. */
   index?: () => Promise<RepoIndex>;
   /** Warm the index as soon as the server starts. The CLI asks for it. */
@@ -57,8 +57,8 @@ export function createApp({
 
   const runPlan =
     plan ??
-    ((messages: ChatMessage[], brief: string) =>
-      runOrchestrator({ repoRoot: root, messages, brief }));
+    ((messages: ChatMessage[], brief: string, draft: Plan | null) =>
+      runOrchestrator({ repoRoot: root, messages, brief, plan: draft }));
 
   /**
    * The repo map, cached against `git HEAD`. Built once at startup, rebuilt
@@ -219,12 +219,19 @@ export function createApp({
       // head check is one git call. It is the difference between a warm map and
       // a 30s repo tour, so it is worth the wait.
       const index = await ensureIndex();
-      const drafted = await runPlan(conversation.messages, index ? renderBrief(index) : "");
+      const drafted = await runPlan(
+        conversation.messages,
+        index ? renderBrief(index) : "",
+        conversation.plan,
+      );
+      // Card identity is the server's, not the model's: the draft it just wrote
+      // has to line up with the draft a person may already be editing.
+      const next = assignIds(drafted, conversation.plan);
       // The assistant turn is the prose plus the questions: what a person
       // actually reads. The cards live in `plan`, not in the transcript.
-      const said = [drafted.reply, ...drafted.questions].filter(Boolean).join("\n\n");
+      const said = [next.reply, ...next.questions].filter(Boolean).join("\n\n");
       if (said) db.appendMessage("assistant", said);
-      return c.json({ conversation: db.setPlan(drafted) });
+      return c.json({ conversation: db.setPlan(next) });
     } finally {
       planning = false;
     }
