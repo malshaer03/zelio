@@ -149,31 +149,53 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
 }
 
 /**
- * The model is told to end with one fenced json block. Everything before it is
- * prose for the person; everything else is ignored.
+ * The model is told to end with one fenced json block; everything before it is
+ * prose for the person. It does not always comply. A greeting gets answered in
+ * words and the block is simply missing, so a turn without a plan is read as a
+ * conversation turn with no cards — not as a failure. Refusing to show the
+ * agent's own answer was the bug: it reported a broken agent for what was a
+ * perfectly good reply.
  */
 export function parsePlan(text: string): Plan {
-  const marker = text.lastIndexOf("```json");
-  let raw = text.trim();
-  if (marker !== -1) {
-    const start = marker + 7;
-    const close = text.indexOf("```", start);
-    raw = text.slice(start, close === -1 ? undefined : close).trim();
+  for (const candidate of jsonCandidates(text)) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(candidate);
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+
+    const body = parsed as Partial<Plan>;
+    return {
+      reply: typeof body.reply === "string" ? body.reply : "",
+      questions: Array.isArray(body.questions) ? body.questions.map(String) : [],
+      cards: Array.isArray(body.cards) ? body.cards.map(normaliseCard) : [],
+    };
   }
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new OrchestratorError("output", "the orchestrator did not return a json block");
-  }
+  const reply = text.trim();
+  if (!reply) throw new OrchestratorError("output", "the orchestrator returned nothing");
+  return { reply, questions: [], cards: [] };
+}
 
-  const body = parsed as Partial<Plan>;
-  return {
-    reply: typeof body.reply === "string" ? body.reply : "",
-    questions: Array.isArray(body.questions) ? body.questions.map(String) : [],
-    cards: Array.isArray(body.cards) ? body.cards.map(normaliseCard) : [],
-  };
+/**
+ * Every place the plan could be, best guess first. The last fenced block wins:
+ * when the prompt shows an example, the real answer comes after it. Some models
+ * drop the fence or upper-case the language tag, so the body is tried on its
+ * merits and the whole message is the last resort.
+ */
+function* jsonCandidates(text: string): Generator<string> {
+  const fenced: string[] = [];
+  for (const match of text.matchAll(/```[ \t]*([A-Za-z0-9_-]*)[ \t]*\r?\n([\s\S]*?)(?:```|$)/g)) {
+    const body = (match[2] ?? "").trim();
+    if (body.startsWith("{")) fenced.push(body);
+  }
+  for (const body of fenced.toReversed()) yield body;
+
+  const open = text.indexOf("{");
+  const close = text.lastIndexOf("}");
+  if (open !== -1 && close > open) yield text.slice(open, close + 1);
 }
 
 const asStrings = (value: unknown): string[] =>

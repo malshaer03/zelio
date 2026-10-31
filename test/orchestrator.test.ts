@@ -48,8 +48,28 @@ describe("reading the orchestrator's output", () => {
     expect(plan.cards).toEqual([]);
   });
 
-  it("refuses text with no json block rather than inventing a plan", () => {
-    expect(() => parsePlan("I would add a search box.")).toThrow(OrchestratorError);
+  it("answers a turn with no json block in prose, drafting nothing", () => {
+    // What a greeting actually looks like from the model: words, no block.
+    const plan = parsePlan("Hey! Tell me what you want to change and I'll draft cards.");
+    expect(plan.reply).toBe("Hey! Tell me what you want to change and I'll draft cards.");
+    expect(plan.questions).toEqual([]);
+    expect(plan.cards).toEqual([]);
+  });
+
+  it("reads a block the model upper-cased or never closed", () => {
+    const plan = parsePlan('Sure.\n```JSON\n{"reply":"ok","questions":[],"cards":[]}');
+    expect(plan.reply).toBe("ok");
+  });
+
+  it("takes the last block, because the first one is the example", () => {
+    const plan = parsePlan(
+      'Like this:\n```json\n{"reply":"example","questions":[],"cards":[]}\n```\nAnd here it is:\n```json\n{"reply":"real","questions":[],"cards":[]}\n```',
+    );
+    expect(plan.reply).toBe("real");
+  });
+
+  it("still refuses a turn with nothing in it", () => {
+    expect(() => parsePlan("   \n")).toThrow(OrchestratorError);
   });
 
   it("refuses a card the board could not run", () => {
