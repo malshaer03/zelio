@@ -47,6 +47,23 @@ describe("the draft on the table", () => {
   });
 });
 
+describe("the board the planner is shown", () => {
+  it("renders accepted tickets, so a card that became a ticket is not proposed again", () => {
+    const prompt = buildPrompt([{ role: "user", content: "add a search box" }], "", null, [
+      { id: "T-1a2b3c4d", title: "Add a light/dark theme toggle", state: "todo" },
+    ]);
+
+    expect(prompt).toContain("<board>");
+    expect(prompt).toContain("T-1a2b3c4d [todo] Add a light/dark theme toggle");
+  });
+
+  it("says nothing when the board is empty", () => {
+    expect(buildPrompt([{ role: "user", content: "hello" }], "", null, [])).not.toContain(
+      "<board>",
+    );
+  });
+});
+
 describe("card identity across turns", () => {
   const previous = plan([
     card({ id: "c1", title: "Widen the columns" }),
@@ -176,5 +193,35 @@ describe("what the server hands to the next run", () => {
     const body = (await second.json()) as { conversation: { plan: Plan } };
     // The id the model got told about is the id that comes back out.
     expect(body.conversation.plan.cards[0]!.id).toBe("c1");
+  });
+
+  it("passes the accepted tickets in, so an accepted card cannot come back", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const boards: { id: string; title: string; state: string }[][] = [];
+
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      plan: async (_messages, _brief, _draft, board) => {
+        boards.push(board);
+        return plan([card()], { reply: "One card." });
+      },
+    });
+
+    db.createTicket({
+      title: "Add a light/dark theme toggle",
+      goal: "Switch the board.",
+      out_of_scope: "Everything else.",
+      acceptance: "Toggling switches the colours.",
+      likely_files: ["src/web/styles.css"],
+    });
+
+    await post(app, "/api/orchestrator/messages", token, { text: "add a search box" });
+
+    expect(boards[0]).toHaveLength(1);
+    expect(boards[0]![0]!.title).toBe("Add a light/dark theme toggle");
+    expect(boards[0]![0]!.state).toBe("proposed");
   });
 });
