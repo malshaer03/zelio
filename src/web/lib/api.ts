@@ -1,4 +1,6 @@
-import type { Conversation, DraftCard } from "../../orchestrator/types.js";
+import type { Conversation, DraftCard, TurnStatus } from "../../orchestrator/types.js";
+
+export type { TurnStatus };
 
 export type State =
   | "proposed"
@@ -106,6 +108,26 @@ export function checkSpecGaps(ticket: SpecCandidate): string[] {
   if (!ticket.acceptance.trim()) gaps.push("acceptance criteria");
   if (ticket.likely_files.length === 0) gaps.push("likely files");
   return gaps;
+}
+
+/**
+ * The live turn status, off the event stream. `null` means the turn is over,
+ * and an unreadable frame is treated the same way: a status line that hangs
+ * around after the run has finished is worse than no line at all.
+ */
+export function readTurnStatus(message: MessageEvent<string>): TurnStatus | null {
+  try {
+    const body = JSON.parse(message.data) as { status?: Partial<TurnStatus> | null };
+    const status = body.status;
+    if (!status || typeof status.label !== "string") return null;
+    return {
+      label: status.label,
+      tool: typeof status.tool === "string" ? status.tool : null,
+      startedAt: typeof status.startedAt === "number" ? status.startedAt : undefined,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function createApi(token: string) {

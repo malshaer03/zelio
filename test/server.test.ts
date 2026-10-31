@@ -209,3 +209,72 @@ describe("live board", () => {
     expect(buffered).toContain("Add email digests");
   });
 });
+
+describe("turn status", () => {
+  /**
+   * The panel's status line is only as honest as this stream: it must carry the
+   * label the tool event produced and then clear itself, or a finished turn
+   * leaves "Reading app.ts" on screen forever.
+   */
+  it("streams the label a tool event produced, then clears it", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      // The status line is the subject; the index is noise here.
+      index: async () => {
+        throw new Error("git is missing");
+      },
+      plan: async (_messages, _brief, _draft, _board, onStatus) => {
+        onStatus?.({ label: "Thinking", tool: null });
+        onStatus?.({ label: "Reading src/server/app.ts", tool: "read" });
+        return { reply: "ok", questions: [], cards: [] };
+      },
+    });
+
+    const response = await app.request(`http://${HOST}/api/events?t=${encodeURIComponent(token)}`, {
+      headers: { host: HOST, origin: ORIGIN },
+    });
+    expect(response.status).toBe(200);
+
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffered = "";
+
+    // Subscribe before the turn starts, or the events land before anyone listens.
+    while (!buffered.includes("event: hello")) {
+      // oxlint-disable-next-line no-await-in-loop
+      const { value, done } = await reader.read();
+      if (done) throw new Error("stream closed before hello");
+      buffered += decoder.decode(value, { stream: true });
+    }
+
+    const turn = post(app, "/api/orchestrator/messages", token, { text: "read the app" });
+
+    // The subscription opens with the status it already has (null between
+    // turns), so wait for the tool's label and then for the null that follows
+    // it, not for any null at all.
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      const label = buffered.indexOf("Reading src/server/app.ts");
+      if (label >= 0 && buffered.indexOf('"status":null', label) > label) break;
+      if (Date.now() > deadline) break;
+      // oxlint-disable-next-line no-await-in-loop
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffered += decoder.decode(value, { stream: true });
+    }
+
+    await reader.cancel();
+    expect((await turn).status).toBe(200);
+
+    expect(buffered).toContain("event: turn_status");
+    expect(buffered).toContain("Reading src/server/app.ts");
+    // The turn's clock rides the status: a page that joins late still counts
+    // the turn instead of restarting at zero.
+    expect(buffered).toMatch(/"startedAt":\d+/);
+    expect(buffered).toContain('"status":null');
+  });
+});

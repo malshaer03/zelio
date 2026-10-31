@@ -27,6 +27,22 @@ export interface ChatMessage {
 }
 
 /**
+ * What the planner is doing right now, as the harness reports it. The panel
+ * prints `label` and picks an icon from `tool`; nothing here is inferred from
+ * a phase name, because a phase name is a guess about work we cannot see.
+ */
+export interface TurnStatus {
+  label: string;
+  /** The tool in flight, or null while the model is between calls. */
+  tool: string | null;
+  /**
+   * When the turn began, in ms. Stamped once by the server, so a page that
+   * loads in the middle of a turn counts from the turn and not from itself.
+   */
+  startedAt?: number;
+}
+
+/**
  * What the panel renders: the transcript plus the plan it is reviewing. The
  * plan is part of the conversation, not the request, because a reload in the
  * middle of a review must not throw the draft away.
