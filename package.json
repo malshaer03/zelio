@@ -14,12 +14,12 @@
     "dist"
   ],
   "scripts": {
-    "lint": "oxlint .",
-    "lint:fix": "oxlint . --fix",
-    "fmt": "oxfmt .",
-    "fmt:check": "oxfmt --check .",
+    "lint": "oxlint . --no-error-on-unmatched-pattern",
+    "lint:fix": "oxlint . --fix --no-error-on-unmatched-pattern",
+    "fmt": "oxfmt . --no-error-on-unmatched-pattern",
+    "fmt:check": "oxfmt --check . --no-error-on-unmatched-pattern",
     "secrets": "gitleaks git --redact --verbose",
-    "check": "npm run fmt:check && npm run lint && npm run secrets",
+    "check": "pnpm run fmt:check && pnpm run lint && pnpm run secrets",
     "prepare": "lefthook install"
   },
   "devDependencies": {
