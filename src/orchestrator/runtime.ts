@@ -22,6 +22,13 @@ export class OrchestratorError extends Error {
   }
 }
 
+/** What the planner is allowed to know about the board: enough to not repeat it. */
+export interface BoardTicket {
+  id: string;
+  title: string;
+  state: string;
+}
+
 export interface RunOptions {
   repoRoot: string;
   messages: ChatMessage[];
@@ -32,6 +39,12 @@ export interface RunOptions {
    * prose each turn, so numbers and constraints drift between turns.
    */
   plan?: Plan | null;
+  /**
+   * Tickets that already exist. A card the person accepted is a ticket, and
+   * without this list the planner re-proposes it: the transcript says the
+   * cards were accepted, not what they became.
+   */
+  board?: BoardTicket[];
   /** Defaults to ZELIO_HARNESS or `pi`. */
   command?: string;
   timeoutMs?: number;
@@ -42,7 +55,12 @@ export interface RunOptions {
 const TOOLS = "read,grep,find,ls";
 export const MAX_CARDS = 7;
 
-export function buildPrompt(messages: ChatMessage[], brief = "", plan: Plan | null = null): string {
+export function buildPrompt(
+  messages: ChatMessage[],
+  brief = "",
+  plan: Plan | null = null,
+  board: BoardTicket[] = [],
+): string {
   const last = messages.at(-1);
   const opening = last?.content ?? "";
 
@@ -56,12 +74,31 @@ export function buildPrompt(messages: ChatMessage[], brief = "", plan: Plan | nu
   const parts = [transcript];
   const draft = plan ? renderDraft(plan) : "";
   if (draft) parts.push(draft);
+  const tickets = renderBoard(board);
+  if (tickets) parts.push(tickets);
   if (brief.trim()) {
     parts.push(
       `<repo-index>\n${brief}\n</repo-index>\n\nThe index above is the repo as of the last commit. Trust it for paths and manifests; read a file only when the detail matters to a card.`,
     );
   }
   return parts.join("\n\n");
+}
+
+/**
+ * The board, as the planner needs it: what already exists, so it stops
+ * re-proposing work the person already accepted. Titles only — the cards it
+ * wrote are in the transcript, and the full tickets are the board's business,
+ * not the planner's.
+ */
+export function renderBoard(board: BoardTicket[]): string {
+  const open = board.filter((ticket) => ticket.state !== "cancelled");
+  if (open.length === 0) return "";
+
+  const lines = open
+    .map((ticket) => `- ${ticket.id} [${ticket.state}] ${oneLine(ticket.title)}`)
+    .join("\n");
+
+  return `<board>\nTickets that already exist on this board:\n\n${lines}\n</board>\n\nThese are accepted work. Do not propose any of them again, and do not re-ask a question they already answer.`;
 }
 
 /** Long fields are clipped: a prompt that grows with every card is a slow turn. */
@@ -226,7 +263,12 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
       JSON.stringify({
         id: "plan-1",
         type: "prompt",
-        message: buildPrompt(options.messages, options.brief ?? "", options.plan ?? null),
+        message: buildPrompt(
+          options.messages,
+          options.brief ?? "",
+          options.plan ?? null,
+          options.board ?? [],
+        ),
       }) + "\n",
     );
   });
