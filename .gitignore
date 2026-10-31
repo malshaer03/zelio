@@ -1,4 +1,32 @@
-.zelio/
+# Dependencies
 node_modules/
+.pnpm-store/
+
+# Build output
 dist/
+coverage/
+*.tsbuildinfo
+
+# Zelio runtime state (tickets, worktrees, logs)
+.zelio/
+
+# Secrets — never commit these. Commit .env.example instead.
+.env
+.env.*
+!.env.example
+.envrc
+*.pem
+*.key
+
+# Local reports
+gitleaks-report.json
+
+# OS / editor
 .DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Logs
+*.log
+npm-debug.log*

@@ -1,0 +1,14 @@
+# Extends the default gitleaks rule set, then adds Zelio-specific allowlists.
+# Run locally: npx gitleaks git --redact --verbose
+# False positive? gitleaks prints a fingerprint — add it to .gitleaksignore.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Generated output and dependency trees are never scanned."
+paths = [
+  '''node_modules/''',
+  '''dist/''',
+  '''coverage/''',
+]
