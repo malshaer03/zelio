@@ -4,38 +4,19 @@ import type { ChatMessage, DraftCard, Plan } from "../orchestrator/types.js";
 
 import { createApi, readToken, type RepoStatus } from "./lib/api";
 import { useBoard } from "./lib/use-board";
+import { usePanelOpen } from "./lib/use-panel-open";
 import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
 import { PlanPanel } from "./components/plan-panel";
 import { TokenGate } from "./components/token-gate";
 import { TopBar } from "./components/top-bar";
 
-/** Session-only: a folded sidebar is a preference for this tab, not a setting. */
-const PANEL_KEY = "zelio.panel";
-
 export function App() {
   const [token, setToken] = useState(readToken);
   const { tickets, error, connected, unauthorized, turnStatus } = useBoard(token);
 
   const api = useMemo(() => createApi(token), [token]);
-  // Planning is what this board is for, so the panel starts open. Minimising it
-  // is one click on the arrows, and the choice is remembered for the session:
-  // someone who folded it away to read five columns does not want it back on
-  // the next reload.
-  const [panelOpen, setPanelOpen] = useState(() => {
-    try {
-      return window.sessionStorage.getItem(PANEL_KEY) !== "collapsed";
-    } catch {
-      return true;
-    }
-  });
-  useEffect(() => {
-    try {
-      window.sessionStorage.setItem(PANEL_KEY, panelOpen ? "open" : "collapsed");
-    } catch {
-      // Storage blocked: the fold simply is not remembered, nothing breaks.
-    }
-  }, [panelOpen]);
+  const [panelOpen, setPanelOpen] = usePanelOpen();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [planning, setPlanning] = useState(false);
