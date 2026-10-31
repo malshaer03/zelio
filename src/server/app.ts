@@ -5,8 +5,14 @@ import { join } from "node:path";
 
 import type { ZelioDb, BoardEvent, NewTicket } from "../db/db.js";
 import { TransitionError, type State } from "../db/lifecycle.js";
-import { OrchestratorError, assignIds, runOrchestrator } from "../orchestrator/runtime.js";
-import type { ChatMessage, Plan } from "../orchestrator/types.js";
+import {
+  MAX_CARDS,
+  OrchestratorError,
+  assignIds,
+  normaliseCard,
+  runOrchestrator,
+} from "../orchestrator/runtime.js";
+import type { ChatMessage, DraftCard, Plan } from "../orchestrator/types.js";
 import { buildIndex, readHead, renderBrief, type RepoIndex } from "../repo/index.js";
 import { createAuth } from "./auth.js";
 
@@ -235,6 +241,32 @@ export function createApp({
     } finally {
       planning = false;
     }
+  });
+
+  /**
+   * Edits made while reviewing a draft. They are part of the draft: a person
+   * who corrects an acceptance criterion has decided it, so the next turn must
+   * see their wording, not the model's.
+   */
+  app.put("/api/orchestrator/plan", async (c) => {
+    const body = await c.req.json<{ cards?: unknown }>().catch(() => ({}) as { cards?: unknown });
+    const conversation = db.activeConversation();
+    if (!conversation.plan) return c.json({ error: "there is no draft to edit" }, 409);
+    if (!Array.isArray(body.cards)) return c.json({ error: "cards must be a list" }, 400);
+
+    const cards = body.cards.map((card) => normaliseCard((card ?? {}) as Partial<DraftCard>));
+    if (cards.length > MAX_CARDS) return c.json({ error: "too many cards" }, 400);
+
+    // Ids stay the server's: an edit is not a new card, so a card without a
+    // known id is refused rather than silently minted a fresh one.
+    const known = new Set(conversation.plan.cards.map((card) => card.id));
+    if (cards.some((card) => !known.has(card.id))) {
+      return c.json({ error: "a card lost its id" }, 409);
+    }
+
+    return c.json({
+      conversation: db.setPlan({ ...conversation.plan, cards }),
+    });
   });
 
   /** "New chat": a new row, so the old transcript can still be read later. */
