@@ -30,6 +30,8 @@ export type BoardEvent =
   | { type: "ticket_updated"; ticket: Ticket }
   | { type: "comment_added"; comment: { ticket_id: string } };
 
+const TOKEN_KEY = "zelio.token";
+
 /**
  * The token arrives in the URL once, then is stripped and kept in
  * sessionStorage. It never sits in the address bar or in a referrer.
@@ -38,12 +40,40 @@ export function readToken(): string {
   const url = new URL(window.location.href);
   const fromQuery = url.searchParams.get("t");
   if (fromQuery) {
-    window.sessionStorage.setItem("zelio.token", fromQuery);
+    window.sessionStorage.setItem(TOKEN_KEY, fromQuery);
     url.searchParams.delete("t");
     window.history.replaceState({}, "", url.toString());
     return fromQuery;
   }
-  return window.sessionStorage.getItem("zelio.token") ?? "";
+  return window.sessionStorage.getItem(TOKEN_KEY) ?? "";
+}
+
+/** Accepts a bare token or the whole URL from the terminal. */
+export function extractToken(input: string): string {
+  const text = input.trim();
+  if (!text) return "";
+  try {
+    return new URL(text).searchParams.get("t") ?? text;
+  } catch {
+    return text;
+  }
+}
+
+export function saveToken(input: string): string {
+  const token = extractToken(input);
+  if (token) window.sessionStorage.setItem(TOKEN_KEY, token);
+  return token;
+}
+
+/** Carries the status code so the UI can tell "wrong token" from "server gone". */
+export class BoardError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "BoardError";
+    this.status = status;
+  }
 }
 
 /**
@@ -65,7 +95,9 @@ export function createApi(token: string) {
   return {
     async tickets(): Promise<Ticket[]> {
       const response = await fetch("/api/tickets", { headers });
-      if (!response.ok) throw new Error(`board unavailable (${response.status})`);
+      if (!response.ok) {
+        throw new BoardError(`board unavailable (${response.status})`, response.status);
+      }
       const body = (await response.json()) as { tickets: Ticket[] };
       return body.tickets;
     },

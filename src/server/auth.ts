@@ -1,4 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { MiddlewareHandler } from "hono";
 
 /**
@@ -10,6 +12,31 @@ import type { MiddlewareHandler } from "hono";
 
 export function generateToken(): string {
   return randomBytes(32).toString("base64url");
+}
+
+/**
+ * The token outlives the process. A fresh one per launch meant every restart
+ * killed the tab you already had open, and since `?t=` is stripped from the URL
+ * on first load, there was no way back short of restarting again. The file sits
+ * beside the database, so anything that can read it can already read every
+ * ticket — the thing this defends against is a web page, and a web page cannot
+ * read local files.
+ */
+export function loadOrCreateToken(dir: string): string {
+  const file = join(dir, "token");
+  try {
+    const existing = readFileSync(file, "utf8").trim();
+    if (existing.length >= 32) return existing;
+  } catch {
+    // First run: no token on disk yet.
+  }
+
+  const token = generateToken();
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(file, `${token}\n`, { mode: 0o600 });
+  // `mode` is ignored when the file already exists, so set it explicitly.
+  chmodSync(file, 0o600);
+  return token;
 }
 
 function sameSecret(a: string, b: string): boolean {

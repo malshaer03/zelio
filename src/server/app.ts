@@ -95,10 +95,12 @@ export function createApp({ db, token, port, webRoot }: AppOptions) {
     return c.json({ ticket });
   });
 
-  // Static app. index.html needs the token so the app can never be loaded
-  // without one; the bundle itself carries no data.
+  // Static app. index.html is served without the token: a page navigation
+  // can't carry a header, and the app strips `?t=` from the URL on first load,
+  // so gating the document turns every reload into a 401 wall. The document
+  // holds no data; every /api/* call below still requires the token.
   if (webRoot) {
-    app.get("/", auth, async (c) => {
+    app.get("/", async (c) => {
       const html = await readFile(join(webRoot, "index.html"), "utf8");
       return c.html(html);
     });
