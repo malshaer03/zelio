@@ -1,3 +1,5 @@
+import type { ChatMessage, Plan } from "../../orchestrator/types.js";
+
 export type State =
   | "proposed"
   | "todo"
@@ -80,7 +82,14 @@ export class BoardError extends Error {
  * Mirrors the server's spec gate so a draft can name what it's missing instead
  * of just refusing to move. The server still decides — this only explains.
  */
-export function checkSpecGaps(ticket: Ticket): string[] {
+export interface SpecCandidate {
+  goal: string;
+  out_of_scope: string;
+  acceptance: string;
+  likely_files: string[];
+}
+
+export function checkSpecGaps(ticket: SpecCandidate): string[] {
   const gaps: string[] = [];
   if (!ticket.goal.trim()) gaps.push("a goal");
   if (!ticket.out_of_scope.trim()) gaps.push("out of scope");
@@ -104,6 +113,41 @@ export function createApi(token: string) {
 
     events(): EventSource {
       return new EventSource(`/api/events?t=${encodeURIComponent(token)}`);
+    },
+
+    /** Runs the orchestrator. Slow by nature: it reads the repo first. */
+    async plan(messages: ChatMessage[]): Promise<Plan> {
+      const response = await fetch("/api/orchestrator/messages", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ messages }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(body.error ?? `plan failed (${response.status})`, response.status);
+      }
+      return ((await response.json()) as { plan: Plan }).plan;
+    },
+
+    async createTicket(card: SpecCandidate & { title: string }): Promise<Ticket> {
+      const response = await fetch("/api/tickets", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify(card),
+      });
+      if (!response.ok)
+        throw new BoardError(`could not create ticket (${response.status})`, response.status);
+      return ((await response.json()) as { ticket: Ticket }).ticket;
+    },
+
+    async confirmTicket(id: string): Promise<Ticket> {
+      const response = await fetch(`/api/tickets/${id}/confirm`, {
+        method: "POST",
+        headers,
+      });
+      if (!response.ok)
+        throw new BoardError(`could not confirm ticket (${response.status})`, response.status);
+      return ((await response.json()) as { ticket: Ticket }).ticket;
     },
   };
 }

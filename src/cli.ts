@@ -71,6 +71,7 @@ const app = createApp({
   token,
   port: options.port,
   webRoot: existsSync(webRoot) ? webRoot : undefined,
+  repoRoot: options.root,
 });
 
 const url = `http://127.0.0.1:${options.port}/?t=${token}`;

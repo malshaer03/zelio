@@ -3,8 +3,10 @@ import { streamSSE } from "hono/streaming";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { ZelioDb, BoardEvent } from "../db/db.js";
+import type { ZelioDb, BoardEvent, NewTicket } from "../db/db.js";
 import { TransitionError, type State } from "../db/lifecycle.js";
+import { OrchestratorError, runOrchestrator } from "../orchestrator/runtime.js";
+import type { ChatMessage, Plan } from "../orchestrator/types.js";
 import { createAuth } from "./auth.js";
 
 export interface AppOptions {
@@ -13,17 +15,40 @@ export interface AppOptions {
   port: number;
   /** Directory holding the built web app. Missing in tests and in `vite dev`. */
   webRoot?: string;
+  /** Repo the orchestrator reads. Defaults to the process cwd. */
+  repoRoot?: string;
+  /** Injected in tests so no subprocess is spawned. */
+  plan?: (messages: ChatMessage[]) => Promise<Plan>;
 }
 
 const BOARD_COLUMNS: readonly State[] = ["todo", "in_progress", "blocked", "review", "done"];
 
-export function createApp({ db, token, port, webRoot }: AppOptions) {
+/** Only strings survive into the database; anything else becomes an empty spec field. */
+const asText = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+
+const MAX_MESSAGES = 20;
+const MAX_MESSAGE_CHARS = 4000;
+
+export function createApp({ db, token, port, webRoot, repoRoot, plan }: AppOptions) {
   const app = new Hono();
   const auth = createAuth({ token, port });
+
+  // One planning run at a time. Two in flight would cost twice and race on
+  // creating the same cards.
+  let planning = false;
+
+  const runPlan =
+    plan ??
+    ((messages: ChatMessage[]) =>
+      runOrchestrator({ repoRoot: repoRoot ?? process.cwd(), messages }));
 
   app.onError((error, c) => {
     if (error instanceof TransitionError) {
       return c.json({ error: error.message, from: error.from, to: error.to }, 409);
+    }
+    if (error instanceof OrchestratorError) {
+      const status = error.kind === "timeout" ? 504 : 502;
+      return c.json({ error: error.message, kind: error.kind }, status);
     }
     return c.json({ error: error.message }, 500);
   });
@@ -70,15 +95,55 @@ export function createApp({ db, token, port, webRoot }: AppOptions) {
   // Programmatic surface. The board has no creation UI in M1; the orchestrator
   // and the tests are the only callers.
   app.post("/api/tickets", async (c) => {
-    const body = await c.req.json<{ title?: string }>().catch(() => ({}) as { title?: string });
+    const body = await c.req.json<Partial<NewTicket>>().catch(() => ({}) as Partial<NewTicket>);
     if (!body.title?.trim()) return c.json({ error: "title is required" }, 400);
-    const ticket = db.createTicket({ title: body.title.trim() });
+
+    const ticket = db.createTicket({
+      title: body.title.trim(),
+      goal: asText(body.goal),
+      out_of_scope: asText(body.out_of_scope),
+      acceptance: asText(body.acceptance),
+      likely_files: Array.isArray(body.likely_files)
+        ? body.likely_files.filter((file): file is string => typeof file === "string")
+        : [],
+    });
     return c.json({ ticket }, 201);
   });
 
   app.post("/api/tickets/:id/confirm", (c) => {
     const ticket = db.confirmTicket(c.req.param("id"));
     return c.json({ ticket });
+  });
+
+  app.post("/api/orchestrator/messages", async (c) => {
+    const body = await c.req
+      .json<{ messages?: unknown }>()
+      .catch(() => ({}) as { messages?: unknown });
+
+    const messages = Array.isArray(body.messages)
+      ? body.messages.filter(
+          (message): message is ChatMessage =>
+            typeof message === "object" &&
+            message !== null &&
+            (message as ChatMessage).role === "user" &&
+            typeof (message as ChatMessage).content === "string",
+        )
+      : [];
+
+    if (messages.length === 0) return c.json({ error: "messages is required" }, 400);
+    if (messages.length > MAX_MESSAGES) return c.json({ error: "too many messages" }, 400);
+    if (messages.some((message) => message.content.length > MAX_MESSAGE_CHARS)) {
+      return c.json({ error: "message too long" }, 400);
+    }
+
+    if (planning) return c.json({ error: "the orchestrator is already planning" }, 409);
+
+    planning = true;
+    try {
+      return c.json({ plan: await runPlan(messages) });
+    } finally {
+      planning = false;
+    }
   });
 
   app.post("/api/tickets/:id/transition", async (c) => {
