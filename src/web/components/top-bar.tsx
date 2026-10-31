@@ -1,4 +1,4 @@
-import { KanbanSquare, Sparkles, Star } from "lucide-react";
+import { KanbanSquare, Star } from "lucide-react";
 
 import { cn } from "../lib/utils";
 
@@ -6,14 +6,10 @@ export function TopBar({
   connected,
   repo,
   total,
-  onPlan,
-  planOpen,
 }: {
   connected: boolean;
   repo: string;
   total: number;
-  onPlan: () => void;
-  planOpen: boolean;
 }) {
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-4">
@@ -38,20 +34,6 @@ export function TopBar({
       </div>
 
       <div className="ml-auto flex items-center gap-3">
-        <button
-          type="button"
-          onClick={onPlan}
-          aria-pressed={planOpen}
-          className={cn(
-            "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[12.5px] font-medium",
-            planOpen
-              ? "bg-ink text-white"
-              : "border border-line bg-surface text-ink hover:bg-[#f1f1f3]",
-          )}
-        >
-          <Sparkles className="size-3.5" />
-          Plan
-        </button>
         <span className="text-[12.5px] text-ink-faint tabular-nums">{total} tickets</span>
         <span className="flex items-center gap-1.5 text-[12.5px] text-ink-soft">
           <span

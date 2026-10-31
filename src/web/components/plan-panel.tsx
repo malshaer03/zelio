@@ -4,6 +4,7 @@ import {
   AlertCircle,
   ArrowUp,
   Brain,
+  ChevronsRight,
   FileText,
   Folder,
   Globe,
@@ -60,7 +61,7 @@ export function PlanPanel({
   onConfirm,
   onSavePlan,
   onReset,
-  onClose,
+  onMinimize,
 }: {
   messages: ChatMessage[];
   plan: Plan | null;
@@ -73,7 +74,7 @@ export function PlanPanel({
   onConfirm: (cards: { card: DraftCard; checked: boolean }[]) => Promise<void>;
   onSavePlan: (cards: DraftCard[]) => Promise<void>;
   onReset: () => void;
-  onClose: () => void;
+  onMinimize: () => void;
 }) {
   const [draft, setDraft] = useState("");
   const [cards, setCards] = useState<DraftCard[]>(() => plan?.cards ?? []);
@@ -218,13 +219,19 @@ export function PlanPanel({
           <MessageSquarePlus className="size-3.5" />
           New chat
         </button>
+        {/*
+         * Two arrows, pointing the way the panel goes. Not an `×`: the panel is
+         * folded into a rail rather than dismissed, so the icon says "collapse"
+         * and the way back stays visible on the board's right edge.
+         */}
         <button
           type="button"
-          onClick={onClose}
+          onClick={onMinimize}
           className="rounded-md p-1 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
-          aria-label="Close orchestrator"
+          aria-label="Minimize orchestrator"
+          title="Minimize"
         >
-          <X className="size-4" />
+          <ChevronsRight className="size-4" />
         </button>
       </header>
 
