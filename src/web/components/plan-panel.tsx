@@ -255,46 +255,38 @@ export function PlanPanel({
                 }
                 className="w-full resize-none bg-transparent px-1 py-1 text-[13.5px] text-ink outline-none placeholder:text-ink-faint"
               />
-              <div className="flex items-center gap-2 px-1 pt-1">
-                <span className="shrink-0 whitespace-nowrap rounded-full bg-[#f1f1f3] px-1.5 py-0.5 text-[11px] font-medium text-ink-soft">
-                  repo only
-                </span>
-                <span className="truncate text-[11.5px] text-ink-faint">
-                  Enter to send · Shift+Enter for a new line
-                </span>
-
-                <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                  {cards.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setView("review")}
-                      className="relative flex items-center gap-1 rounded-full border border-line px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-[#f1f1f3] hover:text-ink"
-                      aria-label={`Review ${cards.length} drafted card${cards.length === 1 ? "" : "s"}`}
-                    >
-                      <ListChecks className="size-3.5" />
-                      {cards.length}
-                      {unseen && (
-                        <span
-                          className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-ink"
-                          aria-hidden
-                        />
-                      )}
-                    </button>
-                  )}
+              <div className="flex justify-between items-center gap-1.5">
+                {cards.length > 0 && (
                   <button
                     type="button"
-                    onClick={send}
-                    disabled={busy || !draft.trim()}
-                    aria-label="Send"
-                    className="grid size-7 place-items-center rounded-full bg-ink text-white disabled:opacity-30"
+                    onClick={() => setView("review")}
+                    className="relative flex items-center gap-1 rounded-full border border-line px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-[#f1f1f3] hover:text-ink"
+                    aria-label={`Review ${cards.length} drafted card${cards.length === 1 ? "" : "s"}`}
                   >
-                    {busy ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
-                      <ArrowUp className="size-4" />
+                    <ListChecks className="size-3.5" />
+                    {cards.length}
+                    {unseen && (
+                      <span
+                        className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-ink"
+                        aria-hidden
+                      />
                     )}
                   </button>
-                </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={send}
+                  disabled={busy || !draft.trim()}
+                  aria-label="Send"
+                  className="grid size-7 place-items-center rounded-full bg-ink text-white disabled:opacity-30"
+                >
+                  {busy ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <ArrowUp className="size-4" />
+                  )}
+                </button>
               </div>
             </div>
           </footer>
