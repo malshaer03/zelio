@@ -85,24 +85,31 @@ export function App() {
         </div>
       )}
 
-      <main className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-3">
-        {byColumn.map(({ column, tickets: columnTickets }) => (
-          <Column key={column.id} column={column} tickets={columnTickets} />
-        ))}
-      </main>
+      {/*
+       * The orchestrator is a sibling of the board, not an overlay: opening it
+       * narrows the columns and lets them scroll sideways, so nothing is ever
+       * hidden behind the panel while you are reading a ticket.
+       */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <main className="flex min-h-0 min-w-0 flex-1 gap-3 overflow-x-auto p-3">
+          {byColumn.map(({ column, tickets: columnTickets }) => (
+            <Column key={column.id} column={column} tickets={columnTickets} />
+          ))}
+        </main>
 
-      {panelOpen && (
-        <PlanPanel
-          messages={messages}
-          plan={plan}
-          busy={planning}
-          error={planError}
-          onSend={send}
-          onConfirm={confirm}
-          onReset={reset}
-          onClose={() => setPanelOpen(false)}
-        />
-      )}
+        {panelOpen && (
+          <PlanPanel
+            messages={messages}
+            plan={plan}
+            busy={planning}
+            error={planError}
+            onSend={send}
+            onConfirm={confirm}
+            onReset={reset}
+            onClose={() => setPanelOpen(false)}
+          />
+        )}
+      </div>
     </div>
   );
 }
