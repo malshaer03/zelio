@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+
+  --color-canvas: #f6f6f8;
+  --color-surface: #ffffff;
+  --color-ink: #16171c;
+  --color-ink-soft: #6b6e7a;
+  --color-ink-faint: #94979f;
+  --color-line: #e7e7ea;
+  --color-line-strong: #d9d9de;
+
+  --radius-card: 12px;
+}
+
+@layer base {
+  html {
+    /* Railway-ish density: comfortable, not cramped. */
+    font-size: 15px;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    @apply bg-canvas text-ink font-sans antialiased;
+  }
+
+  ::selection {
+    background: #dfe7ff;
+  }
+}
+
+/*
+ * Per-column accent. Applied with data-column on the column shell so the
+ * header pill, the tint, the ghost count and the add link all read from one
+ * place instead of five class strings.
+ */
+[data-column] {
+  --accent: #6b7280;
+  --tint: #f4f4f6;
+  --tint-line: #e7e7ea;
+}
+
+[data-column="in_progress"] {
+  --accent: #2563eb;
+  --tint: #eff4ff;
+  --tint-line: #dbe6ff;
+}
+
+[data-column="blocked"] {
+  --accent: #dc2626;
+  --tint: #fdf1f1;
+  --tint-line: #f8d9d9;
+}
+
+[data-column="review"] {
+  --accent: #b45309;
+  --tint: #fdf7ec;
+  --tint-line: #f4e6c9;
+}
+
+[data-column="done"] {
+  --accent: #067a5b;
+  --tint: #effaf5;
+  --tint-line: #cfeade;
+}
+
+@utility accent-text {
+  color: var(--accent);
+}
+
+@utility accent-bg {
+  background-color: var(--accent);
+}
+
+@utility column-shell {
+  background-color: var(--tint);
+  border: 1px solid var(--tint-line);
+}
+
+@utility card-surface {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  box-shadow:
+    0 1px 1px rgb(16 18 25 / 0.03),
+    0 2px 6px -4px rgb(16 18 25 / 0.08);
+}
+
+@utility card-surface-hover {
+  box-shadow:
+    0 1px 1px rgb(16 18 25 / 0.04),
+    0 6px 16px -8px rgb(16 18 25 / 0.18);
+  border-color: var(--color-line-strong);
+}
+
+/* Drafts are visibly not-real, so nobody mistakes a guess for a decision. */
+@utility card-draft {
+  background-color: color-mix(in oklab, var(--color-surface) 55%, var(--tint));
+  border-style: dashed;
+  border-color: color-mix(in oklab, var(--color-line-strong) 80%, var(--accent));
+}
