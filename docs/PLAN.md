@@ -79,12 +79,12 @@ Which makes the modal's job description strict:
 
 A card can only be confirmed if the spec is checkable, not merely plausible:
 
-| Field               | Required                                                        |
-| ------------------- | --------------------------------------------------------------- |
-| Goal                | one sentence, the outcome not the activity                       |
-| Out of scope        | at least one thing explicitly excluded                           |
-| Acceptance criteria | written as things you can check (a test, a command, a file)      |
-| Likely files        | best guess, used for conflict badges and the worktree            |
+| Field               | Required                                                    |
+| ------------------- | ----------------------------------------------------------- |
+| Goal                | one sentence, the outcome not the activity                  |
+| Out of scope        | at least one thing explicitly excluded                      |
+| Acceptance criteria | written as things you can check (a test, a command, a file) |
+| Likely files        | best guess, used for conflict badges and the worktree       |
 
 **The orchestrator may not author the acceptance criteria from its own taste.** If the same agent writes the criteria and does the work, both agree with each other and the check is theatre. Derive from the user's words and from repo evidence; anything else is a flag.
 
@@ -93,7 +93,7 @@ A card can only be confirmed if the spec is checkable, not merely plausible:
 Fresh repo, nothing to derive from → it's a decision, not a ticket:
 
 - The orchestrator proposes **2–3 options with real tradeoffs**, never one confident recommendation. On a fresh repo that's preference wearing a lab coat.
-- The first ticket is *"choose the auth approach, write it in `docs/DECISIONS.md`"* — an artifact, not a diff.
+- The first ticket is _"choose the auth approach, write it in `docs/DECISIONS.md`"_ — an artifact, not a diff.
 - The build is the next ticket.
 
 Fresh repo = least evidence, most freedom, biggest blast radius. Smallest possible first ticket.
@@ -117,7 +117,7 @@ One conversation, one job: turn a goal into confirmed tickets, then drive them.
 - **Read-only on the repo.** No worktree, `touches_repo: false`. It reads code to write specs. If you ask it to implement something, it makes a ticket.
 - **It allocates and starts.** On confirm, it picks the agent, starts up to the cap, and queues the rest. A card shows as queued until a slot frees.
 - **Conflicts are a badge, not a block.** Overlap from `likely_files` and dependency edges gets a warning ("these two touch `auth.ts`"). Separate worktrees mean overlap only bites at merge, so don't refuse the plan.
-- **Kill switch.** Every running card has Cancel. If the orchestrator is planner *and* scheduler it is a single point of failure, and one bad plan shouldn't cost more than a click.
+- **Kill switch.** Every running card has Cancel. If the orchestrator is planner _and_ scheduler it is a single point of failure, and one bad plan shouldn't cost more than a click.
 
 ---
 
@@ -127,12 +127,13 @@ The sharpest part of the product. Most of what makes agents useless in practice 
 
 | Kind          | Meaning                                                  | Resolution                  |
 | ------------- | -------------------------------------------------------- | --------------------------- |
-| `decision`    | The agent needs an answer ("OAuth or magic link?")        | You type, it resumes        |
-| `needs_human` | Only a human can do it: a console, DNS, an account setup  | Steps + link + **[Verify]** |
+| `decision`    | The agent needs an answer ("OAuth or magic link?")       | You type, it resumes        |
+| `needs_human` | Only a human can do it: a console, DNS, an account setup | Steps + link + **[Verify]** |
 
 A `needs_human` blocker must be executable, not a plea:
 
 > **Needs you:** Google OAuth redirect
+>
 > 1. Console → Credentials → OAuth client → Authorized redirect URIs
 > 2. Add `http://localhost:3000/auth/callback`
 > 3. Put the value in the local config the ticket named
@@ -144,7 +145,7 @@ A `needs_human` blocker must be executable, not a plea:
 Rules the API enforces:
 
 - A blocker with no reason and no unblock condition is rejected.
-- `needs_human` requires at least one step *and* a check command.
+- `needs_human` requires at least one step _and_ a check command.
 - No auto-resume. A blocked ticket moves only when a human acts.
 
 **Notification budget: `needs_human` and Review. Nothing else pings.**
@@ -169,14 +170,14 @@ The payoff. This is the screen that replaces chat.
 
 Order the work so the things most likely to kill the product get tested first. If one fails, stop and rethink.
 
-| #   | Assumption                                                          | Tested in | If it fails                                        |
-| --- | ------------------------------------------------------------------- | --------- | -------------------------------------------------- |
-| R1  | We can drive pi programmatically and get a usable diff back         | **M0**    | Everything else is hypothetical. Try ACP or another harness before building UI. |
-| R2  | The orchestrator writes specs good enough to run unedited           | **M2**    | The whole V1 collapses. Fall back to a form-first ticket, or drop to manual filing. |
-| R3  | An agent reliably updates its own status without nudging            | **M3**    | "Status can't lie" is wrong. Pivot to human-set status, or drop the product. |
-| R4  | A local server can be locked down enough to be trusted with repo writes | **M1** | Ship a CLI-only TUI instead of a web board.        |
-| R5  | `needs_human` blockers get resolved instead of stalling             | **M5**    | The best differentiator is dead weight. Cut it, don't polish it. |
-| R6  | The board beats chat for Mo over two weeks                          | **M7**    | Kill it. The kill criteria already exist.          |
+| #   | Assumption                                                              | Tested in | If it fails                                                                         |
+| --- | ----------------------------------------------------------------------- | --------- | ----------------------------------------------------------------------------------- |
+| R1  | We can drive pi programmatically and get a usable diff back             | **M0**    | Everything else is hypothetical. Try ACP or another harness before building UI.     |
+| R2  | The orchestrator writes specs good enough to run unedited               | **M2**    | The whole V1 collapses. Fall back to a form-first ticket, or drop to manual filing. |
+| R3  | An agent reliably updates its own status without nudging                | **M3**    | "Status can't lie" is wrong. Pivot to human-set status, or drop the product.        |
+| R4  | A local server can be locked down enough to be trusted with repo writes | **M1**    | Ship a CLI-only TUI instead of a web board.                                         |
+| R5  | `needs_human` blockers get resolved instead of stalling                 | **M5**    | The best differentiator is dead weight. Cut it, don't polish it.                    |
+| R6  | The board beats chat for Mo over two weeks                              | **M7**    | Kill it. The kill criteria already exist.                                           |
 
 R2 is the new one, and it's the biggest: if you have to rewrite every spec the orchestrator proposes, the modal is a form with extra steps and the product is just a prettier way to file tickets.
 
@@ -283,21 +284,21 @@ Use it on real work daily. Keep a log: every time the board got in the way, ever
 
 ## 9. Technical decisions
 
-| Topic     | Decision                                                          | Why                                                              |
-| --------- | ----------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Language  | TypeScript, Node 22+                                               | One language across CLI, server, web.                            |
-| CLI       | The product. `npx zelio` is the install story.                      | Web UI is its window, not a separate app.                        |
-| Server    | Hono on `127.0.0.1:0`                                              | Tiny, no build step, easy to embed.                              |
-| Web       | React + Vite, served by the CLI from `dist/web`                    | Keeps a Tauri wrapper possible later without a rewrite.          |
-| State     | SQLite in `.zelio/`, per repo                                      | Local-first, survives crashes, no server to lose it.             |
-| Realtime  | SSE for cards and timelines; plain HTTP for mutations              | One direction is all we need; SSE reconnects for free.           |
-| Runtime   | `AgentRuntime` interface, `pi-rpc` first, `acp` second              | Adding a harness should be an adapter, not a refactor.           |
-| Isolation | One git worktree + branch per ticket                                | Parallel work stays mergeable; a failed attempt doesn't pollute. |
-| Orchestrator | Read-only on the repo root, no worktree                         | It reads code to write specs; it must never write code.          |
-| Security  | Per-launch token + Origin/Host allowlist, no CORS                   | The API can write files and run commands. Treat it like a shell. |
-| Checks    | Verify commands run read-only, allowlisted, with a timeout          | A check declared by an agent is untrusted input.                 |
-| Comments  | CLI subcommand with a per-ticket token                              | Harness-agnostic and auditable.                                  |
-| Tests     | Vitest, integration tests against a real temp git repo, not mocks   | Worktree and merge logic is exactly what mocks get wrong.        |
+| Topic        | Decision                                                          | Why                                                              |
+| ------------ | ----------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Language     | TypeScript, Node 22+                                              | One language across CLI, server, web.                            |
+| CLI          | The product. `npx zelio` is the install story.                    | Web UI is its window, not a separate app.                        |
+| Server       | Hono on `127.0.0.1:0`                                             | Tiny, no build step, easy to embed.                              |
+| Web          | React + Vite, served by the CLI from `dist/web`                   | Keeps a Tauri wrapper possible later without a rewrite.          |
+| State        | SQLite in `.zelio/`, per repo                                     | Local-first, survives crashes, no server to lose it.             |
+| Realtime     | SSE for cards and timelines; plain HTTP for mutations             | One direction is all we need; SSE reconnects for free.           |
+| Runtime      | `AgentRuntime` interface, `pi-rpc` first, `acp` second            | Adding a harness should be an adapter, not a refactor.           |
+| Isolation    | One git worktree + branch per ticket                              | Parallel work stays mergeable; a failed attempt doesn't pollute. |
+| Orchestrator | Read-only on the repo root, no worktree                           | It reads code to write specs; it must never write code.          |
+| Security     | Per-launch token + Origin/Host allowlist, no CORS                 | The API can write files and run commands. Treat it like a shell. |
+| Checks       | Verify commands run read-only, allowlisted, with a timeout        | A check declared by an agent is untrusted input.                 |
+| Comments     | CLI subcommand with a per-ticket token                            | Harness-agnostic and auditable.                                  |
+| Tests        | Vitest, integration tests against a real temp git repo, not mocks | Worktree and merge logic is exactly what mocks get wrong.        |
 
 ### Ticket lifecycle
 
