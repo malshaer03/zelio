@@ -48,7 +48,7 @@ function usage(): string {
     "  --demo         fill the board with sample tickets (dev only)",
     "  --no-open      don't try to open a browser",
     "",
-    "zelio reset      delete every ticket and comment on this board",
+    "zelio reset      delete every ticket, comment and orchestrator chat on this board",
     "  --yes          skip the confirmation prompt",
   ].join("\n");
 }
@@ -75,9 +75,9 @@ async function resetCommand(argv: string[]): Promise<number> {
   const db = new ZelioDb(file);
   try {
     const running = db.runningTickets();
-    const { tickets, comments } = db.stats();
+    const { tickets, comments, messages } = db.stats();
 
-    if (tickets === 0) {
+    if (tickets === 0 && messages === 0) {
       console.log("Board is already empty.");
       return 0;
     }
@@ -94,13 +94,13 @@ async function resetCommand(argv: string[]): Promise<number> {
     if (!yes) {
       if (!process.stdin.isTTY) {
         console.log(
-          `Would delete ${tickets} tickets and ${comments} comments. Re-run with --yes to confirm.`,
+          `Would delete ${tickets} tickets, ${comments} comments and ${messages} messages. Re-run with --yes to confirm.`,
         );
         return 1;
       }
       const rl = createInterface({ input: process.stdin, output: process.stdout });
       const answer = await rl.question(
-        `Delete ${tickets} tickets and ${comments} comments? [y/N] `,
+        `Delete ${tickets} tickets, ${comments} comments and ${messages} messages? [y/N] `,
       );
       rl.close();
       if (!/^y(es)?$/i.test(answer.trim())) {
@@ -111,7 +111,7 @@ async function resetCommand(argv: string[]): Promise<number> {
 
     const removed = db.reset();
     console.log(
-      `Deleted ${removed.tickets} tickets and ${removed.comments} comments. Reload any open board.`,
+      `Deleted ${removed.tickets} tickets, ${removed.comments} comments and ${removed.messages} messages. Reload any open board.`,
     );
     return 0;
   } finally {

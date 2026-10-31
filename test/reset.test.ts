@@ -16,6 +16,8 @@ function withTickets() {
   db.transition(running.id, "queued", { profile: "developer" });
   db.transition(running.id, "in_progress");
   db.addComment({ ticket_id: draft.id, type: "decision", text: "Keep it client-side." });
+  db.appendMessage("user", "two cards please");
+  db.appendMessage("assistant", "Here they are.");
   return { db, draft, running };
 }
 
@@ -23,9 +25,10 @@ describe("resetting the board", () => {
   it("empties tickets and comments and reports what it removed", () => {
     const { db } = withTickets();
 
-    expect(db.stats()).toEqual({ tickets: 2, comments: 1 });
-    expect(db.reset()).toEqual({ tickets: 2, comments: 1 });
-    expect(db.stats()).toEqual({ tickets: 0, comments: 0 });
+    expect(db.stats()).toEqual({ tickets: 2, comments: 1, messages: 2 });
+    expect(db.reset()).toEqual({ tickets: 2, comments: 1, messages: 2 });
+    expect(db.stats()).toEqual({ tickets: 0, comments: 0, messages: 0 });
+    expect(db.activeConversation().messages).toEqual([]);
   });
 
   it("names the tickets that would be lost, so the CLI can refuse", () => {

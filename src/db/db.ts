@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 
+import type { ChatMessage, Conversation } from "../orchestrator/types.js";
 import {
   canTransition,
   checkSpec,
@@ -69,6 +70,28 @@ const MIGRATIONS: readonly string[] = [
 
   CREATE INDEX IF NOT EXISTS idx_tickets_state ON tickets(state);
   CREATE INDEX IF NOT EXISTS idx_comments_ticket ON comments(ticket_id, created_at);
+  `,
+  `
+  -- The orchestrator conversation outlives the tab: a reload, a laptop lid, or
+  -- a plan you did not confirm should not be lost. One conversation is active
+  -- at a time; "new chat" starts another row rather than deleting the old one.
+  CREATE TABLE IF NOT EXISTS conversations (
+    id         TEXT PRIMARY KEY,
+    plan       TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS orchestrator_messages (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    role            TEXT NOT NULL,
+    content         TEXT NOT NULL,
+    created_at      TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_orchestrator_messages
+    ON orchestrator_messages(conversation_id, created_at);
   `,
 ];
 
@@ -286,6 +309,77 @@ export class ZelioDb {
     return rows;
   }
 
+  /**
+   * The conversation the panel shows. Created on first read so the client never
+   * has to deal with "no conversation yet" as a special case.
+   */
+  activeConversation(): Conversation {
+    const row = this.db
+      .prepare("SELECT id FROM conversations ORDER BY updated_at DESC, id DESC LIMIT 1")
+      .get() as { id: string } | undefined;
+    if (!row) return this.newConversation();
+    return this.readConversation(row.id);
+  }
+
+  newConversation(): Conversation {
+    const now = new Date().toISOString();
+    const id = randomUUID();
+    this.db
+      .prepare("INSERT INTO conversations (id, plan, created_at, updated_at) VALUES (?, ?, ?, ?)")
+      .run(id, null, now, now);
+    return this.readConversation(id);
+  }
+
+  appendMessage(role: ChatMessage["role"], content: string): Conversation {
+    const conversation = this.activeConversation();
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        "INSERT INTO orchestrator_messages (id, conversation_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(randomUUID(), conversation.id, role, content, now);
+    this.touch(conversation.id, now);
+    return this.readConversation(conversation.id);
+  }
+
+  /**
+   * The draft plan is part of the record: reloading the panel mid-review has to
+   * show the same cards, and a plan nobody confirmed is not a decision.
+   */
+  setPlan(plan: Conversation["plan"]): Conversation {
+    const conversation = this.activeConversation();
+    const now = new Date().toISOString();
+    this.db
+      .prepare("UPDATE conversations SET plan = ?, updated_at = ? WHERE id = ?")
+      .run(plan ? JSON.stringify(plan) : null, now, conversation.id);
+    return this.readConversation(conversation.id);
+  }
+
+  private touch(id: string, at: string): void {
+    this.db.prepare("UPDATE conversations SET updated_at = ? WHERE id = ?").run(at, id);
+  }
+
+  private readConversation(id: string): Conversation {
+    const row = this.db.prepare("SELECT * FROM conversations WHERE id = ?").get(id) as Row;
+    const messages = this.db
+      .prepare(
+        "SELECT role, content FROM orchestrator_messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC",
+      )
+      .all(id) as { role: string; content: string }[];
+
+    return {
+      id,
+      messages: messages.map((message) => ({
+        role: message.role === "user" ? "user" : "assistant",
+        content: message.content,
+      })),
+      plan:
+        row.plan === null || row.plan === undefined
+          ? null
+          : (JSON.parse(String(row.plan)) as Conversation["plan"]),
+    };
+  }
+
   /** Tickets in a state where something is (or is about to be) running. */
   runningTickets(): Ticket[] {
     const rows = this.db
@@ -301,14 +395,17 @@ export class ZelioDb {
    * why the CLI asks first and why it refuses while work is in flight: a
    * worktree on disk with no ticket pointing at it is worse than a bad ticket.
    */
-  stats(): { tickets: number; comments: number } {
+  stats(): { tickets: number; comments: number; messages: number } {
     return {
       tickets: (this.db.prepare("SELECT count(*) AS n FROM tickets").get() as { n: number }).n,
       comments: (this.db.prepare("SELECT count(*) AS n FROM comments").get() as { n: number }).n,
+      messages: (
+        this.db.prepare("SELECT count(*) AS n FROM orchestrator_messages").get() as { n: number }
+      ).n,
     };
   }
 
-  reset(): { tickets: number; comments: number } {
+  reset(): { tickets: number; comments: number; messages: number } {
     const counts = this.stats();
 
     this.db.exec("BEGIN");
@@ -317,6 +414,10 @@ export class ZelioDb {
       // connection and this must not depend on a pragma someone drops later.
       this.db.exec("DELETE FROM comments");
       this.db.exec("DELETE FROM tickets");
+      // The conversation goes with the board: it explains why these tickets
+      // exist, so keeping it after deleting them leaves a plan for nothing.
+      this.db.exec("DELETE FROM orchestrator_messages");
+      this.db.exec("DELETE FROM conversations");
       this.db.exec("COMMIT");
     } catch (cause) {
       this.db.exec("ROLLBACK");
