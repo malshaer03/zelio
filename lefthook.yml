@@ -12,7 +12,13 @@ pre-commit:
 
     - name: fmt
       glob: "*.{js,jsx,ts,tsx,mjs,cjs,json,jsonc,md,yml,yaml}"
-      run: pnpm exec oxfmt {staged_files}
+      # Lockfiles match *.yaml but oxfmt refuses to format them, and an empty
+      # target list makes oxfmt exit 2 — which would block every lockfile commit.
+      exclude:
+        - "pnpm-lock.yaml"
+        - "package-lock.json"
+        - "yarn.lock"
+      run: pnpm exec oxfmt --no-error-on-unmatched-pattern {staged_files}
       stage_fixed: true
 
     - name: lint
@@ -25,4 +31,4 @@ pre-push:
       run: gitleaks git --redact --verbose
 
     - name: lint-all
-      run: pnpm exec oxlint .
+      run: pnpm exec oxlint . --no-error-on-unmatched-pattern
