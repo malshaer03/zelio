@@ -161,7 +161,7 @@ function finish(code) {
     console.log(`    acceptance:   ${card.acceptance}`);
     console.log(`    likely_files: ${(card.likely_files ?? []).join(", ") || "(none)"}`);
     console.log(`    rationale:    ${card.rationale}`);
-    console.log(`    guessed:      ${(card.guessed ?? []).join(", ") || "(none)"}`);
+    console.log(`    assumed:      ${(card.assumed ?? []).join(", ") || "(none)"}`);
   }
 
   // Cheap structural audit: the plan should not be silently inventing.
