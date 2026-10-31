@@ -66,26 +66,6 @@ export function App() {
     };
   }, [api, token]);
 
-  // The conversation lives on the server, so a reload (or a closed lid) comes
-  // back to the same transcript and the same draft plan.
-  useEffect(() => {
-    if (!token) return;
-    let live = true;
-    api
-      .conversation()
-      .then((conversation) => {
-        if (!live) return;
-        setMessages(conversation.messages);
-        setPlan(conversation.plan);
-      })
-      .catch(() => {
-        // An empty panel is a fine fallback; sending will surface the real error.
-      });
-    return () => {
-      live = false;
-    };
-  }, [api, token]);
-
   const send = async (text: string) => {
     // Optimistic: the message appears before the round-trip. The server keeps
     // it too, so a failed run leaves an honest record of what was asked.
@@ -120,6 +100,11 @@ export function App() {
     } catch (cause) {
       setPlanError(cause instanceof Error ? cause.message : "could not start a new chat");
     }
+  };
+
+  const savePlan = async (cards: DraftCard[]) => {
+    const conversation = await api.savePlan(cards);
+    setPlan(conversation.plan);
   };
 
   const confirm = async (items: { card: DraftCard; checked: boolean }[]) => {
@@ -188,6 +173,7 @@ export function App() {
             repo={repo}
             onSend={send}
             onConfirm={confirm}
+            onSavePlan={savePlan}
             onReset={reset}
             onClose={() => setPanelOpen(false)}
           />

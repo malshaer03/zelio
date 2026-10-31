@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertCircle, ArrowUp, Loader2, MessageSquarePlus, Sparkles, X } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowUp,
+  ChevronLeft,
+  ListChecks,
+  Loader2,
+  MessageSquarePlus,
+  Sparkles,
+  X,
+} from "lucide-react";
 import type { ChatMessage, DraftCard, Plan } from "../../orchestrator/types.js";
 import { checkSpecGaps, type RepoStatus } from "../lib/api";
 import { cn } from "../lib/utils";
@@ -10,10 +19,15 @@ import { cn } from "../lib/utils";
  * decision screen that blocks the board. It takes its own width (a flex
  * sibling), so the columns give up space and scroll instead of being covered.
  *
- * Same two phases as before — ask, then review — squeezed into 400px. The
- * checkbox is still permission to run, so the card has to show the spec, the
- * files, and the assumptions the agent made.
+ * Drafts are a place, not a phase. The chat stays a chat, and the cards wait
+ * behind a counter in the composer until someone opens them. The checkbox is
+ * still permission to run, so the sheet has to show the spec, the files, and
+ * the assumptions the agent made.
  */
+
+/** Two drafts are the same draft when their fields match, including ids. */
+const signature = (cards: DraftCard[]): string => JSON.stringify(cards);
+
 export function PlanPanel({
   messages,
   plan,
@@ -22,6 +36,7 @@ export function PlanPanel({
   repo,
   onSend,
   onConfirm,
+  onSavePlan,
   onReset,
   onClose,
 }: {
@@ -32,35 +47,90 @@ export function PlanPanel({
   error: string | null;
   onSend: (text: string) => void;
   onConfirm: (cards: { card: DraftCard; checked: boolean }[]) => Promise<void>;
+  onSavePlan: (cards: DraftCard[]) => Promise<void>;
   onReset: () => void;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState("");
-  const [cards, setCards] = useState<DraftCard[]>([]);
-  const [checked, setChecked] = useState<Set<number>>(new Set());
+  const [cards, setCards] = useState<DraftCard[]>(() => plan?.cards ?? []);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
+  const [view, setView] = useState<"chat" | "review">("chat");
+  const [seen, setSeen] = useState<string>(() => signature(plan?.cards ?? []));
+
   const input = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  // A draft loaded from the server is not news: it was already on screen last
+  // time. Only the first drafts of a live turn open themselves.
+  const autoOpened = useRef((plan?.cards ?? []).length > 0);
+  const saveTimer = useRef<number | undefined>(undefined);
+  const latest = useRef<DraftCard[]>(cards);
+  latest.current = cards;
 
   // A chat that does not follow its own tail is a chat you scroll by hand.
-  // The cards arrive one render after the plan, so they count as a reason to
-  // scroll again.
   useEffect(() => {
     const element = scroller.current;
     if (element) element.scrollTop = element.scrollHeight;
-  }, [messages.length, plan, cards.length, busy]);
+  }, [messages.length, plan, busy, view]);
 
+  // The server owns the draft. An edit that has already been saved comes back
+  // identical, so this only replaces the local copy when the agent changed it.
   useEffect(() => {
-    setCards(plan?.cards ?? []);
-    setChecked(new Set());
+    const incoming = signature(plan?.cards ?? []);
+    setCards((current) => (signature(current) === incoming ? current : (plan?.cards ?? [])));
   }, [plan]);
 
+  // Nothing to review means nothing to show: confirm closes the sheet.
   useEffect(() => {
-    input.current?.focus();
-  }, []);
+    if (cards.length === 0) setView("chat");
+  }, [cards.length]);
 
-  const reviewing = cards.length > 0;
+  // The first drafts of a chat open themselves once. After that the counter is
+  // the door — a sheet that keeps stealing focus is a sheet you stop reading.
+  useEffect(() => {
+    if (autoOpened.current || cards.length === 0) return;
+    autoOpened.current = true;
+    setView("review");
+    setSeen(signature(cards));
+  }, [cards]);
+
+  useEffect(() => {
+    if (view !== "review") return;
+    setSeen(signature(cards));
+  }, [cards, view]);
+
+  useEffect(() => {
+    if (view !== "chat") return;
+    input.current?.focus();
+  }, [view]);
+
+  // Leaving with an unsaved edit would hand the next turn a version of the
+  // draft the person never approved.
+  useEffect(
+    () => () => {
+      if (saveTimer.current === undefined) return;
+      window.clearTimeout(saveTimer.current);
+      void onSavePlan(latest.current).catch(() => undefined);
+    },
+    [onSavePlan],
+  );
+
+  const unseen = cards.length > 0 && view === "chat" && signature(cards) !== seen;
   const gapped = cards.filter((card) => checkSpecGaps(card).length > 0).length;
+
+  const save = (next: DraftCard[]) => {
+    if (saveTimer.current !== undefined) window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => {
+      saveTimer.current = undefined;
+      void onSavePlan(next).catch(() => undefined);
+    }, 500);
+  };
+
+  const edit = (index: number, patch: Partial<DraftCard>) => {
+    const next = cards.map((item, i) => (i === index ? { ...item, ...patch } : item));
+    setCards(next);
+    save(next);
+  };
 
   const send = () => {
     const text = draft.trim();
@@ -69,164 +139,211 @@ export function PlanPanel({
     onSend(text);
   };
 
+  const close = () => {
+    if (saveTimer.current !== undefined) {
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = undefined;
+      void onSavePlan(latest.current).catch(() => undefined);
+    }
+    setView("chat");
+  };
+
   return (
     <aside
       className="flex w-[400px] shrink-0 flex-col border-l border-line bg-surface min-h-0 max-[820px]:w-[86vw]"
       aria-label="Orchestrator"
     >
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
-        <span className="grid size-6 place-items-center rounded-md bg-[#f1f1f3]">
-          <Sparkles className="size-3.5 text-ink-soft" />
-        </span>
-        <h2 className="text-[13.5px] font-semibold text-ink">Orchestrator</h2>
+        {view === "review" ? (
+          <>
+            <button
+              type="button"
+              onClick={close}
+              className="grid size-6 place-items-center rounded-md text-ink-soft hover:bg-[#f1f1f3] hover:text-ink"
+              aria-label="Back to the chat"
+            >
+              <ChevronLeft className="size-4" />
+            </button>
+            <h2 className="text-[13.5px] font-semibold text-ink">Review the plan</h2>
+            <span className="ml-auto text-[12px] text-ink-faint">
+              {cards.length} card{cards.length === 1 ? "" : "s"}
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="grid size-6 place-items-center rounded-md bg-[#f1f1f3]">
+              <Sparkles className="size-3.5 text-ink-soft" />
+            </span>
+            <h2 className="text-[13.5px] font-semibold text-ink">Orchestrator</h2>
 
-        <button
-          type="button"
-          onClick={onReset}
-          disabled={messages.length === 0}
-          className="ml-auto flex items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] text-ink-soft hover:bg-[#f1f1f3] disabled:opacity-40"
-        >
-          <MessageSquarePlus className="size-3.5" />
-          New chat
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-md p-1 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
-          aria-label="Close orchestrator"
-        >
-          <X className="size-4" />
-        </button>
+            <button
+              type="button"
+              onClick={onReset}
+              disabled={messages.length === 0}
+              className="ml-auto flex items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] text-ink-soft hover:bg-[#f1f1f3] disabled:opacity-40"
+            >
+              <MessageSquarePlus className="size-3.5" />
+              New chat
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md p-1 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+              aria-label="Close orchestrator"
+            >
+              <X className="size-4" />
+            </button>
+          </>
+        )}
       </header>
 
-      <RepoStrip repo={repo} />
+      {view === "chat" ? (
+        <>
+          <RepoStrip repo={repo} />
 
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
-        {messages.length === 0 && !plan && !busy ? (
-          <EmptyState onStart={() => input.current?.focus()} />
-        ) : (
-          <div className="space-y-3 p-3">
-            {messages.map((message, index) => (
-              <Turn key={index} message={message} />
-            ))}
-
-            {busy && (
-              <p className="flex items-center gap-2 text-[13px] text-ink-faint">
-                <Loader2 className="size-3.5 animate-spin" />
-                {repo?.indexing ? "Indexing the repo, then planning…" : "Reading the repo…"}
-              </p>
-            )}
-
-            {error && (
-              <p className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-2.5 py-2 text-[12.5px] text-red-800">
-                <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-                {error}
-              </p>
-            )}
-
-            {reviewing && (
-              <div className="space-y-2.5 border-t border-line pt-3">
-                <div className="flex items-baseline justify-between">
-                  <h3 className="text-[13px] font-semibold text-ink">Review the plan</h3>
-                  <span className="text-[12px] text-ink-faint">
-                    {cards.length} card{cards.length === 1 ? "" : "s"}
-                  </span>
-                </div>
-
-                {cards.map((card, index) => (
-                  <CardRow
-                    key={index}
-                    card={card}
-                    checked={checked.has(index)}
-                    gaps={checkSpecGaps(card)}
-                    onToggle={() =>
-                      setChecked((current) => {
-                        const next = new Set(current);
-                        if (next.has(index)) next.delete(index);
-                        else next.add(index);
-                        return next;
-                      })
-                    }
-                    onChange={(patch) =>
-                      setCards((current) =>
-                        current.map((item, i) => (i === index ? { ...item, ...patch } : item)),
-                      )
-                    }
-                  />
+          <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
+            {messages.length === 0 && !plan && !busy ? (
+              <EmptyState onStart={() => input.current?.focus()} />
+            ) : (
+              <div className="space-y-3 p-3">
+                {messages.map((message, index) => (
+                  <Turn key={index} message={message} />
                 ))}
+
+                {busy && (
+                  <p className="flex items-center gap-2 text-[13px] text-ink-faint">
+                    <Loader2 className="size-3.5 animate-spin" />
+                    {repo?.indexing ? "Indexing the repo, then planning…" : "Reading the repo…"}
+                  </p>
+                )}
+
+                {error && (
+                  <p className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-2.5 py-2 text-[12.5px] text-red-800">
+                    <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                    {error}
+                  </p>
+                )}
               </div>
             )}
           </div>
-        )}
-      </div>
 
-      <footer className="shrink-0 border-t border-line p-2.5">
-        {reviewing ? (
-          <div className="flex items-center gap-2">
-            <span className="text-[12.5px] text-ink-faint">
-              {checked.size} of {cards.length} selected
-              {gapped > 0 && checked.size === 0 ? " · fix gaps to select" : ""}
-            </span>
-            <button
-              type="button"
-              disabled={saving || checked.size === 0}
-              onClick={async () => {
-                setSaving(true);
-                try {
-                  await onConfirm(
-                    cards.map((card, index) => ({ card, checked: checked.has(index) })),
-                  );
-                } finally {
-                  setSaving(false);
+          <footer className="shrink-0 border-t border-line p-2.5">
+            <div className="rounded-2xl border border-line bg-white p-2 transition-colors focus-within:border-ink-faint">
+              <textarea
+                ref={input}
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    send();
+                  }
+                }}
+                rows={2}
+                placeholder={
+                  plan?.questions?.length
+                    ? "Answer the questions…"
+                    : "Tell me what should be built…"
                 }
-              }}
-              className="ml-auto rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-white disabled:opacity-40"
-            >
-              {saving ? "Creating…" : `Confirm ${checked.size || ""}`.trim()}
-            </button>
+                className="w-full resize-none bg-transparent px-1 py-1 text-[13.5px] text-ink outline-none placeholder:text-ink-faint"
+              />
+              <div className="flex items-center gap-2 px-1 pt-1">
+                <span className="shrink-0 whitespace-nowrap rounded-full bg-[#f1f1f3] px-1.5 py-0.5 text-[11px] font-medium text-ink-soft">
+                  repo only
+                </span>
+                <span className="truncate text-[11.5px] text-ink-faint">
+                  Enter to send · Shift+Enter for a new line
+                </span>
+
+                <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                  {cards.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setView("review")}
+                      className="relative flex items-center gap-1 rounded-full border border-line px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-[#f1f1f3] hover:text-ink"
+                      aria-label={`Review ${cards.length} drafted card${cards.length === 1 ? "" : "s"}`}
+                    >
+                      <ListChecks className="size-3.5" />
+                      {cards.length}
+                      {unseen && (
+                        <span
+                          className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-ink"
+                          aria-hidden
+                        />
+                      )}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={send}
+                    disabled={busy || !draft.trim()}
+                    aria-label="Send"
+                    className="grid size-7 place-items-center rounded-full bg-ink text-white disabled:opacity-30"
+                  >
+                    {busy ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <ArrowUp className="size-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </footer>
+        </>
+      ) : (
+        <>
+          <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
+            <p className="px-1 text-[12px] leading-snug text-ink-faint">
+              {gapped > 0
+                ? `${gapped} card${gapped === 1 ? "" : "s"} still missing a field — fix it here before running.`
+                : "Edit anything before you confirm. Ticked cards go to Todo and start; the rest are kept as drafts."}
+            </p>
+
+            {cards.map((card, index) => (
+              <CardRow
+                key={card.id || index}
+                card={card}
+                checked={checked.has(card.id)}
+                gaps={checkSpecGaps(card)}
+                onToggle={() =>
+                  setChecked((current) => {
+                    const next = new Set(current);
+                    if (next.has(card.id)) next.delete(card.id);
+                    else next.add(card.id);
+                    return next;
+                  })
+                }
+                onChange={(patch) => edit(index, patch)}
+              />
+            ))}
           </div>
-        ) : (
-          <div className="rounded-2xl border border-line bg-white p-2 transition-colors focus-within:border-ink-faint">
-            <textarea
-              ref={input}
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey) {
-                  event.preventDefault();
-                  send();
-                }
-              }}
-              rows={2}
-              placeholder={
-                plan?.questions?.length ? "Answer the questions…" : "Tell me what should be built…"
-              }
-              className="w-full resize-none bg-transparent px-1 py-1 text-[13.5px] text-ink outline-none placeholder:text-ink-faint"
-            />
-            <div className="flex items-center gap-2 px-1 pt-1">
-              <span className="shrink-0 whitespace-nowrap rounded-full bg-[#f1f1f3] px-1.5 py-0.5 text-[11px] font-medium text-ink-soft">
-                repo only
-              </span>
-              <span className="truncate text-[11.5px] text-ink-faint">
-                Enter to send · Shift+Enter for a new line
+
+          <footer className="shrink-0 border-t border-line p-2.5">
+            <div className="flex items-center gap-2">
+              <span className="text-[12.5px] text-ink-faint">
+                {checked.size} of {cards.length} selected
+                {gapped > 0 && checked.size === 0 ? " · fix gaps to select" : ""}
               </span>
               <button
                 type="button"
-                onClick={send}
-                disabled={busy || !draft.trim()}
-                aria-label="Send"
-                className="ml-auto grid size-7 place-items-center rounded-full bg-ink text-white disabled:opacity-30"
+                disabled={saving || checked.size === 0}
+                onClick={async () => {
+                  setSaving(true);
+                  try {
+                    await onConfirm(cards.map((card) => ({ card, checked: checked.has(card.id) })));
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+                className="ml-auto rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-white disabled:opacity-40"
               >
-                {busy ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <ArrowUp className="size-4" />
-                )}
+                {saving ? "Creating…" : `Confirm ${checked.size || ""}`.trim()}
               </button>
             </div>
-          </div>
-        )}
-      </footer>
+          </footer>
+        </>
+      )}
     </aside>
   );
 }

@@ -1,4 +1,4 @@
-import type { Conversation } from "../../orchestrator/types.js";
+import type { Conversation, DraftCard } from "../../orchestrator/types.js";
 
 export type State =
   | "proposed"
@@ -155,6 +155,23 @@ export function createApi(token: string) {
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
         throw new BoardError(body.error ?? `plan failed (${response.status})`, response.status);
+      }
+      return ((await response.json()) as { conversation: Conversation }).conversation;
+    },
+
+    /** An edit made in the review sheet, so the next turn sees the person's wording. */
+    async savePlan(cards: DraftCard[]): Promise<Conversation> {
+      const response = await fetch("/api/orchestrator/plan", {
+        method: "PUT",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ cards }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not save the draft (${response.status})`,
+          response.status,
+        );
       }
       return ((await response.json()) as { conversation: Conversation }).conversation;
     },
