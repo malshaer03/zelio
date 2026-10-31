@@ -7,11 +7,13 @@ export function TopBar({
   repo,
   total,
   onPlan,
+  planOpen,
 }: {
   connected: boolean;
   repo: string;
   total: number;
   onPlan: () => void;
+  planOpen: boolean;
 }) {
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-4">
@@ -39,7 +41,13 @@ export function TopBar({
         <button
           type="button"
           onClick={onPlan}
-          className="flex items-center gap-1.5 rounded-md bg-ink px-2.5 py-1.5 text-[12.5px] font-medium text-white"
+          aria-pressed={planOpen}
+          className={cn(
+            "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[12.5px] font-medium",
+            planOpen
+              ? "bg-ink text-white"
+              : "border border-line bg-surface text-ink hover:bg-[#f1f1f3]",
+          )}
         >
           <Sparkles className="size-3.5" />
           Plan
