@@ -1,4 +1,10 @@
 export interface DraftCard {
+  /**
+   * Stable within a conversation, assigned by the server and never by the
+   * model's own numbering: it is how a later turn says "card 2 is the one I
+   * mean" and how a review sheet knows a card was edited rather than replaced.
+   */
+  id: string;
   title: string;
   goal: string;
   out_of_scope: string;

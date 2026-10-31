@@ -9,6 +9,7 @@ const PORT = 7400;
 const HOST = `127.0.0.1:${PORT}`;
 
 const CARD = {
+  id: "c1",
   title: "Add title search",
   goal: "Find a ticket by part of its title.",
   out_of_scope: "Searching comments.",
@@ -77,10 +78,10 @@ describe("reading the orchestrator's output", () => {
     expect(() => validatePlan(plan)).toThrow(/missing goal/);
   });
 
-  it("refuses asking and drafting in the same turn", () => {
-    expect(() => validatePlan({ reply: "", questions: ["Which?"], cards: [{ ...CARD }] })).toThrow(
-      /both asked/,
-    );
+  it("accepts asking and drafting in the same turn", () => {
+    const plan = validatePlan({ reply: "", questions: ["Which?"], cards: [{ ...CARD }] });
+    expect(plan.questions).toEqual(["Which?"]);
+    expect(plan.cards).toHaveLength(1);
   });
 });
 
