@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://lefthook.dev/schema.json
 #
-# Hooks are installed by `npm install` (the `prepare` script runs `lefthook install`).
+# Hooks are installed by `pnpm install` (the `prepare` script runs `lefthook install`).
 # Requires the gitleaks binary: `brew install gitleaks` (macOS) or see gitleaks releases.
 
 pre-commit:
@@ -12,12 +12,12 @@ pre-commit:
 
     - name: fmt
       glob: "*.{js,jsx,ts,tsx,mjs,cjs,json,jsonc,md,yml,yaml}"
-      run: npx oxfmt {staged_files}
+      run: pnpm exec oxfmt {staged_files}
       stage_fixed: true
 
     - name: lint
       glob: "*.{js,jsx,ts,tsx,mjs,cjs}"
-      run: npx oxlint {staged_files}
+      run: pnpm exec oxlint {staged_files}
 
 pre-push:
   jobs:
@@ -25,4 +25,4 @@ pre-push:
       run: gitleaks git --redact --verbose
 
     - name: lint-all
-      run: npx oxlint .
+      run: pnpm exec oxlint .
