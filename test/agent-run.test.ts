@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ZelioDb, type Ticket } from "../src/db/db.js";
-import { PiRpcRuntime } from "../src/run/pi-rpc.js";
+import { PiRpcRuntime, runToolLabel } from "../src/run/pi-rpc.js";
 import type { AgentEvent, AgentRuntime, RunStatus } from "../src/run/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
@@ -91,6 +91,30 @@ function gatedEvents(
   })();
 }
 
+/**
+ * Starts a command, waits for the board to attach, prints one long line, then
+ * holds the run open until the test is done reading the stream.
+ */
+async function* streamingEvents(
+  onGate: (release: () => void) => void,
+  onHold: (resume: () => void) => void,
+): AsyncGenerator<AgentEvent> {
+  yield {
+    type: "tool_start",
+    tool: "bash",
+    args: { command: "cd /repo/.zelio/worktrees/T-1 && pnpm test" },
+    label: "Running pnpm test",
+  };
+  await new Promise<void>((resolve) => onGate(resolve));
+  yield {
+    // A long single line must keep its end, like a real terminal.
+    type: "tool_output",
+    tool: "bash",
+    text: `${"x".repeat(600)}PASS src/top-bar.test.tsx\n`,
+  };
+  await new Promise<void>((resolve) => onHold(resolve));
+}
+
 function queued(db: ZelioDb): Ticket {
   const ticket = db.createTicket({
     title: "Add email digests",
@@ -122,6 +146,25 @@ async function waitFor(check: () => boolean, label: string): Promise<void> {
   throw new Error(`${label} never happened`);
 }
 
+describe("run labels", () => {
+  it("shows the command, not the worktree path it starts with", () => {
+    const label = runToolLabel("bash", {
+      command:
+        "cd /Users/someone/Desktop/apps/side-hustles/zelio/.zelio/worktrees/T-ed1ee811 && pnpm exec vitest run test/top-bar.test.tsx",
+    });
+
+    expect(label.startsWith("Running ")).toBe(true);
+    expect(label).not.toContain(".zelio/worktrees");
+    expect(label).toContain("pnpm exec vitest run");
+  });
+
+  it("leaves a command that does not cd alone", () => {
+    expect(runToolLabel("bash", { command: "git status --short" })).toBe(
+      "Running git status --short",
+    );
+  });
+});
+
 describe("the pi runtime", () => {
   it("turns the RPC stream into text, tool and lifecycle events", async () => {
     const dir = tempDir();
@@ -130,10 +173,16 @@ describe("the pi runtime", () => {
       harness,
       `#!/usr/bin/env node
 const emit = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+const result = (text) => ({ content: [{ type: "text", text }], details: {} });
 process.stdin.once("data", () => {
   emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "working" } });
-  emit({ type: "tool_execution_start", toolName: "read", args: { path: "README.md" } });
-  emit({ type: "tool_execution_end", toolName: "read", isError: false });
+  emit({ type: "tool_execution_start", toolCallId: "c1", toolName: "read", args: { path: "README.md" } });
+  emit({ type: "tool_execution_end", toolCallId: "c1", toolName: "read", result: result("file body"), isError: false });
+  // bash reports its whole output so far; only the new part should be forwarded.
+  emit({ type: "tool_execution_start", toolCallId: "c2", toolName: "bash", args: { command: "cd /repo/.zelio/worktrees/T-1 && pnpm test" } });
+  emit({ type: "tool_execution_update", toolCallId: "c2", toolName: "bash", partialResult: result("line one\\n") });
+  emit({ type: "tool_execution_update", toolCallId: "c2", toolName: "bash", partialResult: result("line one\\nline two\\n") });
+  emit({ type: "tool_execution_end", toolCallId: "c2", toolName: "bash", result: result("line one\\nline two\\ndone\\n"), isError: false });
   emit({ type: "agent_settled" });
 });
 process.stdin.on("end", () => process.exit(0));
@@ -154,7 +203,18 @@ setTimeout(() => process.exit(0), 5000);
         args: { path: "README.md" },
         label: "Reading README.md",
       },
+      { type: "tool_output", tool: "read", text: "file body" },
       { type: "tool_end", tool: "read", isError: false },
+      {
+        type: "tool_start",
+        tool: "bash",
+        args: { command: "cd /repo/.zelio/worktrees/T-1 && pnpm test" },
+        label: "Running pnpm test",
+      },
+      { type: "tool_output", tool: "bash", text: "line one\n" },
+      { type: "tool_output", tool: "bash", text: "line two\n" },
+      { type: "tool_output", tool: "bash", text: "done\n" },
+      { type: "tool_end", tool: "bash", isError: false },
       { type: "settled" },
       { type: "exit", code: 0, stderr: "", timedOut: false },
     ]);
@@ -389,22 +449,21 @@ describe("starting a ticket", () => {
     const token = generateToken();
     const ticket = queued(db);
     let release: (() => void) | undefined;
+    let subscribed: (() => void) | undefined;
 
     const runtime: AgentRuntime = {
       spawn() {
         return {
           aborted: false,
           abort() {},
-          events: gatedEvents(
-            {
-              type: "tool_start",
-              tool: "read",
-              args: { path: "README.md" },
-              label: "Reading README.md",
-            },
-            { type: "exit", code: 0, stderr: "", timedOut: false },
+          // The output is emitted only after the board is listening, so this
+          // test measures the stream rather than the replay of past statuses.
+          events: streamingEvents(
             (resolve) => {
               release = resolve;
+            },
+            (resolve) => {
+              subscribed = resolve;
             },
           ),
         };
@@ -424,22 +483,29 @@ describe("starting a ticket", () => {
     const reader = stream.body!.getReader();
     const decoder = new TextDecoder();
     let buffered = "";
+    // Let the board attach before the run prints anything.
+    release?.();
 
     const deadline = Date.now() + 5000;
-    while (!buffered.includes("Reading README.md") && Date.now() < deadline) {
+    while (!buffered.includes("PASS src/top-bar.test.tsx") && Date.now() < deadline) {
       // oxlint-disable-next-line no-await-in-loop
       const { value, done } = await reader.read();
       if (done) break;
       buffered += decoder.decode(value, { stream: true });
     }
     await reader.cancel();
-    release?.();
+    await waitFor(() => typeof subscribed === "function", "the run to hold");
+    subscribed?.();
     await waitForRun(db, ticket.id);
 
     expect(buffered).toContain("event: run_status");
     expect(buffered).toContain(ticket.id);
-    expect(buffered).toContain("Reading README.md");
-    expect(buffered).toContain("▸ Reading README.md");
+    expect(buffered).toContain("Running pnpm test");
+    // The tail is output, not a second copy of the label.
+    expect(buffered).toContain("PASS src/top-bar.test.tsx");
+    expect(buffered).toContain("…");
+    expect(buffered).not.toContain("x".repeat(500));
+    expect(buffered).not.toContain("▸");
   });
 
   it("cancels the process but keeps the worktree", async () => {
@@ -507,12 +573,12 @@ describe("run activity on the board", () => {
           tool: "bash",
           startedAt: Date.now(),
           phase: "running",
-          tail: ["▸ Running pnpm test", "PASS src/app.test.ts"],
+          tail: ["PASS src/app.test.ts", "3 passed"],
         },
       }),
     });
 
-    expect(readRunStatus(event)?.tail).toEqual(["▸ Running pnpm test", "PASS src/app.test.ts"]);
+    expect(readRunStatus(event)?.tail).toEqual(["PASS src/app.test.ts", "3 passed"]);
   });
 
   it("shows the live label without calling it ticket status", () => {

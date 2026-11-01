@@ -5,6 +5,7 @@
 export type AgentEvent =
   | { type: "text"; text: string }
   | { type: "tool_start"; tool: string; args: unknown; label: string }
+  | { type: "tool_output"; tool: string; text: string }
   | { type: "tool_end"; tool: string; isError: boolean }
   | { type: "settled" }
   | { type: "exit"; code: number | null; stderr: string; timedOut: boolean };
