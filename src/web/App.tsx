@@ -5,6 +5,7 @@ import type { ChatMessage, DraftCard, Plan } from "../orchestrator/types.js";
 import { createApi, readToken, type RepoStatus } from "./lib/api";
 import { useBoard } from "./lib/use-board";
 import { usePanelOpen } from "./lib/use-panel-open";
+import { useTheme } from "./lib/use-theme";
 import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
 import { PlanPanel } from "./components/plan-panel";
@@ -14,6 +15,9 @@ import { TopBar } from "./components/top-bar";
 
 export function App() {
   const [token, setToken] = useState(readToken);
+  // Before the token gate: the gate is a surface too, and it should already be
+  // dark for someone who chose dark.
+  const { theme, toggleTheme } = useTheme();
   const {
     tickets,
     error,
@@ -161,10 +165,16 @@ export function App() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <TopBar connected={connected} repo="zelio" total={tickets.length} />
+      <TopBar
+        connected={connected}
+        repo="zelio"
+        total={tickets.length}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+      />
 
       {error && (
-        <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-[13px] text-red-800">
+        <div className="border-b border-danger-line bg-danger-surface px-4 py-2 text-[13px] text-danger-ink">
           {error} — is the `zelio` process still running?
         </div>
       )}
@@ -208,7 +218,7 @@ export function App() {
           <button
             type="button"
             onClick={() => setPanelOpen(true)}
-            className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+            className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-subtle hover:text-ink"
             aria-label="Open orchestrator"
             aria-expanded={false}
             title="Open orchestrator"
