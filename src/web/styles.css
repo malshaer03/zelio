@@ -4,18 +4,84 @@
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
 
+  /*
+   * Every colour the board paints comes from a token here, and the dark theme
+   * is the same list of names with different values. A component never has to
+   * know which theme is on: it asks for "surface" and gets paper or graphite.
+   */
   --color-canvas: #f6f6f8;
   --color-surface: #ffffff;
+  --color-subtle: #f1f1f3;
   --color-ink: #16171c;
   --color-ink-soft: #6b6e7a;
   --color-ink-faint: #94979f;
   --color-line: #e7e7ea;
   --color-line-strong: #d9d9de;
+  --color-selection: #dfe7ff;
+
+  /* The scrim behind a dialog. Its own token because "dim the board" is not
+     the same job as "draw a line on it". */
+  --color-scrim: rgb(16 18 25 / 0.28);
+
+  /*
+   * Meaning, not palette. An alert reads as red in both themes; only the
+   * lightness of the surface under it changes.
+   */
+  --color-info-surface: #eff4ff;
+  --color-info-line: #dbe6ff;
+  --color-info-ink: #1d4ed8;
+  --color-ok-surface: #effaf5;
+  --color-ok-line: #cfeade;
+  --color-ok-ink: #047857;
+  --color-warn-surface: #fdf7ec;
+  --color-warn-line: #f4e6c9;
+  --color-warn-ink: #92400e;
+  --color-danger-surface: #fdf1f1;
+  --color-danger-line: #f8d9d9;
+  --color-danger-ink: #b91c1c;
 
   --radius-card: 12px;
 }
 
+/*
+ * Dark is a palette swap on the same names. `[data-theme]` sits in the base
+ * layer, which is emitted after `@theme`'s `:root`, so these values win without
+ * every component carrying a second `dark:` class.
+ */
 @layer base {
+  :root {
+    /* Native controls, scrollbars and form widgets follow the board. */
+    color-scheme: light;
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+
+    --color-canvas: #0f1013;
+    --color-surface: #171821;
+    --color-subtle: #23252f;
+    --color-ink: #e9eaef;
+    --color-ink-soft: #a3a7b4;
+    --color-ink-faint: #737886;
+    --color-line: #282a36;
+    --color-line-strong: #373a48;
+    --color-selection: #2c3a63;
+    --color-scrim: rgb(0 0 0 / 0.58);
+
+    --color-info-surface: #141c2b;
+    --color-info-line: #22314c;
+    --color-info-ink: #93c5fd;
+    --color-ok-surface: #12211b;
+    --color-ok-line: #1d3a2e;
+    --color-ok-ink: #6ee7b7;
+    --color-warn-surface: #241f13;
+    --color-warn-line: #3a3020;
+    --color-warn-ink: #fcd34d;
+    --color-danger-surface: #251618;
+    --color-danger-line: #3b2225;
+    --color-danger-ink: #fca5a5;
+  }
+
   html {
     /* Railway-ish density: comfortable, not cramped. */
     font-size: 15px;
@@ -28,7 +94,7 @@
   }
 
   ::selection {
-    background: #dfe7ff;
+    background: var(--color-selection);
   }
 }
 
@@ -39,6 +105,7 @@
  */
 [data-column] {
   --accent: #6b7280;
+  --accent-ink: #ffffff;
   --tint: #f4f4f6;
   --tint-line: #e7e7ea;
 }
@@ -67,12 +134,54 @@
   --tint-line: #cfeade;
 }
 
+/*
+ * On dark the accents have to get lighter to stay legible on the tint, which
+ * flips the pill's text from white to near-black: a status label is a fill, and
+ * the text on a fill is the other end of the palette.
+ */
+[data-theme="dark"] [data-column] {
+  --accent: #9aa0ab;
+  --accent-ink: #101116;
+  --tint: #191a21;
+  --tint-line: #24262f;
+}
+
+[data-theme="dark"] [data-column="in_progress"] {
+  --accent: #60a5fa;
+  --accent-ink: #0b1220;
+  --tint: #141b28;
+  --tint-line: #1f2c42;
+}
+
+[data-theme="dark"] [data-column="blocked"] {
+  --accent: #f87171;
+  --accent-ink: #1a0f10;
+  --tint: #251618;
+  --tint-line: #3b2225;
+}
+
+[data-theme="dark"] [data-column="review"] {
+  --accent: #fbbf24;
+  --accent-ink: #1d1607;
+  --tint: #241f13;
+  --tint-line: #3a3020;
+}
+
+[data-theme="dark"] [data-column="done"] {
+  --accent: #34d399;
+  --accent-ink: #06201a;
+  --tint: #12211b;
+  --tint-line: #1d3a2e;
+}
+
 @utility accent-text {
   color: var(--accent);
 }
 
-@utility accent-bg {
+/* A filled accent surface, with the text colour that stays readable on it. */
+@utility accent-pill {
   background-color: var(--accent);
+  color: var(--accent-ink);
 }
 
 @utility column-shell {
@@ -142,10 +251,10 @@
 
 @keyframes zelio-drafts-pulse {
   from {
-    box-shadow: 0 0 0 1px rgb(22 23 28 / 0.35);
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-ink) 35%, transparent);
   }
   to {
-    box-shadow: 0 0 0 5px rgb(22 23 28 / 0);
+    box-shadow: 0 0 0 5px color-mix(in oklab, var(--color-ink) 0%, transparent);
   }
 }
 
