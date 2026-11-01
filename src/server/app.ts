@@ -9,14 +9,25 @@ import {
   MAX_CARDS,
   OrchestratorError,
   assignIds,
+  fallbackHandoff,
   normaliseCard,
   runOrchestrator,
+  summarizeConversation,
   type BoardTicket,
 } from "../orchestrator/runtime.js";
-import type { ChatMessage, DraftCard, Plan, TurnStatus } from "../orchestrator/types.js";
+import type { ChatMessage, DraftCard, Handoff, Plan, TurnStatus } from "../orchestrator/types.js";
 import { buildIndex, readHead, renderBrief, type RepoIndex } from "../repo/index.js";
 import { WorktreeError, ensureWorktree, type Worktree } from "../run/worktree.js";
 import { createAuth } from "./auth.js";
+
+export interface SummaryRequest {
+  messages: ChatMessage[];
+  plan: Plan | null;
+  board: BoardTicket[];
+  conversationId: string;
+  priorSummary: string | null;
+  onStatus?: (status: TurnStatus) => void;
+}
 
 export interface AppOptions {
   db: ZelioDb;
@@ -33,7 +44,14 @@ export interface AppOptions {
     draft: Plan | null,
     board: BoardTicket[],
     onStatus?: (status: TurnStatus) => void,
+    handoff?: Handoff | null,
   ) => Promise<Plan>;
+  /** Injected in tests so the handoff summary does not spawn a subprocess. */
+  summarize?: (request: SummaryRequest) => Promise<string>;
+  /** Harness command for both passes. Defaults to ZELIO_HARNESS, then `pi`. */
+  harness?: string;
+  /** How long the handoff summary gets before the fallback takes over. */
+  summaryTimeoutMs?: number;
   /** Injected in tests so the index does not touch the real filesystem. */
   index?: () => Promise<RepoIndex>;
   /** Warm the index as soon as the server starts. The CLI asks for it. */
@@ -58,6 +76,9 @@ export function createApp({
   webRoot,
   repoRoot,
   plan,
+  summarize,
+  harness,
+  summaryTimeoutMs,
   index: indexOverride,
   indexOnStart,
 }: AppOptions) {
@@ -98,7 +119,39 @@ export function createApp({
       draft: Plan | null,
       board: BoardTicket[],
       onStatus?: (status: TurnStatus) => void,
-    ) => runOrchestrator({ repoRoot: root, messages, brief, plan: draft, board, onStatus }));
+      handoff?: Handoff | null,
+    ) =>
+      runOrchestrator({
+        repoRoot: root,
+        messages,
+        brief,
+        plan: draft,
+        board,
+        handoff,
+        command: harness,
+        onStatus,
+      }));
+
+  // A test that injected the planner explicitly asked for no subprocess. Only
+  // an explicitly named harness (or a summary injection) opts back in.
+  const harnessNamed = harness !== undefined || process.env.ZELIO_HARNESS !== undefined;
+  const runSummary =
+    summarize ??
+    (plan && !harnessNamed
+      ? async () => {
+          throw new OrchestratorError("harness", "no summary harness in this test");
+        }
+      : (request: SummaryRequest) =>
+          summarizeConversation({
+            repoRoot: root,
+            messages: request.messages,
+            plan: request.plan,
+            board: request.board,
+            priorSummary: request.priorSummary,
+            command: harness,
+            timeoutMs: summaryTimeoutMs,
+            onStatus: request.onStatus,
+          }));
 
   /**
    * The repo map, cached against `git HEAD`. Built once at startup, rebuilt
@@ -260,14 +313,69 @@ export function createApp({
     if (text.length > MAX_MESSAGE_CHARS) return c.json({ error: "message too long" }, 400);
     if (planning) return c.json({ error: "the orchestrator is already planning" }, 409);
 
-    const conversation = db.appendMessage("user", text);
-    if (conversation.messages.length > MAX_MESSAGES) {
-      return c.json({ error: "too many messages, start a new chat" }, 400);
-    }
-
     planning = true;
     publish({ label: "Thinking", tool: null });
     try {
+      let conversation = db.activeConversation();
+      // Accepted cards are tickets. Without them the planner re-proposes
+      // work the person already said yes to, in the same words.
+      const board: BoardTicket[] = db.listTickets().map((ticket) => ({
+        id: ticket.id,
+        title: ticket.title,
+        state: ticket.state,
+      }));
+      let draft = conversation.plan;
+      let handoff: Handoff | null =
+        conversation.summary && conversation.summaryFrom
+          ? { conversationId: conversation.summaryFrom, summary: conversation.summary }
+          : null;
+
+      if (conversation.messages.length >= MAX_MESSAGES) {
+        const ended = conversation;
+        const count = ended.messages.length;
+        let summary: string;
+
+        // The summary is an optimisation, never a gate. A failed or slow pass
+        // still hands the new chat a deterministic record and lets the turn run.
+        try {
+          summary = await runSummary({
+            messages: ended.messages,
+            plan: ended.plan,
+            board,
+            conversationId: ended.id,
+            priorSummary: ended.summaryFrom ? (ended.summary ?? null) : null,
+            onStatus: publish,
+          });
+          if (!summary.trim()) {
+            throw new OrchestratorError("output", "the summariser returned nothing");
+          }
+        } catch {
+          summary = fallbackHandoff({
+            messages: ended.messages,
+            plan: ended.plan,
+            board,
+            conversationId: ended.id,
+            priorSummary: ended.summaryFrom ? (ended.summary ?? null) : null,
+          });
+        }
+
+        // The old row keeps its own final summary. The new row inherits it so
+        // every later turn in this chat still knows what carried over.
+        db.setSummary(ended.id, summary, null);
+        const fresh = db.newConversation({ summary, from: ended.id });
+        db.appendMessage(
+          "assistant",
+          `Continuing in a new chat — ${count} messages carried over.`,
+          "note",
+          fresh.id,
+        );
+        conversation = db.appendMessage("user", text, "message", fresh.id);
+        draft = ended.plan;
+        handoff = { conversationId: ended.id, summary, messageCount: count };
+      } else {
+        conversation = db.appendMessage("user", text, "message", conversation.id);
+      }
+
       // Waiting here is usually free: the index is built at startup and the
       // head check is one git call. It is the difference between a warm map and
       // a 30s repo tour, so it is worth the wait.
@@ -275,24 +383,19 @@ export function createApp({
       const drafted = await runPlan(
         conversation.messages,
         index ? renderBrief(index) : "",
-        conversation.plan,
-        // Accepted cards are tickets. Without them the planner re-proposes
-        // work the person already said yes to, in the same words.
-        db.listTickets().map((ticket) => ({
-          id: ticket.id,
-          title: ticket.title,
-          state: ticket.state,
-        })),
+        draft,
+        board,
         publish,
+        handoff,
       );
       // Card identity is the server's, not the model's: the draft it just wrote
       // has to line up with the draft a person may already be editing.
-      const next = assignIds(drafted, conversation.plan);
+      const next = assignIds(drafted, draft);
       // The assistant turn is the prose plus the questions: what a person
       // actually reads. The cards live in `plan`, not in the transcript.
       const said = [next.reply, ...next.questions].filter(Boolean).join("\n\n");
-      if (said) db.appendMessage("assistant", said);
-      return c.json({ conversation: db.setPlan(next) });
+      if (said) db.appendMessage("assistant", said, "message", conversation.id);
+      return c.json({ conversation: db.setPlan(next, conversation.id) });
     } finally {
       planning = false;
       publish(null);

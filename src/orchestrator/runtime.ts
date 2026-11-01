@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 
-import { ORCHESTRATOR_PROMPT } from "./prompt.js";
-import type { ChatMessage, DraftCard, Plan, TurnStatus } from "./types.js";
+import { ORCHESTRATOR_PROMPT, SUMMARY_PROMPT } from "./prompt.js";
+import type { ChatMessage, DraftCard, Handoff, Plan, TurnStatus } from "./types.js";
 
 /**
  * Runs the orchestrator as a subprocess and returns its plan.
@@ -45,6 +45,8 @@ export interface RunOptions {
    * cards were accepted, not what they became.
    */
   board?: BoardTicket[];
+  /** The summary carried over from a conversation that reached its limit. */
+  handoff?: Handoff | null;
   /** Defaults to ZELIO_HARNESS or `pi`. */
   command?: string;
   timeoutMs?: number;
@@ -54,6 +56,21 @@ export interface RunOptions {
    */
   onStatus?: (status: TurnStatus) => void;
 }
+
+export interface SummaryOptions {
+  repoRoot: string;
+  messages: ChatMessage[];
+  plan?: Plan | null;
+  board?: BoardTicket[];
+  /** A summary this conversation inherited, so a second handoff does not lose it. */
+  priorSummary?: string | null;
+  command?: string;
+  timeoutMs?: number;
+  onStatus?: (status: TurnStatus) => void;
+}
+
+/** A summary is allowed to take a while, but never as long as a planning turn. */
+export const SUMMARY_TIMEOUT_MS = 30_000;
 
 // Read-only tools only. `bash`, `edit` and `write` are absent on purpose: a
 // planner that can run commands is a planner that can "just fix it". The two
@@ -119,21 +136,49 @@ export function toolLabel(tool: string, args: unknown): string {
 
 export function buildPrompt(
   messages: ChatMessage[],
+  brief?: string,
+  plan?: Plan | null,
+  board?: BoardTicket[],
+  handoff?: Handoff | null,
+): string;
+export function buildPrompt(
+  messages: ChatMessage[],
+  brief?: string,
+  plan?: Plan | null,
+  board?: BoardTicket[],
+  summary?: string | null,
+  conversationId?: string,
+): string;
+export function buildPrompt(
+  messages: ChatMessage[],
   brief = "",
   plan: Plan | null = null,
   board: BoardTicket[] = [],
+  handoff: Handoff | string | null = null,
+  conversationId?: string,
 ): string {
-  const last = messages.at(-1);
+  // Notes are records for the panel (a handoff divider), not things either
+  // person said. They are stored in the transcript but not replayed as speech.
+  const conversation = messages.filter((message) => message.kind !== "note");
+  const last = conversation.at(-1);
   const opening = last?.content ?? "";
 
   const transcript =
-    messages.length <= 1
+    conversation.length <= 1
       ? opening
-      : `Conversation so far:\n\n${messages
+      : `Conversation so far:\n\n${conversation
           .map((message) => `${message.role === "user" ? "Person" : "You"}: ${message.content}`)
           .join("\n\n")}\n\nRespond to the last message. Keep every earlier constraint.`;
 
-  const parts = [transcript];
+  const parts: string[] = [];
+  const carried = renderHandoff(
+    typeof handoff === "string"
+      ? { summary: handoff, conversationId: conversationId ?? "the previous conversation" }
+      : handoff,
+  );
+  if (carried) parts.push(carried);
+  parts.push(transcript);
+
   const draft = plan ? renderDraft(plan) : "";
   if (draft) parts.push(draft);
   const tickets = renderBoard(board);
@@ -144,6 +189,90 @@ export function buildPrompt(
     );
   }
   return parts.join("\n\n");
+}
+
+/**
+ * The context the new chat starts with. The summary is inline because the
+ * planner's tools can read files but not the local database; the old id is a
+ * reference to the full record, never a substitute for the content.
+ */
+export function renderHandoff(handoff: Handoff | null | undefined): string {
+  const summary = handoff?.summary.trim();
+  if (!handoff || !summary) return "";
+
+  const count = handoff.messageCount
+    ? ` It compresses ${handoff.messageCount} earlier message${handoff.messageCount === 1 ? "" : "s"}.`
+    : "";
+
+  return `<handoff from-conversation="${handoff.conversationId}">
+This chat continues from an earlier conversation. The summary below is what carries over.${count} The full transcript still exists in the local SQLite database under conversation id ${handoff.conversationId}. You cannot query SQLite with your tools, so the summary is the record you have; the id is only a reference for the person.
+
+<summary>
+${summary}
+</summary>
+</handoff>`;
+}
+
+export interface FallbackHandoffOptions {
+  messages: ChatMessage[];
+  plan?: Plan | null;
+  board?: BoardTicket[];
+  conversationId: string;
+  priorSummary?: string | null;
+}
+
+/** The first message, the last four turns, the draft, the board, and the old id. */
+const messageLine = (message: ChatMessage): string =>
+  `${message.role === "user" ? "Person" : "You"}: ${message.content}`;
+
+export function fallbackHandoff(options: FallbackHandoffOptions): string {
+  const messages = options.messages.filter((message) => message.kind !== "note");
+
+  // Group a turn as a person message plus whatever the planner said back, so
+  // "last 4 turns" means four exchanges rather than four rows.
+  const turns: ChatMessage[][] = [];
+  for (const message of messages) {
+    if (message.role === "user" || turns.length === 0) turns.push([message]);
+    else turns.at(-1)!.push(message);
+  }
+
+  const tail = turns.slice(-4).flat();
+  const first = messages[0];
+  const sections = [
+    `Fallback handoff from conversation ${options.conversationId}. The model summary could not be produced, so this is a deterministic record of the old chat.`,
+  ];
+
+  if (options.priorSummary?.trim()) {
+    sections.push(`Context inherited from an earlier handoff:\n${options.priorSummary.trim()}`);
+  }
+  if (first && !tail.includes(first)) sections.push(`First message:\n${messageLine(first)}`);
+  if (tail.length > 0) sections.push(`Last 4 turns:\n${tail.map(messageLine).join("\n")}`);
+
+  if (options.plan && options.plan.cards.length > 0) {
+    const cards = options.plan.cards
+      .map((card) =>
+        [
+          `- ${oneLine(card.title)}`,
+          `  goal: ${oneLine(card.goal)}`,
+          `  acceptance: ${oneLine(card.acceptance)}`,
+          `  likely_files: ${card.likely_files.join(", ") || "none yet"}`,
+        ].join("\n"),
+      )
+      .join("\n");
+    sections.push(`Draft plan on the table:\n${cards}`);
+  }
+
+  const board = (options.board ?? []).filter((ticket) => ticket.state !== "cancelled");
+  if (board.length > 0) {
+    sections.push(
+      `Board tickets:\n${board
+        .map((ticket) => `- ${ticket.id} [${ticket.state}] ${oneLine(ticket.title)}`)
+        .join("\n")}`,
+    );
+  }
+
+  sections.push(`Full transcript conversation id: ${options.conversationId}`);
+  return sections.join("\n\n");
 }
 
 /**
@@ -237,12 +366,60 @@ export function assignIds(plan: Plan, previous: Plan | null): Plan {
   return { ...plan, cards };
 }
 
-export async function runOrchestrator(options: RunOptions): Promise<Plan> {
-  const command = options.command ?? process.env.ZELIO_HARNESS ?? "pi";
-  const timeoutMs = options.timeoutMs ?? 240_000;
+function buildSummaryPrompt(options: SummaryOptions): string {
+  const messages = options.messages.filter((message) => message.kind !== "note");
+  const sections = [
+    `<conversation-transcript>\n${messages
+      .map((message) => `${message.role === "user" ? "Person" : "You"}: ${message.content}`)
+      .join("\n\n")}\n</conversation-transcript>`,
+  ];
 
+  if (options.priorSummary?.trim()) {
+    sections.push(`<inherited-summary>\n${options.priorSummary.trim()}\n</inherited-summary>`);
+  }
+
+  if (options.plan && options.plan.cards.length > 0) {
+    sections.push(
+      `<draft-plan>\n${options.plan.cards
+        .map((card) =>
+          [
+            `- ${oneLine(card.title)}`,
+            `  goal: ${oneLine(card.goal)}`,
+            `  out_of_scope: ${oneLine(card.out_of_scope)}`,
+            `  acceptance: ${oneLine(card.acceptance)}`,
+            `  likely_files: ${card.likely_files.join(", ") || "none yet"}`,
+          ].join("\n"),
+        )
+        .join("\n")}\n</draft-plan>`,
+    );
+  }
+
+  const board = (options.board ?? []).filter((ticket) => ticket.state !== "cancelled");
+  if (board.length > 0) {
+    sections.push(
+      `<board>\n${board
+        .map((ticket) => `- ${ticket.id} [${ticket.state}] ${oneLine(ticket.title)}`)
+        .join("\n")}\n</board>`,
+    );
+  }
+
+  return `${sections.join("\n\n")}\n\nWrite the handoff summary now.`;
+}
+
+interface HarnessOptions {
+  repoRoot: string;
+  command: string;
+  timeoutMs: number;
+  systemPrompt: string;
+  prompt: string;
+  id: string;
+  onStatus?: (status: TurnStatus) => void;
+}
+
+/** One harness process, one prompt, and the text it produced. */
+async function runHarness(options: HarnessOptions): Promise<string> {
   const child = spawn(
-    command,
+    options.command,
     [
       "--mode",
       "rpc",
@@ -257,7 +434,7 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
       "--tools",
       TOOLS,
       "--system-prompt",
-      ORCHESTRATOR_PROMPT,
+      options.systemPrompt,
     ],
     { cwd: options.repoRoot, stdio: ["pipe", "pipe", "pipe"] },
   );
@@ -274,7 +451,7 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill("SIGKILL");
-    }, timeoutMs);
+    }, options.timeoutMs);
 
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => {
@@ -334,7 +511,7 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
 
     child.on("error", (error) => {
       clearTimeout(timer);
-      reject(new OrchestratorError("harness", `${command}: ${error.message}`));
+      reject(new OrchestratorError("harness", `${options.command}: ${error.message}`));
     });
 
     child.on("exit", (code) => {
@@ -342,26 +519,59 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
       if (timedOut) return reject(new OrchestratorError("timeout", "the orchestrator timed out"));
       if (code !== 0 && !text.trim()) {
         const tail = stderr.trim().split("\n").slice(-3).join(" ");
-        return reject(new OrchestratorError("harness", `${command} exited ${code}: ${tail}`));
+        return reject(
+          new OrchestratorError("harness", `${options.command} exited ${code}: ${tail}`),
+        );
       }
       resolve();
     });
 
     child.stdin.write(
       JSON.stringify({
-        id: "plan-1",
+        id: options.id,
         type: "prompt",
-        message: buildPrompt(
-          options.messages,
-          options.brief ?? "",
-          options.plan ?? null,
-          options.board ?? [],
-        ),
+        message: options.prompt,
       }) + "\n",
     );
   });
 
   await done;
+  return text;
+}
+
+/** The dedicated compression pass, isolated from planning so it can fail safely. */
+export async function summarizeConversation(options: SummaryOptions): Promise<string> {
+  const text = await runHarness({
+    repoRoot: options.repoRoot,
+    command: options.command ?? process.env.ZELIO_HARNESS ?? "pi",
+    timeoutMs: options.timeoutMs ?? SUMMARY_TIMEOUT_MS,
+    systemPrompt: SUMMARY_PROMPT,
+    prompt: buildSummaryPrompt(options),
+    id: "summary-1",
+    onStatus: options.onStatus,
+  });
+
+  const summary = text.trim();
+  if (!summary) throw new OrchestratorError("output", "the summariser returned nothing");
+  return summary;
+}
+
+export async function runOrchestrator(options: RunOptions): Promise<Plan> {
+  const text = await runHarness({
+    repoRoot: options.repoRoot,
+    command: options.command ?? process.env.ZELIO_HARNESS ?? "pi",
+    timeoutMs: options.timeoutMs ?? 240_000,
+    systemPrompt: ORCHESTRATOR_PROMPT,
+    prompt: buildPrompt(
+      options.messages,
+      options.brief ?? "",
+      options.plan ?? null,
+      options.board ?? [],
+      options.handoff ?? null,
+    ),
+    id: "plan-1",
+    onStatus: options.onStatus,
+  });
 
   const plan = parsePlan(text);
   return validatePlan(assignIds(plan, options.plan ?? null));
