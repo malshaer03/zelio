@@ -9,11 +9,11 @@ const badge = cva(
     variants: {
       variant: {
         neutral: "border-line bg-surface text-ink-soft",
-        accent: "border-transparent accent-bg text-white",
+        accent: "border-transparent accent-pill",
         soft: "border-[var(--tint-line)] bg-[var(--tint)] accent-text",
         outline: "border-line-strong bg-transparent text-ink-soft",
-        danger: "border-red-200 bg-red-50 text-red-700",
-        warning: "border-amber-200 bg-amber-50 text-amber-800",
+        danger: "border-danger-line bg-danger-surface text-danger-ink",
+        warning: "border-warn-line bg-warn-surface text-warn-ink",
       },
       size: {
         sm: "px-2 py-0.5 text-[12px]",

@@ -33,26 +33,26 @@ const META = {
   decision: {
     label: "Decision",
     Icon: MessageSquare,
-    className: "border-blue-200/80 bg-blue-50/70 text-blue-950",
-    icon: "text-blue-700",
+    className: "border-info-line/80 bg-info-surface/70 text-ink",
+    accent: "text-info-ink",
   },
   blocker: {
     label: "Blocker",
     Icon: AlertTriangle,
-    className: "border-red-200/80 bg-red-50/80 text-red-950",
-    icon: "text-red-700",
+    className: "border-danger-line/80 bg-danger-surface/80 text-ink",
+    accent: "text-danger-ink",
   },
   done: {
     label: "Done",
     Icon: CheckCircle2,
-    className: "border-emerald-200/80 bg-emerald-50/70 text-emerald-950",
-    icon: "text-emerald-700",
+    className: "border-ok-line/80 bg-ok-surface/70 text-ink",
+    accent: "text-ok-ink",
   },
   system: {
     label: "System",
     Icon: MessageSquare,
     className: "border-line bg-canvas text-ink-soft",
-    icon: "text-ink-faint",
+    accent: "text-ink-faint",
   },
 } as const;
 
@@ -73,8 +73,10 @@ export function CommentPreview({
       data-comment-type={comment.type}
     >
       <div className="flex items-center gap-1.5">
-        <Icon className={cn("size-3.5 shrink-0", meta.icon)} />
-        <span className="text-[10.5px] font-semibold tracking-wide uppercase">{meta.label}</span>
+        <Icon className={cn("size-3.5 shrink-0", meta.accent)} />
+        <span className={cn("text-[10.5px] font-semibold tracking-wide uppercase", meta.accent)}>
+          {meta.label}
+        </span>
         {comment.blocker_kind === "needs_human" && (
           <span className="rounded-full border border-current/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase">
             Needs you
@@ -130,7 +132,7 @@ export function TicketTimeline({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[rgb(16_18_25/0.28)] p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -159,7 +161,7 @@ export function TicketTimeline({
           <button
             type="button"
             onClick={onClose}
-            className="ml-auto grid size-7 shrink-0 place-items-center rounded-md text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+            className="ml-auto grid size-7 shrink-0 place-items-center rounded-md text-ink-faint hover:bg-subtle hover:text-ink"
             aria-label="Close ticket timeline"
           >
             <X className="size-4" />

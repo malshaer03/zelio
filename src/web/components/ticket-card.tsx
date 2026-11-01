@@ -67,20 +67,20 @@ export function TicketCard({
       {(ticket.state === "blocked" || isDraft) && (
         <div className="px-3.5 pb-2.5">
           {ticket.state === "blocked" && ticket.blocker_reason && (
-            <div className="rounded-lg border border-red-200/70 bg-red-50/80 px-2.5 py-2">
+            <div className="rounded-lg border border-danger-line/70 bg-danger-surface/80 px-2.5 py-2">
               <div className="flex items-center gap-1.5">
-                <span className="text-[11.5px] font-semibold tracking-wide text-red-700 uppercase">
+                <span className="text-[11.5px] font-semibold tracking-wide text-danger-ink uppercase">
                   {ticket.blocker_kind === "needs_human" ? "Needs you" : "Question"}
                 </span>
               </div>
-              <p className="mt-1 line-clamp-3 text-[12.5px] leading-relaxed text-red-900/85">
+              <p className="mt-1 line-clamp-3 text-[12.5px] leading-relaxed text-danger-ink/85">
                 {ticket.blocker_reason}
               </p>
             </div>
           )}
 
           {isDraft && (
-            <div className="rounded-lg border border-dashed border-line-strong/80 bg-white/45 px-2.5 py-2">
+            <div className="rounded-lg border border-dashed border-line-strong/80 bg-ink/5 px-2.5 py-2">
               <p className="text-[11.5px] font-semibold tracking-wide text-ink-faint uppercase">
                 Draft
               </p>

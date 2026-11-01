@@ -34,9 +34,9 @@ export function RunActivity({ run }: { run: RunStatus }) {
       className={cn(
         "flex items-center gap-1.5 text-[11.5px] leading-snug",
         run.phase === "failed"
-          ? "text-red-700"
+          ? "text-danger-ink"
           : run.phase === "done"
-            ? "text-emerald-700"
+            ? "text-ok-ink"
             : "text-ink-soft",
       )}
       title={run.error ?? run.label}

@@ -27,7 +27,7 @@ export function Column({
       className="column-shell flex min-h-0 min-w-[268px] flex-1 flex-col rounded-xl"
     >
       <header className="flex items-center gap-2 px-3 pt-3 pb-2">
-        <span className="flex items-center gap-1.5 rounded-full accent-bg px-2.5 py-1 text-[11.5px] font-semibold tracking-wide text-white uppercase">
+        <span className="flex items-center gap-1.5 rounded-full accent-pill px-2.5 py-1 text-[11.5px] font-semibold tracking-wide uppercase">
           <Icon className="size-3.5" strokeWidth={2.4} />
           {column.label}
         </span>
@@ -36,7 +36,7 @@ export function Column({
           type="button"
           disabled
           title="Adding tasks arrives with the orchestrator (M2)"
-          className="ml-auto grid size-7 place-items-center rounded-md text-ink-faint/70 transition-colors hover:bg-white/70 hover:text-ink-soft disabled:cursor-not-allowed"
+          className="ml-auto grid size-7 place-items-center rounded-md text-ink-faint/70 transition-colors hover:bg-ink/5 hover:text-ink-soft disabled:cursor-not-allowed"
         >
           <Plus className="size-4" />
         </button>

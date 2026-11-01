@@ -264,9 +264,12 @@ describe("the ticket timeline", () => {
 
     expect(blocker).toContain("Blocker");
     expect(blocker).toContain("Needs you");
-    expect(blocker).toContain("bg-red-50/80");
+    // The tint comes from the semantic token, so a blocker stays red in either
+    // theme instead of depending on one palette entry.
+    expect(blocker).toContain("bg-danger-surface/80");
     expect(decision).toContain("Decision");
-    expect(decision).toContain("bg-blue-50/70");
+    expect(decision).toContain("bg-info-surface/70");
+    expect(decision).not.toContain("bg-danger-surface");
     expect(decision).not.toContain("Needs you");
   });
 });
