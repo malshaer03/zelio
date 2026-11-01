@@ -131,10 +131,33 @@
   }
 }
 
+/*
+ * One breath when a draft arrives, then still. The animation runs exactly once
+ * and ends transparent; the dot is what stays. A looping badge would be a nag,
+ * and the person already asked for a draft rather than for a notification.
+ */
+@utility drafts-pulse {
+  animation: zelio-drafts-pulse 400ms ease-out 1;
+}
+
+@keyframes zelio-drafts-pulse {
+  from {
+    box-shadow: 0 0 0 1px rgb(22 23 28 / 0.35);
+  }
+  to {
+    box-shadow: 0 0 0 5px rgb(22 23 28 / 0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .shimmer-text {
     animation: none;
     background: none;
     color: var(--color-ink-faint);
+  }
+
+  /* The dot is the signal; the motion is optional. */
+  .drafts-pulse {
+    animation: none;
   }
 }

@@ -132,7 +132,10 @@ export function PlanPanel({
     [onSavePlan],
   );
 
-  const unseen = cards.length > 0 && !reviewing && signature(cards) !== seen;
+  // The signature doubles as the pulse's identity: a new draft set is a new
+  // key, so the one-shot animation restarts for the arrival and for nothing else.
+  const draftSignature = signature(cards);
+  const unseen = cards.length > 0 && !reviewing && draftSignature !== seen;
   const gapped = cards.filter((card) => checkSpecGaps(card).length > 0).length;
 
   const save = (next: DraftCard[]) => {
@@ -270,6 +273,7 @@ export function PlanPanel({
               <DraftsButton
                 count={cards.length}
                 unseen={unseen}
+                version={draftSignature}
                 onOpen={() => setReviewing(true)}
               />
               <button
@@ -515,14 +519,22 @@ function ago(iso: string, now: number): string {
  * The way into the drafts. The word matters: the planner tells the person to
  * look at the drafts icon, so the button has to say "Drafts" rather than leaving
  * them to guess what a list glyph and a number mean.
+ *
+ * An arrival pulses once so a person looking elsewhere notices it, then the
+ * button goes still and the dot carries the state. The pulse is keyed by the
+ * draft set: React remounts the ring for a new arrival, and a rerender for any
+ * other reason leaves the finished animation finished instead of looping it.
  */
 export function DraftsButton({
   count,
   unseen,
+  version,
   onOpen,
 }: {
   count: number;
   unseen: boolean;
+  /** Changes when the draft set changes; a new value restarts the one pulse. */
+  version?: string;
   onOpen: () => void;
 }) {
   if (count === 0) return null;
@@ -534,12 +546,20 @@ export function DraftsButton({
       className="relative flex items-center gap-1 rounded-full border border-line px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-[#f1f1f3] hover:text-ink"
       aria-label={`Review ${count} draft${count === 1 ? "" : "s"}`}
       title="Review drafts"
+      data-unseen={unseen ? "true" : undefined}
     >
       <ListChecks className="size-3.5" />
       Drafts
       <span className="tabular-nums">{count}</span>
       {unseen && (
-        <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-ink" aria-hidden />
+        <>
+          <span
+            key={version}
+            className="drafts-pulse pointer-events-none absolute inset-0 rounded-full"
+            aria-hidden
+          />
+          <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-ink" aria-hidden />
+        </>
       )}
     </button>
   );

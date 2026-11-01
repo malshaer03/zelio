@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -89,5 +91,42 @@ describe("the drafts button", () => {
       createElement(DraftsButton, { count: 0, unseen: false, onOpen: () => undefined }),
     );
     expect(html).toBe("");
+  });
+});
+
+describe("the drafts button's pulse", () => {
+  const styles = readFileSync(new URL("../src/web/styles.css", import.meta.url), "utf8");
+
+  it("sits still when the draft set has been seen", () => {
+    const html = renderToStaticMarkup(
+      createElement(DraftsButton, { count: 2, unseen: false, onOpen: () => undefined }),
+    );
+
+    expect(html).not.toContain("drafts-pulse");
+    expect(html).not.toContain("data-unseen");
+  });
+
+  it("pulses an unseen arrival and keeps the dot as the lasting signal", () => {
+    const html = renderToStaticMarkup(
+      createElement(DraftsButton, {
+        count: 1,
+        unseen: true,
+        version: "draft-1",
+        onOpen: () => undefined,
+      }),
+    );
+
+    expect(html).toContain("drafts-pulse");
+    expect(html).toContain('data-unseen="true"');
+  });
+
+  it("runs the pulse once for 400ms and drops it under reduced motion", () => {
+    const rule = styles.match(/@utility drafts-pulse\s*\{[^}]*\}/)?.[0] ?? "";
+
+    expect(rule).toContain("zelio-drafts-pulse 400ms");
+    expect(rule).not.toContain("infinite");
+    expect(styles).toMatch(
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.drafts-pulse\s*\{\s*animation:\s*none/,
+    );
   });
 });
