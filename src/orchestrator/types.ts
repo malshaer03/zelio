@@ -21,9 +21,26 @@ export interface Plan {
   cards: DraftCard[];
 }
 
+/**
+ * A row in the transcript. Ordinary turns are messages; a note is a record the
+ * panel draws as a divider (a handoff between chats) rather than as anyone
+ * speaking. Existing rows predate the column and are read as messages.
+ */
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
+  kind?: "message" | "note";
+}
+
+/**
+ * The context a new conversation inherits from the one it replaced. The summary
+ * travels in the prompt because the planner's tools cannot read SQLite, while
+ * the id is a reference to the full transcript that still exists locally.
+ */
+export interface Handoff {
+  conversationId: string;
+  summary: string;
+  messageCount?: number;
 }
 
 /**
@@ -51,4 +68,8 @@ export interface Conversation {
   id: string;
   messages: ChatMessage[];
   plan: Plan | null;
+  /** This chat's handoff summary, or the summary it inherited when it began. */
+  summary?: string | null;
+  /** When set, the conversation id whose summary this chat inherited. */
+  summaryFrom?: string | null;
 }

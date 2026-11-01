@@ -74,7 +74,7 @@ export function App() {
   const send = async (text: string) => {
     // Optimistic: the message appears before the round-trip. The server keeps
     // it too, so a failed run leaves an honest record of what was asked.
-    setMessages((current) => [...current, { role: "user", content: text }]);
+    setMessages((current) => [...current, { role: "user", content: text, kind: "message" }]);
     setPlanning(true);
     setPlanError(null);
     try {

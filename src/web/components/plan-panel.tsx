@@ -546,7 +546,24 @@ function ago(iso: string, now: number): string {
  * turn is prose on the panel surface: it is writing a spec, not texting, and
  * at 400px wide a bubble around it only steals measure.
  */
-function Turn({ message }: { message: ChatMessage }) {
+export function Turn({ message }: { message: ChatMessage }) {
+  // A note is a record, not speech: it sits between turns like a divider, with
+  // no bubble and no side. The transcript survives reloads; this is how a
+  // handoff looks when it comes back.
+  if (message.kind === "note") {
+    return (
+      <div
+        className="flex items-center gap-2 py-0.5 text-[11.5px] leading-snug text-ink-faint"
+        role="note"
+        data-kind="note"
+      >
+        <span className="h-px flex-1 bg-line" aria-hidden />
+        <p className="max-w-[85%] whitespace-pre-wrap text-center">{message.content}</p>
+        <span className="h-px flex-1 bg-line" aria-hidden />
+      </div>
+    );
+  }
+
   if (message.role === "user") {
     return (
       <div className="flex justify-end">

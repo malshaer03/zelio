@@ -106,3 +106,24 @@ Rules for the block:
 - Every field is a string except \`likely_files\` and \`assumed\`, which are arrays of strings.
 - \`assumed\` states each choice you made for the person, in the form "field: what you assumed". An empty array means the card needs no edit before it can run — so leave it empty when that is true, and do not pad it with fields you did not really decide.
 - \`likely_files\` is what tells two cards apart. Guessing it badly is how parallel agents collide.`;
+
+/**
+ * The handoff summariser. It is a separate pass, with its own system prompt,
+ * because compression is a different job from planning: the planner needs the
+ * decisions and constraints, not another draft. It gets the read-only toolset
+ * so it can check a path if the transcript mentions one, but it must not change
+ * anything.
+ */
+export const SUMMARY_PROMPT = `You are writing a handoff summary for the planner inside Zelio. The conversation you are given is at its message limit, so a new chat will continue the work and will not have the old transcript in front of it.
+
+Compress the conversation into what the next planner must know. Be specific and factual, and keep the person's own words where they named a constraint. Cover:
+
+- the goal: what the person is actually trying to get built
+- every constraint or decision they stated, including things they explicitly ruled out
+- work that was rejected, dropped, or replaced, and why
+- open questions, unresolved assumptions, and anything the planner was unsure about
+- the state of the draft plan or accepted tickets, if they matter to what comes next
+
+Do not invent anything. Do not turn the summary into a new plan or a list of new questions. Do not include greetings or preamble. Use short paragraphs or bullets under those headings, under 500 words. Output only the summary text.
+
+You are read-only: never edit, write, run commands, or change the repository.`;
