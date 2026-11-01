@@ -287,6 +287,102 @@ describe("starting a ticket", () => {
     );
   });
 
+  it("records a settled run as completed even though we killed the process", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    let ticketToken = "";
+    let release: (() => void) | undefined;
+
+    const runtime: AgentRuntime = {
+      spawn(_cwd, _prompt, options) {
+        ticketToken = options?.env?.ZELIO_TICKET_TOKEN ?? "";
+        return {
+          aborted: false,
+          abort() {
+            release?.();
+          },
+          events: gatedEvents(
+            {
+              type: "tool_start",
+              tool: "edit",
+              args: { path: "README.md" },
+              label: "Editing README.md",
+            },
+            // SIGTERM from our own settle abort; the work already succeeded.
+            { type: "exit", code: 143, stderr: "", timedOut: false },
+            (resolve) => {
+              release = resolve;
+            },
+          ),
+        };
+      },
+    };
+
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+    const started = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "in_progress",
+    });
+    expect(started.status).toBe(200);
+    await waitFor(() => ticketToken !== "", "the run to mint a ticket token");
+
+    const settled = await app.request(`http://${HOST}/api/tickets/${ticket.id}/status`, {
+      method: "POST",
+      headers: {
+        host: HOST,
+        "x-zelio-ticket-token": ticketToken,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ to: "review" }),
+    });
+    expect(settled.status).toBe(200);
+
+    const record = await waitForRun(db, ticket.id);
+    expect(record.state).toBe("completed");
+    expect(record.exit_code).toBe(143);
+    expect(record.error).toBeNull();
+    expect(db.getTicket(ticket.id)?.state).toBe("review");
+  });
+
+  it("still fails a run the agent left without settling", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+
+    const runtime: AgentRuntime = {
+      spawn() {
+        return {
+          aborted: false,
+          abort() {},
+          events: gatedEvents(
+            {
+              type: "tool_start",
+              tool: "edit",
+              args: { path: "README.md" },
+              label: "Editing README.md",
+            },
+            { type: "exit", code: 143, stderr: "killed", timedOut: false },
+            (resolve) => {
+              resolve();
+            },
+          ),
+        };
+      },
+    };
+
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+    const started = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "in_progress",
+    });
+    expect(started.status).toBe(200);
+
+    const record = await waitForRun(db, ticket.id);
+    expect(record.state).toBe("failed");
+    expect(record.error).toContain("exited with code 143");
+  });
+
   it("streams live activity to a board that joins the run", async () => {
     const repoRoot = repo();
     const db = new ZelioDb(":memory:");

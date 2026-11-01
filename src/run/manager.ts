@@ -336,8 +336,13 @@ export class RunManager {
       active.outputTimer = undefined;
     }
     const cancelled = active.cancelled;
-    const failed =
-      !cancelled && (error !== null || timedOut || (exitCode !== null && exitCode !== 0));
+    // A settled run is the agent saying it is done, so the SIGTERM that follows
+    // is our own abort. Its exit code describes how we stopped pi, not how the
+    // work went: a clean run would otherwise be recorded as `failed` with
+    // "the agent exited with code 143".
+    const stoppedByUs = active.settled || cancelled;
+    const cleanExit = stoppedByUs || exitCode === null || exitCode === 0;
+    const failed = !cancelled && (error !== null || timedOut || !cleanExit);
     const state = cancelled ? "cancelled" : failed ? "failed" : "completed";
 
     if (!cancelled && failed) {
