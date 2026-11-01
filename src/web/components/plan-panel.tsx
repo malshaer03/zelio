@@ -85,11 +85,6 @@ export function PlanPanel({
 
   const input = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  // A draft loaded from the server is not news: it was already there last time.
-  // Only the cards a turn produces while you watch open the dialog, so a reload
-  // never lands you inside one.
-  const autoOpened = useRef(false);
-  const wasBusy = useRef(false);
   const saveTimer = useRef<number | undefined>(undefined);
   const latest = useRef<DraftCard[]>(cards);
   latest.current = cards;
@@ -112,21 +107,8 @@ export function PlanPanel({
     if (cards.length === 0) setReviewing(false);
   }, [cards.length]);
 
-  // The first drafts of a chat open themselves once, when the turn that wrote
-  // them ends. After that the counter is the door — a dialog that keeps
-  // stealing focus is a dialog you stop reading.
-  useEffect(() => {
-    if (busy) wasBusy.current = true;
-  }, [busy]);
-
-  useEffect(() => {
-    if (!wasBusy.current || busy || autoOpened.current || cards.length === 0) return;
-    wasBusy.current = false;
-    autoOpened.current = true;
-    setReviewing(true);
-    setSeen(signature(cards));
-  }, [busy, cards]);
-
+  // A new draft lights the counter; it does not steal focus. The person asked
+  // for a draft, not for a dialog over the board while they are still talking.
   useEffect(() => {
     if (!reviewing) return;
     setSeen(signature(cards));
@@ -285,23 +267,11 @@ export function PlanPanel({
             </span>
 
             <div className="ml-auto flex shrink-0 items-center gap-1.5">
-              {cards.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setReviewing(true)}
-                  className="relative flex items-center gap-1 rounded-full border border-line px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-[#f1f1f3] hover:text-ink"
-                  aria-label={`Review ${cards.length} drafted card${cards.length === 1 ? "" : "s"}`}
-                >
-                  <ListChecks className="size-3.5" />
-                  {cards.length}
-                  {unseen && (
-                    <span
-                      className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-ink"
-                      aria-hidden
-                    />
-                  )}
-                </button>
-              )}
+              <DraftsButton
+                count={cards.length}
+                unseen={unseen}
+                onOpen={() => setReviewing(true)}
+              />
               <button
                 type="button"
                 onClick={send}
@@ -539,6 +509,40 @@ function ago(iso: string, now: number): string {
   if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`;
   if (seconds < 86_400) return `${Math.round(seconds / 3600)}h ago`;
   return `${Math.round(seconds / 86_400)}d ago`;
+}
+
+/**
+ * The way into the drafts. The word matters: the planner tells the person to
+ * look at the drafts icon, so the button has to say "Drafts" rather than leaving
+ * them to guess what a list glyph and a number mean.
+ */
+export function DraftsButton({
+  count,
+  unseen,
+  onOpen,
+}: {
+  count: number;
+  unseen: boolean;
+  onOpen: () => void;
+}) {
+  if (count === 0) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="relative flex items-center gap-1 rounded-full border border-line px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-[#f1f1f3] hover:text-ink"
+      aria-label={`Review ${count} draft${count === 1 ? "" : "s"}`}
+      title="Review drafts"
+    >
+      <ListChecks className="size-3.5" />
+      Drafts
+      <span className="tabular-nums">{count}</span>
+      {unseen && (
+        <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-ink" aria-hidden />
+      )}
+    </button>
+  );
 }
 
 /**
