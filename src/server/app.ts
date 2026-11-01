@@ -59,6 +59,8 @@ export interface AppOptions {
   runtime?: AgentRuntime;
   /** Backstop for a ticket run. Defaults to 30 minutes. */
   runTimeoutMs?: number;
+  /** How many ticket agents may write to the repo at once. Defaults to 2. */
+  maxRunning?: number;
   /** Injected in tests so the index does not touch the real filesystem. */
   index?: () => Promise<RepoIndex>;
   /** Warm the index as soon as the server starts. The CLI asks for it. */
@@ -88,12 +90,14 @@ export function createApp({
   summaryTimeoutMs,
   runtime,
   runTimeoutMs,
+  maxRunning,
   index: indexOverride,
   indexOnStart,
 }: AppOptions) {
   const app = new Hono();
   const auth = createAuth({ token, port });
   const root = repoRoot ?? process.cwd();
+  const maxConcurrentRuns = maxRunning ?? 2;
 
   // One planning run at a time. Two in flight would cost twice and race on
   // creating the same cards.
@@ -123,6 +127,9 @@ export function createApp({
   const runWatchers = new Set<(status: RunStatus) => void>();
   const publishRun = (status: RunStatus) => {
     for (const watcher of runWatchers) watcher(status);
+    // A finished process frees a slot. Ask the allocator for the next ticket,
+    // but never derive ticket state from this event.
+    if (status.phase !== "running") void scheduleTickets();
   };
   const runs = new RunManager(
     db,
@@ -130,6 +137,53 @@ export function createApp({
     publishRun,
     `http://127.0.0.1:${port}`,
   );
+
+  let scheduling: Promise<void> | null = null;
+  let scheduleRequested = false;
+
+  async function fillSlots(): Promise<void> {
+    const queued = db.listTickets().filter((ticket) => ticket.state === "queued");
+    for (const ticket of queued) {
+      if (runs.runningCount() >= maxConcurrentRuns) return;
+      if (runs.isRunning(ticket.id)) continue;
+      try {
+        // Slots are filled in board order; parallel checkout creation would make
+        // the order depend on git timing instead.
+        // oxlint-disable-next-line no-await-in-loop
+        const worktree = await ensureWorktree(root, ticket.id);
+        // Git may have taken a while; the person could have moved it since.
+        const current = db.getTicket(ticket.id);
+        if (!current || current.state !== "queued") continue;
+        const started = db.transition(ticket.id, "in_progress");
+        runs.start(started, worktree);
+      } catch {
+        // A ticket that cannot get a worktree stays queued rather than wearing
+        // a false in_progress badge. Try the next one, if there is one.
+      }
+    }
+  }
+
+  /**
+   * One allocator, so two confirms arriving together cannot both see a free
+   * slot and start three agents. A request that lands mid-pass asks for one
+   * more pass instead of running beside it.
+   */
+  function scheduleTickets(): Promise<void> {
+    if (scheduling) {
+      scheduleRequested = true;
+      return scheduling;
+    }
+    scheduling = (async () => {
+      do {
+        scheduleRequested = false;
+        // oxlint-disable-next-line no-await-in-loop
+        await fillSlots();
+      } while (scheduleRequested);
+    })().finally(() => {
+      scheduling = null;
+    });
+    return scheduling;
+  }
 
   const runPlan =
     plan ??
@@ -366,9 +420,15 @@ export function createApp({
     return c.json({ ticket }, 201);
   });
 
-  app.post("/api/tickets/:id/confirm", (c) => {
-    const ticket = db.confirmTicket(c.req.param("id"));
-    return c.json({ ticket });
+  app.post("/api/tickets/:id/confirm", async (c) => {
+    const confirmed = db.confirmTicket(c.req.param("id"));
+    // Confirming is permission to run, so the ticket enters the allocation
+    // queue immediately. The allocator starts it if a slot is free.
+    const queued = db.transition(confirmed.id, "queued", {
+      profile: confirmed.profile ?? "developer",
+    });
+    await scheduleTickets();
+    return c.json({ ticket: db.getTicket(confirmed.id) ?? queued });
   });
 
   app.get("/api/orchestrator", (c) => c.json({ conversation: db.activeConversation() }));
@@ -558,10 +618,13 @@ export function createApp({
         );
       }
       if (runs.isRunning(id)) throw new RunAlreadyActiveError(id);
+      if (runs.runningCount() >= maxConcurrentRuns) {
+        return c.json({ error: "all agent slots are busy; queue the ticket instead" }, 409);
+      }
       worktree = await ensureWorktree(root, id);
     }
 
-    const ticket = db.transition(id, to as State, {
+    const moved = db.transition(id, to as State, {
       blocker_kind: (body.blocker_kind as never) ?? null,
       blocker_reason: (body.blocker_reason as never) ?? null,
       blocker_unblock: (body.blocker_unblock as never) ?? null,
@@ -572,8 +635,9 @@ export function createApp({
     // too; the worktree is kept either way.
     if (to === "cancelled") runs.cancel(id);
     else if (to === "review" || to === "blocked") runs.settle(id);
-    const run = to === "in_progress" && worktree ? runs.start(ticket, worktree) : null;
-    return c.json({ ticket, worktree, run });
+    const run = to === "in_progress" && worktree ? runs.start(moved, worktree) : null;
+    if (to === "queued") await scheduleTickets();
+    return c.json({ ticket: db.getTicket(id) ?? moved, worktree, run });
   });
 
   // Static app. index.html is served without the token: a page navigation

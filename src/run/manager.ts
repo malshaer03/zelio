@@ -44,6 +44,10 @@ export class RunManager {
     return this.active.has(ticketId);
   }
 
+  runningCount(): number {
+    return this.active.size;
+  }
+
   /** Every run this server knows about, active or just finished. */
   listStatuses(): RunStatus[] {
     return [...this.statuses.values()];
