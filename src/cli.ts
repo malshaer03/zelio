@@ -18,6 +18,7 @@ interface Options {
   port: number;
   open: boolean;
   demo: boolean;
+  harness?: string;
 }
 
 function parseArgs(argv: string[]): Options {
@@ -28,6 +29,7 @@ function parseArgs(argv: string[]): Options {
     else if (arg === "--demo") options.demo = true;
     else if (arg === "--port") options.port = Number(argv[++i] ?? options.port);
     else if (arg === "--root") options.root = resolve(argv[++i] ?? options.root);
+    else if (arg === "--harness") options.harness = argv[++i];
     else if (arg === "--help" || arg === "-h") {
       console.log(usage());
       process.exit(0);
@@ -45,6 +47,7 @@ function usage(): string {
     "",
     "  --port <n>     port for the local board (default 7400)",
     "  --root <dir>   repo the board belongs to (default: cwd)",
+    "  --harness <cmd>  agent command to run (default: ZELIO_HARNESS or pi)",
     "  --demo         fill the board with sample tickets (dev only)",
     "  --no-open      don't try to open a browser",
     "",
@@ -148,6 +151,7 @@ const app = createApp({
   port: options.port,
   webRoot: existsSync(webRoot) ? webRoot : undefined,
   repoRoot: options.root,
+  harness: options.harness,
   // Warm the repo map while the person is still looking at the board, so the
   // first message does not pay for it.
   indexOnStart: true,

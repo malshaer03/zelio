@@ -77,10 +77,12 @@ const MIGRATIONS: readonly string[] = [
   -- a plan you did not confirm should not be lost. One conversation is active
   -- at a time; "new chat" starts another row rather than deleting the old one.
   CREATE TABLE IF NOT EXISTS conversations (
-    id         TEXT PRIMARY KEY,
-    plan       TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    id           TEXT PRIMARY KEY,
+    plan         TEXT,
+    summary      TEXT,
+    summary_from TEXT,
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS orchestrator_messages (
@@ -88,6 +90,7 @@ const MIGRATIONS: readonly string[] = [
     conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     role            TEXT NOT NULL,
     content         TEXT NOT NULL,
+    kind            TEXT NOT NULL DEFAULT 'message',
     created_at      TEXT NOT NULL
   );
 
@@ -153,6 +156,18 @@ export class ZelioDb {
     this.db.exec("PRAGMA foreign_keys = ON");
     if (path !== ":memory:") this.db.exec("PRAGMA journal_mode = WAL");
     for (const migration of MIGRATIONS) this.db.exec(migration);
+
+    // Databases created before these columns existed still have to open. The
+    // guard makes the ALTER idempotent: SQLite has no ADD COLUMN IF NOT EXISTS.
+    this.ensureColumn("conversations", "summary", "TEXT");
+    this.ensureColumn("conversations", "summary_from", "TEXT");
+    this.ensureColumn("orchestrator_messages", "kind", "TEXT NOT NULL DEFAULT 'message'");
+  }
+
+  private ensureColumn(table: string, column: string, definition: string): void {
+    const columns = this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (columns.some((item) => item.name === column)) return;
+    this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
 
   close(): void {
@@ -327,45 +342,75 @@ export class ZelioDb {
    * has to deal with "no conversation yet" as a special case.
    */
   activeConversation(): Conversation {
+    // rowid breaks a millisecond tie in favour of the row inserted last. A new
+    // conversation can be minted in the same millisecond as the last message
+    // of the old one, and `id DESC` would then pick the wrong chat.
     const row = this.db
-      .prepare("SELECT id FROM conversations ORDER BY updated_at DESC, id DESC LIMIT 1")
+      .prepare("SELECT id FROM conversations ORDER BY updated_at DESC, rowid DESC LIMIT 1")
       .get() as { id: string } | undefined;
     if (!row) return this.newConversation();
     return this.readConversation(row.id);
   }
 
-  newConversation(): Conversation {
+  getConversation(id: string): Conversation | null {
+    const row = this.db.prepare("SELECT id FROM conversations WHERE id = ?").get(id) as
+      | { id: string }
+      | undefined;
+    return row ? this.readConversation(row.id) : null;
+  }
+
+  newConversation(handoff?: { summary: string; from: string }): Conversation {
     const now = new Date().toISOString();
     const id = randomUUID();
     this.db
-      .prepare("INSERT INTO conversations (id, plan, created_at, updated_at) VALUES (?, ?, ?, ?)")
-      .run(id, null, now, now);
+      .prepare(
+        `INSERT INTO conversations (id, plan, summary, summary_from, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, null, handoff?.summary ?? null, handoff?.from ?? null, now, now);
     return this.readConversation(id);
   }
 
-  appendMessage(role: ChatMessage["role"], content: string): Conversation {
-    const conversation = this.activeConversation();
+  appendMessage(
+    role: ChatMessage["role"],
+    content: string,
+    kind: NonNullable<ChatMessage["kind"]> = "message",
+    conversationId?: string,
+  ): Conversation {
+    const id = conversationId ?? this.activeConversation().id;
     const now = new Date().toISOString();
     this.db
       .prepare(
-        "INSERT INTO orchestrator_messages (id, conversation_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
+        `INSERT INTO orchestrator_messages (id, conversation_id, role, content, kind, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
       )
-      .run(randomUUID(), conversation.id, role, content, now);
-    this.touch(conversation.id, now);
-    return this.readConversation(conversation.id);
+      .run(randomUUID(), id, role, content, kind, now);
+    this.touch(id, now);
+    return this.readConversation(id);
   }
 
   /**
    * The draft plan is part of the record: reloading the panel mid-review has to
    * show the same cards, and a plan nobody confirmed is not a decision.
    */
-  setPlan(plan: Conversation["plan"]): Conversation {
-    const conversation = this.activeConversation();
+  setPlan(plan: Conversation["plan"], conversationId?: string): Conversation {
+    const id = conversationId ?? this.activeConversation().id;
     const now = new Date().toISOString();
     this.db
       .prepare("UPDATE conversations SET plan = ?, updated_at = ? WHERE id = ?")
-      .run(plan ? JSON.stringify(plan) : null, now, conversation.id);
-    return this.readConversation(conversation.id);
+      .run(plan ? JSON.stringify(plan) : null, now, id);
+    return this.readConversation(id);
+  }
+
+  /**
+   * The summary belongs to the conversation it compresses. It deliberately
+   * does not touch updated_at: writing it must not make the old chat active
+   * again just as a new one is being minted.
+   */
+  setSummary(conversationId: string, summary: string, summaryFrom: string | null = null): void {
+    this.db
+      .prepare("UPDATE conversations SET summary = ?, summary_from = ? WHERE id = ?")
+      .run(summary, summaryFrom, conversationId);
   }
 
   private touch(id: string, at: string): void {
@@ -376,17 +421,23 @@ export class ZelioDb {
     const row = this.db.prepare("SELECT * FROM conversations WHERE id = ?").get(id) as Row;
     const messages = this.db
       .prepare(
-        "SELECT role, content FROM orchestrator_messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC",
+        "SELECT role, content, kind FROM orchestrator_messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC",
       )
-      .all(id) as { role: string; content: string }[];
+      .all(id) as { role: string; content: string; kind: string }[];
 
     return {
       id,
       messages: messages.map((message) => ({
         role: message.role === "user" ? "user" : "assistant",
         content: message.content,
+        kind: message.kind === "note" ? "note" : "message",
       })),
       plan: this.readPlan(row.plan),
+      summary: row.summary === null || row.summary === undefined ? null : String(row.summary),
+      summaryFrom:
+        row.summary_from === null || row.summary_from === undefined
+          ? null
+          : String(row.summary_from),
     };
   }
 
