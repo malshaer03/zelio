@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 
 import { CODING_AGENT_PROMPT } from "./prompt.js";
-import type { AgentEvent, AgentRun, AgentRuntime } from "./types.js";
+import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "./types.js";
 
 /** A ticket can be a long job; the timeout is a backstop, not a turn budget. */
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
@@ -77,7 +77,7 @@ export class PiRpcRuntime implements AgentRuntime {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
-  spawn(cwd: string, prompt: string): AgentRun {
+  spawn(cwd: string, prompt: string, options: AgentSpawnOptions = {}): AgentRun {
     const child = spawn(
       this.command,
       [
@@ -91,7 +91,11 @@ export class PiRpcRuntime implements AgentRuntime {
         "--system-prompt",
         CODING_AGENT_PROMPT,
       ],
-      { cwd, stdio: ["pipe", "pipe", "pipe"] },
+      {
+        cwd,
+        stdio: ["pipe", "pipe", "pipe"],
+        env: options.env ? { ...process.env, ...options.env } : process.env,
+      },
     );
 
     const events: AgentEvent[] = [];

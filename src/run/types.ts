@@ -15,8 +15,13 @@ export interface AgentRun {
   abort(): void;
 }
 
+export interface AgentSpawnOptions {
+  /** Extra environment for the process; never include secrets in the prompt. */
+  env?: Record<string, string>;
+}
+
 export interface AgentRuntime {
-  spawn(cwd: string, prompt: string): AgentRun;
+  spawn(cwd: string, prompt: string, options?: AgentSpawnOptions): AgentRun;
 }
 
 export type RunPhase = "running" | "done" | "failed" | "cancelled";
