@@ -65,6 +65,8 @@ export interface AppOptions {
   agentPath?: string;
   /** GitHub CLI command used to discover a PR after a run. Defaults to `gh`. */
   ghCommand?: string;
+  /** How often an active run checks for new commits and a PR. Defaults to 3s. */
+  factsPollMs?: number;
   /** Injected in tests so the index does not touch the real filesystem. */
   index?: () => Promise<RepoIndex>;
   /** Warm the index as soon as the server starts. The CLI asks for it. */
@@ -97,6 +99,7 @@ export function createApp({
   maxRunning,
   agentPath,
   ghCommand,
+  factsPollMs,
   index: indexOverride,
   indexOnStart,
 }: AppOptions) {
@@ -144,6 +147,7 @@ export function createApp({
     `http://127.0.0.1:${port}`,
     agentPath,
     ghCommand,
+    factsPollMs,
   );
 
   let scheduling: Promise<void> | null = null;

@@ -20,7 +20,12 @@ interface ActiveRun {
   startHead: string | null;
   cancelled: boolean;
   settled: boolean;
+  emittedCommits: Set<string>;
+  emittedPrUrl: string | null;
+  factsPoll?: Promise<void>;
 }
+
+const FACTS_POLL_MS = 3_000;
 
 const tail = (value: string): string =>
   value.trim().split("\n").filter(Boolean).slice(-3).join(" ").slice(0, 500);
@@ -41,6 +46,7 @@ export class RunManager {
     private readonly statusBaseUrl: string,
     private readonly agentPath?: string,
     private readonly ghCommand = "gh",
+    private readonly factsPollMs = FACTS_POLL_MS,
   ) {}
 
   isRunning(ticketId: string): boolean {
@@ -97,6 +103,8 @@ export class RunManager {
       startHead: worktreeHead(worktree.path),
       cancelled: false,
       settled: false,
+      emittedCommits: new Set(),
+      emittedPrUrl: null,
     };
     this.active.set(ticket.id, active);
     this.statuses.set(ticket.id, status);
@@ -144,19 +152,21 @@ export class RunManager {
    * Commits and pull requests are facts the runtime can observe, so they land
    * in the timeline even if the agent forgot to say them in a comment.
    */
-  private recordFacts(ticketId: string, facts: RunFacts): void {
-    if (facts.commits.length > 0) {
-      const lines = facts.commits.map((commit) => `${commit.sha.slice(0, 7)} ${commit.subject}`);
+  private recordFacts(ticketId: string, facts: RunFacts, active: ActiveRun): void {
+    for (const commit of facts.commits) {
+      if (active.emittedCommits.has(commit.sha)) continue;
+      active.emittedCommits.add(commit.sha);
       this.db.addComment({
         ticket_id: ticketId,
         type: "system",
         author: "git",
-        text: `Committed ${facts.commits.length} change${
-          facts.commits.length === 1 ? "" : "s"
-        } on ${facts.branch ?? "the ticket branch"}:\n${lines.join("\n")}`,
+        text: `Committed ${commit.sha.slice(0, 7)} ${commit.subject} on ${
+          facts.branch ?? "the ticket branch"
+        }`,
       });
     }
-    if (facts.prUrl) {
+    if (facts.prUrl && facts.prUrl !== active.emittedPrUrl) {
+      active.emittedPrUrl = facts.prUrl;
       this.db.addComment({
         ticket_id: ticketId,
         type: "system",
@@ -164,6 +174,37 @@ export class RunManager {
         text: `Pull request opened: ${facts.prUrl}`,
       });
     }
+  }
+
+  private async captureFacts(
+    ticketId: string,
+    worktree: Worktree,
+    active: ActiveRun,
+  ): Promise<void> {
+    try {
+      const facts = await captureRunFacts(worktree.path, active.startHead, this.ghCommand);
+      this.recordFacts(ticketId, facts, active);
+    } catch {
+      // Facts are an observation, not a reason to fail the run.
+    }
+  }
+
+  /** One poll at a time: an in-flight capture already describes the worktree. */
+  private pollFacts(ticketId: string, worktree: Worktree, active: ActiveRun): Promise<void> {
+    if (active.factsPoll) return active.factsPoll;
+    active.factsPoll = this.captureFacts(ticketId, worktree, active).finally(() => {
+      active.factsPoll = undefined;
+    });
+    return active.factsPoll;
+  }
+
+  /**
+   * The run is over, so let any in-flight poll land and then read the worktree
+   * once more: a commit made just before exit could predate that poll.
+   */
+  private async finalFacts(ticketId: string, worktree: Worktree, active: ActiveRun): Promise<void> {
+    await active.factsPoll;
+    await this.captureFacts(ticketId, worktree, active);
   }
 
   private finishRecord(
@@ -194,6 +235,10 @@ export class RunManager {
     let timedOut = false;
     let error: string | null = null;
 
+    const factsTimer = setInterval(() => {
+      void this.pollFacts(ticketId, worktree, active);
+    }, this.factsPollMs);
+
     try {
       for await (const event of active.run.events) {
         if (event.type === "tool_start") {
@@ -210,6 +255,7 @@ export class RunManager {
       error = cause instanceof Error ? cause.message : "the agent run failed";
     }
 
+    clearInterval(factsTimer);
     let gitStatus: string | null = null;
     let gitDiff: string | null = null;
     try {
@@ -222,8 +268,7 @@ export class RunManager {
       }`;
     }
 
-    const facts = await captureRunFacts(worktree.path, active.startHead, this.ghCommand);
-    this.recordFacts(ticketId, facts);
+    await this.finalFacts(ticketId, worktree, active);
 
     const cancelled = active.cancelled;
     const failed =
