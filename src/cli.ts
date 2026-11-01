@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { serve } from "@hono/node-server";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,7 @@ import { ZelioDb } from "./db/db.js";
 import { createApp } from "./server/app.js";
 import { loadOrCreateToken } from "./server/auth.js";
 import { seedDemoBoard } from "./server/demo.js";
+import { ticketCommand } from "./ticket-cli.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 
@@ -53,6 +54,9 @@ function usage(): string {
     "",
     "zelio reset      delete every ticket, comment and orchestrator chat on this board",
     "  --yes          skip the confirmation prompt",
+    "",
+    'zelio ticket comment <id> --type <decision|blocker|done> --text "..."',
+    "                 record a typed comment from inside an agent worktree",
   ].join("\n");
 }
 
@@ -122,6 +126,22 @@ async function resetCommand(argv: string[]): Promise<number> {
   }
 }
 
+/**
+ * The agent's shell needs a `zelio` command. Put a shim beside the board state
+ * and prepend it to PATH for ticket runs, rather than assuming the package is
+ * globally installed on the machine.
+ */
+function ensureAgentBin(zelioDir: string): string {
+  const dir = join(zelioDir, "bin");
+  mkdirSync(dir, { recursive: true });
+  const shim = join(dir, "zelio");
+  writeFileSync(shim, `#!/bin/sh\nexec "${process.execPath}" "${join(here, "cli.js")}" "$@"\n`, {
+    mode: 0o755,
+  });
+  chmodSync(shim, 0o755);
+  return dir;
+}
+
 function openBrowser(url: string): void {
   const command =
     process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
@@ -131,6 +151,10 @@ function openBrowser(url: string): void {
 }
 
 const argv = process.argv.slice(2);
+if (argv[0] === "ticket") {
+  process.exitCode = await ticketCommand(argv.slice(1));
+  process.exit(process.exitCode);
+}
 if (argv[0] === "reset") {
   process.exitCode = await resetCommand(argv.slice(1));
   process.exit(process.exitCode);
@@ -141,6 +165,7 @@ const zelioDir = join(options.root, ".zelio");
 const token = loadOrCreateToken(zelioDir);
 
 mkdirSync(zelioDir, { recursive: true });
+const agentPath = ensureAgentBin(zelioDir);
 const db = new ZelioDb(join(zelioDir, "zelio.db"));
 if (options.demo) seedDemoBoard(db);
 
@@ -152,6 +177,7 @@ const app = createApp({
   webRoot: existsSync(webRoot) ? webRoot : undefined,
   repoRoot: options.root,
   harness: options.harness,
+  agentPath,
   // Warm the repo map while the person is still looking at the board, so the
   // first message does not pay for it.
   indexOnStart: true,

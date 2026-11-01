@@ -1,22 +1,43 @@
 import { FileCode2, UserRound } from "lucide-react";
 
-import { checkSpecGaps, type RunStatus, type Ticket } from "../lib/api";
+import { checkSpecGaps, type Comment, type RunStatus, type Ticket } from "../lib/api";
 import { cn } from "../lib/utils";
+import { CommentPreview } from "./ticket-timeline";
 import { RunActivity } from "./run-activity";
 import { Badge } from "./ui/badge";
 import { Card, CardFooter, CardHeader, CardTitle } from "./ui/card";
 
-export function TicketCard({ ticket, run }: { ticket: Ticket; run?: RunStatus }) {
+export function TicketCard({
+  ticket,
+  run,
+  comments = [],
+  onOpen,
+}: {
+  ticket: Ticket;
+  run?: RunStatus;
+  comments?: Comment[];
+  onOpen?: () => void;
+}) {
   const isDraft = ticket.state === "proposed";
   const gaps = isDraft ? checkSpecGaps(ticket) : [];
+  const latest = comments.at(-1);
 
   return (
     <Card
       className={cn(
-        "group cursor-default transition-shadow",
+        "group cursor-pointer transition-shadow",
         isDraft && "card-draft",
         !isDraft && "hover:card-surface-hover",
       )}
+      role="button"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        onOpen?.();
+      }}
+      aria-label={`Open ${ticket.id} timeline`}
     >
       <CardHeader>
         <div className="flex items-start justify-between gap-2">
@@ -34,6 +55,12 @@ export function TicketCard({ ticket, run }: { ticket: Ticket; run?: RunStatus })
       {ticket.state === "in_progress" && run && (
         <div className="px-3.5 pb-2.5">
           <RunActivity run={run} />
+        </div>
+      )}
+
+      {latest && (
+        <div className="px-3.5 pb-2.5">
+          <CommentPreview comment={latest} />
         </div>
       )}
 

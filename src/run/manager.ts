@@ -38,6 +38,7 @@ export class RunManager {
     private readonly runtime: AgentRuntime,
     private readonly onStatus: (status: RunStatus) => void,
     private readonly statusBaseUrl: string,
+    private readonly agentPath?: string,
   ) {}
 
   isRunning(ticketId: string): boolean {
@@ -69,13 +70,15 @@ export class RunManager {
 
     let run: AgentRun;
     try {
-      run = this.runtime.spawn(worktree.path, buildTicketPrompt(ticket), {
-        env: {
-          ZELIO_TICKET_ID: ticket.id,
-          ZELIO_STATUS_URL: `${this.statusBaseUrl.replace(/\/$/, "")}/api/tickets/${encodeURIComponent(ticket.id)}/status`,
-          ZELIO_TICKET_TOKEN: statusToken,
-        },
-      });
+      const boardUrl = this.statusBaseUrl.replace(/\/$/, "");
+      const env: Record<string, string> = {
+        ZELIO_TICKET_ID: ticket.id,
+        ZELIO_BOARD_URL: boardUrl,
+        ZELIO_STATUS_URL: `${boardUrl}/api/tickets/${encodeURIComponent(ticket.id)}/status`,
+        ZELIO_TICKET_TOKEN: statusToken,
+      };
+      if (this.agentPath) env.PATH = `${this.agentPath}:${process.env.PATH ?? ""}`;
+      run = this.runtime.spawn(worktree.path, buildTicketPrompt(ticket), { env });
     } catch (cause) {
       const error = cause instanceof Error ? cause.message : "the agent could not start";
       this.finishRecord(record.id, "failed", null, null, null, error);

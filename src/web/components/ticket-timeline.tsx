@@ -1,0 +1,160 @@
+import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
+import { AlertTriangle, CheckCircle2, MessageSquare, X } from "lucide-react";
+
+import type { Comment, Ticket } from "../lib/api";
+import { cn } from "../lib/utils";
+
+const META = {
+  decision: {
+    label: "Decision",
+    Icon: MessageSquare,
+    className: "border-blue-200/80 bg-blue-50/70 text-blue-950",
+    icon: "text-blue-700",
+  },
+  blocker: {
+    label: "Blocker",
+    Icon: AlertTriangle,
+    className: "border-red-200/80 bg-red-50/80 text-red-950",
+    icon: "text-red-700",
+  },
+  done: {
+    label: "Done",
+    Icon: CheckCircle2,
+    className: "border-emerald-200/80 bg-emerald-50/70 text-emerald-950",
+    icon: "text-emerald-700",
+  },
+  system: {
+    label: "System",
+    Icon: MessageSquare,
+    className: "border-line bg-canvas text-ink-soft",
+    icon: "text-ink-faint",
+  },
+} as const;
+
+/** One typed event, compact on a card and full in the timeline. */
+export function CommentPreview({
+  comment,
+  compact = true,
+}: {
+  comment: Comment;
+  compact?: boolean;
+}) {
+  const meta = META[comment.type];
+  const Icon = meta.Icon;
+
+  return (
+    <div
+      className={cn("rounded-lg border px-2.5 py-2", meta.className)}
+      data-comment-type={comment.type}
+    >
+      <div className="flex items-center gap-1.5">
+        <Icon className={cn("size-3.5 shrink-0", meta.icon)} />
+        <span className="text-[10.5px] font-semibold tracking-wide uppercase">{meta.label}</span>
+        {comment.blocker_kind === "needs_human" && (
+          <span className="rounded-full border border-current/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase">
+            Needs you
+          </span>
+        )}
+        <span className="ml-auto text-[10.5px] opacity-60">{comment.author}</span>
+      </div>
+      <p
+        className={cn(
+          "mt-1 whitespace-pre-wrap text-[12.5px] leading-relaxed",
+          compact && "line-clamp-2",
+        )}
+      >
+        {comment.text}
+      </p>
+    </div>
+  );
+}
+
+/** The ticket's typed history, opened from its card. */
+export function TicketTimeline({
+  ticket,
+  comments,
+  onClose,
+}: {
+  ticket: Ticket;
+  comments: Comment[];
+  onClose: () => void;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const opener = useRef<Element | null>(null);
+
+  useEffect(() => {
+    opener.current = document.activeElement;
+    panel.current?.focus();
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+      if (opener.current instanceof HTMLElement) opener.current.focus();
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[rgb(16_18_25/0.28)] p-4"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ticket-timeline-title"
+        tabIndex={-1}
+        className="flex max-h-[84vh] w-full max-w-[620px] flex-col rounded-xl border border-line bg-surface shadow-xl outline-none"
+      >
+        <header className="flex items-start gap-3 border-b border-line px-4 py-3">
+          <div className="min-w-0">
+            <p className="font-mono text-[11px] text-ink-faint">{ticket.id}</p>
+            <h2
+              id="ticket-timeline-title"
+              className="mt-0.5 text-[14px] leading-snug font-semibold text-ink"
+            >
+              {ticket.title}
+            </h2>
+            <p className="mt-1 text-[12px] text-ink-faint">
+              {comments.length} typed event{comments.length === 1 ? "" : "s"} · not a chat thread
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="ml-auto grid size-7 shrink-0 place-items-center rounded-md text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+            aria-label="Close ticket timeline"
+          >
+            <X className="size-4" />
+          </button>
+        </header>
+
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
+          {comments.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-line px-3 py-6 text-center text-[12.5px] text-ink-faint">
+              Nothing recorded yet. Decisions, blockers and finished work will appear here.
+            </p>
+          ) : (
+            comments.map((comment) => (
+              <CommentPreview key={comment.id} comment={comment} compact={false} />
+            ))
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}

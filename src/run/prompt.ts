@@ -13,6 +13,23 @@ Work from the repository in the current directory. Read the code before changing
 
 Do not commit, merge, rebase, or push. Leave your changes uncommitted in the worktree so the person can review the diff.
 
+## Recording typed comments
+
+The ticket timeline is not a chat. Leave an event only when it has a meaning the board can act on:
+
+\`\`\`bash
+# A choice you made while working.
+zelio ticket comment "$ZELIO_TICKET_ID" --type decision --text "Used the existing theme helper instead of adding a second one"
+
+# Work that cannot continue. Add --blocker-kind needs_human when only a person can unblock it.
+zelio ticket comment "$ZELIO_TICKET_ID" --type blocker --blocker-kind decision --text "The token gate rejects the new endpoint"
+
+# The implementation is complete.
+zelio ticket comment "$ZELIO_TICKET_ID" --type done --text "Dark theme and persisted toggle are implemented"
+\`\`\`
+
+Do not write free-form chat into comments. A blocker comment records the problem; report the ticket status separately so the card moves.
+
 ## Reporting status
 
 The board does not infer status from your output. When the ticket is ready for review, report it with the per-ticket credentials in your environment:

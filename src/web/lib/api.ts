@@ -30,6 +30,16 @@ export interface Ticket {
   confirmed_at: string | null;
 }
 
+export interface Comment {
+  id: string;
+  ticket_id: string;
+  type: "decision" | "blocker" | "done" | "system";
+  text: string;
+  author: string;
+  blocker_kind: "decision" | "needs_human" | null;
+  created_at: string;
+}
+
 export interface RepoStatus {
   indexing: boolean;
   index: {
@@ -43,7 +53,7 @@ export interface RepoStatus {
 export type BoardEvent =
   | { type: "ticket_created"; ticket: Ticket }
   | { type: "ticket_updated"; ticket: Ticket }
-  | { type: "comment_added"; comment: { ticket_id: string } };
+  | { type: "comment_added"; comment: Comment };
 
 const TOKEN_KEY = "zelio.token";
 
@@ -159,6 +169,42 @@ export function readRunStatus(message: MessageEvent<string>): RunStatus | null {
   }
 }
 
+/** A typed comment arrives on the same stream as the ticket it belongs to. */
+export function readComment(message: MessageEvent<string>): Comment | null {
+  try {
+    const event = JSON.parse(message.data) as { type?: string; comment?: Partial<Comment> };
+    const comment = event.comment;
+    if (
+      event.type !== "comment_added" ||
+      !comment ||
+      typeof comment.id !== "string" ||
+      typeof comment.ticket_id !== "string" ||
+      typeof comment.text !== "string"
+    ) {
+      return null;
+    }
+    const type =
+      comment.type === "blocker" || comment.type === "done" || comment.type === "system"
+        ? comment.type
+        : "decision";
+    return {
+      id: comment.id,
+      ticket_id: comment.ticket_id,
+      type,
+      text: comment.text,
+      author: typeof comment.author === "string" ? comment.author : "agent",
+      blocker_kind:
+        comment.blocker_kind === "needs_human" || comment.blocker_kind === "decision"
+          ? comment.blocker_kind
+          : null,
+      created_at:
+        typeof comment.created_at === "string" ? comment.created_at : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function createApi(token: string) {
   const headers = { "x-zelio-token": token };
 
@@ -170,6 +216,14 @@ export function createApi(token: string) {
       }
       const body = (await response.json()) as { tickets: Ticket[] };
       return body.tickets;
+    },
+
+    /** One ticket with its timeline, for the card the person opened. */
+    async ticket(id: string): Promise<{ ticket: Ticket; comments: Comment[] }> {
+      const response = await fetch(`/api/tickets/${encodeURIComponent(id)}`, { headers });
+      if (!response.ok)
+        throw new BoardError(`could not load ticket (${response.status})`, response.status);
+      return (await response.json()) as { ticket: Ticket; comments: Comment[] };
     },
 
     events(): EventSource {

@@ -8,12 +8,22 @@ import { usePanelOpen } from "./lib/use-panel-open";
 import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
 import { PlanPanel } from "./components/plan-panel";
+import { TicketTimeline } from "./components/ticket-timeline";
 import { TokenGate } from "./components/token-gate";
 import { TopBar } from "./components/top-bar";
 
 export function App() {
   const [token, setToken] = useState(readToken);
-  const { tickets, error, connected, unauthorized, turnStatus, runStatuses } = useBoard(token);
+  const {
+    tickets,
+    error,
+    connected,
+    unauthorized,
+    turnStatus,
+    runStatuses,
+    comments,
+    loadComments,
+  } = useBoard(token);
 
   const api = useMemo(() => createApi(token), [token]);
   const [panelOpen, setPanelOpen] = usePanelOpen();
@@ -22,6 +32,7 @@ export function App() {
   const [planning, setPlanning] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);
   const [repo, setRepo] = useState<RepoStatus | null>(null);
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
 
   // The conversation lives on the server, so a reload (or a closed lid) comes
   // back to the same transcript and the same draft plan.
@@ -130,6 +141,13 @@ export function App() {
     setPlan(conversation.plan);
   };
 
+  const selectedTicket = tickets.find((ticket) => ticket.id === selectedTicketId) ?? null;
+
+  const openTicket = (ticketId: string) => {
+    setSelectedTicketId(ticketId);
+    void loadComments(ticketId).catch(() => undefined);
+  };
+
   const byColumn = useMemo(() => {
     return COLUMNS.map((column) => ({
       column,
@@ -164,6 +182,8 @@ export function App() {
               column={column}
               tickets={columnTickets}
               runStatuses={runStatuses}
+              comments={comments}
+              onSelect={openTicket}
             />
           ))}
         </main>
@@ -200,6 +220,14 @@ export function App() {
           </button>
         )}
       </div>
+
+      {selectedTicket && (
+        <TicketTimeline
+          ticket={selectedTicket}
+          comments={comments[selectedTicket.id] ?? []}
+          onClose={() => setSelectedTicketId(null)}
+        />
+      )}
     </div>
   );
 }

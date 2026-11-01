@@ -61,6 +61,8 @@ export interface AppOptions {
   runTimeoutMs?: number;
   /** How many ticket agents may write to the repo at once. Defaults to 2. */
   maxRunning?: number;
+  /** Directory with the `zelio` shim the agent can call from its worktree. */
+  agentPath?: string;
   /** Injected in tests so the index does not touch the real filesystem. */
   index?: () => Promise<RepoIndex>;
   /** Warm the index as soon as the server starts. The CLI asks for it. */
@@ -91,6 +93,7 @@ export function createApp({
   runtime,
   runTimeoutMs,
   maxRunning,
+  agentPath,
   index: indexOverride,
   indexOnStart,
 }: AppOptions) {
@@ -136,6 +139,7 @@ export function createApp({
     runtime ?? new PiRpcRuntime({ command: harness, timeoutMs: runTimeoutMs }),
     publishRun,
     `http://127.0.0.1:${port}`,
+    agentPath,
   );
 
   let scheduling: Promise<void> | null = null;
@@ -340,6 +344,45 @@ export function createApp({
     // already in its new state; this is not a user cancellation.
     runs.settle(id);
     return c.json({ ticket: next });
+  });
+
+  /**
+   * Typed events from the agent working the ticket. Same per-run token as the
+   * status endpoint, so a process can only write to its own card.
+   */
+  app.post("/api/tickets/:id/comments", async (c) => {
+    const id = c.req.param("id");
+    const ticketToken = c.req.header("x-zelio-ticket-token") ?? "";
+    if (!runs.verifyStatusToken(id, ticketToken)) {
+      return c.json({ error: "invalid ticket token" }, 401);
+    }
+
+    const body = await c.req
+      .json<{ type?: unknown; text?: unknown; blocker_kind?: unknown }>()
+      .catch(() => ({}) as { type?: unknown; text?: unknown; blocker_kind?: unknown });
+    const type = body.type;
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    if (type !== "decision" && type !== "blocker" && type !== "done") {
+      return c.json({ error: "type must be decision, blocker or done" }, 400);
+    }
+    if (!text) return c.json({ error: "text is required" }, 400);
+
+    const blockerKind = body.blocker_kind === "needs_human" ? "needs_human" : ("decision" as const);
+    if (type !== "blocker" && body.blocker_kind !== undefined) {
+      return c.json({ error: "only a blocker comment carries a kind" }, 400);
+    }
+
+    const ticket = db.getTicket(id);
+    if (!ticket) return c.json({ error: "no such ticket" }, 404);
+
+    const comment = db.addComment({
+      ticket_id: id,
+      type,
+      text,
+      author: "agent",
+      blocker_kind: type === "blocker" ? blockerKind : null,
+    });
+    return c.json({ comment }, 201);
   });
 
   app.use("/api/*", auth);
