@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { ZelioDb, BoardEvent, NewTicket } from "../db/db.js";
-import { TransitionError, type State } from "../db/lifecycle.js";
+import { TransitionError, canTransition, describeRefusal, type State } from "../db/lifecycle.js";
 import {
   MAX_CARDS,
   OrchestratorError,
@@ -17,6 +17,7 @@ import {
 } from "../orchestrator/runtime.js";
 import type { ChatMessage, DraftCard, Handoff, Plan, TurnStatus } from "../orchestrator/types.js";
 import { buildIndex, readHead, renderBrief, type RepoIndex } from "../repo/index.js";
+import { WorktreeError, ensureWorktree, type Worktree } from "../run/worktree.js";
 import { createAuth } from "./auth.js";
 
 export interface SummaryRequest {
@@ -211,6 +212,9 @@ export function createApp({
     if (error instanceof OrchestratorError) {
       const status = error.kind === "timeout" ? 504 : 502;
       return c.json({ error: error.message, kind: error.kind }, status);
+    }
+    if (error instanceof WorktreeError) {
+      return c.json({ error: error.message, kind: error.kind }, 409);
     }
     return c.json({ error: error.message }, 500);
   });
@@ -455,12 +459,32 @@ export function createApp({
       .catch(() => ({}) as Record<string, unknown>);
     const to = body.to;
     if (typeof to !== "string") return c.json({ error: "to is required" }, 400);
-    const ticket = db.transition(c.req.param("id"), to as State, {
+
+    const id = c.req.param("id");
+
+    // A ticket works inside its own worktree, so a start gets one before the
+    // state moves. The refusal is checked first on purpose: a start that is
+    // going to be rejected must not leave a branch and a checkout behind.
+    let worktree: Worktree | null = null;
+    if (to === "in_progress") {
+      const current = db.getTicket(id);
+      if (!current) return c.json({ error: "no such ticket" }, 404);
+      if (!canTransition(current.state, "in_progress")) {
+        throw new TransitionError(
+          current.state,
+          "in_progress",
+          describeRefusal(current.state, "in_progress"),
+        );
+      }
+      worktree = await ensureWorktree(root, id);
+    }
+
+    const ticket = db.transition(id, to as State, {
       blocker_kind: (body.blocker_kind as never) ?? null,
       blocker_reason: (body.blocker_reason as never) ?? null,
       blocker_unblock: (body.blocker_unblock as never) ?? null,
     });
-    return c.json({ ticket });
+    return c.json({ ticket, worktree });
   });
 
   // Static app. index.html is served without the token: a page navigation

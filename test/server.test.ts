@@ -1,7 +1,8 @@
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
 import { createApp } from "../src/server/app.js";
@@ -11,12 +12,56 @@ const PORT = 7400;
 const HOST = `127.0.0.1:${PORT}`;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 
-function setup() {
+function setup(repoRoot?: string) {
   const db = new ZelioDb(":memory:");
   const token = generateToken();
-  const app = createApp({ db, token, port: PORT });
+  const app = createApp({ db, token, port: PORT, repoRoot });
   return { db, token, app };
 }
+
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "zelio",
+  GIT_AUTHOR_EMAIL: "zelio@example.invalid",
+  GIT_COMMITTER_NAME: "zelio",
+  GIT_COMMITTER_EMAIL: "zelio@example.invalid",
+};
+
+const made: string[] = [];
+
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+}
+
+function gitRepo(): string {
+  const dir = tempDir("zelio-start-");
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", dir, ...args], { env: GIT_ENV, encoding: "utf8" });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(dir, "README.md"), "a repo\n");
+  git("add", ".");
+  git("commit", "-qm", "init");
+  return dir;
+}
+
+/** A ticket that has passed the spec gate and is waiting for a slot. */
+function queued(db: ZelioDb) {
+  const ticket = db.createTicket({
+    title: "Add email digests",
+    goal: "One digest per thread per day",
+    out_of_scope: "Per-user frequency",
+    acceptance: "3 comments produce 1 digest with 3 rows",
+    likely_files: ["src/digest/"],
+  });
+  db.confirmTicket(ticket.id);
+  return db.transition(ticket.id, "queued", { profile: "developer" });
+}
+
+afterEach(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 function call(
   app: ReturnType<typeof createApp>,
@@ -276,5 +321,96 @@ describe("turn status", () => {
     // the turn instead of restarting at zero.
     expect(buffered).toMatch(/"startedAt":\d+/);
     expect(buffered).toContain('"status":null');
+  });
+});
+
+describe("starting a ticket", () => {
+  /**
+   * The worktree is the ticket's claim to a place to work. Starting before it
+   * exists would put a card in `in_progress` with nowhere to run, so the order
+   * matters as much as the outcome.
+   */
+  it("gives the ticket its worktree before the state moves", async () => {
+    const repoRoot = gitRepo();
+    const { db, app, token } = setup(repoRoot);
+    const ticket = queued(db);
+
+    const response = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "in_progress",
+    });
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      ticket: { state: string };
+      worktree: { path: string; branch: string; created: boolean };
+    };
+    expect(body.ticket.state).toBe("in_progress");
+    expect(body.worktree).toEqual({
+      path: join(repoRoot, ".zelio", "worktrees", ticket.id),
+      branch: `zelio/${ticket.id}`,
+      created: true,
+    });
+    expect(existsSync(join(body.worktree.path, "README.md"))).toBe(true);
+  });
+
+  it("keeps the ticket queued, with no worktree, when it cannot get one", async () => {
+    const repoRoot = tempDir("zelio-not-a-repo-");
+    const { db, app, token } = setup(repoRoot);
+    const ticket = queued(db);
+
+    const response = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "in_progress",
+    });
+
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { error: string; kind: string };
+    expect(body.kind).toBe("not-a-repo");
+    expect(body.error).toContain("not a git repository");
+    expect(db.getTicket(ticket.id)?.state).toBe("queued");
+    expect(existsSync(join(repoRoot, ".zelio"))).toBe(false);
+  });
+
+  it("does not create a worktree for a start it refuses", async () => {
+    const repoRoot = gitRepo();
+    const { db, app, token } = setup(repoRoot);
+    // Confirmed, but never queued: a start is not allowed from `todo`.
+    const ticket = db.createTicket({
+      title: "Add email digests",
+      goal: "One digest per thread per day",
+      out_of_scope: "Per-user frequency",
+      acceptance: "3 comments produce 1 digest with 3 rows",
+      likely_files: ["src/digest/"],
+    });
+    db.confirmTicket(ticket.id);
+
+    const response = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "in_progress",
+    });
+
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { error: string };
+    expect(body.error).toContain("only a queued ticket can start");
+    expect(existsSync(join(repoRoot, ".zelio", "worktrees"))).toBe(false);
+  });
+
+  it("reuses the worktree of a ticket sent back from review", async () => {
+    const repoRoot = gitRepo();
+    const { db, app, token } = setup(repoRoot);
+    const ticket = queued(db);
+    const start = `/api/tickets/${ticket.id}/transition`;
+
+    const first = await post(app, start, token, { to: "in_progress" });
+    const firstBody = (await first.json()) as { worktree: { path: string } };
+    await post(app, start, token, { to: "review" });
+    const again = await post(app, start, token, { to: "in_progress" });
+
+    expect(again.status).toBe(200);
+    const body = (await again.json()) as {
+      ticket: { state: string };
+      worktree: { path: string; created: boolean };
+    };
+    expect(body.ticket.state).toBe("in_progress");
+    expect(body.worktree.path).toBe(firstBody.worktree.path);
+    expect(body.worktree.created).toBe(false);
   });
 });
