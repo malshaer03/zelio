@@ -1,7 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
 import type { Ticket, ZelioDb } from "../db/db.js";
-import { captureWorktree } from "./diff.js";
+import { captureRunFacts, captureWorktree, worktreeHead, type RunFacts } from "./diff.js";
 import { buildTicketPrompt } from "./prompt.js";
 import type { AgentRun, AgentRuntime, RunStatus } from "./types.js";
 import type { Worktree } from "./worktree.js";
@@ -17,6 +17,7 @@ interface ActiveRun {
   run: AgentRun;
   status: RunStatus;
   statusToken: string;
+  startHead: string | null;
   cancelled: boolean;
   settled: boolean;
 }
@@ -39,6 +40,7 @@ export class RunManager {
     private readonly onStatus: (status: RunStatus) => void,
     private readonly statusBaseUrl: string,
     private readonly agentPath?: string,
+    private readonly ghCommand = "gh",
   ) {}
 
   isRunning(ticketId: string): boolean {
@@ -92,6 +94,7 @@ export class RunManager {
       run,
       status,
       statusToken,
+      startHead: worktreeHead(worktree.path),
       cancelled: false,
       settled: false,
     };
@@ -135,6 +138,32 @@ export class RunManager {
     active.status = { ...active.status, ...patch };
     this.statuses.set(ticketId, active.status);
     this.onStatus(active.status);
+  }
+
+  /**
+   * Commits and pull requests are facts the runtime can observe, so they land
+   * in the timeline even if the agent forgot to say them in a comment.
+   */
+  private recordFacts(ticketId: string, facts: RunFacts): void {
+    if (facts.commits.length > 0) {
+      const lines = facts.commits.map((commit) => `${commit.sha.slice(0, 7)} ${commit.subject}`);
+      this.db.addComment({
+        ticket_id: ticketId,
+        type: "system",
+        author: "git",
+        text: `Committed ${facts.commits.length} change${
+          facts.commits.length === 1 ? "" : "s"
+        } on ${facts.branch ?? "the ticket branch"}:\n${lines.join("\n")}`,
+      });
+    }
+    if (facts.prUrl) {
+      this.db.addComment({
+        ticket_id: ticketId,
+        type: "system",
+        author: "github",
+        text: `Pull request opened: ${facts.prUrl}`,
+      });
+    }
   }
 
   private finishRecord(
@@ -184,7 +213,7 @@ export class RunManager {
     let gitStatus: string | null = null;
     let gitDiff: string | null = null;
     try {
-      const captured = await captureWorktree(worktree.path);
+      const captured = await captureWorktree(worktree.path, active.startHead);
       gitStatus = captured.status;
       gitDiff = captured.diff;
     } catch (cause) {
@@ -192,6 +221,9 @@ export class RunManager {
         cause instanceof Error ? cause.message : "git failed"
       }`;
     }
+
+    const facts = await captureRunFacts(worktree.path, active.startHead, this.ghCommand);
+    this.recordFacts(ticketId, facts);
 
     const cancelled = active.cancelled;
     const failed =

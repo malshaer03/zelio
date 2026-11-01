@@ -71,6 +71,9 @@ async function* editingEvents(cwd: string): AsyncGenerator<AgentEvent> {
     label: "Editing README.md",
   };
   writeFileSync(join(cwd, "README.md"), "changed by the ticket\n");
+  git(cwd, "add", "README.md");
+  git(cwd, "commit", "-qm", "feat: update the readme");
+  git(cwd, "push", "-q", "-u", "origin", "HEAD");
   yield { type: "settled" };
   yield { type: "exit", code: 0, stderr: "", timedOut: false };
 }
@@ -160,6 +163,13 @@ setTimeout(() => process.exit(0), 5000);
 describe("starting a ticket", () => {
   it("runs the agent in the ticket worktree and records the diff", async () => {
     const repoRoot = repo();
+    const remote = tempDir("zelio-run-remote-");
+    git(remote, "init", "--bare", "-q");
+    git(repoRoot, "remote", "add", "origin", remote);
+    const gh = join(tempDir(), "gh");
+    writeFileSync(gh, "#!/bin/sh\necho https://github.com/example/repo/pull/9\n");
+    chmodSync(gh, 0o755);
+
     const db = new ZelioDb(":memory:");
     const token = generateToken();
     const ticket = queued(db);
@@ -178,7 +188,7 @@ describe("starting a ticket", () => {
       },
     };
 
-    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime, ghCommand: gh });
     const response = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
       to: "in_progress",
     });
@@ -198,8 +208,16 @@ describe("starting a ticket", () => {
     expect(seenPrompt).toContain("Add email digests");
     expect(seenPrompt).toContain("One digest per thread per day");
     expect(record.state).toBe("completed");
-    expect(record.git_status).toContain(" M README.md");
+    expect(record.git_status).toBe("");
     expect(record.git_diff).toContain("+changed by the ticket");
+    const comments = db.listComments(ticket.id);
+    const commitComment = comments.find((comment) => comment.author === "git");
+    expect(commitComment).toMatchObject({ type: "system", author: "git" });
+    expect(commitComment?.text).toContain("Committed 1 change");
+    expect(commitComment?.text).toContain("feat: update the readme");
+    const prComment = comments.find((comment) => comment.author === "github");
+    expect(prComment).toMatchObject({ type: "system", author: "github" });
+    expect(prComment?.text).toContain("https://github.com/example/repo/pull/9");
     // The run finishing does not move the card: only the agent may do that.
     expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
     expect(body.worktree.path).toContain(ticket.id);
