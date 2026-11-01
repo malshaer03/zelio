@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 /**
@@ -16,6 +16,8 @@ import { promisify } from "node:util";
  * this size.
  */
 export interface RepoIndex {
+  /** The repository's directory name, or the root's name outside a git repo. */
+  name: string;
   /** `git rev-parse HEAD`, or null outside a git repo. */
   head: string | null;
   indexed_at: string;
@@ -59,6 +61,28 @@ export async function readHead(root: string): Promise<string | null> {
     return stdout.trim() || null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * The name people use for the repo: the directory holding its git object
+ * database. The common dir rather than the worktree root, so a linked worktree
+ * still reports the checkout the person opened, not `T-...`.
+ */
+export async function readRepoName(root: string): Promise<string> {
+  try {
+    const { stdout } = await exec("git", ["-C", root, "rev-parse", "--git-common-dir"], {
+      timeout: 3000,
+    });
+    const common = resolve(root, stdout.trim());
+    const name = basename(common);
+    if (name === ".git") {
+      const parent = basename(dirname(common));
+      if (parent) return parent;
+    }
+    return name.replace(/\.git$/, "") || basename(resolve(root));
+  } catch {
+    return basename(resolve(root));
   }
 }
 
@@ -130,7 +154,8 @@ function topDirs(files: string[]): { path: string; files: number }[] {
 export async function buildIndex(root: string): Promise<RepoIndex> {
   const started = Date.now();
 
-  const [head, tracked, pkg] = await Promise.all([
+  const [name, head, tracked, pkg] = await Promise.all([
+    readRepoName(root),
     readHead(root),
     gitFiles(root),
     readJson(join(root, "package.json")),
@@ -148,6 +173,7 @@ export async function buildIndex(root: string): Promise<RepoIndex> {
   );
 
   return {
+    name,
     head,
     indexed_at: new Date().toISOString(),
     duration_ms: Date.now() - started,

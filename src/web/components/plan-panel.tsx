@@ -263,7 +263,7 @@ export function PlanPanel({
           />
           <div className="flex items-center gap-2 px-1 pt-1">
             <span className="shrink-0 whitespace-nowrap rounded-full bg-[#f1f1f3] px-1.5 py-0.5 text-[11px] font-medium text-ink-soft">
-              repo only
+              {repo?.name ?? "repo"}
             </span>
             <span className="min-w-0 truncate text-[11.5px] text-ink-faint">
               Enter to send · Shift+Enter for a new line

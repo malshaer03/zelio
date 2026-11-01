@@ -16,7 +16,7 @@ import {
   type BoardTicket,
 } from "../orchestrator/runtime.js";
 import type { ChatMessage, DraftCard, Handoff, Plan, TurnStatus } from "../orchestrator/types.js";
-import { buildIndex, readHead, renderBrief, type RepoIndex } from "../repo/index.js";
+import { buildIndex, readHead, readRepoName, renderBrief, type RepoIndex } from "../repo/index.js";
 import { RunAlreadyActiveError, RunManager } from "../run/manager.js";
 import { PiRpcRuntime } from "../run/pi-rpc.js";
 import type { AgentRuntime, RunStatus } from "../run/types.js";
@@ -276,9 +276,15 @@ export function createApp({
 
   if (indexOnStart) void ensureIndex();
 
-  const repoStatus = () => {
+  // The name is separate from the index: the pill can say which repo it is
+  // before (or without) a map being built. Asked once, then remembered.
+  let repoName: Promise<string> | null = null;
+  const ensureRepoName = () => (repoName ??= readRepoName(root));
+
+  const repoStatus = async () => {
     const stored = db.getRepoIndex();
     return {
+      name: stored?.name ?? (await ensureRepoName()),
       indexing: indexing !== null,
       index: stored
         ? {
@@ -484,12 +490,12 @@ export function createApp({
 
   app.get("/api/orchestrator", (c) => c.json({ conversation: db.activeConversation() }));
 
-  app.get("/api/repo", (c) => c.json(repoStatus()));
+  app.get("/api/repo", async (c) => c.json(await repoStatus()));
 
   /** Manual rebuild, for when the map is wrong and the person knows better. */
   app.post("/api/repo/reindex", async (c) => {
     await ensureIndex(true);
-    return c.json(repoStatus());
+    return c.json(await repoStatus());
   });
 
   /**

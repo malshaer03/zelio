@@ -1,6 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
@@ -35,6 +36,18 @@ function makeRepo(): string {
   return root;
 }
 
+function makeGitRepo(): string {
+  const root = makeRepo();
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", root, ...args], { stdio: "ignore" });
+  git("init", "-q");
+  git("config", "user.name", "zelio");
+  git("config", "user.email", "zelio@example.invalid");
+  git("add", ".");
+  git("commit", "-qm", "init");
+  return root;
+}
+
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -60,6 +73,20 @@ describe("indexing the repo", () => {
   it("skips node_modules, so the map is the repo and not its dependencies", async () => {
     const index = await buildIndex(makeRepo());
     expect(index.files.some((file) => file.startsWith("node_modules"))).toBe(false);
+  });
+
+  it("names a git repo after its checkout, even from a subdirectory", async () => {
+    const root = makeGitRepo();
+    const index = await buildIndex(join(root, "src"));
+
+    expect(index.name).toBe(basename(root));
+  });
+
+  it("falls back to the directory name outside a git repo", async () => {
+    const root = makeRepo();
+    const index = await buildIndex(root);
+
+    expect(index.name).toBe(basename(root));
   });
 
   it("renders a brief the planner can work from in one turn", async () => {
@@ -99,13 +126,14 @@ describe("the repo endpoint", () => {
   it("reports the cached map and hands it to the planner", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
+    const repoRoot = makeRepo();
     let brief = "";
 
     const app = createApp({
       db,
       token,
       port: PORT,
-      index: () => buildIndex(makeRepo()),
+      index: () => buildIndex(repoRoot),
       plan: async (_messages, received) => {
         brief = received;
         return { reply: "ok", questions: [], cards: [] };
@@ -121,9 +149,11 @@ describe("the repo endpoint", () => {
     expect(brief).toContain("Files by directory");
 
     const body = (await (await status(app, token)).json()) as {
+      name: string;
       indexing: boolean;
       index: { file_count: number; indexed_at: string } | null;
     };
+    expect(body.name).toBe(basename(repoRoot));
     expect(body.indexing).toBe(false);
     expect(body.index?.file_count).toBe(4);
   });
