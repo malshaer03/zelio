@@ -41,6 +41,8 @@ export interface Comment {
 }
 
 export interface RepoStatus {
+  /** The git repo the CLI is running in, for display. */
+  name: string;
   indexing: boolean;
   index: {
     head: string | null;
