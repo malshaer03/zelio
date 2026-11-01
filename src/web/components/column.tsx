@@ -1,6 +1,6 @@
 import { Plus } from "lucide-react";
 
-import type { RunStatus, Ticket } from "../lib/api";
+import type { Comment, RunStatus, Ticket } from "../lib/api";
 import { cn } from "../lib/utils";
 import { TicketCard } from "./ticket-card";
 import type { ColumnConfig } from "./columns";
@@ -9,10 +9,14 @@ export function Column({
   column,
   tickets,
   runStatuses,
+  comments,
+  onSelect,
 }: {
   column: ColumnConfig;
   tickets: Ticket[];
   runStatuses: Record<string, RunStatus>;
+  comments: Record<string, Comment[]>;
+  onSelect: (ticketId: string) => void;
 }) {
   const Icon = column.icon;
 
@@ -40,7 +44,13 @@ export function Column({
 
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
         {tickets.map((ticket) => (
-          <TicketCard key={ticket.id} ticket={ticket} run={runStatuses[ticket.id]} />
+          <TicketCard
+            key={ticket.id}
+            ticket={ticket}
+            run={runStatuses[ticket.id]}
+            comments={comments[ticket.id]}
+            onOpen={() => onSelect(ticket.id)}
+          />
         ))}
 
         {tickets.length === 0 && (

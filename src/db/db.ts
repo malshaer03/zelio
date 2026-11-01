@@ -33,6 +33,8 @@ export interface Comment {
   type: "decision" | "blocker" | "done" | "system";
   text: string;
   author: string;
+  /** Only blockers carry a kind; the rest are null. */
+  blocker_kind: "decision" | "needs_human" | null;
   created_at: string;
 }
 
@@ -74,11 +76,12 @@ const MIGRATIONS: readonly string[] = [
 
   CREATE TABLE IF NOT EXISTS comments (
     id         TEXT PRIMARY KEY,
-    ticket_id  TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
-    type       TEXT NOT NULL,
-    text       TEXT NOT NULL,
-    author     TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    ticket_id    TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    type         TEXT NOT NULL,
+    text         TEXT NOT NULL,
+    author       TEXT NOT NULL,
+    blocker_kind TEXT,
+    created_at   TEXT NOT NULL
   );
 
   CREATE INDEX IF NOT EXISTS idx_tickets_state ON tickets(state);
@@ -163,6 +166,21 @@ function toTicket(row: Row): Ticket {
   };
 }
 
+function toComment(row: Row): Comment {
+  return {
+    id: String(row.id),
+    ticket_id: String(row.ticket_id),
+    type: String(row.type) as Comment["type"],
+    text: String(row.text),
+    author: String(row.author),
+    blocker_kind:
+      row.blocker_kind === "needs_human" || row.blocker_kind === "decision"
+        ? row.blocker_kind
+        : null,
+    created_at: String(row.created_at),
+  };
+}
+
 function toAgentRun(row: Row): AgentRunRecord {
   return {
     id: String(row.id),
@@ -207,6 +225,7 @@ export class ZelioDb {
     this.ensureColumn("conversations", "summary", "TEXT");
     this.ensureColumn("conversations", "summary_from", "TEXT");
     this.ensureColumn("orchestrator_messages", "kind", "TEXT NOT NULL DEFAULT 'message'");
+    this.ensureColumn("comments", "blocker_kind", "TEXT");
   }
 
   private ensureColumn(table: string, column: string, definition: string): void {
@@ -350,6 +369,7 @@ export class ZelioDb {
     type: Comment["type"];
     text: string;
     author?: string;
+    blocker_kind?: Comment["blocker_kind"];
   }): Comment {
     const comment: Comment = {
       id: randomUUID(),
@@ -357,11 +377,13 @@ export class ZelioDb {
       type: input.type,
       text: input.text,
       author: input.author ?? "orchestrator",
+      blocker_kind: input.type === "blocker" ? (input.blocker_kind ?? "decision") : null,
       created_at: new Date().toISOString(),
     };
     this.db
       .prepare(
-        "INSERT INTO comments (id, ticket_id, type, text, author, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        `INSERT INTO comments (id, ticket_id, type, text, author, blocker_kind, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         comment.id,
@@ -369,6 +391,7 @@ export class ZelioDb {
         comment.type,
         comment.text,
         comment.author,
+        comment.blocker_kind,
         comment.created_at,
       );
     this.emit({ type: "comment_added", comment });
@@ -377,9 +400,9 @@ export class ZelioDb {
 
   listComments(ticketId: string): Comment[] {
     const rows = this.db
-      .prepare("SELECT * FROM comments WHERE ticket_id = ? ORDER BY created_at ASC")
-      .all(ticketId) as unknown as Comment[];
-    return rows;
+      .prepare("SELECT * FROM comments WHERE ticket_id = ? ORDER BY created_at ASC, rowid ASC")
+      .all(ticketId) as Row[];
+    return rows.map(toComment);
   }
 
   /**

@@ -1,15 +1,23 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   BoardError,
   createApi,
+  readComment,
   readRunStatus,
   readTurnStatus,
   type BoardEvent,
+  type Comment,
   type RunStatus,
   type Ticket,
   type TurnStatus,
 } from "./api";
+
+function mergeComments(current: Comment[] = [], incoming: Comment[]): Comment[] {
+  const byId = new Map(current.map((comment) => [comment.id, comment]));
+  for (const comment of incoming) byId.set(comment.id, comment);
+  return [...byId.values()].toSorted((a, b) => a.created_at.localeCompare(b.created_at));
+}
 
 /**
  * The board's only source of truth is the server. Mutations arrive as events,
@@ -30,10 +38,23 @@ export function useBoard(token: string) {
   const [turnStatus, setTurnStatus] = useState<TurnStatus | null>(null);
   /** Live ticket runs, keyed by ticket id. Ephemeral, like the planner status. */
   const [runStatuses, setRunStatuses] = useState<Record<string, RunStatus>>({});
+  /** Typed comments, keyed by ticket id. Seeded when a timeline is opened. */
+  const [comments, setComments] = useState<Record<string, Comment[]>>({});
 
   // Memoised: a new client per render would retrigger both effects below on
   // every render, reopening the event stream in a loop.
   const api = useMemo(() => createApi(token), [token]);
+
+  const loadComments = useCallback(
+    async (ticketId: string) => {
+      const detail = await api.ticket(ticketId);
+      setComments((current) => ({
+        ...current,
+        [ticketId]: mergeComments(current[ticketId], detail.comments),
+      }));
+    },
+    [api],
+  );
 
   const upsert = useMemo(() => {
     return (ticket: Ticket) => {
@@ -79,8 +100,18 @@ export function useBoard(token: string) {
       if (event.type === "ticket_created" || event.type === "ticket_updated") upsert(event.ticket);
     };
 
+    const onComment = (message: MessageEvent<string>) => {
+      const comment = readComment(message);
+      if (!comment) return;
+      setComments((current) => ({
+        ...current,
+        [comment.ticket_id]: mergeComments(current[comment.ticket_id], [comment]),
+      }));
+    };
+
     source.addEventListener("ticket_created", onEvent as EventListener);
     source.addEventListener("ticket_updated", onEvent as EventListener);
+    source.addEventListener("comment_added", onComment as EventListener);
 
     const onTurn = (message: MessageEvent<string>) => setTurnStatus(readTurnStatus(message));
     source.addEventListener("turn_status", onTurn as EventListener);
@@ -95,5 +126,14 @@ export function useBoard(token: string) {
     return () => source.close();
   }, [api, token, upsert]);
 
-  return { tickets, error, connected, unauthorized, turnStatus, runStatuses };
+  return {
+    tickets,
+    error,
+    connected,
+    unauthorized,
+    turnStatus,
+    runStatuses,
+    comments,
+    loadComments,
+  };
 }
