@@ -36,6 +36,18 @@ export interface Comment {
   created_at: string;
 }
 
+export interface AgentRunRecord {
+  id: string;
+  ticket_id: string;
+  state: "running" | "completed" | "failed" | "cancelled";
+  started_at: string;
+  ended_at: string | null;
+  exit_code: number | null;
+  git_status: string | null;
+  git_diff: string | null;
+  error: string | null;
+}
+
 export type BoardEvent =
   | { type: "ticket_created"; ticket: Ticket }
   | { type: "ticket_updated"; ticket: Ticket }
@@ -98,6 +110,25 @@ const MIGRATIONS: readonly string[] = [
     ON orchestrator_messages(conversation_id, created_at);
   `,
   `
+  -- What each ticket run actually did. The board state stays on the ticket; this
+  -- is the evidence beside it: exit code, working-tree status and the diff the
+  -- agent left for review.
+  CREATE TABLE IF NOT EXISTS agent_runs (
+    id          TEXT PRIMARY KEY,
+    ticket_id   TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    state       TEXT NOT NULL,
+    started_at  TEXT NOT NULL,
+    ended_at    TEXT,
+    exit_code   INTEGER,
+    git_status  TEXT,
+    git_diff    TEXT,
+    error       TEXT
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_agent_runs_ticket
+    ON agent_runs(ticket_id, started_at);
+  `,
+  `
   -- A cache, not a record: one row, rewritten whenever the repo moves. Keeping
   -- it in the database means the second message of a session does not pay for
   -- the repo tour the first one already did.
@@ -129,6 +160,20 @@ function toTicket(row: Row): Ticket {
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
     confirmed_at: row.confirmed_at === null ? null : String(row.confirmed_at),
+  };
+}
+
+function toAgentRun(row: Row): AgentRunRecord {
+  return {
+    id: String(row.id),
+    ticket_id: String(row.ticket_id),
+    state: String(row.state) as AgentRunRecord["state"],
+    started_at: String(row.started_at),
+    ended_at: row.ended_at === null ? null : String(row.ended_at),
+    exit_code: row.exit_code === null ? null : Number(row.exit_code),
+    git_status: row.git_status === null ? null : String(row.git_status),
+    git_diff: row.git_diff === null ? null : String(row.git_diff),
+    error: row.error === null ? null : String(row.error),
   };
 }
 
@@ -458,6 +503,69 @@ export class ZelioDb {
     };
   }
 
+  startAgentRun(ticketId: string): AgentRunRecord {
+    const run: AgentRunRecord = {
+      id: randomUUID(),
+      ticket_id: ticketId,
+      state: "running",
+      started_at: new Date().toISOString(),
+      ended_at: null,
+      exit_code: null,
+      git_status: null,
+      git_diff: null,
+      error: null,
+    };
+    this.db
+      .prepare(
+        `INSERT INTO agent_runs (id, ticket_id, state, started_at, ended_at, exit_code,
+           git_status, git_diff, error)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(run.id, run.ticket_id, run.state, run.started_at, null, null, null, null, null);
+    return run;
+  }
+
+  finishAgentRun(
+    id: string,
+    input: {
+      state: AgentRunRecord["state"];
+      exit_code: number | null;
+      git_status: string | null;
+      git_diff: string | null;
+      error: string | null;
+    },
+  ): AgentRunRecord | null {
+    this.db
+      .prepare(
+        `UPDATE agent_runs SET state = ?, ended_at = ?, exit_code = ?, git_status = ?,
+           git_diff = ?, error = ? WHERE id = ?`,
+      )
+      .run(
+        input.state,
+        new Date().toISOString(),
+        input.exit_code,
+        input.git_status,
+        input.git_diff,
+        input.error,
+        id,
+      );
+    return this.getAgentRun(id);
+  }
+
+  getAgentRun(id: string): AgentRunRecord | null {
+    const row = this.db.prepare("SELECT * FROM agent_runs WHERE id = ?").get(id) as Row | undefined;
+    return row ? toAgentRun(row) : null;
+  }
+
+  latestAgentRun(ticketId: string): AgentRunRecord | null {
+    const row = this.db
+      .prepare(
+        "SELECT * FROM agent_runs WHERE ticket_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1",
+      )
+      .get(ticketId) as Row | undefined;
+    return row ? toAgentRun(row) : null;
+  }
+
   getRepoIndex(): RepoIndex | null {
     const row = this.db.prepare("SELECT json FROM repo_index WHERE id = 1").get() as
       | { json: string }
@@ -513,6 +621,7 @@ export class ZelioDb {
       // Explicit, not trusting ON DELETE CASCADE: foreign_keys is per
       // connection and this must not depend on a pragma someone drops later.
       this.db.exec("DELETE FROM comments");
+      this.db.exec("DELETE FROM agent_runs");
       this.db.exec("DELETE FROM tickets");
       // The conversation goes with the board: it explains why these tickets
       // exist, so keeping it after deleting them leaves a plan for nothing.

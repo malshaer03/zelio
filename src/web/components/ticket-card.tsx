@@ -1,11 +1,12 @@
 import { FileCode2, UserRound } from "lucide-react";
 
-import { checkSpecGaps, type Ticket } from "../lib/api";
+import { checkSpecGaps, type RunStatus, type Ticket } from "../lib/api";
 import { cn } from "../lib/utils";
+import { RunActivity } from "./run-activity";
 import { Badge } from "./ui/badge";
 import { Card, CardFooter, CardHeader, CardTitle } from "./ui/card";
 
-export function TicketCard({ ticket }: { ticket: Ticket }) {
+export function TicketCard({ ticket, run }: { ticket: Ticket; run?: RunStatus }) {
   const isDraft = ticket.state === "proposed";
   const gaps = isDraft ? checkSpecGaps(ticket) : [];
 
@@ -29,6 +30,12 @@ export function TicketCard({ ticket }: { ticket: Ticket }) {
           </p>
         )}
       </CardHeader>
+
+      {ticket.state === "in_progress" && run && (
+        <div className="px-3.5 pb-2.5">
+          <RunActivity run={run} />
+        </div>
+      )}
 
       {(ticket.state === "blocked" || isDraft) && (
         <div className="px-3.5 pb-2.5">

@@ -1,6 +1,7 @@
 import type { Conversation, DraftCard, TurnStatus } from "../../orchestrator/types.js";
+import type { RunStatus } from "../../run/types.js";
 
-export type { TurnStatus };
+export type { RunStatus, TurnStatus };
 
 export type State =
   | "proposed"
@@ -124,6 +125,34 @@ export function readTurnStatus(message: MessageEvent<string>): TurnStatus | null
       label: status.label,
       tool: typeof status.tool === "string" ? status.tool : null,
       startedAt: typeof status.startedAt === "number" ? status.startedAt : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A ticket run's live activity, off the same event stream as the board. The
+ * ticket state is still whatever the database says; this only describes the
+ * process that happens to be running right now.
+ */
+export function readRunStatus(message: MessageEvent<string>): RunStatus | null {
+  try {
+    const body = JSON.parse(message.data) as { run?: Partial<RunStatus> | null };
+    const run = body.run;
+    if (!run || typeof run.ticketId !== "string" || typeof run.label !== "string") return null;
+    const phase =
+      run.phase === "done" || run.phase === "failed" || run.phase === "cancelled"
+        ? run.phase
+        : "running";
+    return {
+      ticketId: run.ticketId,
+      runId: typeof run.runId === "string" ? run.runId : "",
+      label: run.label,
+      tool: typeof run.tool === "string" ? run.tool : null,
+      startedAt: typeof run.startedAt === "number" ? run.startedAt : Date.now(),
+      phase,
+      error: typeof run.error === "string" ? run.error : null,
     };
   } catch {
     return null;

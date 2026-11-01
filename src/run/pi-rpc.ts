@@ -1,0 +1,237 @@
+import { spawn } from "node:child_process";
+
+import { CODING_AGENT_PROMPT } from "./prompt.js";
+import type { AgentEvent, AgentRun, AgentRuntime } from "./types.js";
+
+/** A ticket can be a long job; the timeout is a backstop, not a turn budget. */
+const DEFAULT_TIMEOUT_MS = 30 * 60_000;
+const KILL_GRACE_MS = 2_000;
+
+const clip = (value: string, max: number): string => {
+  const text = value.replace(/\s+/g, " ").trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+};
+
+/** The same honest labels as the panel, without depending on the planner. */
+export function runToolLabel(tool: string, args: unknown): string {
+  const fields = (args ?? {}) as Record<string, unknown>;
+  const text = (key: string): string =>
+    typeof fields[key] === "string" ? (fields[key] as string) : "";
+
+  switch (tool) {
+    case "read": {
+      const path = text("path") || text("file_path");
+      return path ? `Reading ${clip(path, 46)}` : "Reading a file";
+    }
+    case "grep": {
+      const pattern = text("pattern") || text("query");
+      return pattern ? `Searching for “${clip(pattern, 32)}”` : "Searching the repo";
+    }
+    case "find": {
+      const pattern = text("pattern");
+      return pattern ? `Finding “${clip(pattern, 32)}”` : "Finding files";
+    }
+    case "ls": {
+      const path = text("path");
+      return path ? `Listing ${clip(path, 46)}` : "Listing the repo";
+    }
+    case "bash": {
+      const command = text("command");
+      return command ? `Running ${clip(command, 44)}` : "Running a command";
+    }
+    case "edit":
+    case "write": {
+      const path = text("path") || text("file_path");
+      return path ? `Editing ${clip(path, 46)}` : "Editing a file";
+    }
+    default:
+      return clip(tool, 40);
+  }
+}
+
+export interface PiRpcOptions {
+  /** Defaults to ZELIO_HARNESS or `pi`. */
+  command?: string;
+  timeoutMs?: number;
+}
+
+interface RpcRecord {
+  type?: string;
+  assistantMessageEvent?: { type?: string; delta?: string };
+  toolName?: string;
+  args?: unknown;
+  isError?: boolean;
+}
+
+/**
+ * pi over RPC, with the event shapes the M0 spike documented: LF-delimited
+ * JSONL, `agent_settled` as the only reliable end of work, and no exit until
+ * stdin closes.
+ */
+export class PiRpcRuntime implements AgentRuntime {
+  private readonly command: string;
+  private readonly timeoutMs: number;
+
+  constructor(options: PiRpcOptions = {}) {
+    this.command = options.command ?? process.env.ZELIO_HARNESS ?? "pi";
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  }
+
+  spawn(cwd: string, prompt: string): AgentRun {
+    const child = spawn(
+      this.command,
+      [
+        "--mode",
+        "rpc",
+        "--no-session",
+        "--no-mcp",
+        "--no-extensions",
+        "--no-skills",
+        "--no-prompt-templates",
+        "--system-prompt",
+        CODING_AGENT_PROMPT,
+      ],
+      { cwd, stdio: ["pipe", "pipe", "pipe"] },
+    );
+
+    const events: AgentEvent[] = [];
+    let finished = false;
+    let terminal = false;
+    let wake: (() => void) | undefined;
+    let stderr = "";
+    let timedOut = false;
+    let aborted = false;
+    let killTimer: NodeJS.Timeout | undefined;
+
+    const signal = () => {
+      const resume = wake;
+      wake = undefined;
+      resume?.();
+    };
+
+    const push = (event: AgentEvent) => {
+      events.push(event);
+      signal();
+    };
+
+    const finish = (event: AgentEvent) => {
+      if (terminal) return;
+      terminal = true;
+      finished = true;
+      clearTimeout(timer);
+      clearTimeout(killTimer);
+      push(event);
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, this.timeoutMs);
+
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => {
+      stderr = (stderr + chunk).slice(-4000);
+    });
+
+    child.stdin.on("error", () => {
+      // The harness can exit before the prompt is written; `exit` below is the
+      // event that matters, not EPIPE on a dead pipe.
+    });
+
+    // LF only: `readline` also splits U+2028/U+2029, which are legal in JSON.
+    let buffer = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      buffer += chunk;
+      let newline: number;
+      while ((newline = buffer.indexOf("\n")) !== -1) {
+        const line = buffer.slice(0, newline).replace(/\r$/, "");
+        buffer = buffer.slice(newline + 1);
+        if (!line.trim()) continue;
+
+        let record: RpcRecord;
+        try {
+          record = JSON.parse(line) as RpcRecord;
+        } catch {
+          continue;
+        }
+
+        if (
+          record.type === "message_update" &&
+          record.assistantMessageEvent?.type === "text_delta"
+        ) {
+          push({ type: "text", text: record.assistantMessageEvent.delta ?? "" });
+        }
+
+        if (record.type === "tool_execution_start" && record.toolName) {
+          push({
+            type: "tool_start",
+            tool: record.toolName,
+            args: record.args,
+            label: runToolLabel(record.toolName, record.args),
+          });
+        }
+
+        if (record.type === "tool_execution_end" && record.toolName) {
+          push({
+            type: "tool_end",
+            tool: record.toolName,
+            isError: Boolean(record.isError),
+          });
+        }
+
+        if (record.type === "agent_settled") {
+          push({ type: "settled" });
+          child.stdin.end();
+        }
+      }
+    });
+
+    child.on("error", (error) => {
+      finish({
+        type: "exit",
+        code: null,
+        stderr: `${this.command}: ${error.message}`,
+        timedOut,
+      });
+    });
+
+    child.on("exit", (code) => {
+      finish({ type: "exit", code, stderr: stderr.trim(), timedOut });
+    });
+
+    child.stdin.write(JSON.stringify({ id: "ticket-1", type: "prompt", message: prompt }) + "\n");
+
+    const abort = () => {
+      if (finished || aborted) return;
+      aborted = true;
+      child.kill("SIGTERM");
+      killTimer = setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS);
+    };
+
+    const iterator = (async function* iterate(): AsyncGenerator<AgentEvent> {
+      for (;;) {
+        if (events.length === 0) {
+          if (finished) return;
+          // Waiting for the next process event is the generator's whole job.
+          // oxlint-disable-next-line no-await-in-loop
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+          });
+        }
+        const event = events.shift();
+        if (!event) continue;
+        yield event;
+        if (event.type === "exit") return;
+      }
+    })();
+
+    return {
+      events: iterator,
+      get aborted() {
+        return aborted;
+      },
+      abort,
+    };
+  }
+}

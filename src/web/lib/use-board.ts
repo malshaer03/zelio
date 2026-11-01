@@ -3,8 +3,10 @@ import { useEffect, useMemo, useState } from "react";
 import {
   BoardError,
   createApi,
+  readRunStatus,
   readTurnStatus,
   type BoardEvent,
+  type RunStatus,
   type Ticket,
   type TurnStatus,
 } from "./api";
@@ -26,6 +28,8 @@ export function useBoard(token: string) {
    * reconnect.
    */
   const [turnStatus, setTurnStatus] = useState<TurnStatus | null>(null);
+  /** Live ticket runs, keyed by ticket id. Ephemeral, like the planner status. */
+  const [runStatuses, setRunStatuses] = useState<Record<string, RunStatus>>({});
 
   // Memoised: a new client per render would retrigger both effects below on
   // every render, reopening the event stream in a loop.
@@ -81,8 +85,15 @@ export function useBoard(token: string) {
     const onTurn = (message: MessageEvent<string>) => setTurnStatus(readTurnStatus(message));
     source.addEventListener("turn_status", onTurn as EventListener);
 
+    const onRun = (message: MessageEvent<string>) => {
+      const run = readRunStatus(message);
+      if (!run) return;
+      setRunStatuses((current) => ({ ...current, [run.ticketId]: run }));
+    };
+    source.addEventListener("run_status", onRun as EventListener);
+
     return () => source.close();
   }, [api, token, upsert]);
 
-  return { tickets, error, connected, unauthorized, turnStatus };
+  return { tickets, error, connected, unauthorized, turnStatus, runStatuses };
 }

@@ -13,7 +13,7 @@ import { TopBar } from "./components/top-bar";
 
 export function App() {
   const [token, setToken] = useState(readToken);
-  const { tickets, error, connected, unauthorized, turnStatus } = useBoard(token);
+  const { tickets, error, connected, unauthorized, turnStatus, runStatuses } = useBoard(token);
 
   const api = useMemo(() => createApi(token), [token]);
   const [panelOpen, setPanelOpen] = usePanelOpen();
@@ -159,7 +159,12 @@ export function App() {
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <main className="flex min-h-0 min-w-0 flex-1 gap-3 overflow-x-auto p-3">
           {byColumn.map(({ column, tickets: columnTickets }) => (
-            <Column key={column.id} column={column} tickets={columnTickets} />
+            <Column
+              key={column.id}
+              column={column}
+              tickets={columnTickets}
+              runStatuses={runStatuses}
+            />
           ))}
         </main>
 

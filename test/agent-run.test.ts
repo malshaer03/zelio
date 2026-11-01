@@ -1,0 +1,339 @@
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { ZelioDb, type Ticket } from "../src/db/db.js";
+import { PiRpcRuntime } from "../src/run/pi-rpc.js";
+import type { AgentEvent, AgentRuntime, RunStatus } from "../src/run/types.js";
+import { createApp } from "../src/server/app.js";
+import { generateToken } from "../src/server/auth.js";
+import { RunActivity } from "../src/web/components/run-activity.js";
+
+const PORT = 7440;
+const HOST = `127.0.0.1:${PORT}`;
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "zelio",
+  GIT_AUTHOR_EMAIL: "zelio@example.invalid",
+  GIT_COMMITTER_NAME: "zelio",
+  GIT_COMMITTER_EMAIL: "zelio@example.invalid",
+};
+
+const made: string[] = [];
+
+function tempDir(prefix = "zelio-run-"): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+}
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", ["-C", cwd, ...args], { env: GIT_ENV, encoding: "utf8" });
+}
+
+function repo(): string {
+  const dir = tempDir("zelio-run-repo-");
+  git(dir, "init", "-q", "-b", "main");
+  writeFileSync(join(dir, "README.md"), "a repo\n");
+  git(dir, "add", ".");
+  git(dir, "commit", "-qm", "init");
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function post(app: ReturnType<typeof createApp>, path: string, token: string, body: unknown) {
+  return app.request(`http://${HOST}${path}`, {
+    method: "POST",
+    headers: {
+      host: HOST,
+      origin: ORIGIN,
+      "x-zelio-token": token,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+async function* editingEvents(cwd: string): AsyncGenerator<AgentEvent> {
+  yield {
+    type: "tool_start",
+    tool: "edit",
+    args: { path: "README.md" },
+    label: "Editing README.md",
+  };
+  writeFileSync(join(cwd, "README.md"), "changed by the ticket\n");
+  yield { type: "settled" };
+  yield { type: "exit", code: 0, stderr: "", timedOut: false };
+}
+
+function gatedEvents(
+  first: AgentEvent,
+  last: AgentEvent,
+  setRelease: (release: () => void) => void,
+): AsyncGenerator<AgentEvent> {
+  return (async function* () {
+    yield first;
+    await new Promise<void>((resolve) => setRelease(resolve));
+    yield last;
+  })();
+}
+
+function queued(db: ZelioDb): Ticket {
+  const ticket = db.createTicket({
+    title: "Add email digests",
+    goal: "One digest per thread per day",
+    out_of_scope: "Per-user frequency",
+    acceptance: "3 comments produce 1 digest with 3 rows",
+    likely_files: ["src/digest/"],
+  });
+  db.confirmTicket(ticket.id);
+  return db.transition(ticket.id, "queued", { profile: "developer" });
+}
+
+async function waitForRun(db: ZelioDb, ticketId: string) {
+  for (let i = 0; i < 200; i++) {
+    const run = db.latestAgentRun(ticketId);
+    if (run && run.state !== "running") return run;
+    // oxlint-disable-next-line no-await-in-loop
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`run for ${ticketId} never settled`);
+}
+
+async function waitFor(check: () => boolean, label: string): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (check()) return;
+    // oxlint-disable-next-line no-await-in-loop
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`${label} never happened`);
+}
+
+describe("the pi runtime", () => {
+  it("turns the RPC stream into text, tool and lifecycle events", async () => {
+    const dir = tempDir();
+    const harness = join(dir, "harness.mjs");
+    writeFileSync(
+      harness,
+      `#!/usr/bin/env node
+const emit = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+process.stdin.once("data", () => {
+  emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "working" } });
+  emit({ type: "tool_execution_start", toolName: "read", args: { path: "README.md" } });
+  emit({ type: "tool_execution_end", toolName: "read", isError: false });
+  emit({ type: "agent_settled" });
+});
+process.stdin.on("end", () => process.exit(0));
+setTimeout(() => process.exit(0), 5000);
+`,
+    );
+    chmodSync(harness, 0o755);
+
+    const run = new PiRpcRuntime({ command: harness, timeoutMs: 5000 }).spawn(dir, "do the ticket");
+    const events: AgentEvent[] = [];
+    for await (const event of run.events) events.push(event);
+
+    expect(events).toEqual([
+      { type: "text", text: "working" },
+      {
+        type: "tool_start",
+        tool: "read",
+        args: { path: "README.md" },
+        label: "Reading README.md",
+      },
+      { type: "tool_end", tool: "read", isError: false },
+      { type: "settled" },
+      { type: "exit", code: 0, stderr: "", timedOut: false },
+    ]);
+  });
+});
+
+describe("starting a ticket", () => {
+  it("runs the agent in the ticket worktree and records the diff", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    let seenCwd = "";
+    let seenPrompt = "";
+
+    const runtime: AgentRuntime = {
+      spawn(cwd, prompt) {
+        seenCwd = cwd;
+        seenPrompt = prompt;
+        return {
+          aborted: false,
+          abort() {},
+          events: editingEvents(cwd),
+        };
+      },
+    };
+
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+    const response = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "in_progress",
+    });
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      ticket: { state: string };
+      worktree: { path: string };
+      run: RunStatus;
+    };
+    expect(body.ticket.state).toBe("in_progress");
+    expect(body.run.ticketId).toBe(ticket.id);
+    expect(body.run.phase).toBe("running");
+
+    const record = await waitForRun(db, ticket.id);
+    expect(seenCwd).toBe(body.worktree.path);
+    expect(seenPrompt).toContain("Add email digests");
+    expect(seenPrompt).toContain("One digest per thread per day");
+    expect(record.state).toBe("completed");
+    expect(record.git_status).toContain(" M README.md");
+    expect(record.git_diff).toContain("+changed by the ticket");
+    // The run finishing does not move the card: only the agent may do that.
+    expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+    expect(body.worktree.path).toContain(ticket.id);
+  });
+
+  it("streams live activity to a board that joins the run", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    let release: (() => void) | undefined;
+
+    const runtime: AgentRuntime = {
+      spawn() {
+        return {
+          aborted: false,
+          abort() {},
+          events: gatedEvents(
+            {
+              type: "tool_start",
+              tool: "read",
+              args: { path: "README.md" },
+              label: "Reading README.md",
+            },
+            { type: "exit", code: 0, stderr: "", timedOut: false },
+            (resolve) => {
+              release = resolve;
+            },
+          ),
+        };
+      },
+    };
+
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+    const started = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "in_progress",
+    });
+    expect(started.status).toBe(200);
+    await waitFor(() => typeof release === "function", "the fake run to start");
+
+    const stream = await app.request(`http://${HOST}/api/events?t=${encodeURIComponent(token)}`, {
+      headers: { host: HOST, origin: ORIGIN },
+    });
+    const reader = stream.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffered = "";
+
+    const deadline = Date.now() + 5000;
+    while (!buffered.includes("Reading README.md") && Date.now() < deadline) {
+      // oxlint-disable-next-line no-await-in-loop
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffered += decoder.decode(value, { stream: true });
+    }
+    await reader.cancel();
+    release?.();
+    await waitForRun(db, ticket.id);
+
+    expect(buffered).toContain("event: run_status");
+    expect(buffered).toContain(ticket.id);
+    expect(buffered).toContain("Reading README.md");
+  });
+
+  it("cancels the process but keeps the worktree", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    let release: (() => void) | undefined;
+    let aborted = false;
+
+    const runtime: AgentRuntime = {
+      spawn() {
+        return {
+          get aborted() {
+            return aborted;
+          },
+          abort() {
+            aborted = true;
+            release?.();
+          },
+          events: gatedEvents(
+            {
+              type: "tool_start",
+              tool: "edit",
+              args: { path: "README.md" },
+              label: "Editing README.md",
+            },
+            { type: "exit", code: null, stderr: "", timedOut: false },
+            (resolve) => {
+              release = resolve;
+            },
+          ),
+        };
+      },
+    };
+
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+    const started = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "in_progress",
+    });
+    const body = (await started.json()) as { worktree: { path: string } };
+    await waitFor(() => typeof release === "function", "the fake run to start");
+
+    const cancelled = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "cancelled",
+    });
+    expect(cancelled.status).toBe(200);
+    expect(aborted).toBe(true);
+
+    const record = await waitForRun(db, ticket.id);
+    expect(record.state).toBe("cancelled");
+    expect(db.getTicket(ticket.id)?.state).toBe("cancelled");
+    expect(existsSync(body.worktree.path)).toBe(true);
+  });
+});
+
+describe("run activity on the board", () => {
+  it("shows the live label without calling it ticket status", () => {
+    const html = renderToStaticMarkup(
+      createElement(RunActivity, {
+        run: {
+          ticketId: "T-123",
+          runId: "run-1",
+          label: "Reading README.md",
+          tool: "read",
+          startedAt: Date.now(),
+          phase: "running",
+        },
+      }),
+    );
+
+    expect(html).toContain("Reading README.md");
+    expect(html).toContain('data-run-phase="running"');
+    expect(html).toContain("animate-spin");
+  });
+});

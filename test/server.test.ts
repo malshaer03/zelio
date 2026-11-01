@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
+import type { AgentRuntime } from "../src/run/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken, loadOrCreateToken } from "../src/server/auth.js";
 
@@ -12,10 +13,24 @@ const PORT = 7400;
 const HOST = `127.0.0.1:${PORT}`;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 
+async function* idleEvents() {
+  yield { type: "settled" as const };
+  yield { type: "exit" as const, code: 0, stderr: "", timedOut: false };
+}
+
+/** A run that starts and settles immediately, so HTTP tests never spawn pi. */
+function idleRuntime(): AgentRuntime {
+  return {
+    spawn() {
+      return { aborted: false, abort() {}, events: idleEvents() };
+    },
+  };
+}
+
 function setup(repoRoot?: string) {
   const db = new ZelioDb(":memory:");
   const token = generateToken();
-  const app = createApp({ db, token, port: PORT, repoRoot });
+  const app = createApp({ db, token, port: PORT, repoRoot, runtime: idleRuntime() });
   return { db, token, app };
 }
 
@@ -44,6 +59,17 @@ function gitRepo(): string {
   git("add", ".");
   git("commit", "-qm", "init");
   return dir;
+}
+
+async function waitForRun(db: ZelioDb, ticketId: string) {
+  for (let i = 0; i < 100; i++) {
+    const run = db.latestAgentRun(ticketId);
+    if (run && run.state !== "running") return run;
+    // The run is a real async side effect, even when its runtime is a stub.
+    // oxlint-disable-next-line no-await-in-loop
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`run for ${ticketId} never settled`);
 }
 
 /** A ticket that has passed the spec gate and is waiting for a slot. */
@@ -401,6 +427,7 @@ describe("starting a ticket", () => {
 
     const first = await post(app, start, token, { to: "in_progress" });
     const firstBody = (await first.json()) as { worktree: { path: string } };
+    await waitForRun(db, ticket.id);
     await post(app, start, token, { to: "review" });
     const again = await post(app, start, token, { to: "in_progress" });
 

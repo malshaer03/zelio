@@ -1,0 +1,178 @@
+import type { Ticket, ZelioDb } from "../db/db.js";
+import { captureWorktree } from "./diff.js";
+import { buildTicketPrompt } from "./prompt.js";
+import type { AgentRun, AgentRuntime, RunStatus } from "./types.js";
+import type { Worktree } from "./worktree.js";
+
+export class RunAlreadyActiveError extends Error {
+  constructor(ticketId: string) {
+    super(`${ticketId} is already running`);
+    this.name = "RunAlreadyActiveError";
+  }
+}
+
+interface ActiveRun {
+  run: AgentRun;
+  status: RunStatus;
+  cancelled: boolean;
+}
+
+const tail = (value: string): string =>
+  value.trim().split("\n").filter(Boolean).slice(-3).join(" ").slice(0, 500);
+
+/**
+ * Owns the in-flight ticket processes and their live status. It does not move
+ * tickets: a finished run leaves the card where it is until the agent says what
+ * happened through the status contract.
+ */
+export class RunManager {
+  private readonly active = new Map<string, ActiveRun>();
+  private readonly statuses = new Map<string, RunStatus>();
+
+  constructor(
+    private readonly db: ZelioDb,
+    private readonly runtime: AgentRuntime,
+    private readonly onStatus: (status: RunStatus) => void,
+  ) {}
+
+  isRunning(ticketId: string): boolean {
+    return this.active.has(ticketId);
+  }
+
+  /** Every run this server knows about, active or just finished. */
+  listStatuses(): RunStatus[] {
+    return [...this.statuses.values()];
+  }
+
+  start(ticket: Ticket, worktree: Worktree): RunStatus {
+    if (this.active.has(ticket.id)) throw new RunAlreadyActiveError(ticket.id);
+
+    const record = this.db.startAgentRun(ticket.id);
+    const status: RunStatus = {
+      ticketId: ticket.id,
+      runId: record.id,
+      label: "Starting",
+      tool: null,
+      startedAt: Date.now(),
+      phase: "running",
+    };
+
+    let run: AgentRun;
+    try {
+      run = this.runtime.spawn(worktree.path, buildTicketPrompt(ticket));
+    } catch (cause) {
+      const error = cause instanceof Error ? cause.message : "the agent could not start";
+      this.finishRecord(record.id, "failed", null, null, null, error);
+      const failed: RunStatus = { ...status, label: "Run failed", phase: "failed", error };
+      this.statuses.set(ticket.id, failed);
+      this.onStatus(failed);
+      return failed;
+    }
+
+    const active: ActiveRun = { run, status, cancelled: false };
+    this.active.set(ticket.id, active);
+    this.statuses.set(ticket.id, status);
+    this.onStatus(status);
+    void this.execute(ticket.id, worktree, record.id, active);
+    return status;
+  }
+
+  cancel(ticketId: string): boolean {
+    const active = this.active.get(ticketId);
+    if (!active) return false;
+    active.cancelled = true;
+    this.update(ticketId, active, { label: "Cancelling", tool: null });
+    active.run.abort();
+    return true;
+  }
+
+  private update(ticketId: string, active: ActiveRun, patch: Partial<RunStatus>): void {
+    active.status = { ...active.status, ...patch };
+    this.statuses.set(ticketId, active.status);
+    this.onStatus(active.status);
+  }
+
+  private finishRecord(
+    runId: string,
+    state: "completed" | "failed" | "cancelled",
+    exitCode: number | null,
+    gitStatus: string | null,
+    gitDiff: string | null,
+    error: string | null,
+  ): void {
+    this.db.finishAgentRun(runId, {
+      state,
+      exit_code: exitCode,
+      git_status: gitStatus,
+      git_diff: gitDiff,
+      error,
+    });
+  }
+
+  private async execute(
+    ticketId: string,
+    worktree: Worktree,
+    runId: string,
+    active: ActiveRun,
+  ): Promise<void> {
+    let exitCode: number | null = null;
+    let stderr = "";
+    let timedOut = false;
+    let error: string | null = null;
+
+    try {
+      for await (const event of active.run.events) {
+        if (event.type === "tool_start") {
+          this.update(ticketId, active, { label: event.label, tool: event.tool });
+        } else if (event.type === "tool_end") {
+          this.update(ticketId, active, { label: "Thinking", tool: null });
+        } else if (event.type === "exit") {
+          exitCode = event.code;
+          stderr = event.stderr;
+          timedOut = event.timedOut;
+        }
+      }
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : "the agent run failed";
+    }
+
+    let gitStatus: string | null = null;
+    let gitDiff: string | null = null;
+    try {
+      const captured = await captureWorktree(worktree.path);
+      gitStatus = captured.status;
+      gitDiff = captured.diff;
+    } catch (cause) {
+      error ??= `could not capture the worktree diff: ${
+        cause instanceof Error ? cause.message : "git failed"
+      }`;
+    }
+
+    const cancelled = active.cancelled;
+    const failed =
+      !cancelled && (error !== null || timedOut || (exitCode !== null && exitCode !== 0));
+    const state = cancelled ? "cancelled" : failed ? "failed" : "completed";
+
+    if (!cancelled && failed) {
+      error ??= timedOut
+        ? "the agent timed out"
+        : `the agent exited with code ${exitCode ?? "unknown"}`;
+      const detail = tail(stderr);
+      if (detail) error = `${error}: ${detail}`;
+    }
+
+    this.finishRecord(runId, state, exitCode, gitStatus, gitDiff, error);
+    this.active.delete(ticketId);
+
+    const label = cancelled ? "Run cancelled" : failed ? "Run failed" : "Run finished";
+    const final: RunStatus = {
+      ...active.status,
+      label,
+      tool: null,
+      phase: cancelled ? "cancelled" : failed ? "failed" : "done",
+      error,
+    };
+    this.statuses.set(ticketId, final);
+    this.onStatus(final);
+  }
+}
