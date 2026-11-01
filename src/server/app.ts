@@ -18,6 +18,7 @@ import {
 import type { ChatMessage, DraftCard, Handoff, Plan, TurnStatus } from "../orchestrator/types.js";
 import { buildIndex, readHead, readRepoName, renderBrief, type RepoIndex } from "../repo/index.js";
 import { RunAlreadyActiveError, RunManager } from "../run/manager.js";
+import { MergeWatcher } from "../run/merge-watch.js";
 import { PiRpcRuntime } from "../run/pi-rpc.js";
 import type { AgentRuntime, RunStatus } from "../run/types.js";
 import { WorktreeError, ensureWorktree, type Worktree } from "../run/worktree.js";
@@ -67,6 +68,11 @@ export interface AppOptions {
   ghCommand?: string;
   /** How often an active run checks for new commits and a PR. Defaults to 3s. */
   factsPollMs?: number;
+  /**
+   * How often the review column asks `gh` whether a pull request has merged.
+   * Defaults to 5s; zero turns the watcher off.
+   */
+  mergePollMs?: number;
   /** Injected in tests so the index does not touch the real filesystem. */
   index?: () => Promise<RepoIndex>;
   /** Warm the index as soon as the server starts. The CLI asks for it. */
@@ -100,6 +106,7 @@ export function createApp({
   agentPath,
   ghCommand,
   factsPollMs,
+  mergePollMs,
   index: indexOverride,
   indexOnStart,
 }: AppOptions) {
@@ -149,6 +156,19 @@ export function createApp({
     ghCommand,
     factsPollMs,
   );
+
+  // Observing a merge is not running anything: the card is in `review`, no
+  // process is alive, and the only question is whether GitHub finished the
+  // step the person owns. The watcher moves the card and drops the checkout;
+  // it never merges, so `main` still only changes by a human's hand.
+  const mergeWatcher = new MergeWatcher({
+    db,
+    root,
+    ghCommand,
+    intervalMs: mergePollMs,
+    isBusy: (ticketId) => runs.isRunning(ticketId),
+  });
+  if (mergePollMs !== 0) mergeWatcher.start();
 
   let scheduling: Promise<void> | null = null;
   let scheduleRequested = false;
