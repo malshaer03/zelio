@@ -213,7 +213,6 @@ describe("starting a ticket", () => {
     const comments = db.listComments(ticket.id);
     const commitComment = comments.find((comment) => comment.author === "git");
     expect(commitComment).toMatchObject({ type: "system", author: "git" });
-    expect(commitComment?.text).toContain("Committed 1 change");
     expect(commitComment?.text).toContain("feat: update the readme");
     const prComment = comments.find((comment) => comment.author === "github");
     expect(prComment).toMatchObject({ type: "system", author: "github" });
@@ -221,6 +220,70 @@ describe("starting a ticket", () => {
     // The run finishing does not move the card: only the agent may do that.
     expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
     expect(body.worktree.path).toContain(ticket.id);
+  });
+
+  it("records a commit while the run is still active, not only at the end", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const runtime: AgentRuntime = {
+      spawn(cwd) {
+        return {
+          aborted: false,
+          abort() {
+            release();
+          },
+          events: (async function* events() {
+            yield {
+              type: "tool_start" as const,
+              tool: "edit",
+              args: { path: "README.md" },
+              label: "Editing README.md",
+            };
+            writeFileSync(join(cwd, "README.md"), "live commit\n");
+            git(cwd, "add", "README.md");
+            git(cwd, "commit", "-qm", "feat: live commit");
+            await gate;
+            yield { type: "exit" as const, code: 0, stderr: "", timedOut: false };
+          })(),
+        };
+      },
+    };
+
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      runtime,
+      factsPollMs: 20,
+    });
+    const started = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "in_progress",
+    });
+    expect(started.status).toBe(200);
+
+    await waitFor(
+      () => db.listComments(ticket.id).some((comment) => comment.author === "git"),
+      "the live commit comment",
+    );
+    expect(db.latestAgentRun(ticket.id)?.state).toBe("running");
+    expect(db.listComments(ticket.id).find((comment) => comment.author === "git")?.text).toContain(
+      "feat: live commit",
+    );
+
+    release();
+    const record = await waitForRun(db, ticket.id);
+    expect(record.state).toBe("completed");
+    expect(db.listComments(ticket.id).filter((comment) => comment.author === "git")).toHaveLength(
+      1,
+    );
   });
 
   it("streams live activity to a board that joins the run", async () => {
