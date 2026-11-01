@@ -23,9 +23,17 @@ interface ActiveRun {
   emittedCommits: Set<string>;
   emittedPrUrl: string | null;
   factsPoll?: Promise<void>;
+  output: string[];
+  partial: string;
+  outputTimer?: NodeJS.Timeout;
 }
 
 const FACTS_POLL_MS = 3_000;
+const OUTPUT_LINES = 12;
+const TAIL_LINES = 3;
+const OUTPUT_DELAY_MS = 250;
+
+const outputLine = (value: string): string => value.trim().slice(0, 400);
 
 const tail = (value: string): string =>
   value.trim().split("\n").filter(Boolean).slice(-3).join(" ").slice(0, 500);
@@ -74,6 +82,7 @@ export class RunManager {
       tool: null,
       startedAt: Date.now(),
       phase: "running",
+      tail: [],
     };
 
     let run: AgentRun;
@@ -105,6 +114,8 @@ export class RunManager {
       settled: false,
       emittedCommits: new Set(),
       emittedPrUrl: null,
+      output: [],
+      partial: "",
     };
     this.active.set(ticket.id, active);
     this.statuses.set(ticket.id, status);
@@ -140,6 +151,48 @@ export class RunManager {
     const expected = this.active.get(ticketId)?.statusToken;
     if (!expected || !token || expected.length !== token.length) return false;
     return timingSafeEqual(Buffer.from(expected), Buffer.from(token));
+  }
+
+  private tailOf(active: ActiveRun): string[] {
+    const partial = outputLine(active.partial);
+    return [...active.output, ...(partial ? [partial] : [])].slice(-TAIL_LINES);
+  }
+
+  private publishOutput(ticketId: string, active: ActiveRun): void {
+    if (active.outputTimer) {
+      clearTimeout(active.outputTimer);
+      active.outputTimer = undefined;
+    }
+    this.update(ticketId, active, { tail: this.tailOf(active) });
+  }
+
+  private appendLine(ticketId: string, active: ActiveRun, line: string): void {
+    const text = outputLine(line);
+    if (!text) return;
+    active.output.push(text);
+    active.output = active.output.slice(-OUTPUT_LINES);
+    this.publishOutput(ticketId, active);
+  }
+
+  private appendText(ticketId: string, active: ActiveRun, text: string): void {
+    active.partial += text;
+    const lines = active.partial.split("\n");
+    active.partial = lines.pop() ?? "";
+    for (const line of lines) {
+      const clipped = outputLine(line);
+      if (clipped) active.output.push(clipped);
+    }
+    active.output = active.output.slice(-OUTPUT_LINES);
+
+    if (lines.length > 0) {
+      this.publishOutput(ticketId, active);
+      return;
+    }
+    if (active.outputTimer) return;
+    active.outputTimer = setTimeout(() => {
+      active.outputTimer = undefined;
+      this.publishOutput(ticketId, active);
+    }, OUTPUT_DELAY_MS);
   }
 
   private update(ticketId: string, active: ActiveRun, patch: Partial<RunStatus>): void {
@@ -242,9 +295,17 @@ export class RunManager {
     try {
       for await (const event of active.run.events) {
         if (event.type === "tool_start") {
-          this.update(ticketId, active, { label: event.label, tool: event.tool });
+          active.output.push(`▸ ${outputLine(event.label)}`);
+          active.output = active.output.slice(-OUTPUT_LINES);
+          this.update(ticketId, active, {
+            label: event.label,
+            tool: event.tool,
+            tail: this.tailOf(active),
+          });
         } else if (event.type === "tool_end") {
           this.update(ticketId, active, { label: "Thinking", tool: null });
+        } else if (event.type === "text") {
+          this.appendText(ticketId, active, event.text);
         } else if (event.type === "exit") {
           exitCode = event.code;
           stderr = event.stderr;
@@ -270,6 +331,10 @@ export class RunManager {
 
     await this.finalFacts(ticketId, worktree, active);
 
+    if (active.outputTimer) {
+      clearTimeout(active.outputTimer);
+      active.outputTimer = undefined;
+    }
     const cancelled = active.cancelled;
     const failed =
       !cancelled && (error !== null || timedOut || (exitCode !== null && exitCode !== 0));

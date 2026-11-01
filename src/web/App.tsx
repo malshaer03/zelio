@@ -225,6 +225,7 @@ export function App() {
         <TicketTimeline
           ticket={selectedTicket}
           comments={comments[selectedTicket.id] ?? []}
+          run={runStatuses[selectedTicket.id]}
           onClose={() => setSelectedTicketId(null)}
         />
       )}

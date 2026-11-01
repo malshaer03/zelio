@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, CheckCircle2, MessageSquare, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, MessageSquare, Terminal, X } from "lucide-react";
 
-import type { Comment, Ticket } from "../lib/api";
+import type { Comment, RunStatus, Ticket } from "../lib/api";
 import { cn } from "../lib/utils";
 
 /** Keep PR and issue URLs clickable without turning comments into HTML. */
@@ -94,14 +94,25 @@ export function CommentPreview({
   );
 }
 
+function Info({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <p className="text-[10.5px] font-medium tracking-wide text-ink-faint uppercase">{label}</p>
+      <p className="mt-0.5 text-[12.5px] leading-relaxed text-ink-soft">{children}</p>
+    </div>
+  );
+}
+
 /** The ticket's typed history, opened from its card. */
 export function TicketTimeline({
   ticket,
   comments,
+  run,
   onClose,
 }: {
   ticket: Ticket;
   comments: Comment[];
+  run?: RunStatus;
   onClose: () => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -141,7 +152,7 @@ export function TicketTimeline({
         aria-modal="true"
         aria-labelledby="ticket-timeline-title"
         tabIndex={-1}
-        className="flex max-h-[84vh] w-full max-w-[620px] flex-col rounded-xl border border-line bg-surface shadow-xl outline-none"
+        className="flex max-h-[86vh] w-full max-w-[680px] flex-col rounded-xl border border-line bg-surface shadow-xl outline-none"
       >
         <header className="flex items-start gap-3 border-b border-line px-4 py-3">
           <div className="min-w-0">
@@ -166,16 +177,60 @@ export function TicketTimeline({
           </button>
         </header>
 
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
-          {comments.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-line px-3 py-6 text-center text-[12.5px] text-ink-faint">
-              Nothing recorded yet. Decisions, blockers and finished work will appear here.
-            </p>
-          ) : (
-            comments.map((comment) => (
-              <CommentPreview key={comment.id} comment={comment} compact={false} />
-            ))
-          )}
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+          <section className="rounded-xl border border-line bg-canvas p-3">
+            <div className="grid grid-cols-2 gap-3">
+              <Info label="Status">{ticket.state.replaceAll("_", " ")}</Info>
+              <Info label="Profile">{ticket.profile ?? "unassigned"}</Info>
+            </div>
+            <div className="mt-3 space-y-2.5">
+              <Info label="Goal">{ticket.goal || "No goal recorded."}</Info>
+              <Info label="Out of scope">{ticket.out_of_scope || "Nothing recorded."}</Info>
+              <Info label="Acceptance">{ticket.acceptance || "Nothing recorded."}</Info>
+              <Info label="Likely files">
+                {ticket.likely_files.length > 0
+                  ? ticket.likely_files.join(", ")
+                  : "None predicted."}
+              </Info>
+            </div>
+          </section>
+
+          <section>
+            <div className="flex items-center gap-1.5 px-1">
+              <Terminal className="size-3.5 text-ink-faint" />
+              <h3 className="text-[11px] font-semibold tracking-wide text-ink-soft uppercase">
+                Terminal
+              </h3>
+              <span className="ml-auto text-[11px] text-ink-faint">
+                {run ? `${run.label} · ${run.phase}` : "no run"}
+              </span>
+            </div>
+            <pre className="mt-1.5 max-h-28 overflow-y-auto rounded-lg bg-[#17181d] px-3 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-[#d8dbe2]">
+              {run?.tail && run.tail.length > 0
+                ? run.tail.join("\n")
+                : run
+                  ? "Waiting for output…"
+                  : "No active run."}
+            </pre>
+          </section>
+
+          <section className="space-y-2">
+            <div className="flex items-center gap-1.5 px-1">
+              <MessageSquare className="size-3.5 text-ink-faint" />
+              <h3 className="text-[11px] font-semibold tracking-wide text-ink-soft uppercase">
+                Timeline
+              </h3>
+            </div>
+            {comments.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-line px-3 py-6 text-center text-[12.5px] text-ink-faint">
+                Nothing recorded yet. Decisions, blockers and finished work will appear here.
+              </p>
+            ) : (
+              comments.map((comment) => (
+                <CommentPreview key={comment.id} comment={comment} compact={false} />
+              ))
+            )}
+          </section>
         </div>
       </div>
     </div>,

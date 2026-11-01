@@ -162,6 +162,9 @@ export function readRunStatus(message: MessageEvent<string>): RunStatus | null {
       tool: typeof run.tool === "string" ? run.tool : null,
       startedAt: typeof run.startedAt === "number" ? run.startedAt : Date.now(),
       phase,
+      tail: Array.isArray(run.tail)
+        ? run.tail.filter((line): line is string => typeof line === "string").slice(-3)
+        : [],
       error: typeof run.error === "string" ? run.error : null,
     };
   } catch {
