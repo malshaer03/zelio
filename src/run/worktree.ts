@@ -69,9 +69,9 @@ async function git(root: string, args: string[]): Promise<string> {
 }
 
 /**
- * Checks what a worktree cannot say for itself. Both conditions are refusals
- * rather than warnings: an agent with no commit to branch from would "run" and
- * write its work somewhere nobody can review.
+ * Checks what a worktree cannot say for itself. The refusal is checked before
+ * any side effect: an agent with no commit to branch from would "run" and write
+ * its work somewhere nobody can review.
  */
 async function assertCanBranch(root: string, ticketId: string): Promise<void> {
   try {
@@ -82,9 +82,29 @@ async function assertCanBranch(root: string, ticketId: string): Promise<void> {
       `cannot start ${ticketId}: ${root} is not a git repository`,
     );
   }
+}
+
+/**
+ * The ticket branch starts from main, not from whatever branch the person
+ * happens to have checked out. Starting from HEAD while an unmerged feature
+ * branch is open makes the ticket PR inherit that branch's commits.
+ */
+async function resolveBase(root: string, ticketId: string): Promise<string> {
+  for (const ref of ["refs/heads/main", "refs/remotes/origin/main"]) {
+    try {
+      // Candidate order matters: the local main is the branch the person
+      // expects, and a stale origin/main should not silently become the base.
+      // oxlint-disable-next-line no-await-in-loop
+      await git(root, ["rev-parse", "--verify", "--quiet", ref]);
+      return ref;
+    } catch {
+      // Try the next name; a repo without main still gets the HEAD fallback.
+    }
+  }
 
   try {
-    await exec("git", ["-C", root, "rev-parse", "--verify", "HEAD"], { timeout: GIT_TIMEOUT_MS });
+    await git(root, ["rev-parse", "--verify", "HEAD"]);
+    return "HEAD";
   } catch {
     throw new WorktreeError(
       "no-commits",
@@ -110,6 +130,7 @@ export async function ensureWorktree(root: string, ticketId: string): Promise<Wo
   }
 
   await assertCanBranch(root, id);
+  const base = await resolveBase(root, id);
   mkdirSync(dirname(path), { recursive: true });
 
   // The branch outlives the directory: a worktree removed by hand still leaves
@@ -124,7 +145,7 @@ export async function ensureWorktree(root: string, ticketId: string): Promise<Wo
     () => false,
   );
 
-  await git(root, ["worktree", "add", path, ...(hasBranch ? [branch] : ["-b", branch, "HEAD"])]);
+  await git(root, ["worktree", "add", path, ...(hasBranch ? [branch] : ["-b", branch, base])]);
 
   return { path, branch, created: true };
 }
