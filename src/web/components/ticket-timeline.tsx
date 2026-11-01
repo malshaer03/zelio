@@ -5,6 +5,30 @@ import { AlertTriangle, CheckCircle2, MessageSquare, X } from "lucide-react";
 import type { Comment, Ticket } from "../lib/api";
 import { cn } from "../lib/utils";
 
+/** Keep PR and issue URLs clickable without turning comments into HTML. */
+function TextWithLinks({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(https?:\/\/[^\s]+)/g).map((part, index) =>
+        /^https?:\/\//.test(part) ? (
+          <a
+            key={`${part}-${index}`}
+            href={part}
+            target="_blank"
+            rel="noreferrer"
+            className="underline underline-offset-2"
+            onClick={(event) => event.stopPropagation()}
+          >
+            {part}
+          </a>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
+
 const META = {
   decision: {
     label: "Decision",
@@ -64,7 +88,7 @@ export function CommentPreview({
           compact && "line-clamp-2",
         )}
       >
-        {comment.text}
+        <TextWithLinks text={comment.text} />
       </p>
     </div>
   );

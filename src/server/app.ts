@@ -63,6 +63,8 @@ export interface AppOptions {
   maxRunning?: number;
   /** Directory with the `zelio` shim the agent can call from its worktree. */
   agentPath?: string;
+  /** GitHub CLI command used to discover a PR after a run. Defaults to `gh`. */
+  ghCommand?: string;
   /** Injected in tests so the index does not touch the real filesystem. */
   index?: () => Promise<RepoIndex>;
   /** Warm the index as soon as the server starts. The CLI asks for it. */
@@ -94,6 +96,7 @@ export function createApp({
   runTimeoutMs,
   maxRunning,
   agentPath,
+  ghCommand,
   index: indexOverride,
   indexOnStart,
 }: AppOptions) {
@@ -140,6 +143,7 @@ export function createApp({
     publishRun,
     `http://127.0.0.1:${port}`,
     agentPath,
+    ghCommand,
   );
 
   let scheduling: Promise<void> | null = null;

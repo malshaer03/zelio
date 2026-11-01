@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ZelioDb, type Ticket } from "../src/db/db.js";
+import { CODING_AGENT_PROMPT } from "../src/run/prompt.js";
 import type { AgentEvent, AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
@@ -122,6 +123,15 @@ function gatedRuntime(onSpawn: (env: Record<string, string>) => void) {
 
   return { runtime, ready: () => typeof release === "function" };
 }
+
+describe("the coding agent's git contract", () => {
+  it("allows commits and a pull request, but never a merge", () => {
+    expect(CODING_AGENT_PROMPT).toContain("git commit");
+    expect(CODING_AGENT_PROMPT).toContain("git push -u origin HEAD");
+    expect(CODING_AGENT_PROMPT).toContain("gh pr create");
+    expect(CODING_AGENT_PROMPT).toContain("Never merge it");
+  });
+});
 
 describe("the agent comment CLI", () => {
   it("writes typed comments through the ticket token", async () => {
