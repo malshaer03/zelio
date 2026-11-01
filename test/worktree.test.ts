@@ -61,6 +61,20 @@ describe("ensureWorktree", () => {
     expect(git(tree.path, "rev-parse", "HEAD")).toBe(git(root, "rev-parse", "HEAD"));
   });
 
+  it("starts from main, not from the branch currently checked out", async () => {
+    const root = repo();
+    const base = git(root, "rev-parse", "main").trim();
+    git(root, "switch", "-q", "-c", "feature/unmerged");
+    writeFileSync(join(root, "unmerged.txt"), "not part of the ticket\n");
+    git(root, "add", ".");
+    git(root, "commit", "-qm", "feat: unmerged work");
+
+    const tree = await ensureWorktree(root, "T-4f4f27ad");
+
+    expect(git(tree.path, "rev-parse", "HEAD").trim()).toBe(base);
+    expect(existsSync(join(tree.path, "unmerged.txt"))).toBe(false);
+  });
+
   it("hands back the same checkout instead of a second one", async () => {
     const root = repo();
     const first = await ensureWorktree(root, "T-4f4f27ad");
