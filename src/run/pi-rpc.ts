@@ -6,10 +6,39 @@ import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "./ty
 /** A ticket can be a long job; the timeout is a backstop, not a turn budget. */
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 const KILL_GRACE_MS = 2_000;
+/** Enough to fill the board's tail many times over, small enough to buffer. */
+const MAX_TOOL_TEXT = 8_000;
 
 const clip = (value: string, max: number): string => {
   const text = value.replace(/\s+/g, " ").trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+};
+
+/**
+ * A ticket command usually opens with `cd <worktree> &&` or `cd <worktree>;`.
+ * The worktree is already implied by the ticket, so drop it and keep the rest.
+ */
+const stripWorktreeCd = (command: string): string =>
+  command
+    .trim()
+    .replace(/^cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:&&|;)\s*/, "")
+    .trim();
+
+/**
+ * Tool results arrive as `content` parts. Only text is useful on the board, and
+ * a huge result is cut from the head: the last lines are what just happened.
+ */
+const toolText = (result: unknown): string => {
+  const content = (result as { content?: unknown } | null)?.content;
+  if (!Array.isArray(content)) return "";
+  const text = content
+    .map((part) => {
+      if (!part || typeof part !== "object") return "";
+      const { type, text: value } = part as { type?: unknown; text?: unknown };
+      return type === "text" && typeof value === "string" ? value : "";
+    })
+    .join("");
+  return text.length > MAX_TOOL_TEXT ? text.slice(-MAX_TOOL_TEXT) : text;
 };
 
 /** The same honest labels as the panel, without depending on the planner. */
@@ -36,7 +65,9 @@ export function runToolLabel(tool: string, args: unknown): string {
       return path ? `Listing ${clip(path, 46)}` : "Listing the repo";
     }
     case "bash": {
-      const command = text("command");
+      // Ticket commands start with `cd <worktree> &&`; spending the label on a
+      // path the person already knows hides the part that says what it runs.
+      const command = stripWorktreeCd(text("command"));
       return command ? `Running ${clip(command, 44)}` : "Running a command";
     }
     case "edit":
@@ -58,8 +89,11 @@ export interface PiRpcOptions {
 interface RpcRecord {
   type?: string;
   assistantMessageEvent?: { type?: string; delta?: string };
+  toolCallId?: string;
   toolName?: string;
   args?: unknown;
+  partialResult?: unknown;
+  result?: unknown;
   isError?: boolean;
 }
 
@@ -116,6 +150,24 @@ export class PiRpcRuntime implements AgentRuntime {
     const push = (event: AgentEvent) => {
       events.push(event);
       signal();
+    };
+
+    /**
+     * Tools disagree about `partialResult`: bash reports the whole output so
+     * far, others report only the newest chunk. Both collapse to a delta here,
+     * so the board can append what it receives without thinking about it.
+     */
+    const toolOutputs = new Map<string, string>();
+    const pushToolText = (record: RpcRecord, raw: unknown) => {
+      const tool = record.toolName ?? "tool";
+      const id = record.toolCallId ?? tool;
+      const text = toolText(raw);
+      if (!text) return;
+      const seen = toolOutputs.get(id) ?? "";
+      const cumulative = text.startsWith(seen);
+      const delta = cumulative ? text.slice(seen.length) : text;
+      toolOutputs.set(id, cumulative ? text : seen + text);
+      if (delta) push({ type: "tool_output", tool, text: delta });
     };
 
     const finish = (event: AgentEvent) => {
@@ -176,7 +228,13 @@ export class PiRpcRuntime implements AgentRuntime {
           });
         }
 
+        // A long command is the one case where nothing else moves for minutes.
+        if (record.type === "tool_execution_update") pushToolText(record, record.partialResult);
+
         if (record.type === "tool_execution_end" && record.toolName) {
+          // Belt and braces: the final result fills in whatever the updates missed.
+          pushToolText(record, record.result);
+          toolOutputs.delete(record.toolCallId ?? record.toolName);
           push({
             type: "tool_end",
             tool: record.toolName,

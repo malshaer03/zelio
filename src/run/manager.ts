@@ -33,7 +33,11 @@ const OUTPUT_LINES = 12;
 const TAIL_LINES = 3;
 const OUTPUT_DELAY_MS = 250;
 
-const outputLine = (value: string): string => value.trim().slice(0, 400);
+const outputLine = (value: string): string => {
+  const text = value.trim();
+  // A minified or single-line dump is only interesting where it ended.
+  return text.length > 400 ? `…${text.slice(-399)}` : text;
+};
 
 const tail = (value: string): string =>
   value.trim().split("\n").filter(Boolean).slice(-3).join(" ").slice(0, 500);
@@ -177,7 +181,9 @@ export class RunManager {
   private appendText(ticketId: string, active: ActiveRun, text: string): void {
     active.partial += text;
     const lines = active.partial.split("\n");
-    active.partial = lines.pop() ?? "";
+    // A file being printed without a newline must not grow without bound; the
+    // part that matters is the end, which is what a terminal would show.
+    active.partial = (lines.pop() ?? "").slice(-2000);
     for (const line of lines) {
       const clipped = outputLine(line);
       if (clipped) active.output.push(clipped);
@@ -295,13 +301,11 @@ export class RunManager {
     try {
       for await (const event of active.run.events) {
         if (event.type === "tool_start") {
-          active.output.push(`▸ ${outputLine(event.label)}`);
-          active.output = active.output.slice(-OUTPUT_LINES);
-          this.update(ticketId, active, {
-            label: event.label,
-            tool: event.tool,
-            tail: this.tailOf(active),
-          });
+          // The label already says what is starting, so the tail stays output:
+          // the assistant's prose and whatever the command prints.
+          this.update(ticketId, active, { label: event.label, tool: event.tool });
+        } else if (event.type === "tool_output") {
+          this.appendText(ticketId, active, event.text);
         } else if (event.type === "tool_end") {
           this.update(ticketId, active, { label: "Thinking", tool: null });
         } else if (event.type === "text") {
