@@ -128,6 +128,7 @@ export function createApp({
     db,
     runtime ?? new PiRpcRuntime({ command: harness, timeoutMs: runTimeoutMs }),
     publishRun,
+    `http://127.0.0.1:${port}`,
   );
 
   const runPlan =
@@ -242,6 +243,50 @@ export function createApp({
   });
 
   app.get("/api/health", (c) => c.json({ ok: true, columns: BOARD_COLUMNS }));
+
+  /**
+   * The agent's own door to the board. It is authenticated by a per-run ticket
+   * token, not the server token, so a process can move only its own ticket and
+   * only to a state it is allowed to claim. Status is never inferred from
+   * stdout; this request is the status.
+   */
+  app.post("/api/tickets/:id/status", async (c) => {
+    const id = c.req.param("id");
+    const ticketToken = c.req.header("x-zelio-ticket-token") ?? "";
+    if (!runs.verifyStatusToken(id, ticketToken)) {
+      return c.json({ error: "invalid ticket token" }, 401);
+    }
+
+    const body = await c.req
+      .json<{ to?: unknown; reason?: unknown; unblock?: unknown }>()
+      .catch(() => ({}) as { to?: unknown; reason?: unknown; unblock?: unknown });
+    const to = body.to;
+    if (to !== "review" && to !== "blocked") {
+      return c.json({ error: "status must be review or blocked" }, 400);
+    }
+
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    const unblock = typeof body.unblock === "string" ? body.unblock.trim() : "";
+    if (to === "blocked" && !reason) {
+      return c.json({ error: "a blocked ticket needs a reason" }, 400);
+    }
+
+    const ticket = db.getTicket(id);
+    if (!ticket) return c.json({ error: "no such ticket" }, 404);
+    if (ticket.state !== "in_progress") {
+      return c.json({ error: `ticket is ${ticket.state}` }, 409);
+    }
+
+    const next = db.transition(id, to, {
+      blocker_kind: to === "blocked" ? "decision" : null,
+      blocker_reason: to === "blocked" ? reason : null,
+      blocker_unblock: to === "blocked" && unblock ? unblock : null,
+    });
+    // The agent has said what happened, so the process can stop. The ticket is
+    // already in its new state; this is not a user cancellation.
+    runs.settle(id);
+    return c.json({ ticket: next });
+  });
 
   app.use("/api/*", auth);
 
@@ -522,9 +567,11 @@ export function createApp({
       blocker_unblock: (body.blocker_unblock as never) ?? null,
     });
 
-    // Cancel is a board action, so it also stops the process behind it. The
-    // worktree is kept on purpose: the half-finished work is evidence.
+    // Cancel is a board action, so it also stops the process behind it. Review
+    // and blocked mean the agent has said what happened, so its process stops
+    // too; the worktree is kept either way.
     if (to === "cancelled") runs.cancel(id);
+    else if (to === "review" || to === "blocked") runs.settle(id);
     const run = to === "in_progress" && worktree ? runs.start(ticket, worktree) : null;
     return c.json({ ticket, worktree, run });
   });

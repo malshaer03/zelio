@@ -1,0 +1,259 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { ZelioDb, type Ticket } from "../src/db/db.js";
+import { CODING_AGENT_PROMPT } from "../src/run/prompt.js";
+import type { AgentEvent, AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
+import { createApp } from "../src/server/app.js";
+import { generateToken } from "../src/server/auth.js";
+
+const PORT = 7450;
+const HOST = `127.0.0.1:${PORT}`;
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "zelio",
+  GIT_AUTHOR_EMAIL: "zelio@example.invalid",
+  GIT_COMMITTER_NAME: "zelio",
+  GIT_COMMITTER_EMAIL: "zelio@example.invalid",
+};
+
+const made: string[] = [];
+
+function tempDir(prefix = "zelio-status-"): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+}
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", ["-C", cwd, ...args], { env: GIT_ENV, encoding: "utf8" });
+}
+
+function repo(): string {
+  const dir = tempDir("zelio-status-repo-");
+  git(dir, "init", "-q", "-b", "main");
+  writeFileSync(join(dir, "README.md"), "a repo\n");
+  git(dir, "add", ".");
+  git(dir, "commit", "-qm", "init");
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function transition(
+  app: ReturnType<typeof createApp>,
+  ticketId: string,
+  serverToken: string,
+  body: unknown,
+) {
+  return app.request(`http://${HOST}/api/tickets/${ticketId}/transition`, {
+    method: "POST",
+    headers: {
+      host: HOST,
+      origin: ORIGIN,
+      "x-zelio-token": serverToken,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+/** The agent endpoint deliberately does not take the server token. */
+function status(
+  app: ReturnType<typeof createApp>,
+  ticketId: string,
+  ticketToken: string,
+  body: unknown,
+) {
+  return app.request(`http://${HOST}/api/tickets/${ticketId}/status`, {
+    method: "POST",
+    headers: {
+      host: HOST,
+      origin: ORIGIN,
+      "x-zelio-ticket-token": ticketToken,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+function queued(db: ZelioDb, title = "Add email digests"): Ticket {
+  const ticket = db.createTicket({
+    title,
+    goal: "One digest per thread per day",
+    out_of_scope: "Per-user frequency",
+    acceptance: "3 comments produce 1 digest with 3 rows",
+    likely_files: ["src/digest/"],
+  });
+  db.confirmTicket(ticket.id);
+  return db.transition(ticket.id, "queued", { profile: "developer" });
+}
+
+async function waitFor(check: () => boolean, label: string): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (check()) return;
+    // oxlint-disable-next-line no-await-in-loop
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`${label} never happened`);
+}
+
+async function waitForRun(db: ZelioDb, ticketId: string) {
+  for (let i = 0; i < 200; i++) {
+    const run = db.latestAgentRun(ticketId);
+    if (run && run.state !== "running") return run;
+    // oxlint-disable-next-line no-await-in-loop
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`run for ${ticketId} never settled`);
+}
+
+function gatedEvents(setRelease: (release: () => void) => void): AsyncGenerator<AgentEvent> {
+  return (async function* () {
+    yield {
+      type: "tool_start",
+      tool: "edit",
+      args: { path: "README.md" },
+      label: "Editing README.md",
+    };
+    await new Promise<void>((resolve) => setRelease(resolve));
+    yield { type: "exit", code: null, stderr: "", timedOut: false };
+  })();
+}
+
+function gatedRuntime(onSpawn: (env: Record<string, string>) => void) {
+  let release: (() => void) | undefined;
+  let aborted = false;
+
+  const runtime: AgentRuntime = {
+    spawn(_cwd, _prompt, options: AgentSpawnOptions = {}) {
+      onSpawn(options.env ?? {});
+      return {
+        get aborted() {
+          return aborted;
+        },
+        abort() {
+          aborted = true;
+          release?.();
+        },
+        events: gatedEvents((resolve) => {
+          release = resolve;
+        }),
+      };
+    },
+  };
+
+  return {
+    runtime,
+    ready: () => typeof release === "function",
+    aborted: () => aborted,
+  };
+}
+
+async function startedTicket(db: ZelioDb, app: ReturnType<typeof createApp>, token: string) {
+  const ticket = queued(db);
+  const response = await transition(app, ticket.id, token, { to: "in_progress" });
+  expect(response.status).toBe(200);
+  return ticket;
+}
+
+describe("the agent status contract", () => {
+  it("tells the agent how to report status without parsing its output", () => {
+    expect(CODING_AGENT_PROMPT).toContain("ZELIO_STATUS_URL");
+    expect(CODING_AGENT_PROMPT).toContain("ZELIO_TICKET_TOKEN");
+    expect(CODING_AGENT_PROMPT).toContain('{"to":"review"}');
+    expect(CODING_AGENT_PROMPT).toContain('{"to":"blocked"');
+    expect(CODING_AGENT_PROMPT).toContain("The board does not infer status from your output.");
+  });
+
+  it("gives the run a scoped token and moves its own ticket to review", async () => {
+    const db = new ZelioDb(":memory:");
+    const serverToken = generateToken();
+    let env: Record<string, string> = {};
+    const runtime = gatedRuntime((spawnEnv) => {
+      env = spawnEnv;
+    });
+    const app = createApp({
+      db,
+      token: serverToken,
+      port: PORT,
+      repoRoot: repo(),
+      runtime: runtime.runtime,
+    });
+
+    const ticket = await startedTicket(db, app, serverToken);
+    await waitFor(() => Boolean(env.ZELIO_TICKET_TOKEN) && runtime.ready(), "the run env");
+
+    expect(env.ZELIO_TICKET_ID).toBe(ticket.id);
+    expect(env.ZELIO_STATUS_URL).toBe(`http://127.0.0.1:${PORT}/api/tickets/${ticket.id}/status`);
+    expect(env.ZELIO_TICKET_TOKEN).toHaveLength(48);
+
+    const denied = await status(app, ticket.id, "not-the-token", { to: "review" });
+    expect(denied.status).toBe(401);
+
+    const response = await status(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", {
+      to: "review",
+    });
+    expect(response.status).toBe(200);
+    expect(db.getTicket(ticket.id)?.state).toBe("review");
+    expect(runtime.aborted()).toBe(true);
+
+    const run = await waitForRun(db, ticket.id);
+    expect(run.state).toBe("completed");
+    expect(run.error).toBeNull();
+
+    // A token belongs to the id it was minted for, not to the board.
+    const other = queued(db, "Different ticket");
+    db.transition(other.id, "in_progress");
+    const wrongTicket = await status(app, other.id, env.ZELIO_TICKET_TOKEN ?? "", {
+      to: "review",
+    });
+    expect(wrongTicket.status).toBe(401);
+    expect(db.getTicket(other.id)?.state).toBe("in_progress");
+  });
+
+  it("records a blocker with its reason and stops the process", async () => {
+    const db = new ZelioDb(":memory:");
+    const serverToken = generateToken();
+    let env: Record<string, string> = {};
+    const runtime = gatedRuntime((spawnEnv) => {
+      env = spawnEnv;
+    });
+    const app = createApp({
+      db,
+      token: serverToken,
+      port: PORT,
+      repoRoot: repo(),
+      runtime: runtime.runtime,
+    });
+
+    const ticket = await startedTicket(db, app, serverToken);
+    await waitFor(() => Boolean(env.ZELIO_TICKET_TOKEN) && runtime.ready(), "the blocker env");
+
+    const missingReason = await status(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", {
+      to: "blocked",
+    });
+    expect(missingReason.status).toBe(400);
+
+    const response = await status(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", {
+      to: "blocked",
+      reason: "The mailer has no local SMTP server",
+      unblock: "Start a local SMTP server and retry",
+    });
+    expect(response.status).toBe(200);
+    const blocked = db.getTicket(ticket.id);
+    expect(blocked?.state).toBe("blocked");
+    expect(blocked?.blocker_kind).toBe("decision");
+    expect(blocked?.blocker_reason).toContain("no local SMTP server");
+    expect(blocked?.blocker_unblock).toContain("Start a local SMTP server");
+    expect(runtime.aborted()).toBe(true);
+    expect((await waitForRun(db, ticket.id)).state).toBe("completed");
+  });
+});

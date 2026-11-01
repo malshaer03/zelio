@@ -1,3 +1,5 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+
 import type { Ticket, ZelioDb } from "../db/db.js";
 import { captureWorktree } from "./diff.js";
 import { buildTicketPrompt } from "./prompt.js";
@@ -14,7 +16,9 @@ export class RunAlreadyActiveError extends Error {
 interface ActiveRun {
   run: AgentRun;
   status: RunStatus;
+  statusToken: string;
   cancelled: boolean;
+  settled: boolean;
 }
 
 const tail = (value: string): string =>
@@ -33,6 +37,7 @@ export class RunManager {
     private readonly db: ZelioDb,
     private readonly runtime: AgentRuntime,
     private readonly onStatus: (status: RunStatus) => void,
+    private readonly statusBaseUrl: string,
   ) {}
 
   isRunning(ticketId: string): boolean {
@@ -48,6 +53,7 @@ export class RunManager {
     if (this.active.has(ticket.id)) throw new RunAlreadyActiveError(ticket.id);
 
     const record = this.db.startAgentRun(ticket.id);
+    const statusToken = randomBytes(24).toString("hex");
     const status: RunStatus = {
       ticketId: ticket.id,
       runId: record.id,
@@ -59,7 +65,13 @@ export class RunManager {
 
     let run: AgentRun;
     try {
-      run = this.runtime.spawn(worktree.path, buildTicketPrompt(ticket));
+      run = this.runtime.spawn(worktree.path, buildTicketPrompt(ticket), {
+        env: {
+          ZELIO_TICKET_ID: ticket.id,
+          ZELIO_STATUS_URL: `${this.statusBaseUrl.replace(/\/$/, "")}/api/tickets/${encodeURIComponent(ticket.id)}/status`,
+          ZELIO_TICKET_TOKEN: statusToken,
+        },
+      });
     } catch (cause) {
       const error = cause instanceof Error ? cause.message : "the agent could not start";
       this.finishRecord(record.id, "failed", null, null, null, error);
@@ -69,7 +81,13 @@ export class RunManager {
       return failed;
     }
 
-    const active: ActiveRun = { run, status, cancelled: false };
+    const active: ActiveRun = {
+      run,
+      status,
+      statusToken,
+      cancelled: false,
+      settled: false,
+    };
     this.active.set(ticket.id, active);
     this.statuses.set(ticket.id, status);
     this.onStatus(status);
@@ -84,6 +102,26 @@ export class RunManager {
     this.update(ticketId, active, { label: "Cancelling", tool: null });
     active.run.abort();
     return true;
+  }
+
+  /**
+   * The agent said what happened, so the process has done its job. Stop it
+   * without recording a user cancellation; the ticket move is the record.
+   */
+  settle(ticketId: string): boolean {
+    const active = this.active.get(ticketId);
+    if (!active || active.settled || active.cancelled) return false;
+    active.settled = true;
+    this.update(ticketId, active, { label: "Finishing", tool: null });
+    active.run.abort();
+    return true;
+  }
+
+  /** A status token only belongs to the one run it was minted for. */
+  verifyStatusToken(ticketId: string, token: string): boolean {
+    const expected = this.active.get(ticketId)?.statusToken;
+    if (!expected || !token || expected.length !== token.length) return false;
+    return timingSafeEqual(Buffer.from(expected), Buffer.from(token));
   }
 
   private update(ticketId: string, active: ActiveRun, patch: Partial<RunStatus>): void {
