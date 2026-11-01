@@ -17,6 +17,9 @@ import {
 } from "../orchestrator/runtime.js";
 import type { ChatMessage, DraftCard, Handoff, Plan, TurnStatus } from "../orchestrator/types.js";
 import { buildIndex, readHead, renderBrief, type RepoIndex } from "../repo/index.js";
+import { RunAlreadyActiveError, RunManager } from "../run/manager.js";
+import { PiRpcRuntime } from "../run/pi-rpc.js";
+import type { AgentRuntime, RunStatus } from "../run/types.js";
 import { WorktreeError, ensureWorktree, type Worktree } from "../run/worktree.js";
 import { createAuth } from "./auth.js";
 
@@ -52,6 +55,10 @@ export interface AppOptions {
   harness?: string;
   /** How long the handoff summary gets before the fallback takes over. */
   summaryTimeoutMs?: number;
+  /** Injected in tests so ticket runs do not spawn a subprocess. */
+  runtime?: AgentRuntime;
+  /** Backstop for a ticket run. Defaults to 30 minutes. */
+  runTimeoutMs?: number;
   /** Injected in tests so the index does not touch the real filesystem. */
   index?: () => Promise<RepoIndex>;
   /** Warm the index as soon as the server starts. The CLI asks for it. */
@@ -79,6 +86,8 @@ export function createApp({
   summarize,
   harness,
   summaryTimeoutMs,
+  runtime,
+  runTimeoutMs,
   index: indexOverride,
   indexOnStart,
 }: AppOptions) {
@@ -110,6 +119,16 @@ export function createApp({
     }
     for (const watcher of turnWatchers) watcher(turnStatus);
   };
+
+  const runWatchers = new Set<(status: RunStatus) => void>();
+  const publishRun = (status: RunStatus) => {
+    for (const watcher of runWatchers) watcher(status);
+  };
+  const runs = new RunManager(
+    db,
+    runtime ?? new PiRpcRuntime({ command: harness, timeoutMs: runTimeoutMs }),
+    publishRun,
+  );
 
   const runPlan =
     plan ??
@@ -216,6 +235,9 @@ export function createApp({
     if (error instanceof WorktreeError) {
       return c.json({ error: error.message, kind: error.kind }, 409);
     }
+    if (error instanceof RunAlreadyActiveError) {
+      return c.json({ error: error.message }, 409);
+    }
     return c.json({ error: error.message }, 500);
   });
 
@@ -228,7 +250,11 @@ export function createApp({
   app.get("/api/tickets/:id", (c) => {
     const ticket = db.getTicket(c.req.param("id"));
     if (!ticket) return c.json({ error: "no such ticket" }, 404);
-    return c.json({ ticket, comments: db.listComments(ticket.id) });
+    return c.json({
+      ticket,
+      comments: db.listComments(ticket.id),
+      run: db.latestAgentRun(ticket.id),
+    });
   });
 
   app.get("/api/events", auth, (c) =>
@@ -246,14 +272,24 @@ export function createApp({
       };
       turnWatchers.add(onTurn);
 
+      // Ticket runs are independent processes, so each one has its own live
+      // status. A reload joins whichever runs are still in flight.
+      const onRun = (run: RunStatus) => {
+        if (closed) return;
+        void stream.writeSSE({ event: "run_status", data: JSON.stringify({ run }) });
+      };
+      runWatchers.add(onRun);
+
       stream.onAbort(() => {
         closed = true;
         unsubscribe();
         turnWatchers.delete(onTurn);
+        runWatchers.delete(onRun);
       });
 
       await stream.writeSSE({ event: "hello", data: JSON.stringify({ ok: true }) });
       onTurn(turnStatus);
+      for (const run of runs.listStatuses()) onRun(run);
 
       // Keep the connection open; stream.onAbort is what ends it.
       for (;;) {
@@ -476,6 +512,7 @@ export function createApp({
           describeRefusal(current.state, "in_progress"),
         );
       }
+      if (runs.isRunning(id)) throw new RunAlreadyActiveError(id);
       worktree = await ensureWorktree(root, id);
     }
 
@@ -484,7 +521,12 @@ export function createApp({
       blocker_reason: (body.blocker_reason as never) ?? null,
       blocker_unblock: (body.blocker_unblock as never) ?? null,
     });
-    return c.json({ ticket, worktree });
+
+    // Cancel is a board action, so it also stops the process behind it. The
+    // worktree is kept on purpose: the half-finished work is evidence.
+    if (to === "cancelled") runs.cancel(id);
+    const run = to === "in_progress" && worktree ? runs.start(ticket, worktree) : null;
+    return c.json({ ticket, worktree, run });
   });
 
   // Static app. index.html is served without the token: a page navigation
