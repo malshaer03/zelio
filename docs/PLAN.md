@@ -3,7 +3,7 @@
 How we get from an empty repo to something Mo actually uses every day. Written to be argued with, not followed blindly.
 
 Status: proposal.
-Last updated: 2026-10-31.
+Last updated: 2026-11-01.
 
 ---
 
@@ -185,7 +185,7 @@ R2 is the new one, and it's the biggest: if you have to rewrite every spec the o
 
 ## 8. Milestones
 
-Each milestone is one PR, merged only with Mo's explicit approval. Estimates are relative size, not promises.
+Each milestone can land as several focused PRs, merged only with Mo's explicit approval. Estimates are relative size, not promises.
 
 ### M0 — Harness spike (throwaway) · ~1 session
 
@@ -227,16 +227,41 @@ The load-bearing milestone and the R2 test. Budget for two rewrites of the promp
 
 ### M3 — Run, allocate, and status ownership · ~4 sessions
 
-The R3 test, and where the board starts driving itself.
+The R3 test, and where the board starts driving itself. It lands in slices so execution, observability and status ownership are reviewed separately.
 
-- Worktree per ticket under `.zelio/worktrees/T-12`, branch `zelio/T-12`
+#### M3a — Worktree per ticket · done
+
+- Worktree at `.zelio/worktrees/T-12`, branch `zelio/T-12`, created on `queued → in_progress`
+- Idempotent: a restart after blocked/review reuses the same checkout
+- Refuses not-a-repo, no commits, path conflicts and unsafe ids before changing ticket state
+
+#### M3b — Run, observe, cancel
+
 - `AgentRuntime` + `pi-rpc`, built from the M0 notes
-- On confirm the orchestrator allocates and starts, up to a cap of 2; the rest show as queued and start as slots free
-- Status changes arrive **through an interface the agent calls**, not inferred from output
-- Cancel on every running card; the worktree is kept
-- Cards lock while running: comment or cancel, nothing else
+- Spawn the agent with the ticket worktree as cwd and a prompt built from the ticket spec
+- Stream live per-ticket `run_status` (tool label and elapsed time) over SSE; the dashboard shows it without inventing board state
+- Cancel kills the process and keeps the worktree
+- On settle, capture `git status` and `git diff` in the worktree
+
+#### M3c — Status ownership
+
+- Per-ticket token and an agent-callable status contract
+- The agent moves `in_progress → review` or `blocked`; status is never inferred from stdout
+- Running cards lock: comment or cancel, nothing else
+- The dashboard reflects moves through the existing `ticket_updated` SSE
+- The orchestrator sees the new state on its next turn through `<board>`
+
+#### M3d — Allocate and queue
+
+- On confirm the orchestrator allocates, up to a cap of 2
+- Extra tickets wait as queued and start as slots free
+- Cancel on every running card
 
 **Exit (R3):** run three real tickets; count how often self-reported status matches reality. If it drifts more than once in three, stop and rethink before building Review.
+
+**Visibility rule:** runtime events never write ticket status directly. The agent moves its own card through the status contract, the same way it will leave comments later.
+
+**Orchestrator context:** the planner sees ticket state from `<board>` each turn. Live run events stay out of the planner prompt; richer context such as blocker reason, comments or diff summary arrives with M4/M5.
 
 ### M4 — Typed comments · ~2 sessions
 
