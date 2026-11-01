@@ -13,6 +13,11 @@ import { promisify } from "node:util";
  *
  * Creation happens once and is idempotent: a re-start after `blocked` or
  * `review`, and a start after a cancel, all reuse what is already there.
+ *
+ * Removal happens when the ticket is merged, not when it is done being worked
+ * on: until then the checkout is the review surface. Removing it takes the
+ * directory and the registration, never the branch — `zelio/T-12` is the record
+ * of what landed.
  */
 
 export type WorktreeFailure = "not-a-repo" | "no-commits" | "path-conflict" | "git";
@@ -148,4 +153,28 @@ export async function ensureWorktree(root: string, ticketId: string): Promise<Wo
   await git(root, ["worktree", "add", path, ...(hasBranch ? [branch] : ["-b", branch, base])]);
 
   return { path, branch, created: true };
+}
+
+/**
+ * Drops the ticket's checkout once its pull request is merged. The branch
+ * survives on purpose: `git log zelio/T-12` still answers what the ticket did.
+ * A checkout that is already gone, or one git refuses to remove, is not worth
+ * failing a background pass over.
+ */
+export async function removeWorktree(root: string, ticketId: string): Promise<boolean> {
+  const id = safeId(ticketId);
+  const path = worktreePath(root, id);
+  if (!existsSync(join(path, ".git"))) {
+    // The directory went away by hand; `prune` clears the stale registration
+    // so `git worktree list` stops mentioning a checkout that is not there.
+    await git(root, ["worktree", "prune"]).catch(() => "");
+    return false;
+  }
+
+  try {
+    await git(root, ["worktree", "remove", "--force", path]);
+    return true;
+  } catch {
+    return false;
+  }
 }

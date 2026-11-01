@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { WorktreeError, ensureWorktree } from "../src/run/worktree.js";
+import { WorktreeError, ensureWorktree, removeWorktree } from "../src/run/worktree.js";
 
 /**
  * A worktree is a claim about disk and a branch, so these tests use a real git
@@ -129,6 +129,27 @@ describe("ensureWorktree", () => {
     const root = repo();
 
     await expect(ensureWorktree(root, "../../etc")).rejects.toBeInstanceOf(WorktreeError);
+    expect(existsSync(join(root, ".zelio"))).toBe(false);
+  });
+});
+
+describe("removeWorktree", () => {
+  it("drops the checkout and its registration but keeps the branch", async () => {
+    const root = repo();
+    const tree = await ensureWorktree(root, "T-4f4f27ad");
+
+    expect(await removeWorktree(root, "T-4f4f27ad")).toBe(true);
+
+    expect(existsSync(tree.path)).toBe(false);
+    expect(git(root, "worktree", "list", "--porcelain")).not.toContain(tree.path);
+    // The branch is the record of what landed, so it outlives the checkout.
+    expect(git(root, "branch", "--list", "zelio/T-4f4f27ad")).toContain("zelio/T-4f4f27ad");
+  });
+
+  it("is a no-op when the ticket has no checkout", async () => {
+    const root = repo();
+
+    expect(await removeWorktree(root, "T-4f4f27ad")).toBe(false);
     expect(existsSync(join(root, ".zelio"))).toBe(false);
   });
 });
