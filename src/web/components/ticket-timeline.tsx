@@ -103,6 +103,112 @@ function Info({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
+/** `- item`, `* item`, `1. item` and `1) item` all read as list lines. */
+const LIST_LINE = /^(\s*)(?:([-*+])|(\d+[.)]))\s+/;
+
+/**
+ * A stored spec field is authored text, not one run-on sentence: keep its
+ * line breaks, keep a list marker at the start of its own indented line, and
+ * keep URLs clickable. No markdown rendering beyond that.
+ */
+export function FieldText({ text }: { text: string }) {
+  return (
+    <div className="space-y-0.5" data-field-text="">
+      {text.split(/\r?\n/).map((line, index) => {
+        const list = LIST_LINE.test(line);
+        return (
+          <p
+            key={index}
+            data-line={list ? "list" : "text"}
+            className={cn(
+              "whitespace-pre-wrap break-words",
+              // The hanging indent keeps wrapped text under the item, not under
+              // the marker, while the marker stays the first thing on the line.
+              list && "-indent-3 pl-3",
+            )}
+          >
+            {line.length > 0 ? <TextWithLinks text={line} /> : "\u00a0"}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+/** One labelled spec field, spaced away from its neighbours. */
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div data-ticket-field={label} className="rounded-lg border border-line bg-surface px-3 py-2.5">
+      <p className="text-[10.5px] font-semibold tracking-wide text-ink-faint uppercase">{label}</p>
+      <div className="mt-1 text-[12.5px] leading-relaxed text-ink-soft">{children}</div>
+    </div>
+  );
+}
+
+/** The ticket's own spec: status, any blocker, and each field as its own block. */
+export function TicketFields({ ticket }: { ticket: Ticket }) {
+  const blocked =
+    ticket.state === "blocked" && Boolean(ticket.blocker_reason || ticket.blocker_unblock);
+
+  return (
+    <div className="space-y-2.5">
+      <div className="grid grid-cols-2 gap-3">
+        <Info label="Status">{ticket.state.replaceAll("_", " ")}</Info>
+        <Info label="Profile">{ticket.profile ?? "unassigned"}</Info>
+      </div>
+
+      {blocked && (
+        <div
+          data-ticket-field="Blocker"
+          className="rounded-lg border border-red-200/80 bg-red-50/80 px-3 py-2.5 text-red-950"
+        >
+          <p className="text-[10.5px] font-semibold tracking-wide text-red-700 uppercase">
+            {ticket.blocker_kind === "needs_human" ? "Needs you" : "Blocked"}
+          </p>
+          {ticket.blocker_reason && (
+            <div className="mt-1 text-[12.5px] leading-relaxed">
+              <FieldText text={ticket.blocker_reason} />
+            </div>
+          )}
+          {ticket.blocker_unblock && (
+            <div className="mt-2">
+              <p className="text-[10.5px] font-semibold tracking-wide text-red-700 uppercase">
+                Unblock
+              </p>
+              <div className="mt-1 text-[12.5px] leading-relaxed">
+                <FieldText text={ticket.blocker_unblock} />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <Field label="Goal">
+        <FieldText text={ticket.goal || "No goal recorded."} />
+      </Field>
+      <Field label="Out of scope">
+        <FieldText text={ticket.out_of_scope || "Nothing recorded."} />
+      </Field>
+      <Field label="Acceptance">
+        <FieldText text={ticket.acceptance || "Nothing recorded."} />
+      </Field>
+      <Field label="Likely files">
+        {ticket.likely_files.length > 0 ? (
+          <div className="space-y-0.5 font-mono text-[11.5px]" data-field-text="">
+            {ticket.likely_files.map((file) => (
+              <p key={file} className="whitespace-pre-wrap break-words">
+                {file}
+              </p>
+            ))}
+          </div>
+        ) : (
+          <FieldText text="None predicted." />
+        )}
+      </Field>
+    </div>
+  );
+}
+
 /** The ticket's typed history, opened from its card. */
 export function TicketTimeline({
   ticket,
@@ -179,20 +285,7 @@ export function TicketTimeline({
 
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
           <section className="rounded-xl border border-line bg-canvas p-3">
-            <div className="grid grid-cols-2 gap-3">
-              <Info label="Status">{ticket.state.replaceAll("_", " ")}</Info>
-              <Info label="Profile">{ticket.profile ?? "unassigned"}</Info>
-            </div>
-            <div className="mt-3 space-y-2.5">
-              <Info label="Goal">{ticket.goal || "No goal recorded."}</Info>
-              <Info label="Out of scope">{ticket.out_of_scope || "Nothing recorded."}</Info>
-              <Info label="Acceptance">{ticket.acceptance || "Nothing recorded."}</Info>
-              <Info label="Likely files">
-                {ticket.likely_files.length > 0
-                  ? ticket.likely_files.join(", ")
-                  : "None predicted."}
-              </Info>
-            </div>
+            <TicketFields ticket={ticket} />
           </section>
 
           <section>
