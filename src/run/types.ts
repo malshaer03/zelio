@@ -38,5 +38,7 @@ export interface RunStatus {
   tool: string | null;
   startedAt: number;
   phase: RunPhase;
+  /** Last few lines of terminal-like activity, newest last. */
+  tail?: string[];
   error?: string | null;
 }

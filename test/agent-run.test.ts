@@ -11,6 +11,7 @@ import { PiRpcRuntime } from "../src/run/pi-rpc.js";
 import type { AgentEvent, AgentRuntime, RunStatus } from "../src/run/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
+import { readRunStatus } from "../src/web/lib/api.js";
 import { RunActivity } from "../src/web/components/run-activity.js";
 
 const PORT = 7440;
@@ -342,6 +343,7 @@ describe("starting a ticket", () => {
     expect(buffered).toContain("event: run_status");
     expect(buffered).toContain(ticket.id);
     expect(buffered).toContain("Reading README.md");
+    expect(buffered).toContain("▸ Reading README.md");
   });
 
   it("cancels the process but keeps the worktree", async () => {
@@ -399,6 +401,24 @@ describe("starting a ticket", () => {
 });
 
 describe("run activity on the board", () => {
+  it("reads the last terminal lines from the event stream", () => {
+    const event = new MessageEvent("run_status", {
+      data: JSON.stringify({
+        run: {
+          ticketId: "T-123",
+          runId: "run-1",
+          label: "Running tests",
+          tool: "bash",
+          startedAt: Date.now(),
+          phase: "running",
+          tail: ["▸ Running pnpm test", "PASS src/app.test.ts"],
+        },
+      }),
+    });
+
+    expect(readRunStatus(event)?.tail).toEqual(["▸ Running pnpm test", "PASS src/app.test.ts"]);
+  });
+
   it("shows the live label without calling it ticket status", () => {
     const html = renderToStaticMarkup(
       createElement(RunActivity, {
