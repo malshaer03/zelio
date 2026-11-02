@@ -1,4 +1,4 @@
-import { AlertTriangle, CircleDot, Eye, LoaderCircle, PackageCheck } from "lucide-react";
+import { Eye, Inbox, LoaderCircle, PackageCheck, ShieldCheck } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 import type { State } from "../lib/api";
@@ -17,7 +17,7 @@ export const COLUMNS: ColumnConfig[] = [
   {
     id: "todo",
     label: "To Do",
-    icon: CircleDot,
+    icon: Inbox,
     states: ["proposed", "todo", "queued"],
     empty: "Nothing queued for an agent.",
   },
@@ -31,7 +31,7 @@ export const COLUMNS: ColumnConfig[] = [
   {
     id: "blocked",
     label: "Blocked",
-    icon: AlertTriangle,
+    icon: ShieldCheck,
     states: ["blocked"],
     empty: "Nothing needs you.",
   },

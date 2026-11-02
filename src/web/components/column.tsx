@@ -27,14 +27,15 @@ export function Column({
     <section
       data-column={column.id}
       aria-label={column.label}
-      className="column-shell flex min-h-0 min-w-[268px] flex-1 flex-col rounded-xl"
+      className="flex min-h-0 min-w-[360px] flex-1 flex-col"
     >
-      <header className="flex items-center gap-2 px-3 pt-3 pb-2">
-        <span className="flex items-center gap-1.5 rounded-full accent-bg px-2.5 py-1 text-[11.5px] font-semibold tracking-wide text-white uppercase">
-          <Icon className="size-3.5" strokeWidth={2.4} />
+      <header className="mb-4 flex items-center gap-2.5">
+        <span className="pill-tone rounded-full px-3 py-1.5 text-[11px] font-bold tracking-[0.06em] uppercase">
           {column.label}
         </span>
-        <span className="text-[13px] font-semibold accent-text tabular-nums">{tickets.length}</span>
+        <span className="text-[13px] font-semibold text-ink-faint tabular-nums">
+          {tickets.length}
+        </span>
         {/*
          * The same door as the top bar: one title, then the planner. There is no
          * column to choose, because a title has not decided anything yet.
@@ -42,15 +43,15 @@ export function Column({
         <button
           type="button"
           onClick={onNewTask}
-          aria-label="New task"
+          aria-label={`New task in ${column.label}`}
           title="New task (n)"
-          className="ml-auto grid size-7 place-items-center rounded-md text-ink-faint/70 transition-colors hover:bg-white/70 hover:text-ink-soft"
+          className="ml-auto grid size-8 place-items-center rounded-lg text-ink-faint transition-colors hover:bg-white hover:text-ink-soft"
         >
-          <Plus className="size-4" />
+          <Plus className="size-[18px]" strokeWidth={1.8} />
         </button>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
         {tickets.map((ticket) => (
           <TicketCard
             key={ticket.id}
@@ -63,13 +64,14 @@ export function Column({
         ))}
 
         {tickets.length === 0 && (
-          <div className="px-2 py-6">
-            <p className="text-[13px] leading-relaxed text-ink-faint">{column.empty}</p>
+          <div className="column-empty flex min-h-[280px] flex-1 flex-col items-center justify-center px-6 pb-6 text-center">
+            <Icon className="size-7 text-ink-faint/70" strokeWidth={1.4} />
+            <p className="mt-3 text-[13px] font-medium text-ink-faint">{column.empty}</p>
             {column.id === "todo" && (
               <button
                 type="button"
                 onClick={onNewTask}
-                className="mt-2 text-[12.5px] font-medium text-ink-soft underline decoration-line-strong underline-offset-2 hover:text-ink"
+                className="mt-1.5 text-[12.5px] font-medium text-ink-soft underline decoration-line-strong underline-offset-2 hover:text-ink"
               >
                 Write one down
               </button>

@@ -37,6 +37,7 @@ export function App() {
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
 
   // The conversation lives on the server, so a reload (or a closed lid) comes
   // back to the same transcript and the same draft plan.
@@ -238,11 +239,21 @@ export function App() {
   };
 
   const byColumn = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const visible = needle
+      ? tickets.filter(
+          (ticket) =>
+            ticket.title.toLowerCase().includes(needle) ||
+            ticket.id.toLowerCase().includes(needle) ||
+            ticket.goal.toLowerCase().includes(needle),
+        )
+      : tickets;
+
     return COLUMNS.map((column) => ({
       column,
-      tickets: tickets.filter((ticket) => column.states.includes(ticket.state)),
+      tickets: visible.filter((ticket) => column.states.includes(ticket.state)),
     }));
-  }, [tickets]);
+  }, [tickets, query]);
 
   if (!token || unauthorized) {
     return <TokenGate expired={unauthorized} onToken={setToken} />;
@@ -253,7 +264,8 @@ export function App() {
       <TopBar
         connected={connected}
         repo="zelio"
-        total={tickets.length}
+        query={query}
+        onQueryChange={setQuery}
         onNewTask={() => setNewTaskOpen(true)}
       />
 
@@ -269,7 +281,7 @@ export function App() {
        * hidden behind the panel while you are reading a ticket.
        */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <main className="flex min-h-0 min-w-0 flex-1 gap-3 overflow-x-auto p-3">
+        <main className="flex min-h-0 min-w-0 flex-1 gap-6 overflow-x-auto px-6 pt-7 pb-10 md:gap-8 md:px-8 xl:gap-9 xl:px-9">
           {byColumn.map(({ column, tickets: columnTickets }) => (
             <Column
               key={column.id}

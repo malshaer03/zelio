@@ -4,15 +4,19 @@
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
 
-  --color-canvas: #f6f6f8;
+  --color-canvas: #f9fbfc;
   --color-surface: #ffffff;
-  --color-ink: #16171c;
-  --color-ink-soft: #6b6e7a;
-  --color-ink-faint: #94979f;
-  --color-line: #e7e7ea;
-  --color-line-strong: #d9d9de;
+  --color-ink: #1f2937;
+  --color-ink-soft: #64748b;
+  --color-ink-faint: #94a3b8;
+  --color-line: #e9eef2;
+  --color-line-strong: #dbe2ea;
 
-  --radius-card: 12px;
+  /* The board's one accent, used by New Task and anything that needs a verb. */
+  --color-brand: #5046e4;
+  --color-brand-hover: #453bd0;
+
+  --radius-card: 16px;
 }
 
 @layer base {
@@ -34,37 +38,57 @@
 
 /*
  * Per-column accent. Applied with data-column on the column shell so the
- * header pill, the tint, the ghost count and the add link all read from one
- * place instead of five class strings.
+ * header pill, the id chip and the empty state all read from one place
+ * instead of a dozen class strings.
  */
 [data-column] {
-  --accent: #6b7280;
-  --tint: #f4f4f6;
-  --tint-line: #e7e7ea;
+  --accent: #64748b;
+  --tint: #f1f5f9;
+  --tint-line: #e2e8f0;
+  --pill-bg: #e2e7ef;
+  --pill-ink: #3e4756;
+  --id-bg: #f1f5f9;
+  --id-ink: #64748b;
 }
 
 [data-column="in_progress"] {
   --accent: #2563eb;
-  --tint: #eff4ff;
-  --tint-line: #dbe6ff;
+  --tint: #eff6ff;
+  --tint-line: #dbeafe;
+  --pill-bg: #dae8ff;
+  --pill-ink: #1d4ed8;
+  --id-bg: #eaf1ff;
+  --id-ink: #2563eb;
 }
 
 [data-column="blocked"] {
   --accent: #dc2626;
-  --tint: #fdf1f1;
-  --tint-line: #f8d9d9;
+  --tint: #fef2f2;
+  --tint-line: #fee2e2;
+  --pill-bg: #ffe1e0;
+  --pill-ink: #b91c1c;
+  --id-bg: #fef2f2;
+  --id-ink: #b91c1c;
 }
 
 [data-column="review"] {
   --accent: #b45309;
-  --tint: #fdf7ec;
-  --tint-line: #f4e6c9;
+  --tint: #fffbeb;
+  --tint-line: #fde68a;
+  --pill-bg: #fef0c7;
+  --pill-ink: #92400e;
+  --id-bg: #fffbeb;
+  --id-ink: #b45309;
 }
 
 [data-column="done"] {
   --accent: #067a5b;
-  --tint: #effaf5;
-  --tint-line: #cfeade;
+  --tint: #ecfdf5;
+  --tint-line: #d1fae5;
+  --pill-bg: #d5f5e8;
+  --pill-ink: #047857;
+  --id-bg: #ecfdf5;
+  --id-ink: #067a5b;
 }
 
 @utility accent-text {
@@ -75,9 +99,16 @@
   background-color: var(--accent);
 }
 
-@utility column-shell {
-  background-color: var(--tint);
-  border: 1px solid var(--tint-line);
+/* Uppercase header pill: tinted background, column-specific ink. */
+@utility pill-tone {
+  background-color: var(--pill-bg);
+  color: var(--pill-ink);
+}
+
+/* The ticket id chip, tinted by the column the card sits in. */
+@utility id-tone {
+  background-color: var(--id-bg);
+  color: var(--id-ink);
 }
 
 @utility card-surface {
@@ -85,22 +116,29 @@
   border: 1px solid var(--color-line);
   border-radius: var(--radius-card);
   box-shadow:
-    0 1px 1px rgb(16 18 25 / 0.03),
-    0 2px 6px -4px rgb(16 18 25 / 0.08);
+    0 1px 2px rgb(15 23 42 / 0.04),
+    0 10px 24px -22px rgb(15 23 42 / 0.22);
 }
 
 @utility card-surface-hover {
-  box-shadow:
-    0 1px 1px rgb(16 18 25 / 0.04),
-    0 6px 16px -8px rgb(16 18 25 / 0.18);
   border-color: var(--color-line-strong);
+  box-shadow:
+    0 2px 4px rgb(15 23 42 / 0.05),
+    0 18px 34px -22px rgb(15 23 42 / 0.28);
 }
 
 /* Drafts are visibly not-real, so nobody mistakes a guess for a decision. */
 @utility card-draft {
-  background-color: color-mix(in oklab, var(--color-surface) 55%, var(--tint));
+  background-color: color-mix(in oklab, var(--color-surface) 70%, var(--tint));
   border-style: dashed;
   border-color: color-mix(in oklab, var(--color-line-strong) 80%, var(--accent));
+}
+
+/* The empty column is a dashed frame: quiet, but still a place to drop work. */
+@utility column-empty {
+  background-color: color-mix(in oklab, var(--color-surface) 55%, transparent);
+  border: 1px dashed color-mix(in oklab, var(--color-line-strong) 80%, transparent);
+  border-radius: var(--radius-card);
 }
 
 /*
