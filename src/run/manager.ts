@@ -140,12 +140,14 @@ export class RunManager {
       const record = latest && quiet ? (this.db.markRunStalled(latest.id, error) ?? latest) : null;
       const failed = latest?.state === "failed";
       const startedAt = latest ? Date.parse(latest.started_at) : Number.NaN;
+      const endedAt = latest?.ended_at ? Date.parse(latest.ended_at) : startedAt;
       const status: RunStatus = {
         ticketId: ticket.id,
         runId: latest?.id ?? "",
         label: failed ? "Run failed" : "No status reported",
         tool: null,
         startedAt: Number.isNaN(startedAt) ? Date.now() : startedAt,
+        endedAt: Number.isNaN(endedAt) ? undefined : endedAt,
         phase: failed ? "failed" : "stalled",
         attempt: latest?.attempt ?? 1,
         attempts: this.retry.maxAttempts,
@@ -197,7 +199,13 @@ export class RunManager {
     } catch (cause) {
       const error = cause instanceof Error ? cause.message : "the agent could not start";
       this.finishRecord(record.id, "failed", null, null, null, error);
-      const failed: RunStatus = { ...status, label: "Run failed", phase: "failed", error };
+      const failed: RunStatus = {
+        ...status,
+        label: "Run failed",
+        phase: "failed",
+        endedAt: Date.now(),
+        error,
+      };
       this.statuses.set(ticket.id, failed);
       this.onStatus(failed);
       return failed;
@@ -488,6 +496,7 @@ export class RunManager {
       ...active.status,
       label,
       tool: null,
+      endedAt: Date.now(),
       phase: cancelled ? "cancelled" : failed ? "failed" : stalled ? "stalled" : "done",
       error,
     };

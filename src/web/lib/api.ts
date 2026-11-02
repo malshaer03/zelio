@@ -166,6 +166,7 @@ export function readRunStatus(message: MessageEvent<string>): RunStatus | null {
       label: run.label,
       tool: typeof run.tool === "string" ? run.tool : null,
       startedAt: typeof run.startedAt === "number" ? run.startedAt : Date.now(),
+      endedAt: typeof run.endedAt === "number" ? run.endedAt : undefined,
       phase,
       attempt: typeof run.attempt === "number" ? run.attempt : undefined,
       attempts: typeof run.attempts === "number" ? run.attempts : undefined,

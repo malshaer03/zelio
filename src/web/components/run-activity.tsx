@@ -21,7 +21,10 @@ function useNow(intervalMs: number): number {
 export function RunActivity({ run }: { run: RunStatus }) {
   const live = run.phase === "running";
   const now = useNow(live ? 1000 : 15_000);
-  const seconds = Math.max(0, Math.round((now - run.startedAt) / 1000));
+  // A finished run is a fact, not a clock. The server stamps `endedAt`, so
+  // remounting this line tomorrow still shows the same duration.
+  const endedAt = run.endedAt ?? (live ? now : run.startedAt);
+  const seconds = Math.max(0, Math.round((endedAt - run.startedAt) / 1000));
   const Icon = live
     ? Loader2
     : run.phase === "failed"

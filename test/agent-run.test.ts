@@ -751,6 +751,45 @@ describe("run activity on the board", () => {
     expect(readRunStatus(event)?.tail).toEqual(["PASS src/app.test.ts", "3 passed"]);
   });
 
+  it("reads the run's end time from the event stream", () => {
+    const event = new MessageEvent("run_status", {
+      data: JSON.stringify({
+        run: {
+          ticketId: "T-123",
+          runId: "run-1",
+          label: "Run finished",
+          tool: null,
+          startedAt: 1_000,
+          endedAt: 61_000,
+          phase: "done",
+        },
+      }),
+    });
+
+    expect(readRunStatus(event)?.endedAt).toBe(61_000);
+  });
+
+  it("freezes a finished run's duration instead of counting after it ended", () => {
+    const endedAt = Date.now() - 60_000;
+    const startedAt = endedAt - 125_000;
+    const html = renderToStaticMarkup(
+      createElement(RunActivity, {
+        run: {
+          ticketId: "T-123",
+          runId: "run-1",
+          label: "Run finished",
+          tool: null,
+          startedAt,
+          endedAt,
+          phase: "done",
+        },
+      }),
+    );
+
+    expect(html).toContain("Run finished");
+    expect(html).toContain("· 125s");
+  });
+
   it("shows the live label without calling it ticket status", () => {
     const html = renderToStaticMarkup(
       createElement(RunActivity, {

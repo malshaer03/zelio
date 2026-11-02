@@ -43,6 +43,8 @@ export interface RunStatus {
   label: string;
   tool: string | null;
   startedAt: number;
+  /** When the process ended, in ms. Absent while it is still running. */
+  endedAt?: number;
   phase: RunPhase;
   /** Which attempt this is, and how many the board will allow. */
   attempt?: number;
