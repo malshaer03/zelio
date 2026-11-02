@@ -56,9 +56,10 @@ const wizard = (over: Partial<Parameters<typeof NewTaskDialog>[0]> = {}) =>
   renderToStaticMarkup(
     createElement(NewTaskDialog, {
       busy: false,
-      error: null,
-      onStart: async () => null,
-      onAnswer: async () => null,
+      // A turn comes back with the session it landed in, never with panel state:
+      // the wizard's conversation is not the chat the panel shows.
+      onStart: async () => ({ id: "s1", plan: null }),
+      onAnswer: async () => ({ id: "s1", plan: null }),
       onConfirm: async () => undefined,
       onDiscard: async () => undefined,
       onClose: () => undefined,
@@ -406,5 +407,53 @@ describe("an answer that was typed rather than clicked", () => {
 
     expect(payload.answers).toEqual([]);
     expect(payload.text).toBe(SKIP_ANSWER);
+  });
+});
+
+describe("the wizard's turn carries its session", () => {
+  const conversation: Conversation = { id: "s1", messages: [], plan: null };
+  const calls: { url: string; body: unknown }[] = [];
+  const original = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = original;
+    calls.length = 0;
+  });
+
+  const stub = () => {
+    globalThis.fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), body: JSON.parse(String(init?.body ?? "{}")) });
+      return new Response(JSON.stringify({ conversation }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+  };
+
+  it("names the session on every write after the first", async () => {
+    stub();
+    const api = createApi("tok");
+
+    await api.send("reuse it", [{ questionId: "q1", optionId: "q1o1" }], "s1");
+    await api.savePlan([], "s1");
+    await api.planConfirmed({ created: 1, kept: 0 }, "s1");
+
+    expect(calls.map((call) => call.body)).toEqual([
+      { text: "reuse it", answers: [{ questionId: "q1", optionId: "q1o1" }], conversationId: "s1" },
+      { cards: [], conversationId: "s1" },
+      { created: 1, kept: 0, conversationId: "s1" },
+    ]);
+  });
+
+  it("says nothing about a session when the panel is the caller", async () => {
+    stub();
+    const api = createApi("tok");
+
+    await api.send("just thinking out loud");
+    await api.savePlan([]);
+
+    // The panel does not know or care which conversation it is in: the server
+    // answers with the one that is on screen.
+    for (const call of calls) expect(call.body).not.toHaveProperty("conversationId");
   });
 });

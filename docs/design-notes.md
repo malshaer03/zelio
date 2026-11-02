@@ -313,12 +313,16 @@ The dwell throttle matters more here than in the panel: six fast reads would oth
 
 **Notes.**
 
+- **Its own conversation.** The wizard's turns run in a conversation of their own — `conversations.kind = 'task'` — never the board's active chat. Drafting a ticket is not a conversation with the orchestrator, so the questions the person answers must not appear in the panel's transcript, and the panel's draft must not be half-written by a wizard. `activeConversation()` reads `kind = 'panel'`, so a session can never become the chat on screen, however recently it was touched. The row is kept afterwards: it is the record of why the ticket exists. A first turn that fails deletes its own row, because the client never received the id and nothing could ever address, show or close it.
 - **One turn per round, not per question.** Three clicked answers are one message, and the reviewer's answers ride along as structured `PlanAnswer`s so the card records `person chose …` rather than trusting the model to remember.
 - **Two rounds, then the card.** A third round is a ticket problem (§3 already says a card with more than two flags is the problem, not the question set).
 - **"Not sure" is a payload.** Sending `no preference — use your judgement` is a real answer the planner can act on; a dead-end question is what makes people abandon capture entirely.
 - **Typing is always offered.** The options are the planner's guesses from repo evidence; the last option is the person's own words, because a list that has no exit is a form.
-- **Closing is not discarding.** Esc and the close button leave the cards as drafts in the panel — "not yet" is not "no". Discard is the explicit one, and it drops the draft while keeping the turn in the transcript.
+- **Closing abandons the session; Discard drops it.** Esc and the close button are the way out of a dialog and always mean the same thing: this session is over, and its draft stays in its own record where nothing will offer it again. Discard says so explicitly and clears the plan. Neither creates anything, and neither touches the board.
+- **Confirm is the only exit that produces a ticket**, and it runs what is on screen — the checkbox ceremony belongs to the drafts dialog, not to a wizard the person drove to the end.
 - **No field the planner could have written.** Title, goal, out-of-scope, acceptance and files all arrive filled in. Editing is correction, not authoring.
+
+**Consequence, accepted.** The panel's `Drafts` counter no longer shows a wizard's cards. That is the cost of keeping the two surfaces apart, and it is the right side of the trade: a card the person is looking at in a dialog does not need a badge behind it, and a badge that counts drafts from a chat they never had is the cross-talk this section exists to delete.
 
 **Tension, named.** The README says capture should cost near zero and every field is a reason to write the task down later instead of now. The wizard is the opposite shape, and the reason it is not that failure is the guard above: the person is never asked to author the spec, only to decide the things the planner could not. What changed is where capture _ends_, not what it costs — the first box is still one sentence.
 

@@ -40,8 +40,23 @@ async function post(
 }
 
 interface Turn {
+  id: string;
   messages: { role: string; content: string }[];
   plan: Plan | null;
+}
+
+/**
+ * The wizard's first step. The session id is the whole point: it is a different
+ * conversation from the panel's, and every later turn has to name it.
+ */
+async function startSession(
+  app: ReturnType<typeof createApp>,
+  token: string,
+  text = "weekly digests",
+): Promise<string> {
+  const response = await post(app, "/api/orchestrator/intent", token, { text });
+  const body = (await response.json()) as { conversation: Turn };
+  return body.conversation.id;
 }
 
 describe("one line into the planner", () => {
@@ -223,10 +238,11 @@ describe("answering a question", () => {
       },
     });
 
-    await post(app, "/api/orchestrator/intent", token, { text: "weekly digests" });
+    const session = await startSession(app, token);
     const response = await post(app, "/api/orchestrator/messages", token, {
       text: "reuse it",
       answers: [{ questionId: "q1", optionId: "q1o1" }],
+      conversationId: session,
     });
 
     expect(response.status).toBe(200);
@@ -251,10 +267,11 @@ describe("answering a question", () => {
         return turn === 1 ? asked : { reply: "Drafted.", questions: [], cards: [card()] };
       },
     });
-    await post(app, "/api/orchestrator/intent", token, { text: "weekly digests" });
+    const session = await startSession(app, token);
     const response = await post(app, "/api/orchestrator/messages", token, {
       text: answers ? "reuse it" : "no preference",
       ...(answers ? { answers } : {}),
+      conversationId: session,
     });
     return ((await response.json()) as { conversation: Turn }).conversation.plan;
   };
@@ -282,10 +299,11 @@ describe("answering a question", () => {
       },
     });
 
-    await post(app, "/api/orchestrator/intent", token, { text: "weekly digests" });
+    const session = await startSession(app, token);
     const response = await post(app, "/api/orchestrator/messages", token, {
       text: "that one",
       answers: [{ questionId: "nope", optionId: "gone" }],
+      conversationId: session,
     });
 
     const body = (await response.json()) as { conversation: Turn };
@@ -325,5 +343,142 @@ describe("the wizard's next step", () => {
   it("says so plainly when a turn produced neither", () => {
     expect(nextStage({ reply: "Tell me more.", questions: [], cards: [] }, 0)).toBe("empty");
     expect(nextStage(null, 0)).toBe("empty");
+  });
+});
+
+/** A planner that answers the same way every time, or walks a script. */
+const planning = (turns: Plan[]) => {
+  let turn = 0;
+  return async () => turns[Math.min(turn++, turns.length - 1)]!;
+};
+
+describe("the wizard's own conversation", () => {
+  it("does not write into the chat the panel shows", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const panel = db.activeConversation();
+    db.appendMessage("user", "what should I build next?", "message", panel.id);
+    db.appendMessage("assistant", "Depends on the week.", "message", panel.id);
+    const before = db.activeConversation().messages.length;
+
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      plan: planning([{ reply: "Which table?", cards: [], questions: [] }, empty]),
+    });
+
+    const session = await startSession(app, token, "emails should have digests");
+    await post(app, "/api/orchestrator/messages", token, {
+      text: "reuse it",
+      conversationId: session,
+    });
+
+    // The person drafting a ticket is not chatting with the orchestrator, so the
+    // panel's transcript is exactly as long as it was.
+    const after = db.activeConversation();
+    expect(after.id).toBe(panel.id);
+    expect(after.messages).toHaveLength(before);
+    // The turns are not lost; they are in the session that owns them.
+    expect(db.getConversation(session)?.messages).toHaveLength(4);
+    expect(db.getConversation(session)?.kind).toBe("task");
+  });
+
+  it("lets a panel turn and a wizard session coexist without either becoming the other", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      plan: planning([{ reply: "Drafted.", questions: [], cards: [card()] }, empty]),
+    });
+
+    const session = await startSession(app, token, "emails should have digests");
+    await post(app, "/api/orchestrator/messages", token, { text: "what about tests?" });
+
+    // The panel's turn went to the panel's conversation, not to the session that
+    // was touched most recently — that is the whole reason `kind` exists.
+    expect(db.activeConversation().messages.map((m) => m.content)).toContain("what about tests?");
+    expect(db.getConversation(session)?.messages.map((m) => m.content)).not.toContain(
+      "what about tests?",
+    );
+  });
+
+  it("keeps every write in the session it was addressed to", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      plan: planning([{ reply: "Drafted.", questions: [], cards: [card()] }]),
+    });
+
+    const session = await startSession(app, token, "emails should have digests");
+    const panel = db.activeConversation();
+
+    // The draft, its edits and the confirm all name the session.
+    await post(app, "/api/orchestrator/messages", token, {
+      text: "one card please",
+      conversationId: session,
+    });
+    const edited = await app.request(`http://${HOST}/api/orchestrator/plan`, {
+      method: "PUT",
+      headers: { host: HOST, "x-zelio-token": token, "content-type": "application/json" },
+      body: JSON.stringify({
+        conversationId: session,
+        cards: [card({ title: "Weekly digests, edited" })],
+      }),
+    });
+    expect(edited.status).toBe(200);
+
+    const confirmed = await post(app, "/api/orchestrator/confirmed", token, {
+      created: 1,
+      kept: 0,
+      conversationId: session,
+    });
+    expect(confirmed.status).toBe(200);
+
+    expect(db.getConversation(session)?.plan).toBeNull();
+    expect(db.getConversation(session)?.messages.at(-1)?.content).toBe("Started 1 card.");
+    // Nothing leaked into the panel's chat, which still has no plan at all.
+    expect(db.getConversation(panel.id)?.plan).toBeNull();
+    expect(db.getConversation(panel.id)?.messages).toHaveLength(0);
+  });
+
+  it("refuses a turn addressed to a conversation that is not there", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({ db, token, port: PORT, plan: planning([empty]) });
+
+    const response = await post(app, "/api/orchestrator/messages", token, {
+      text: "hello",
+      conversationId: "c-does-not-exist",
+    });
+
+    expect(response.status).toBe(404);
+    expect(db.stats().messages).toBe(0);
+  });
+
+  it("leaves no session behind when the first turn never lands", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      plan: async () => {
+        throw new Error("the harness fell over");
+      },
+    });
+
+    const response = await post(app, "/api/orchestrator/intent", token, { text: "digests" });
+
+    // The client never received this session's id, so a row for it could never
+    // be addressed, shown, or closed. Nothing at all is left — not even the
+    // panel's own conversation, which nothing has read yet.
+    expect(response.status).toBe(500);
+    expect(db.stats()).toEqual({ tickets: 0, comments: 0, messages: 0, conversations: 0 });
   });
 });
