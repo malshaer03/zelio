@@ -13,11 +13,40 @@ export interface DraftCard {
   rationale: string;
   /** "field: what I assumed" — the things this card makes the person decide. */
   assumed: string[];
+  /** "field: what the person chose" — answers, not guesses. Never mixed with `assumed`. */
+  decided: string[];
+}
+
+/** One choice a planning question offers, with what taking it costs. */
+export interface PlanningOption {
+  /** Stable within the question, minted by the server when the model omits it. */
+  id: string;
+  /** Imperative and short: "Reuse the existing digests table". */
+  label: string;
+  /** One line: what it touches and what it costs. An option without one is dropped. */
+  cost: string;
+  recommended: boolean;
+}
+
+/**
+ * A decision the planner cannot make for the person. It carries options rather
+ * than prose because a question with no options is a form field, and the whole
+ * point of the panel is that answering is a click.
+ */
+export interface PlanningQuestion {
+  id: string;
+  /** The decision, not the topic. */
+  text: string;
+  options: PlanningOption[];
+  /** True when repo evidence produced the options rather than the model's taste. */
+  derived: boolean;
+  /** "src/db/db.ts:88 already has digests" — required when `derived`. */
+  evidence?: string;
 }
 
 export interface Plan {
   reply: string;
-  questions: string[];
+  questions: PlanningQuestion[];
   cards: DraftCard[];
 }
 

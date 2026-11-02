@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
 import { OrchestratorError, parsePlan, validatePlan } from "../src/orchestrator/runtime.js";
+import type { PlanningQuestion } from "../src/orchestrator/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
 
@@ -17,7 +18,21 @@ const CARD = {
   likely_files: ["src/web/App.tsx"],
   rationale: "You said finding a ticket is slow.",
   assumed: ["acceptance: assumed matching ignores case"],
+  decided: [],
 };
+
+const sampleQuestion = (n: number) => ({
+  id: `q${n}`,
+  text: `Question ${n}?`,
+  options: [
+    { id: "a", label: `Yes ${n}`, cost: "one line" },
+    { id: "b", label: `No ${n}`, cost: "nothing" },
+  ],
+});
+
+const sampleOption = (n: number) => ({ id: `o${n}`, label: `Option ${n}`, cost: "a line" });
+
+const json = (body: unknown): string => `\`\`\`json\n${JSON.stringify(body)}\n\`\`\``;
 
 const SPEECH = `Here is what I found.
 
@@ -45,8 +60,176 @@ describe("reading the orchestrator's output", () => {
     const plan = parsePlan(
       '```json\n{"reply":"Need more.","questions":["Which repo?"],"cards":[]}\n```',
     );
-    expect(plan.questions).toEqual(["Which repo?"]);
+    // A bare string is the shape every stored conversation already has, so it
+    // is read as a question with no options rather than dropped.
+    expect(plan.questions).toEqual([
+      { id: "q1", text: "Which repo?", options: [], derived: false },
+    ]);
     expect(plan.cards).toEqual([]);
+  });
+
+  it("reads a card the model never gave a decided list for", () => {
+    const plan = parsePlan(SPEECH);
+    expect(plan.cards[0]!.decided).toEqual([]);
+  });
+
+  it("keeps a structured question's options, evidence and recommendation", () => {
+    const plan = parsePlan(
+      json({
+        reply: "",
+        questions: [
+          {
+            id: "q1",
+            text: "Reuse the digests table or add one?",
+            derived: true,
+            evidence: "src/db/db.ts:88 already has digests",
+            options: [
+              {
+                id: "a",
+                label: "Reuse the existing digests table",
+                cost: "+40 lines, db.ts, needs a backfill test",
+                recommended: true,
+              },
+              {
+                id: "b",
+                label: "Add a second table",
+                cost: "+120 lines, one more join",
+                recommended: false,
+              },
+            ],
+          },
+        ],
+        cards: [],
+      }),
+    );
+
+    expect(plan.questions).toEqual([
+      {
+        id: "q1",
+        text: "Reuse the digests table or add one?",
+        derived: true,
+        evidence: "src/db/db.ts:88 already has digests",
+        options: [
+          {
+            id: "a",
+            label: "Reuse the existing digests table",
+            cost: "+40 lines, db.ts, needs a backfill test",
+            recommended: true,
+          },
+          {
+            id: "b",
+            label: "Add a second table",
+            cost: "+120 lines, one more join",
+            recommended: false,
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("asks at most three questions, because four is a form", () => {
+    const plan = parsePlan(json({ questions: [1, 2, 3, 4].map(sampleQuestion), cards: [] }));
+
+    expect(plan.questions.map((q) => q.text)).toEqual([
+      "Question 1?",
+      "Question 2?",
+      "Question 3?",
+    ]);
+  });
+
+  it("drops a one-option question, because that is an announcement", () => {
+    const plan = parsePlan(
+      json({
+        questions: [
+          {
+            id: "q1",
+            text: "Which approach?",
+            options: [{ id: "a", label: "Do it the obvious way", cost: "nothing extra" }],
+          },
+        ],
+        cards: [],
+      }),
+    );
+
+    expect(plan.questions).toEqual([]);
+  });
+
+  it("drops an option with no cost, and the question when nothing survives", () => {
+    const plan = parsePlan(
+      json({
+        questions: [
+          {
+            id: "q1",
+            text: "Where does it live?",
+            options: [
+              { id: "a", label: "In the panel", cost: "" },
+              { id: "b", label: "  ", cost: "+10 lines" },
+            ],
+          },
+        ],
+        cards: [],
+      }),
+    );
+
+    expect(plan.questions).toEqual([]);
+  });
+
+  it("keeps only the first recommendation in a question", () => {
+    const plan = parsePlan(
+      json({
+        questions: [
+          {
+            id: "q1",
+            text: "Which one?",
+            options: [
+              { id: "a", label: "First", cost: "one line", recommended: true },
+              { id: "b", label: "Second", cost: "two lines", recommended: true },
+            ],
+          },
+        ],
+        cards: [],
+      }),
+    );
+
+    expect(plan.questions[0]!.options.map((option) => option.recommended ?? false)).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  it("mints ids the model left out, so an answer can name what it picked", () => {
+    const plan = parsePlan(
+      json({
+        questions: [
+          {
+            text: "Which one?",
+            options: [
+              { label: "First", cost: "one line" },
+              { label: "Second", cost: "two lines" },
+            ],
+          },
+        ],
+        cards: [],
+      }),
+    );
+
+    const [question] = plan.questions;
+    expect(question!.id).toBe("q1");
+    expect(question!.options.map((option) => option.id)).toEqual(["q1o1", "q1o2"]);
+  });
+
+  it("drops options past the fourth", () => {
+    const plan = parsePlan(
+      json({
+        questions: [{ id: "q1", text: "Which?", options: [1, 2, 3, 4, 5].map(sampleOption) }],
+      }),
+    );
+
+    expect(plan.questions[0]!.options.map((o) => o.id)).toEqual(["o1", "o2", "o3", "o4"]);
+  });
+
+  it("treats a non-list question field as no questions", () => {
+    expect(parsePlan(json({ questions: "Which?" })).questions).toEqual([]);
   });
 
   it("answers a turn with no json block in prose, drafting nothing", () => {
@@ -79,8 +262,12 @@ describe("reading the orchestrator's output", () => {
   });
 
   it("accepts asking and drafting in the same turn", () => {
-    const plan = validatePlan({ reply: "", questions: ["Which?"], cards: [{ ...CARD }] });
-    expect(plan.questions).toEqual(["Which?"]);
+    const plan = validatePlan({
+      reply: "",
+      questions: [{ id: "q1", text: "Which?", options: [], derived: false }],
+      cards: [{ ...CARD, decided: [] }],
+    });
+    expect(plan.questions.map((question) => question.text)).toEqual(["Which?"]);
     expect(plan.cards).toHaveLength(1);
   });
 });
@@ -121,7 +308,13 @@ describe("planning over HTTP", () => {
       db,
       token,
       port: PORT,
-      plan: async () => ({ reply: "Which repo area?", questions: ["Which area?"], cards: [] }),
+      // A planner can still hand back the legacy string form; the route is the
+      // second clamp, so it arrives structured.
+      plan: async () => ({
+        reply: "Which repo area?",
+        questions: ["Which area?"] as unknown as PlanningQuestion[],
+        cards: [],
+      }),
     });
 
     await post(app, "/api/orchestrator/messages", token, { text: "make it faster" });
@@ -136,14 +329,18 @@ describe("planning over HTTP", () => {
     const body = (await response.json()) as {
       conversation: {
         messages: { role: string; content: string }[];
-        plan: { questions: string[] };
+        plan: { questions: { text: string }[] };
       };
     };
     expect(body.conversation.messages.map((message) => message.content)).toEqual([
       "make it faster",
-      "Which repo area?\n\nWhich area?",
+      "Which repo area?",
     ]);
-    expect(body.conversation.plan?.questions).toEqual(["Which area?"]);
+    // Questions are structured now, so they live in the plan where the panel
+    // can render their options, not pasted into the transcript as prose.
+    expect(body.conversation.plan?.questions.map((question) => question.text)).toEqual([
+      "Which area?",
+    ]);
   });
 
   it("starts a new conversation without deleting the old one", async () => {

@@ -1,7 +1,15 @@
 import { spawn } from "node:child_process";
 
 import { ORCHESTRATOR_PROMPT, SUMMARY_PROMPT } from "./prompt.js";
-import type { ChatMessage, DraftCard, Handoff, Plan, TurnStatus } from "./types.js";
+import type {
+  ChatMessage,
+  DraftCard,
+  Handoff,
+  Plan,
+  PlanningOption,
+  PlanningQuestion,
+  TurnStatus,
+} from "./types.js";
 
 /**
  * Runs the orchestrator as a subprocess and returns its plan.
@@ -306,7 +314,24 @@ const oneLine = (value: string): string => {
  * carries what was said, not what was drafted.
  */
 export function renderDraft(plan: Plan): string {
-  if (plan.cards.length === 0) return "";
+  if (plan.cards.length === 0 && plan.questions.length === 0) return "";
+
+  const questions = plan.questions
+    .map((question) =>
+      [
+        `- id: ${question.id}`,
+        `  question: ${oneLine(question.text)}`,
+        `  evidence: ${question.derived ? (question.evidence ?? "from the repo") : "your guess"}`,
+        ...question.options.map(
+          (option) =>
+            `  option ${option.id}${option.recommended ? " (recommended)" : ""}: ${oneLine(
+              option.label,
+            )} — ${oneLine(option.cost)}`,
+        ),
+        ...(question.options.length === 0 ? ["  options: none yet"] : []),
+      ].join("\n"),
+    )
+    .join("\n");
 
   const cards = plan.cards
     .map((card) =>
@@ -318,11 +343,20 @@ export function renderDraft(plan: Plan): string {
         `  acceptance: ${oneLine(card.acceptance)}`,
         `  likely_files: ${card.likely_files.join(", ") || "none yet"}`,
         `  assumed: ${card.assumed.map(oneLine).join("; ") || "none"}`,
+        `  decided: ${card.decided.map(oneLine).join("; ") || "none"}`,
       ].join("\n"),
     )
     .join("\n");
 
-  return `<draft-plan>\nThe cards on the table right now, from earlier turns:\n\n${cards}\n</draft-plan>\n\nYour json block replaces this draft: keep the id of every card you still want, leave out the ones you are removing, and change only what the last message asks for.`;
+  const parts: string[] = [];
+  if (questions) {
+    parts.push(`Questions you asked that the person has not answered yet:\n\n${questions}`);
+  }
+  if (cards) {
+    parts.push(`The cards on the table right now, from earlier turns:\n\n${cards}`);
+  }
+
+  return `<draft-plan>\n${parts.join("\n\n")}\n</draft-plan>\n\nYour json block replaces this draft: keep the id of every card you still want, leave out the ones you are removing, and change only what the last message asks for.`;
 }
 
 const norm = (value: string): string => value.toLowerCase().replace(/\s+/g, " ").trim();
@@ -598,7 +632,7 @@ export function parsePlan(text: string): Plan {
     const body = parsed as Partial<Plan>;
     return {
       reply: typeof body.reply === "string" ? body.reply : "",
-      questions: Array.isArray(body.questions) ? body.questions.map(String) : [],
+      questions: normaliseQuestions(body.questions),
       cards: Array.isArray(body.cards) ? body.cards.map(normaliseCard) : [],
     };
   }
@@ -630,6 +664,110 @@ function* jsonCandidates(text: string): Generator<string> {
 const asStrings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
+const asText = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+
+/**
+ * A question the planner asked and the person has not answered. Three is a
+ * conversation; four is a form. The clamp lives here rather than in the prompt
+ * because a prompt is a request and a parser is a guarantee.
+ */
+export const MAX_QUESTIONS = 3;
+const MAX_OPTIONS = 4;
+
+interface QuestionCandidate {
+  id: string;
+  text: string;
+  options: PlanningOption[];
+  derived: boolean;
+  evidence?: string;
+}
+
+/**
+ * Options are the reason a question can be answered in one click, so the two
+ * ways an option can be useless are removed: one with no label, and one with no
+ * cost. A question that loses its choice is not a question any more.
+ */
+function normaliseOptions(value: unknown): PlanningOption[] {
+  const kept: PlanningOption[] = [];
+  for (const raw of Array.isArray(value) ? value : []) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const body = raw as Partial<PlanningOption>;
+    const label = asText(body.label);
+    const cost = asText(body.cost);
+    if (!label || !cost) continue;
+    kept.push({ id: asText(body.id), label, cost, recommended: body.recommended === true });
+    if (kept.length === MAX_OPTIONS) break;
+  }
+
+  // Two recommendations is the same as none: the point is a default, not a tie.
+  let recommended = false;
+  for (const option of kept) {
+    option.recommended = option.recommended && !recommended;
+    if (option.recommended) recommended = true;
+  }
+  return kept;
+}
+
+/**
+ * Questions arrive from a model that drifts, and a bare string arrives from
+ * every conversation stored before options existed. Both are read here, so the
+ * parser is the only place that has to know about the old shape.
+ */
+export function normaliseQuestions(value: unknown): PlanningQuestion[] {
+  if (!Array.isArray(value)) return [];
+
+  const kept: QuestionCandidate[] = [];
+  for (const raw of value) {
+    if (kept.length === MAX_QUESTIONS) break;
+
+    if (typeof raw === "string") {
+      const text = raw.trim();
+      if (text) kept.push({ id: "", text, options: [], derived: false });
+      continue;
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+
+    const body = raw as Partial<PlanningQuestion> & { options?: unknown };
+    const text = asText(body.text);
+    if (!text) continue;
+
+    // No options at all is the legacy shape and stays a question. Options that
+    // were offered and did not survive are a question with nothing to click.
+    const supplied = Array.isArray(body.options) && body.options.length > 0;
+    const options = supplied ? normaliseOptions(body.options) : [];
+    if (supplied && options.length < 2) continue;
+
+    const evidence = asText(body.evidence);
+    kept.push({
+      id: asText(body.id),
+      text,
+      options,
+      derived: body.derived === true,
+      ...(evidence ? { evidence } : {}),
+    });
+  }
+
+  // Ids are the server's, for the same reason card ids are: an answer posted
+  // back has to name the thing this render showed.
+  const questions: PlanningQuestion[] = [];
+  kept.forEach((question, index) => {
+    const id = question.id || `q${index + 1}`;
+    questions.push({
+      id,
+      text: question.text,
+      derived: question.derived,
+      ...(question.evidence ? { evidence: question.evidence } : {}),
+      options: question.options.map((option, optionIndex) => ({
+        id: option.id || `${id}o${optionIndex + 1}`,
+        label: option.label,
+        cost: option.cost,
+        recommended: option.recommended,
+      })),
+    });
+  });
+  return questions;
+}
+
 export function normaliseCard(card: Partial<DraftCard>): DraftCard {
   return {
     // Empty here is normal: the server hands out ids, the model only echoes them.
@@ -641,6 +779,7 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
     likely_files: asStrings(card.likely_files),
     rationale: String(card.rationale ?? "").trim(),
     assumed: asStrings(card.assumed),
+    decided: asStrings(card.decided),
   };
 }
 
