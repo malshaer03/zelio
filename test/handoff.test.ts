@@ -25,6 +25,7 @@ const card: DraftCard = {
   likely_files: ["src/server/app.ts"],
   rationale: "You asked to get the data out.",
   assumed: [],
+  decided: [],
 };
 
 const plan: Plan = { reply: "One card.", questions: [], cards: [card] };

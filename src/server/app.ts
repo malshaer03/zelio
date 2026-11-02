@@ -11,6 +11,7 @@ import {
   assignIds,
   fallbackHandoff,
   normaliseCard,
+  normaliseQuestions,
   runOrchestrator,
   summarizeConversation,
   type BoardTicket,
@@ -588,11 +589,15 @@ export function createApp({
       );
       // Card identity is the server's, not the model's: the draft it just wrote
       // has to line up with the draft a person may already be editing.
-      const next = assignIds(drafted, draft);
-      // The assistant turn is the prose plus the questions: what a person
-      // actually reads. The cards live in `plan`, not in the transcript.
-      const said = [next.reply, ...next.questions].filter(Boolean).join("\n\n");
-      if (said) db.appendMessage("assistant", said, "message", conversation.id);
+      const assigned = assignIds(drafted, draft);
+      // Clamped again here on purpose. The parser already did it, but a plan can
+      // also arrive from an injected planner, and a fifth question costs the
+      // person attention either way.
+      const next = { ...assigned, questions: normaliseQuestions(assigned.questions) };
+      // The assistant turn is the prose. Questions are structured now, so they
+      // live in `plan` and the panel draws them as cards with their options;
+      // pasting them here as well would show every question twice.
+      if (next.reply) db.appendMessage("assistant", next.reply, "message", conversation.id);
       return c.json({ conversation: db.setPlan(next, conversation.id) });
     } finally {
       planning = false;

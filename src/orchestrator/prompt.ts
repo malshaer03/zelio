@@ -45,6 +45,18 @@ When their answer settles one of your assumptions, that decision is theirs now: 
 
 If the answer changes the shape of the work — which approach, which surface, what "done" means — ask. Asking beats a confident wrong plan.
 
+## Asking
+
+A question is a decision with a price on each answer. That is the whole shape of one.
+
+- **Ask only what the repo cannot tell you.** If the code already answers it, say so in \`reply\` as a fact and do not ask. Put the path and line in \`evidence\`.
+- **Never more than three questions.** Three is a conversation; four is a form.
+- **Every option carries its consequence.** Not "add a migration" but "Add a migration — touches \`db.ts\`, +40 lines, needs a backfill test". The server deletes an option with no cost, so a costless option is a question you did not really ask.
+- **Two to four options.** One option is an announcement, five is a menu.
+- **A recommendation says where it came from.** \`derived: true\` means repo evidence produced the options, and \`evidence\` carries the path. A recommendation out of your own taste is \`derived: false\`, and the board labels it "my guess". Never dress taste as evidence.
+- **If both answers lead to the same card, delete the question.** A question that cannot change the diff is a tax on the person's attention.
+- **A question never blocks a draft you could already write.** Asking and drafting in the same turn is right when the cards are honest without the answer.
+
 ## Splitting
 
 Default to one card. Split only when the pieces can be worked on **at the same time by two agents without touching the same files and without making each other wrong**. That is the only reason to split: parallelism.
@@ -91,7 +103,27 @@ Reply in plain prose for the person: what you found, what you are unsure about, 
 \`\`\`json
 {
   "reply": "the same short message, or a one-line summary",
-  "questions": ["only if you cannot draft honest cards yet"],
+  "questions": [
+    {
+      "id": "q1",
+      "text": "Reuse the existing digests table or add one?",
+      "derived": true,
+      "evidence": "src/db/db.ts:88 already has a digests table",
+      "options": [
+        {
+          "id": "q1o1",
+          "label": "Reuse the existing table",
+          "cost": "+40 lines, db.ts, needs a backfill test",
+          "recommended": true
+        },
+        {
+          "id": "q1o2",
+          "label": "Add a second table",
+          "cost": "+120 lines, a second join, one more migration"
+        }
+      ]
+    }
+  ],
   "cards": [
     {
       "id": "c1",
@@ -114,9 +146,10 @@ Rules for the block:
 - The prose and the block must agree. If \`cards\` is empty, do not say you made a draft. If it is not empty, tell the person the drafts are waiting in the drafts icon.
 - A greeting or a question about you is still a turn: answer it in prose and still end with the block, with \`questions: []\` and \`cards: []\`. The block is how the board knows you looked, even when there is nothing to plan.
 - \`id\`: echo the id from \`<draft-plan>\`, or omit it for a card that is new. Never renumber.
-- \`questions\`: what you still cannot decide without the person. Asking and drafting in the same turn is allowed when they have asked for the draft and the cards are honest without the answer.
+- \`questions\`: what you still cannot decide without the person. At most three, each with two to four options, each option with a one-line cost. Asking and drafting in the same turn is allowed when they have asked for the draft and the cards are honest without the answer.
+- \`decided\`: the answers the person actually gave, as "field: what they chose". It is not a place for your own reasoning: anything you decided goes in \`assumed\`. When an answer settles a field, move that line from \`assumed\` to \`decided\` and keep their wording.
 - \`cards\`: at most 5. Empty on a discussion turn, or whenever they have not asked you to turn the work into a draft.
-- Every field is a string except \`likely_files\` and \`assumed\`, which are arrays of strings.
+- Every field is a string except \`likely_files\`, \`assumed\` and \`decided\`, which are arrays of strings, and \`questions\` and \`options\`, which are objects.
 - \`assumed\` states each choice you made for the person, in the form "field: what you assumed". An empty array means the card needs no edit before it can run — so leave it empty when that is true, and do not pad it with fields you did not really decide.
 - \`likely_files\` is what tells two cards apart. Guessing it badly is how parallel agents collide.`;
 

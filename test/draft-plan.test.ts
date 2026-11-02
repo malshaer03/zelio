@@ -18,6 +18,7 @@ const card = (over: Partial<DraftCard> = {}): DraftCard => ({
   likely_files: ["src/web/components/column.tsx"],
   rationale: "You said the board is cramped.",
   assumed: [],
+  decided: [],
   ...over,
 });
 
@@ -44,6 +45,50 @@ describe("the draft on the table", () => {
 
   it("says nothing when there is no draft to edit", () => {
     expect(buildPrompt([{ role: "user", content: "hello" }])).not.toContain("<draft-plan>");
+  });
+
+  it("renders the questions the person has not answered yet", () => {
+    const prompt = buildPrompt([{ role: "user", content: "emails should have digests" }], "", {
+      reply: "",
+      cards: [],
+      questions: [
+        {
+          id: "q1",
+          text: "Reuse the digests table or add one?",
+          derived: true,
+          evidence: "src/db/db.ts:88 already has digests",
+          options: [
+            {
+              id: "q1o1",
+              label: "Reuse the existing table",
+              cost: "+40 lines, db.ts, backfill test",
+              recommended: true,
+            },
+            { id: "q1o2", label: "Add a second table", cost: "+120 lines", recommended: false },
+          ],
+        },
+      ],
+    });
+
+    expect(prompt).toContain("Questions you asked");
+    expect(prompt).toContain("Reuse the digests table or add one?");
+    expect(prompt).toContain("src/db/db.ts:88 already has digests");
+    expect(prompt).toContain("+40 lines, db.ts, backfill test");
+  });
+
+  it("renders what the person decided onto the card it belongs to", () => {
+    const prompt = buildPrompt(
+      [{ role: "user", content: "yes, reuse it" }],
+      "",
+      plan([
+        card({
+          id: "c1",
+          decided: ["goal: person chose reuse the existing digests table"],
+        }),
+      ]),
+    );
+
+    expect(prompt).toContain("decided: goal: person chose reuse the existing digests table");
   });
 });
 
@@ -104,9 +149,13 @@ describe("card identity across turns", () => {
 
 describe("asking and drafting in the same turn", () => {
   it("is allowed, so a discussion can keep its draft moving", () => {
-    const mixed = plan([card({ id: "c1" })], { questions: ["Which column width?"] });
+    const mixed = plan([card({ id: "c1" })], {
+      questions: [{ id: "q1", text: "Which column width?", options: [], derived: false }],
+    });
     expect(validatePlan(mixed).cards).toHaveLength(1);
-    expect(validatePlan(mixed).questions).toEqual(["Which column width?"]);
+    expect(validatePlan(mixed).questions.map((question) => question.text)).toEqual([
+      "Which column width?",
+    ]);
   });
 });
 

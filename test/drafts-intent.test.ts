@@ -8,6 +8,7 @@ import { ZelioDb } from "../src/db/db.js";
 import { ORCHESTRATOR_PROMPT } from "../src/orchestrator/prompt.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
+import type { PlanningQuestion } from "../src/orchestrator/types.js";
 import { DraftsButton } from "../src/web/components/plan-panel.js";
 
 const PORT = 7430;
@@ -48,7 +49,11 @@ describe("a discussion turn", () => {
       port: PORT,
       plan: async () => ({
         reply: "The export surface is the open question.",
-        questions: ["Should the export live on the board or in a ticket?"],
+        // Legacy string form on purpose: the route coerces it, so an injected
+        // planner cannot smuggle a shape the panel cannot render.
+        questions: [
+          "Should the export live on the board or in a ticket?",
+        ] as unknown as PlanningQuestion[],
         cards: [],
       }),
     });
@@ -61,15 +66,19 @@ describe("a discussion turn", () => {
     const body = (await response.json()) as {
       conversation: {
         messages: { content: string }[];
-        plan: { cards: unknown[]; questions: string[] };
+        plan: { cards: unknown[]; questions: PlanningQuestion[] };
       };
     };
 
     expect(body.conversation.plan.cards).toEqual([]);
-    expect(body.conversation.plan.questions).toHaveLength(1);
+    expect(body.conversation.plan.questions.map((question) => question.text)).toEqual([
+      "Should the export live on the board or in a ticket?",
+    ]);
+    // The transcript is the prose. The question is drawn as a card from the
+    // plan, so it is not also pasted into the message.
     expect(body.conversation.messages.map((message) => message.content)).toEqual([
       "I want a way to get the board data out, maybe CSV?",
-      "The export surface is the open question.\n\nShould the export live on the board or in a ticket?",
+      "The export surface is the open question.",
     ]);
   });
 });
