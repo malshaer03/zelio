@@ -69,6 +69,8 @@ export interface AgentRunRecord {
 export type BoardEvent =
   | { type: "ticket_created"; ticket: Ticket }
   | { type: "ticket_updated"; ticket: Ticket }
+  /** The card is gone for good. The client drops it rather than patching it. */
+  | { type: "ticket_deleted"; ticket: Ticket }
   | { type: "comment_added"; comment: Comment };
 
 const MIGRATIONS: readonly string[] = [
@@ -447,6 +449,38 @@ export class ZelioDb {
 
     this.emit({ type: "ticket_updated", ticket: next });
     return next;
+  }
+
+  /**
+   * Removes a ticket and everything hanging off it. Almost nothing earns this:
+   * the board is the record, so a card that simply stopped being interesting is
+   * `cancelled`, and one whose work landed is `done`. The one case is a pull
+   * request closed without a merge — the card was waiting on a diff that will
+   * never exist, so review has nothing left to say about it.
+   *
+   * The row, its comments and its runs go in one transaction; a surviving
+   * comment would be a row pointing at a ticket nobody can open. The worktree is
+   * deliberately not this layer's business, and the branch is not either.
+   */
+  deleteTicket(id: string): Ticket | null {
+    const ticket = this.getTicket(id);
+    if (!ticket) return null;
+
+    this.db.exec("BEGIN");
+    try {
+      // Explicit, like reset(): this must not depend on ON DELETE CASCADE being
+      // enabled on whichever connection happens to run it.
+      this.db.prepare("DELETE FROM comments WHERE ticket_id = ?").run(id);
+      this.db.prepare("DELETE FROM agent_runs WHERE ticket_id = ?").run(id);
+      this.db.prepare("DELETE FROM tickets WHERE id = ?").run(id);
+      this.db.exec("COMMIT");
+    } catch (cause) {
+      this.db.exec("ROLLBACK");
+      throw cause;
+    }
+
+    this.emit({ type: "ticket_deleted", ticket });
+    return ticket;
   }
 
   addComment(input: {

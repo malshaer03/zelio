@@ -55,6 +55,7 @@ export interface RepoStatus {
 export type BoardEvent =
   | { type: "ticket_created"; ticket: Ticket }
   | { type: "ticket_updated"; ticket: Ticket }
+  | { type: "ticket_deleted"; ticket: Ticket }
   | { type: "comment_added"; comment: Comment };
 
 const TOKEN_KEY = "zelio.token";
