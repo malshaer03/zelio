@@ -285,7 +285,11 @@ The retry has to differ from the first attempt or it is just paying twice. Two t
 
 Nothing needs computing for this. `tool_execution_start` already carries the tool and its arguments, which is what `toolLabel` turns into "Reading src/db/db.ts", and `tool_execution_end` already carries `isError`. The data has existed since M3b; only the rendering was wrong.
 
-**One vocabulary for two agents.** The row, its icon and the shimmer are the planner panel's (`StatusIcon`, `toolLabel`, the `MIN_DWELL_MS` throttle), lifted into a shared component so the planner and the worker look like the same kind of thing. Three differences are deliberate:
+**One vocabulary for two agents.** The row, its icon and the shimmer are the planner panel's (`StatusIcon`, `toolLabel`, the `MIN_DWELL_MS` throttle), lifted into a shared component so the planner and the worker look like the same kind of thing. That lift has partly happened: `turn-line.tsx` now owns the line, the icons, the dwell throttle and the elapsed clock, and the panel and the new-task wizard both render it — the wizard with the steps so far folded under it, because a first turn on a real repo is long enough to want evidence.
+
+**Two things this is not.** It is not the model's reasoning: the harness emits prose and tool events, not a thinking stream, so what can be shown is the tools that ran, which is also the part a person can act on — "it has read four files and not run a test". And it is not yet §22's trace as a record: the wizard's list is bounded and dies with the turn, while the card's attempt-divided trace still has to be built on `agent_runs`.
+
+**The one silent stretch is the map build.** `ensureIndex` runs before the harness exists, so there is no event to report from; on a first run that was a minute of `Thinking` that looked like nothing at all. The turn now says `Indexing the repo` for exactly as long as a build is really running, including when it joins one already in flight. Three differences are deliberate:
 
 |           | Planner turn                      | Worker run                               |
 | --------- | --------------------------------- | ---------------------------------------- |
@@ -322,6 +326,7 @@ The dwell throttle matters more here than in the panel: six fast reads would oth
 - **Closing abandons the session; Discard drops it.** Esc and the close button are the way out of a dialog and always mean the same thing: this session is over, and its draft stays in its own record where nothing will offer it again. Discard says so explicitly and clears the plan. Neither creates anything, and neither touches the board.
 - **Confirm is the only exit that produces a ticket**, and it runs what is on screen — the checkbox ceremony belongs to the drafts dialog, not to a wizard the person drove to the end.
 - **No field the planner could have written.** Title, goal, out-of-scope, acceptance and files all arrive filled in. Editing is correction, not authoring.
+- **The wait says what it is waiting for.** A dialog that sits on one fixed sentence for a minute reads as broken, and the honest fix is not a better sentence: the wizard shows the same live line as the panel — the tool that is actually running, the seconds the turn has taken — with the steps so far folded under it.
 
 **Consequence, accepted.** The panel's `Drafts` counter no longer shows a wizard's cards. That is the cost of keeping the two surfaces apart, and it is the right side of the trade: a card the person is looking at in a dialog does not need a badge behind it, and a badge that counts drafts from a chat they never had is the cross-talk this section exists to delete.
 

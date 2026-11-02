@@ -392,12 +392,22 @@ export function createApp({
    */
   let indexing: Promise<RepoIndex | null> | null = null;
 
-  function ensureIndex(force = false): Promise<RepoIndex | null> {
-    if (indexing) return indexing;
+  /**
+   * `onBuild` fires only when the map is really being built — not when the
+   * cached one is current — so a caller can say so without guessing. It also
+   * fires when this call joins a build already in flight, because from the
+   * person's side the wait is the same one.
+   */
+  function ensureIndex(force = false, onBuild?: () => void): Promise<RepoIndex | null> {
+    if (indexing) {
+      onBuild?.();
+      return indexing;
+    }
 
     indexing = (async () => {
       try {
         if (indexOverride) {
+          onBuild?.();
           const built = await indexOverride();
           db.saveRepoIndex(built);
           return built;
@@ -407,6 +417,7 @@ export function createApp({
         const head = await readHead(root);
         if (!force && stored && stored.head === head) return stored;
 
+        onBuild?.();
         const built = await buildIndex(root);
         db.saveRepoIndex(built);
         return built;
@@ -746,9 +757,12 @@ export function createApp({
       }
 
       // Waiting here is usually free: the index is built at startup and the
-      // head check is one git call. It is the difference between a warm map and
-      // a 30s repo tour, so it is worth the wait.
-      const index = await ensureIndex();
+      // head check is one git call. When it is not free — a first run, or a
+      // checkout that just changed — the build is minutes of silence with no
+      // harness to report anything, so the turn says what it is waiting for.
+      const index = await ensureIndex(false, () =>
+        publish({ label: "Indexing the repo", tool: "index" }),
+      );
       const drafted = await runPlan(
         conversation.messages,
         index ? renderBrief(index) : "",

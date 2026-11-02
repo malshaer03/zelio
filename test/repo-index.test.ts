@@ -179,3 +179,68 @@ describe("the repo endpoint", () => {
     expect(response.status).toBe(200);
   });
 });
+
+describe("what the turn says while it waits", () => {
+  /**
+   * The map build is the one slow stretch the harness cannot report: it happens
+   * before the planner process exists. On a first run that was a minute of
+   * "Thinking" that looked like nothing at all.
+   */
+  it("announces the build instead of sitting on Thinking", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const repoRoot = makeGitRepo();
+
+    const gate: { release?: () => void } = {};
+    const parked = new Promise<void>((resolve) => {
+      gate.release = resolve;
+    });
+
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      index: async () => {
+        await parked;
+        return buildIndex(repoRoot);
+      },
+      plan: async () => ({ reply: "ok", questions: [], cards: [] }),
+    });
+
+    const stream = await app.request(`http://${HOST}/api/events?t=${encodeURIComponent(token)}`, {
+      headers: { host: HOST },
+    });
+    const reader = stream.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffered = "";
+
+    const until = async (needle: string, from = 0): Promise<number> => {
+      const deadline = Date.now() + 5000;
+      for (;;) {
+        const at = buffered.indexOf(needle, from);
+        if (at >= 0) return at;
+        if (Date.now() > deadline) throw new Error(`never saw ${needle}`);
+        // oxlint-disable-next-line no-await-in-loop
+        const { value, done } = await reader.read();
+        if (done) throw new Error(`stream closed before ${needle}`);
+        buffered += decoder.decode(value, { stream: true });
+      }
+    };
+
+    await until("event: hello");
+    const turn = app.request(`http://${HOST}/api/orchestrator/messages`, {
+      method: "POST",
+      headers: { host: HOST, "x-zelio-token": token, "content-type": "application/json" },
+      body: JSON.stringify({ text: "speed things up" }),
+    });
+
+    // The build is parked, so the only way this string can be on the wire is the
+    // server saying it is building the map.
+    const at = await until('"label":"Indexing the repo"');
+    expect(buffered.slice(at, at + 160)).toContain('"tool":"index"');
+
+    gate.release?.();
+    expect((await turn).status).toBe(200);
+    await reader.cancel();
+  });
+});
