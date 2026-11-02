@@ -41,7 +41,12 @@ export interface Comment {
 export interface AgentRunRecord {
   id: string;
   ticket_id: string;
-  state: "running" | "completed" | "failed" | "cancelled";
+  /**
+   * How the process ended, not how the ticket stands. `stalled` is a run that
+   * ended while its ticket still said `in_progress`: it never reported a status,
+   * so the card is nobody's job any more.
+   */
+  state: "running" | "completed" | "failed" | "cancelled" | "stalled";
   started_at: string;
   ended_at: string | null;
   exit_code: number | null;
@@ -572,6 +577,21 @@ export class ZelioDb {
         input.error,
         id,
       );
+    return this.getAgentRun(id);
+  }
+
+  /**
+   * The run ended without moving its ticket. Only the state and the reason are
+   * written: the captured status and diff stay, because the work is still there
+   * and the person still has to read it.
+   */
+  markRunStalled(id: string, error: string): AgentRunRecord | null {
+    this.db
+      .prepare(
+        `UPDATE agent_runs SET state = 'stalled', error = COALESCE(error, ?),
+           ended_at = COALESCE(ended_at, ?) WHERE id = ?`,
+      )
+      .run(error, new Date().toISOString(), id);
     return this.getAgentRun(id);
   }
 

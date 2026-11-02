@@ -1,6 +1,6 @@
 import { FileCode2, UserRound } from "lucide-react";
 
-import { checkSpecGaps, type Comment, type RunStatus, type Ticket } from "../lib/api";
+import { checkSpecGaps, type Comment, type RunStatus, type State, type Ticket } from "../lib/api";
 import { cn } from "../lib/utils";
 import { CommentPreview } from "./ticket-timeline";
 import { RunActivity } from "./run-activity";
@@ -12,11 +12,13 @@ export function TicketCard({
   run,
   comments = [],
   onOpen,
+  onMove,
 }: {
   ticket: Ticket;
   run?: RunStatus;
   comments?: Comment[];
   onOpen?: () => void;
+  onMove?: (to: State) => void;
 }) {
   const isDraft = ticket.state === "proposed";
   const gaps = isDraft ? checkSpecGaps(ticket) : [];
@@ -55,6 +57,25 @@ export function TicketCard({
       {ticket.state === "in_progress" && run && (
         <div className="px-3.5 pb-2.5">
           <RunActivity run={run} />
+          {/*
+           * The card is in progress and nothing is running on it. That is not a
+           * ticket state to invent (a stall is not a blocker), so the card offers
+           * the one move a person can make: send the work to review, where the
+           * diff is waiting, and let its own timeline say why.
+           */}
+          {run.phase !== "running" && onMove && (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onMove("review");
+              }}
+              title="Nothing is running on this card. The worktree and its diff are still here."
+              className="mt-1.5 rounded-md border border-line-strong/70 bg-white px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-[#f1f1f3] hover:text-ink"
+            >
+              Move to review
+            </button>
+          )}
         </div>
       )}
 

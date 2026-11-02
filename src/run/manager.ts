@@ -43,6 +43,15 @@ const tail = (value: string): string =>
   value.trim().split("\n").filter(Boolean).slice(-3).join(" ").slice(0, 500);
 
 /**
+ * Why a run that ended without moving its ticket is worth saying out loud. The
+ * exit code is evidence about the process; the silence is the point.
+ */
+const stallReason = (exitCode: number | null): string =>
+  exitCode === null || exitCode === 0
+    ? "the agent finished without reporting a status"
+    : `the agent exited with code ${exitCode} without reporting a status`;
+
+/**
  * Owns the in-flight ticket processes and their live status. It does not move
  * tickets: a finished run leaves the card where it is until the agent says what
  * happened through the status contract.
@@ -72,6 +81,47 @@ export class RunManager {
   /** Every run this server knows about, active or just finished. */
   listStatuses(): RunStatus[] {
     return [...this.statuses.values()];
+  }
+
+  /**
+   * A restart empties the in-memory run map, so a ticket that was mid-run comes
+   * back claiming `in_progress` with no process behind it. Adopt those tickets:
+   * the process is gone, so the only honest thing left to say is that it never
+   * reported. The ticket itself is not moved — a stall is the person's call.
+   */
+  reconcileOrphans(): RunStatus[] {
+    const adopted: RunStatus[] = [];
+    const restarted =
+      "the server restarted while this ticket was running; the run never reported a status";
+    const orphaned = "nothing is running on this ticket; no run reported a status";
+
+    for (const ticket of this.db.listTickets()) {
+      if (ticket.state !== "in_progress" || this.active.has(ticket.id)) continue;
+
+      const latest = this.db.latestAgentRun(ticket.id);
+      // A failure already has a record that explains itself, so only the two
+      // quiet endings are rewritten: a run the restart killed, and a run that
+      // ended without reporting.
+      const error = latest ? restarted : orphaned;
+      const quiet = !latest || latest.state === "running" || latest.state === "completed";
+      const record = latest && quiet ? (this.db.markRunStalled(latest.id, error) ?? latest) : null;
+      const failed = latest?.state === "failed";
+      const startedAt = latest ? Date.parse(latest.started_at) : Number.NaN;
+      const status: RunStatus = {
+        ticketId: ticket.id,
+        runId: latest?.id ?? "",
+        label: failed ? "Run failed" : "No status reported",
+        tool: null,
+        startedAt: Number.isNaN(startedAt) ? Date.now() : startedAt,
+        phase: failed ? "failed" : "stalled",
+        tail: [],
+        error: failed ? (latest?.error ?? error) : (record?.error ?? error),
+      };
+      this.statuses.set(ticket.id, status);
+      adopted.push(status);
+    }
+
+    return adopted;
   }
 
   start(ticket: Ticket, worktree: Worktree): RunStatus {
@@ -268,7 +318,7 @@ export class RunManager {
 
   private finishRecord(
     runId: string,
-    state: "completed" | "failed" | "cancelled",
+    state: "completed" | "failed" | "cancelled" | "stalled",
     exitCode: number | null,
     gitStatus: string | null,
     gitDiff: string | null,
@@ -347,7 +397,6 @@ export class RunManager {
     const stoppedByUs = active.settled || cancelled;
     const cleanExit = stoppedByUs || exitCode === null || exitCode === 0;
     const failed = !cancelled && (error !== null || timedOut || !cleanExit);
-    const state = cancelled ? "cancelled" : failed ? "failed" : "completed";
 
     if (!cancelled && failed) {
       error ??= timedOut
@@ -357,15 +406,30 @@ export class RunManager {
       if (detail) error = `${error}: ${detail}`;
     }
 
+    // The agent reports *before* it stops: the status route moves the ticket and
+    // then settles the process. So a run that ends while its ticket still says
+    // `in_progress` did not report, and the card keeps claiming a job nobody is
+    // doing. The run says so instead of letting that pass, and the ticket is
+    // left untouched: only the agent or a person moves it.
+    const stalled = !cancelled && !failed && this.db.getTicket(ticketId)?.state === "in_progress";
+    if (stalled) error = stallReason(exitCode);
+
+    const state = cancelled ? "cancelled" : failed ? "failed" : stalled ? "stalled" : "completed";
     this.finishRecord(runId, state, exitCode, gitStatus, gitDiff, error);
     this.active.delete(ticketId);
 
-    const label = cancelled ? "Run cancelled" : failed ? "Run failed" : "Run finished";
+    const label = cancelled
+      ? "Run cancelled"
+      : failed
+        ? "Run failed"
+        : stalled
+          ? "No status reported"
+          : "Run finished";
     const final: RunStatus = {
       ...active.status,
       label,
       tool: null,
-      phase: cancelled ? "cancelled" : failed ? "failed" : "done",
+      phase: cancelled ? "cancelled" : failed ? "failed" : stalled ? "stalled" : "done",
       error,
     };
     this.statuses.set(ticketId, final);

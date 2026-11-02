@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, Loader2, Square } from "lucide-react";
+import { AlertCircle, CheckCircle2, Loader2, Square, TriangleAlert } from "lucide-react";
 
 import type { RunStatus } from "../lib/api";
 import { cn } from "../lib/utils";
@@ -27,7 +27,9 @@ export function RunActivity({ run }: { run: RunStatus }) {
       ? AlertCircle
       : run.phase === "cancelled"
         ? Square
-        : CheckCircle2;
+        : run.phase === "stalled"
+          ? TriangleAlert
+          : CheckCircle2;
 
   return (
     <p
@@ -35,9 +37,11 @@ export function RunActivity({ run }: { run: RunStatus }) {
         "flex items-center gap-1.5 text-[11.5px] leading-snug",
         run.phase === "failed"
           ? "text-red-700"
-          : run.phase === "done"
-            ? "text-emerald-700"
-            : "text-ink-soft",
+          : run.phase === "stalled"
+            ? "text-amber-700"
+            : run.phase === "done"
+              ? "text-emerald-700"
+              : "text-ink-soft",
       )}
       title={run.error ?? run.label}
       data-run-phase={run.phase}

@@ -25,12 +25,17 @@ export interface AgentRuntime {
   spawn(cwd: string, prompt: string, options?: AgentSpawnOptions): AgentRun;
 }
 
-export type RunPhase = "running" | "done" | "failed" | "cancelled";
+export type RunPhase = "running" | "done" | "failed" | "cancelled" | "stalled";
 
 /**
- * Ephemeral activity for one running ticket. `done`, `failed` and `cancelled`
- * describe the run, never the ticket; only the agent (or a person) moves the
- * card itself.
+ * Ephemeral activity for one running ticket. `done`, `failed`, `cancelled` and
+ * `stalled` describe the run, never the ticket; only the agent (or a person)
+ * moves the card itself.
+ *
+ * `stalled` means the process ended while its ticket still said `in_progress`:
+ * the run is over and nothing is working on that card. It is the one end state
+ * the board would otherwise get wrong, because the card keeps looking busy
+ * after the thing doing the work is gone.
  */
 export interface RunStatus {
   ticketId: string;
