@@ -1,7 +1,6 @@
 import { Plus } from "lucide-react";
 
 import type { Comment, RunStatus, State, Ticket } from "../lib/api";
-import { cn } from "../lib/utils";
 import { TicketCard } from "./ticket-card";
 import type { ColumnConfig } from "./columns";
 

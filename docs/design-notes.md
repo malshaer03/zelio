@@ -226,6 +226,22 @@ A dropped socket 502s; the phone says the desktop is unreachable and shows the s
 
 Nothing here moves earlier because an unclosed loop has nothing to notify you about.
 
+## 21. A stall retries itself, twice
+
+**Decision.** A run that ends without moving its ticket is retried in the same worktree, once. The card stays `in_progress` **and says which attempt it is on**. After two attempts the ticket becomes a `decision` blocker that names the ticket as the likely problem. If several tickets stall within a few minutes, retrying stops board-wide, because the harness is the problem rather than the tickets.
+
+**Why.** Reporting a stall is honest, but it is still a card that needs a person for something a machine could have finished. Retrying keeps the invariant _true_ instead of _visible_: while an attempt is genuinely running, `in_progress` is a fact.
+
+The retry has to differ from the first attempt or it is just paying twice. Two things change: the worktree keeps its commits (so the work is not lost) and the prompt says this is a retry and to inspect what is already there. Context exhaustion is the usual cause of a stall, and a fresh process is the one thing a second attempt genuinely has that the first did not.
+
+**Numbers, and why they are in the product.** Two attempts, not three: a ticket that runs out of room twice will do it a third time. The breaker is three stalls in ten minutes, because a broken key or a downed provider fails every ticket identically. "A couple of retries" is where cost becomes invisible — spend multiplies with retries while review bandwidth does not — so the budget belongs in the profile beside the size budget, and defaults to one retry.
+
+**Notes.** Attempts must be visible on the card (`attempt 2 of 2`), or the retry is a lie of the quieter kind: the person thinks a ticket is being worked on once when it has already failed. Each attempt gets its own `agent_runs` row with an `attempt` number, and uncommitted work is committed as a `wip:` commit before respawning, so no diff is ever lost to a retry.
+
+**Tension, named.** §15 said not to invent a blocker for a stall, on the grounds that `blocked` promises a stated obstacle and a Verify path. Escalation here is not that: after two attempts the obstacle is stated (the ticket does not fit in a run) and the unblock is real (split it, or send it back narrower). What is still refused is blocking a stall that could still be retried.
+
+**Open.** Does a retry count as a send-back for §8's three-round-trips rule, or is it a separate signal? Both mean "the ticket is the problem", so one counter with two causes is probably right, and merging them after the fact is cheaper than deciding now.
+
 ## Open questions, collected
 
 1. Does the review inbox replace the board as the landing view?
@@ -236,3 +252,4 @@ Nothing here moves earlier because an unclosed loop has nothing to notify you ab
 6. Does the QR pair the board, or the device and then a board?
 7. Is the phone allowed to send back, or only read, comment and Verify?
 8. Does the relay run in Zelio's Cloudflare, or the customer's own account? E2E makes the answer less load-bearing.
+9. Does a retry count toward the three-round-trips rule, or is "stalled twice" its own signal?

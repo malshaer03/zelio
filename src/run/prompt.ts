@@ -65,8 +65,20 @@ curl -fsS -X POST "$ZELIO_STATUS_URL" \
 
 These credentials only move this ticket. Do not change the ticket in any other way, and do not claim a status you did not send.`;
 
-export function buildTicketPrompt(ticket: Ticket): string {
+export function buildTicketPrompt(
+  ticket: Ticket,
+  attempt: { number: number; of: number } = { number: 1, of: 1 },
+): string {
+  const retry =
+    attempt.number > 1
+      ? [
+          "## This is a retry",
+          "An earlier attempt at this ticket ended without reporting a status. Its work is still in this worktree, so read `git log` and `git diff main...HEAD` before you start and continue from there instead of starting over. If the ticket is too large to finish in one run, report blocked and say that, rather than running out of room.",
+        ]
+      : [];
+
   return [
+    ...retry,
     `Ticket ${ticket.id}: ${ticket.title}`,
     `Goal: ${ticket.goal}`,
     `Out of scope: ${ticket.out_of_scope}`,

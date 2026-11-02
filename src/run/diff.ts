@@ -34,6 +34,9 @@ export function worktreeHead(path: string): string | null {
     return execFileSync("git", ["-C", path, "rev-parse", "HEAD"], {
       encoding: "utf8",
       timeout: GIT_TIMEOUT_MS,
+      // A worktree that has since been removed is a `null`, not a console full
+      // of git's complaint: the caller decides what a missing checkout means.
+      stdio: ["ignore", "pipe", "pipe"],
     }).trim();
   } catch {
     return null;
@@ -95,6 +98,30 @@ export async function captureRunFacts(
   }
 
   return { branch, commits, prUrl };
+}
+
+/**
+ * Before a retry, whatever the failed attempt left uncommitted is committed on
+ * the ticket branch. A retry must never lose work, and the next attempt needs a
+ * known starting point rather than half-written files.
+ */
+export async function commitAttempt(path: string, message: string): Promise<boolean> {
+  try {
+    await git(path, ["add", "-A"]);
+    await git(path, [
+      "-c",
+      "user.name=zelio",
+      "-c",
+      "user.email=zelio@localhost",
+      "commit",
+      "-m",
+      message,
+    ]);
+    return true;
+  } catch {
+    // Nothing staged, or git refused: the tree is already where it was.
+    return false;
+  }
 }
 
 /** What the agent left behind, captured after the process is gone. */

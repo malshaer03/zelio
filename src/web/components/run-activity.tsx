@@ -48,6 +48,14 @@ export function RunActivity({ run }: { run: RunStatus }) {
     >
       <Icon className={cn("size-3.5 shrink-0", live && "animate-spin")} />
       <span className={cn("truncate", live && "shimmer-text")}>{run.label}</span>
+      {run.attempts !== undefined && run.attempts > 1 && (
+        <span
+          className="shrink-0 text-ink-faint tabular-nums"
+          title="Attempts are counted, not hidden: a ticket that needs two runs is telling you something"
+        >
+          · {run.attempt ?? 1} of {run.attempts}
+        </span>
+      )}
       <span className="shrink-0 tabular-nums text-ink-faint">· {seconds}s</span>
     </p>
   );

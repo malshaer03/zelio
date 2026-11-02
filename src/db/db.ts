@@ -42,6 +42,12 @@ export interface AgentRunRecord {
   id: string;
   ticket_id: string;
   /**
+   * Which attempt at this ticket the row describes. One ticket can be run more
+   * than once after a stall, and the count has to survive a restart: it is what
+   * the escalation and the card's "attempt 2 of 2" are read from.
+   */
+  attempt: number;
+  /**
    * How the process ended, not how the ticket stands. `stalled` is a run that
    * ended while its ticket still said `in_progress`: it never reported a status,
    * so the card is nobody's job any more.
@@ -197,6 +203,7 @@ function toAgentRun(row: Row): AgentRunRecord {
     git_status: row.git_status === null ? null : String(row.git_status),
     git_diff: row.git_diff === null ? null : String(row.git_diff),
     error: row.error === null ? null : String(row.error),
+    attempt: Number(row.attempt) || 1,
   };
 }
 
@@ -231,6 +238,7 @@ export class ZelioDb {
     this.ensureColumn("conversations", "summary_from", "TEXT");
     this.ensureColumn("orchestrator_messages", "kind", "TEXT NOT NULL DEFAULT 'message'");
     this.ensureColumn("comments", "blocker_kind", "TEXT");
+    this.ensureColumn("agent_runs", "attempt", "INTEGER NOT NULL DEFAULT 1");
   }
 
   private ensureColumn(table: string, column: string, definition: string): void {
@@ -531,10 +539,11 @@ export class ZelioDb {
     };
   }
 
-  startAgentRun(ticketId: string): AgentRunRecord {
+  startAgentRun(ticketId: string, attempt = 1): AgentRunRecord {
     const run: AgentRunRecord = {
       id: randomUUID(),
       ticket_id: ticketId,
+      attempt,
       state: "running",
       started_at: new Date().toISOString(),
       ended_at: null,
@@ -545,11 +554,22 @@ export class ZelioDb {
     };
     this.db
       .prepare(
-        `INSERT INTO agent_runs (id, ticket_id, state, started_at, ended_at, exit_code,
+        `INSERT INTO agent_runs (id, ticket_id, attempt, state, started_at, ended_at, exit_code,
            git_status, git_diff, error)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(run.id, run.ticket_id, run.state, run.started_at, null, null, null, null, null);
+      .run(
+        run.id,
+        run.ticket_id,
+        run.attempt,
+        run.state,
+        run.started_at,
+        null,
+        null,
+        null,
+        null,
+        null,
+      );
     return run;
   }
 
