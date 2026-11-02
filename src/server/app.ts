@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { ZelioDb, BoardEvent, NewTicket } from "../db/db.js";
+import { MAX_MESSAGE_CHARS } from "../limits.js";
 import { TransitionError, canTransition, describeRefusal, type State } from "../db/lifecycle.js";
 import {
   MAX_CARDS,
@@ -102,9 +103,6 @@ const asCount = (value: unknown) =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;
 
 const MAX_MESSAGES = 20;
-const MAX_MESSAGE_CHARS = 4000;
-/** A title, not a paragraph: capture is meant to cost one line. */
-const MAX_TITLE_CHARS = 120;
 
 /** A turn is already in flight, so this one is refused rather than queued. */
 class AlreadyPlanningError extends Error {
@@ -757,21 +755,23 @@ export function createApp({
   });
 
   /**
-   * Cheap capture: one line and Enter. It is a shortcut *into* the planner, not
-   * a way around it — a title has no scope and no checkable criteria, so the
-   * cards still have to pass the spec gate in the drafts dialog, which stays the
-   * only door a ticket can come through.
+   * The way into the planner from the new-task wizard: a description, not a
+   * title. It is one message to the planner — the wizard holds the person in
+   * the dialog and the turn comes back with questions and cards — so it carries
+   * one message's cap rather than a title's.
    */
   app.post("/api/orchestrator/intent", async (c) => {
-    const body = await c.req.json<{ title?: unknown }>().catch(() => ({}) as { title?: unknown });
-    const title = typeof body.title === "string" ? body.title.trim().replace(/\s+/g, " ") : "";
+    const body = await c.req.json<{ text?: unknown }>().catch(() => ({}) as { text?: unknown });
+    const text = typeof body.text === "string" ? body.text.trim() : "";
 
-    if (!title) return c.json({ error: "title is required" }, 400);
-    if (title.length > MAX_TITLE_CHARS) return c.json({ error: "title is too long" }, 400);
+    if (!text) return c.json({ error: "a description is required" }, 400);
+    if (text.length > MAX_MESSAGE_CHARS) {
+      return c.json({ error: "that description is too long" }, 400);
+    }
 
     try {
       return c.json({
-        conversation: await planTurn(`(new task) ${title}`, { mode: "new-task" }),
+        conversation: await planTurn(`(new task) ${text}`, { mode: "new-task" }),
       });
     } catch (cause) {
       if (cause instanceof AlreadyPlanningError) {

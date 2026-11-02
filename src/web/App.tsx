@@ -86,14 +86,23 @@ export function App() {
     };
   }, [api, token, planning]);
 
-  const send = async (text: string, answers?: PlanAnswer[]) => {
+  /**
+   * One planner turn, whichever door it came through: the panel's composer or
+   * the new-task wizard. It throws so the wizard can stay on the step that
+   * failed; the panel's caller swallows, because the panel already shows the
+   * message it just set.
+   */
+  const runTurn = async (
+    optimistic: string,
+    ask: () => Promise<{ messages: ChatMessage[]; plan: Plan | null }>,
+  ): Promise<Plan | null> => {
     // Optimistic: the message appears before the round-trip. The server keeps
     // it too, so a failed run leaves an honest record of what was asked.
-    setMessages((current) => [...current, { role: "user", content: text, kind: "message" }]);
+    setMessages((current) => [...current, { role: "user", content: optimistic, kind: "message" }]);
     setPlanning(true);
     setPlanError(null);
     try {
-      const conversation = await api.send(text, answers);
+      const conversation = await ask();
       setMessages(conversation.messages);
       setPlan(conversation.plan);
       // The run may have rebuilt the map (a new commit), and it has just left
@@ -102,40 +111,38 @@ export function App() {
         .repo()
         .then(setRepo)
         .catch(() => undefined);
+      return conversation.plan;
     } catch (cause) {
       setPlanError(cause instanceof Error ? cause.message : "the orchestrator failed");
+      throw cause;
     } finally {
       setPlanning(false);
     }
   };
 
+  const send = (text: string, answers?: PlanAnswer[]) => {
+    void runTurn(text, () => api.send(text, answers)).catch(() => undefined);
+  };
+
   /**
-   * One typed line, then out of the way. The panel opens because that is where
-   * the questions land, but the drafts dialog does not: the counter pulses, and
-   * reading the cards stays something the person chose to do.
+   * The wizard's first turn. The panel opens behind it, because that is where
+   * the transcript lives, but the dialog stays put: the questions are for the
+   * person who just typed them, not something to go looking for on the board.
    */
-  const capture = async (title: string) => {
-    setNewTaskOpen(false);
+  const startTask = (text: string) => {
     setPanelOpen(true);
-    setMessages((current) => [
-      ...current,
-      { role: "user", content: `(new task) ${title}`, kind: "message" },
-    ]);
-    setPlanning(true);
-    setPlanError(null);
-    try {
-      const conversation = await api.newTask(title);
-      setMessages(conversation.messages);
-      setPlan(conversation.plan);
-      void api
-        .repo()
-        .then(setRepo)
-        .catch(() => undefined);
-    } catch (cause) {
-      setPlanError(cause instanceof Error ? cause.message : "could not start that task");
-    } finally {
-      setPlanning(false);
-    }
+    return runTurn(`(new task) ${text}`, () => api.newTask(text));
+  };
+
+  /**
+   * Discarding is dropping the draft, not rewriting the record: the turn that
+   * produced the cards stays in the transcript, so the reason is still there
+   * when the person asks for it again.
+   */
+  const discardDraft = async (cards: DraftCard[]) => {
+    if (cards.length === 0) return;
+    const conversation = await api.savePlan([]);
+    setPlan(conversation.plan);
   };
 
   // `n` is capture without reaching for the mouse, and it stays out of the way
@@ -290,7 +297,12 @@ export function App() {
 
       {newTaskOpen && (
         <NewTaskDialog
-          onSubmit={(title) => void capture(title)}
+          busy={planning || turnStatus !== null}
+          error={planError}
+          onStart={startTask}
+          onAnswer={(text, answers) => runTurn(text, () => api.send(text, answers))}
+          onConfirm={(cards) => confirm(cards.map((card) => ({ card, checked: true })))}
+          onDiscard={discardDraft}
           onClose={() => setNewTaskOpen(false)}
         />
       )}

@@ -9,25 +9,56 @@ export interface AnswerPayload {
 }
 
 /**
+ * One answer, however it was given: an option the person clicked, or words they
+ * typed when nothing on offer fitted. The wizard offers both for every
+ * question, so the two are one shape rather than two paths.
+ */
+export interface PlanPick {
+  optionId?: string;
+  text?: string;
+}
+
+/**
  * Several questions, one turn. The message is spelled out rather than left as
  * ids, because it is what the transcript will show six weeks later, when the
  * questions themselves are long gone.
  */
-export function answerPayload(
+export function picksPayload(
   questions: PlanningQuestion[],
-  chosen: Record<string, string | undefined>,
+  picks: Record<string, PlanPick | undefined>,
 ): AnswerPayload {
   const answers: PlanAnswer[] = [];
   const lines: string[] = [];
 
   for (const question of questions) {
-    const option = question.options.find((item) => item.id === chosen[question.id]);
-    if (!option) continue;
-    answers.push({ questionId: question.id, optionId: option.id });
-    lines.push(`${question.text} → ${option.label}`);
+    const pick = picks[question.id];
+    if (!pick) continue;
+    const option = question.options.find((item) => item.id === pick.optionId);
+    const typed = pick.text?.trim();
+    // A clicked option wins over stale typing, and an option that is no longer
+    // on the card is not an answer: the question may have been re-asked.
+    const label = option?.label ?? (typed || undefined);
+    if (!label) continue;
+    answers.push({
+      questionId: question.id,
+      ...(option ? { optionId: option.id } : { text: label }),
+    });
+    lines.push(`${question.text} → ${label}`);
   }
 
   return { text: lines.length > 0 ? lines.join("\n") : SKIP_ANSWER, answers };
+}
+
+/** The panel's shape: one clicked option per question, and no typing. */
+export function answerPayload(
+  questions: PlanningQuestion[],
+  chosen: Record<string, string | undefined>,
+): AnswerPayload {
+  const picks: Record<string, PlanPick> = {};
+  for (const [questionId, optionId] of Object.entries(chosen)) {
+    if (optionId) picks[questionId] = { optionId };
+  }
+  return picksPayload(questions, picks);
 }
 
 /**

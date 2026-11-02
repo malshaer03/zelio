@@ -198,12 +198,13 @@ export function renderMode(mode?: PlanMode): string {
   if (mode !== "new-task") return "";
 
   return `<new-task>
-The person typed one line and pressed Enter. That line is the whole context: there is no earlier conversation, no goal, no scope and no acceptance criteria behind it.
+The person described the work in one box and has not left it. That description is the whole context: there is no earlier conversation, no goal, no scope and no acceptance criteria behind it.
 
 - Do not send them away to write a better description. You have the repo; read it.
 - Ask at most three questions, and only where the repo cannot answer. Everything else is a draft plus an \`assumed\` line.
-- Draft in this same turn. The cards go to the drafts dialog whether or not a question is answered; an unanswered question is what the person is about to decide, not a reason to withhold the card.
+- Draft in this same turn. The cards are shown to the person in the same dialog they typed into, with every field editable, and they confirm or discard them there. An unanswered question is what the person is about to decide, not a reason to withhold the card.
 - A guess with a flag is better here than a question, because the person can edit a card and cannot edit a conversation.
+- The reply is one or two sentences about the choice you made. Do not tell them where to go to find the card: it is already in front of them.
 </new-task>`;
 }
 

@@ -4,11 +4,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Conversation, DraftCard, Plan, PlanningQuestion } from "../src/orchestrator/types.js";
 import { ZelioDb } from "../src/db/db.js";
+import { MAX_MESSAGE_CHARS } from "../src/limits.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
-import { answerPayload, isTextEntry, SKIP_ANSWER } from "../src/web/lib/capture.js";
+import { answerPayload, isTextEntry, picksPayload, SKIP_ANSWER } from "../src/web/lib/capture.js";
 import { createApi } from "../src/web/lib/api.js";
-import { NewTaskDialog } from "../src/web/components/new-task.js";
+import { CardSheet, NewTaskDialog, QuestionStep } from "../src/web/components/new-task.js";
 import { CardRow, PlanningQuestions } from "../src/web/components/plan-panel.js";
 
 const questions: PlanningQuestion[] = [
@@ -38,19 +39,52 @@ const questions: PlanningQuestion[] = [
   },
 ];
 
-describe("one field, one title", () => {
-  it("asks for the title and nothing else", () => {
-    const html = renderToStaticMarkup(
-      createElement(NewTaskDialog, { onSubmit: () => undefined, onClose: () => undefined }),
-    );
+const draft = (over: Partial<DraftCard> = {}): DraftCard => ({
+  id: "c1",
+  title: "Weekly digests",
+  goal: "Digests are weekly.",
+  out_of_scope: "Daily digests.",
+  acceptance: "One digest exists for the week that was.",
+  likely_files: ["src/digest.ts"],
+  rationale: "You said weekly.",
+  assumed: ["goal: assumed one digest per week, not per user"],
+  decided: [],
+  ...over,
+});
 
-    // One input, no textarea, no selects: a second field is how capture stops
-    // being cheap.
-    expect(html.match(/<input/g) ?? []).toHaveLength(1);
-    expect(html).not.toContain("<textarea");
-    expect(html).not.toContain("<select");
-    expect(html).toContain('aria-label="Task title"');
-    expect(html).toContain('maxLength="120"');
+const wizard = (over: Partial<Parameters<typeof NewTaskDialog>[0]> = {}) =>
+  renderToStaticMarkup(
+    createElement(NewTaskDialog, {
+      busy: false,
+      error: null,
+      onStart: async () => null,
+      onAnswer: async () => null,
+      onConfirm: async () => undefined,
+      onDiscard: async () => undefined,
+      onClose: () => undefined,
+      ...over,
+    }),
+  );
+
+describe("the new-task wizard", () => {
+  it("opens on a description, not a title", () => {
+    const html = wizard();
+
+    // The wizard is where the person stays, so step one is what they want, in
+    // their own words. Nothing else is asked here: the planner writes the rest.
+    expect(html.match(/<textarea/g) ?? []).toHaveLength(1);
+    expect(html).not.toContain("<input");
+    expect(html).toContain('aria-label="Describe the task"');
+    expect(html).toContain("New task");
+  });
+
+  it("lets the description be as long as a message, not as long as a title", () => {
+    const html = wizard();
+
+    // The cap is the route's cap: a box that accepts more than the server takes
+    // is a sentence that dies on Enter.
+    expect(html).toContain(`maxLength="${MAX_MESSAGE_CHARS}"`);
+    expect(html).not.toContain('maxLength="120"');
   });
 
   it("knows when a keystroke belongs to something else", () => {
@@ -59,6 +93,78 @@ describe("one field, one title", () => {
     expect(isTextEntry({ tagName: "DIV", isContentEditable: true })).toBe(true);
     expect(isTextEntry({ tagName: "DIV", isContentEditable: false })).toBe(false);
     expect(isTextEntry(null)).toBe(false);
+  });
+});
+
+const step = (over: Partial<Parameters<typeof QuestionStep>[0]> = {}) =>
+  renderToStaticMarkup(
+    createElement(QuestionStep, {
+      question: questions[0]!,
+      pick: undefined,
+      typing: false,
+      onPick: () => undefined,
+      onType: () => undefined,
+      onTyped: () => undefined,
+      onNext: () => undefined,
+      ...over,
+    }),
+  );
+
+describe("one question in the wizard", () => {
+  it("offers the planner's options, each with its cost", () => {
+    const html = step();
+
+    expect(html).toContain("Reuse the existing table");
+    expect(html).toContain("+40 lines, db.ts, backfill test");
+    expect(html).toContain("Recommended");
+    // Derived answers say where they came from; guesses say they are guesses.
+    expect(html).toContain("src/db/db.ts:88 already has digests");
+  });
+
+  it("always offers typing, and only opens the box when asked", () => {
+    expect(step()).toContain("Something else — type it");
+    expect(step()).not.toContain("<input");
+
+    // The list is the planner's guess; the person's own words are not.
+    const typing = step({ typing: true, pick: { text: "a third table" } });
+    expect(typing).toContain('aria-label="Your answer"');
+    expect(typing).toContain('value="a third table"');
+  });
+});
+
+const sheet = (over: Partial<DraftCard> = {}) =>
+  renderToStaticMarkup(
+    createElement(CardSheet, {
+      card: { ...draft(), ...over },
+      index: 0,
+      total: 1,
+      onChange: () => undefined,
+    }),
+  );
+
+describe("the card the planner wrote", () => {
+  it("shows the generated fields, all of them editable", () => {
+    const html = sheet();
+
+    for (const label of ["Title", "Goal", "Out of scope", "Acceptance criteria", "Likely files"]) {
+      expect(html).toContain(label);
+    }
+    expect(html).toContain('value="Weekly digests"');
+    expect(html).toContain("src/digest.ts");
+    expect(html).not.toContain("disabled");
+  });
+
+  it("keeps the assumption and the decision apart, and names what is missing", () => {
+    const html = sheet({
+      assumed: ["goal: assumed one digest per week"],
+      decided: ["person chose Reuse the existing table"],
+    });
+
+    expect(html).toContain("assumed · goal: assumed one digest per week");
+    expect(html).toContain("you chose · person chose Reuse the existing table");
+
+    const gapped = sheet({ acceptance: "", likely_files: [] });
+    expect(gapped).toContain("Needs acceptance criteria, likely files before it can run.");
   });
 });
 
@@ -160,7 +266,7 @@ describe("the capture call", () => {
     }) as unknown as typeof fetch;
   };
 
-  it("posts a title to the intent route", async () => {
+  it("posts a description to the intent route", async () => {
     stub();
     const api = createApi("tok");
     const result = await api.newTask("  digests should be weekly  ");
@@ -169,7 +275,7 @@ describe("the capture call", () => {
     expect(calls).toEqual([
       {
         url: "/api/orchestrator/intent",
-        body: { title: "digests should be weekly" },
+        body: { text: "digests should be weekly" },
       },
     ]);
   });
@@ -208,19 +314,6 @@ const row = (card: DraftCard) =>
     }),
   );
 
-const draft = (over: Partial<DraftCard> = {}): DraftCard => ({
-  id: "c1",
-  title: "Weekly digests",
-  goal: "Digests are weekly.",
-  out_of_scope: "Daily digests.",
-  acceptance: "One digest exists for the week that was.",
-  likely_files: ["src/digest.ts"],
-  rationale: "You said weekly.",
-  assumed: ["goal: assumed one digest per week, not per user"],
-  decided: [],
-  ...over,
-});
-
 describe("what the person decided on a draft", () => {
   it("shows a decision beside the assumptions, and never as one of them", () => {
     const html = row(draft({ decided: ["person chose Reuse the existing table"] }));
@@ -257,7 +350,7 @@ describe("what the person decided on a draft", () => {
         "x-zelio-token": token,
         "content-type": "application/json",
       },
-      body: JSON.stringify({ title: "weekly digests" }),
+      body: JSON.stringify({ text: "weekly digests" }),
     });
     expect(created.status).toBe(200);
     const body = (await created.json()) as { conversation: { plan: Plan } };
@@ -288,5 +381,30 @@ describe("what the plan carries", () => {
     };
 
     expect(plan.cards[0]!.decided).not.toEqual(plan.cards[0]!.assumed);
+  });
+});
+
+describe("an answer that was typed rather than clicked", () => {
+  it("carries the words and no option id", () => {
+    const payload = picksPayload(questions, { q1: { text: "  a third table, with a backfill  " } });
+
+    expect(payload.answers).toEqual([{ questionId: "q1", text: "a third table, with a backfill" }]);
+    expect(payload.text).toBe(
+      "Reuse the digests table or add one? → a third table, with a backfill",
+    );
+  });
+
+  it("prefers the clicked option over stale typing beside it", () => {
+    const payload = picksPayload(questions, { q1: { optionId: "q1o1", text: "a third table" } });
+
+    expect(payload.answers).toEqual([{ questionId: "q1", optionId: "q1o1" }]);
+    expect(payload.text).not.toContain("a third table");
+  });
+
+  it("treats an empty box as no answer at all", () => {
+    const payload = picksPayload(questions, { q1: { text: "   " }, q2: undefined });
+
+    expect(payload.answers).toEqual([]);
+    expect(payload.text).toBe(SKIP_ANSWER);
   });
 });

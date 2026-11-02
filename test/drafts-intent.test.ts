@@ -31,11 +31,13 @@ describe("the planner's drafting contract", () => {
     expect(ORCHESTRATOR_PROMPT).toContain("cards: []");
   });
 
-  it("tells the person where the drafts are once the agent does create one", () => {
-    expect(ORCHESTRATOR_PROMPT).toContain(
-      "Added it to your drafts — open the drafts icon to review it.",
-    );
+  it("tells the person the drafts are theirs once the agent creates one", () => {
+    expect(ORCHESTRATOR_PROMPT).toContain("Added it to your drafts.");
     expect(ORCHESTRATOR_PROMPT).toContain("These are drafts, not tickets");
+    // The surface is the door's business: the panel has a drafts button, the
+    // new-task wizard shows the card in the dialog. Naming one of them is wrong
+    // in the other. The model does not get to pick.
+    expect(ORCHESTRATOR_PROMPT).not.toContain("drafts icon");
   });
 });
 
