@@ -21,8 +21,6 @@ export function Column({
   onNewTask: () => void;
   onMove: (ticketId: string, to: State) => void;
 }) {
-  const Icon = column.icon;
-
   return (
     <section
       data-column={column.id}
@@ -33,9 +31,11 @@ export function Column({
         <span className="pill-tone rounded-full px-3 py-1.5 text-[11px] font-bold tracking-[0.06em] uppercase">
           {column.label}
         </span>
-        <span className="text-[13px] font-semibold text-ink-faint tabular-nums">
-          {tickets.length}
-        </span>
+        {tickets.length > 0 && (
+          <span className="text-[13px] font-semibold text-ink-faint tabular-nums">
+            {tickets.length}
+          </span>
+        )}
         {/*
          * The same door as the top bar: one title, then the planner. There is no
          * column to choose, because a title has not decided anything yet.
@@ -65,8 +65,7 @@ export function Column({
 
         {tickets.length === 0 && (
           <div className="column-empty flex min-h-[280px] flex-1 flex-col items-center justify-center px-6 pb-6 text-center">
-            <Icon className="size-7 text-ink-faint/70" strokeWidth={1.4} />
-            <p className="mt-3 text-[13px] font-medium text-ink-faint">{column.empty}</p>
+            <p className="text-[13px] font-medium text-ink-faint">{column.empty}</p>
             {column.id === "todo" && (
               <button
                 type="button"

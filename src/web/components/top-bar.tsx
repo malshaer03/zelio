@@ -58,8 +58,8 @@ export function TopBar({
         </button>
       </div>
 
-      <div className="hidden min-w-0 flex-1 justify-center px-2 sm:flex">
-        <label className="relative block w-full max-w-[300px]">
+      <div className="ml-auto flex min-w-0 items-center gap-3">
+        <label className="relative hidden w-[220px] lg:block xl:w-[280px]">
           <Search
             className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-ink-faint"
             strokeWidth={2}
@@ -73,9 +73,7 @@ export function TopBar({
             className="h-10 w-full rounded-lg border border-transparent bg-[#f4f6f8] pr-3 pl-10 text-[13.5px] text-ink outline-none transition-colors placeholder:text-ink-faint/90 focus:border-line-strong focus:bg-white"
           />
         </label>
-      </div>
 
-      <div className="ml-auto flex shrink-0 items-center gap-3 sm:ml-0">
         {/*
          * Capture, not filing. It opens one field and hands the line to the
          * planner; the cards it produces still go through the drafts dialog.
