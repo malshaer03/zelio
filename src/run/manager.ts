@@ -1,7 +1,13 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
 import type { Ticket, ZelioDb } from "../db/db.js";
-import { captureRunFacts, captureWorktree, worktreeHead, type RunFacts } from "./diff.js";
+import {
+  captureRunFacts,
+  captureWorktree,
+  commitAttempt,
+  worktreeHead,
+  type RunFacts,
+} from "./diff.js";
 import { buildTicketPrompt } from "./prompt.js";
 import type { AgentRun, AgentRuntime, RunStatus } from "./types.js";
 import type { Worktree } from "./worktree.js";
@@ -43,6 +49,27 @@ const tail = (value: string): string =>
   value.trim().split("\n").filter(Boolean).slice(-3).join(" ").slice(0, 500);
 
 /**
+ * How many times one ticket may be tried, and when the board stops trying.
+ * The numbers are a product decision: a ticket that runs out of room twice will
+ * do it a third time, and a provider that is down fails every ticket the same
+ * way. Retrying past either point buys nothing and costs real money.
+ */
+export interface RetryPolicy {
+  /** Attempts per ticket, including the first. */
+  maxAttempts: number;
+  /** Stalls across the board that close the breaker. */
+  breakerStalls: number;
+  /** How far back the breaker looks. */
+  breakerWindowMs: number;
+}
+
+const DEFAULT_RETRY: RetryPolicy = {
+  maxAttempts: 2,
+  breakerStalls: 3,
+  breakerWindowMs: 10 * 60_000,
+};
+
+/**
  * Why a run that ended without moving its ticket is worth saying out loud. The
  * exit code is evidence about the process; the silence is the point.
  */
@@ -59,6 +86,9 @@ const stallReason = (exitCode: number | null): string =>
 export class RunManager {
   private readonly active = new Map<string, ActiveRun>();
   private readonly statuses = new Map<string, RunStatus>();
+  /** Stall timestamps, oldest first, for the breaker. */
+  private readonly stalls: number[] = [];
+  private readonly retry: RetryPolicy;
 
   constructor(
     private readonly db: ZelioDb,
@@ -68,7 +98,10 @@ export class RunManager {
     private readonly agentPath?: string,
     private readonly ghCommand = "gh",
     private readonly factsPollMs = FACTS_POLL_MS,
-  ) {}
+    retry: Partial<RetryPolicy> = {},
+  ) {
+    this.retry = { ...DEFAULT_RETRY, ...retry };
+  }
 
   isRunning(ticketId: string): boolean {
     return this.active.has(ticketId);
@@ -114,6 +147,8 @@ export class RunManager {
         tool: null,
         startedAt: Number.isNaN(startedAt) ? Date.now() : startedAt,
         phase: failed ? "failed" : "stalled",
+        attempt: latest?.attempt ?? 1,
+        attempts: this.retry.maxAttempts,
         tail: [],
         error: failed ? (latest?.error ?? error) : (record?.error ?? error),
       };
@@ -124,18 +159,20 @@ export class RunManager {
     return adopted;
   }
 
-  start(ticket: Ticket, worktree: Worktree): RunStatus {
+  start(ticket: Ticket, worktree: Worktree, attempt = 1): RunStatus {
     if (this.active.has(ticket.id)) throw new RunAlreadyActiveError(ticket.id);
 
-    const record = this.db.startAgentRun(ticket.id);
+    const record = this.db.startAgentRun(ticket.id, attempt);
     const statusToken = randomBytes(24).toString("hex");
     const status: RunStatus = {
       ticketId: ticket.id,
       runId: record.id,
-      label: "Starting",
+      label: attempt > 1 ? `Attempt ${attempt} of ${this.retry.maxAttempts}` : "Starting",
       tool: null,
       startedAt: Date.now(),
       phase: "running",
+      attempt,
+      attempts: this.retry.maxAttempts,
       tail: [],
     };
 
@@ -149,7 +186,14 @@ export class RunManager {
         ZELIO_TICKET_TOKEN: statusToken,
       };
       if (this.agentPath) env.PATH = `${this.agentPath}:${process.env.PATH ?? ""}`;
-      run = this.runtime.spawn(worktree.path, buildTicketPrompt(ticket), { env });
+      run = this.runtime.spawn(
+        worktree.path,
+        buildTicketPrompt(ticket, {
+          number: attempt,
+          of: this.retry.maxAttempts,
+        }),
+        { env },
+      );
     } catch (cause) {
       const error = cause instanceof Error ? cause.message : "the agent could not start";
       this.finishRecord(record.id, "failed", null, null, null, error);
@@ -412,11 +456,26 @@ export class RunManager {
     // doing. The run says so instead of letting that pass, and the ticket is
     // left untouched: only the agent or a person moves it.
     const stalled = !cancelled && !failed && this.db.getTicket(ticketId)?.state === "in_progress";
-    if (stalled) error = stallReason(exitCode);
+    const attempt = active.status.attempt ?? 1;
+    // Recorded before the decision, so the breaker counts the failure that just
+    // happened and not only the earlier ones.
+    const decision = stalled ? this.retryDecision(attempt) : "none";
+    if (stalled) {
+      error =
+        decision === "hold"
+          ? `${stallReason(exitCode)}; not retrying, because ${this.stalls.length} runs stalled recently and the harness looks unhealthy`
+          : stallReason(exitCode);
+    }
 
     const state = cancelled ? "cancelled" : failed ? "failed" : stalled ? "stalled" : "completed";
     this.finishRecord(runId, state, exitCode, gitStatus, gitDiff, error);
     this.active.delete(ticketId);
+
+    // A retry starts before the finishing status is published, so the card never
+    // blinks through "finished" and the allocator never sees a free slot and
+    // hands it to another ticket. The next attempt owns the status line from
+    // here; if it cannot start, the stall is published below.
+    if (decision === "retry" && (await this.retryNow(ticketId, worktree, attempt))) return;
 
     const label = cancelled
       ? "Run cancelled"
@@ -434,5 +493,87 @@ export class RunManager {
     };
     this.statuses.set(ticketId, final);
     this.onStatus(final);
+
+    if (decision === "escalate") this.escalate(ticketId, attempt);
+  }
+
+  /**
+   * Retry, escalate, or leave the card with its stall badge. The numbers live in
+   * §21 of the design notes: two attempts per ticket, and the breaker shuts
+   * retrying down after three stalls in ten minutes.
+   */
+  private retryDecision(attempt: number): "retry" | "escalate" | "hold" {
+    const now = Date.now();
+    const cutoff = now - this.retry.breakerWindowMs;
+    while (this.stalls.length > 0 && (this.stalls[0] ?? now) < cutoff) this.stalls.shift();
+    this.stalls.push(now);
+
+    if (attempt >= this.retry.maxAttempts) return "escalate";
+    // A downed provider or a dead key fails every ticket the same way. Retrying
+    // past that pays twice for the same outage, so the board stops and says so.
+    return this.stalls.length >= this.retry.breakerStalls ? "hold" : "retry";
+  }
+
+  /**
+   * The retry itself: commit what the failed attempt left behind, say so on the
+   * timeline, then start again in the same worktree. Work is never lost to a
+   * retry, and the attempt is never invisible.
+   */
+  private async retryNow(ticketId: string, worktree: Worktree, attempt: number): Promise<boolean> {
+    this.db.addComment({
+      ticket_id: ticketId,
+      type: "system",
+      author: "zelio",
+      text: `Attempt ${attempt} of ${this.retry.maxAttempts} ended without reporting a status. Retrying in the same worktree.`,
+    });
+
+    await commitAttempt(worktree.path, `wip: attempt ${attempt} ended without reporting`);
+
+    // The person may have moved or cancelled the card while the attempt was
+    // settling. A retry never overrules them.
+    const ticket = this.db.getTicket(ticketId);
+    if (!ticket || ticket.state !== "in_progress" || this.active.has(ticketId)) return false;
+
+    try {
+      this.start(ticket, worktree, attempt + 1);
+      return true;
+    } catch {
+      // The slot went somewhere else in the meantime; the stall badge stands.
+      return false;
+    }
+  }
+
+  /**
+   * Attempts are spent and the agent still never reported. `blocked` is the right
+   * state here, unlike after a first stall: the obstacle has a reason and an
+   * unblock the person can act on. Nothing resumes on its own.
+   */
+  private escalate(ticketId: string, attempt: number): void {
+    const ticket = this.db.getTicket(ticketId);
+    if (!ticket || ticket.state !== "in_progress") return;
+
+    const reason =
+      attempt === 1
+        ? "the agent ended without reporting a status, so the ticket may be too large for one run"
+        : `the agent ended ${attempt} times without reporting a status, so the ticket may be too large for one run`;
+    const unblock = "Split the ticket, or send it back with a narrower scope.";
+
+    this.db.addComment({
+      ticket_id: ticketId,
+      type: "blocker",
+      author: "zelio",
+      blocker_kind: "decision",
+      text: `${reason} ${unblock}`,
+    });
+
+    try {
+      this.db.transition(ticketId, "blocked", {
+        blocker_kind: "decision",
+        blocker_reason: reason,
+        blocker_unblock: unblock,
+      });
+    } catch {
+      // The card moved between the read and the write: nothing to escalate.
+    }
   }
 }

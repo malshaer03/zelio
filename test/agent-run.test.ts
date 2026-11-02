@@ -147,6 +147,11 @@ async function waitFor(check: () => boolean, label: string): Promise<void> {
   throw new Error(`${label} never happened`);
 }
 
+/** A run that ends cleanly and never reports a status — the stall, in one line. */
+async function* silentEvents(): AsyncGenerator<AgentEvent> {
+  yield { type: "exit", code: 0, stderr: "", timedOut: false };
+}
+
 describe("run labels", () => {
   it("shows the command, not the worktree path it starts with", () => {
     const label = runToolLabel("bash", {
@@ -568,6 +573,115 @@ describe("starting a ticket", () => {
   });
 });
 
+describe("retrying a stall", () => {
+  it("retries once in the same worktree, then asks instead of retrying again", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    const prompts: string[] = [];
+    const worktrees: string[] = [];
+
+    const runtime: AgentRuntime = {
+      spawn(cwd, prompt) {
+        prompts.push(prompt);
+        worktrees.push(cwd);
+        const attempt = prompts.length;
+        return {
+          aborted: false,
+          abort() {},
+          events: (async function* events() {
+            writeFileSync(join(cwd, "README.md"), `attempt ${attempt}\n`);
+            // Neither attempt reports: the ticket is what does not fit.
+            yield { type: "exit" as const, code: 0, stderr: "", timedOut: false };
+          })(),
+        };
+      },
+    };
+
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+    const started = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "in_progress",
+    });
+    expect(started.status).toBe(200);
+
+    await waitFor(() => {
+      const run = db.latestAgentRun(ticket.id);
+      return run?.attempt === 2 && run.state === "stalled";
+    }, "the second attempt to give up");
+
+    const record = db.latestAgentRun(ticket.id);
+    expect(prompts).toHaveLength(2);
+    // Same checkout, not a fresh one: the first attempt's work is the input to
+    // the second, and a new worktree would throw it away.
+    expect(worktrees[1]).toBe(worktrees[0]);
+    expect(prompts[1]).toContain("This is a retry");
+    // Whatever the first attempt left uncommitted is committed, not lost.
+    expect(git(worktrees[0] ?? repoRoot, "log", "--oneline")).toContain(
+      "wip: attempt 1 ended without reporting",
+    );
+
+    expect(record?.attempt).toBe(2);
+    expect(record?.state).toBe("stalled");
+
+    // Two attempts and no report: the ticket is the obstacle, so the card asks a
+    // question the person can answer rather than showing a stall badge.
+    const blocked = db.getTicket(ticket.id);
+    expect(blocked?.state).toBe("blocked");
+    expect(blocked?.blocker_kind).toBe("decision");
+    expect(blocked?.blocker_reason).toContain("too large for one run");
+    expect(blocked?.blocker_unblock).toContain("Split the ticket");
+
+    const comments = db.listComments(ticket.id);
+    expect(comments.some((comment) => comment.text.includes("Attempt 1 of 2"))).toBe(true);
+    const blocker = comments.find((comment) => comment.type === "blocker");
+    expect(blocker?.author).toBe("zelio");
+    expect(blocker?.blocker_kind).toBe("decision");
+  });
+
+  it("stops retrying when the board itself looks unhealthy", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    let spawns = 0;
+
+    const runtime: AgentRuntime = {
+      spawn() {
+        spawns += 1;
+        return {
+          aborted: false,
+          abort() {},
+          events: silentEvents(),
+        };
+      },
+    };
+
+    // One stall is enough to close a breaker this test asks about: a dead key
+    // fails every ticket the same way, so the second attempt buys nothing.
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      runtime,
+      retryPolicy: { breakerStalls: 1 },
+    });
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+
+    const record = await waitForRun(db, ticket.id);
+    expect(spawns).toBe(1);
+    expect(record.state).toBe("stalled");
+    expect(record.error).toContain("harness looks unhealthy");
+    // The ticket is not blamed for the machine: it stays where it is, with the
+    // stall badge, and no blocker claims the ticket is too large.
+    expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+    expect(db.listComments(ticket.id).filter((comment) => comment.type === "blocker")).toHaveLength(
+      0,
+    );
+  });
+});
+
 describe("a restart", () => {
   it("adopts a ticket that was running when the server stopped", () => {
     const repoRoot = repo();
@@ -690,6 +804,25 @@ describe("run activity on the board", () => {
     expect(html).toContain("No status reported");
     expect(html).toContain('data-run-phase="stalled"');
     expect(html).not.toContain("animate-spin");
+  });
+
+  it("counts attempts on the card instead of hiding the retry", () => {
+    const html = renderToStaticMarkup(
+      createElement(RunActivity, {
+        run: {
+          ticketId: "T-123",
+          runId: "run-2",
+          label: "Attempt 2 of 2",
+          tool: null,
+          startedAt: Date.now(),
+          phase: "running",
+          attempt: 2,
+          attempts: 2,
+        },
+      }),
+    );
+
+    expect(html).toContain("2 of 2");
   });
 
   it("offers the one move a person can make on a stalled card", () => {

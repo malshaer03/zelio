@@ -27,7 +27,7 @@ import type {
   TurnStatus,
 } from "../orchestrator/types.js";
 import { buildIndex, readHead, readRepoName, renderBrief, type RepoIndex } from "../repo/index.js";
-import { RunAlreadyActiveError, RunManager } from "../run/manager.js";
+import { RunAlreadyActiveError, RunManager, type RetryPolicy } from "../run/manager.js";
 import { MergeWatcher } from "../run/merge-watch.js";
 import { PiRpcRuntime } from "../run/pi-rpc.js";
 import type { AgentRuntime, RunStatus } from "../run/types.js";
@@ -79,6 +79,8 @@ export interface AppOptions {
   ghCommand?: string;
   /** How often an active run checks for new commits and a PR. Defaults to 3s. */
   factsPollMs?: number;
+  /** Attempts per ticket and the board-wide breaker. See design notes §21. */
+  retryPolicy?: Partial<RetryPolicy>;
   /**
    * How often the review column asks `gh` whether a pull request has merged.
    * Defaults to 5s; zero turns the watcher off.
@@ -194,6 +196,7 @@ export function createApp({
   agentPath,
   ghCommand,
   factsPollMs,
+  retryPolicy,
   mergePollMs,
   index: indexOverride,
   indexOnStart,
@@ -243,6 +246,7 @@ export function createApp({
     agentPath,
     ghCommand,
     factsPollMs,
+    retryPolicy,
   );
 
   // A restart empties the run map, so any ticket that was mid-run comes back

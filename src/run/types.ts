@@ -44,6 +44,9 @@ export interface RunStatus {
   tool: string | null;
   startedAt: number;
   phase: RunPhase;
+  /** Which attempt this is, and how many the board will allow. */
+  attempt?: number;
+  attempts?: number;
   /** Last few lines of terminal-like activity, newest last. */
   tail?: string[];
   error?: string | null;
