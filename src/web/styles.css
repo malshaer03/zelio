@@ -104,6 +104,17 @@
 }
 
 /*
+ * Vaul turns the whole drawer into a drag handle and disables selection on
+ * fine pointers as a side effect. This drawer exists to be read, so text
+ * selection wins; the root's `handleOnly` takes the swipe gesture away.
+ */
+[data-vaul-drawer][data-vaul-drawer],
+[data-vaul-drawer][data-vaul-drawer] * {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/*
  * The turn status line, borrowed from the AI Elements loader: shimmering text
  * instead of a spinner. A label that changes every second with a spinner that
  * restarts reads as broken; a moving highlight just reads as busy.

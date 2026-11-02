@@ -243,11 +243,14 @@ export function TicketDrawer({ ticket, comments, run, onClose }: TicketPanelProp
     <Drawer
       open
       direction="right"
+      // The drawer is for reading, not swiping. Without this, a horizontal drag
+      // on the text starts the close gesture before a selection can happen.
+      handleOnly
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      <DrawerContent className="w-[60vw] max-w-[60vw] sm:max-w-[60vw]">
+      <DrawerContent>
         <DrawerTitle className="sr-only">Ticket {ticket.id}</DrawerTitle>
         <DrawerDescription className="sr-only">
           {ticket.title} — overview, activity, changes and specs
