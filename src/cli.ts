@@ -7,6 +7,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 import { ZelioDb } from "./db/db.js";
+import { summariseTurns } from "./metrics.js";
 import { createApp } from "./server/app.js";
 import { loadOrCreateToken } from "./server/auth.js";
 import { seedDemoBoard } from "./server/demo.js";
@@ -45,6 +46,7 @@ function usage(): string {
     "",
     "Usage: zelio [options]",
     "       zelio reset [--root <dir>] [--yes]",
+    "       zelio metrics [--root <dir>] [--limit <n>] [--json]",
     "",
     "  --port <n>     port for the local board (default 7400)",
     "  --root <dir>   repo the board belongs to (default: cwd)",
@@ -54,6 +56,10 @@ function usage(): string {
     "",
     "zelio reset      delete every ticket, comment and orchestrator chat on this board",
     "  --yes          skip the confirmation prompt",
+    "",
+    "zelio metrics    what recent planner turns cost, and how many tools they ran",
+    "  --limit <n>    how many turns to read (default 200)",
+    "  --json         print the numbers, not a table",
     "",
     'zelio ticket comment <id> --type <decision|blocker|done> --text "..."',
     "                 record a typed comment from inside an agent worktree",
@@ -126,6 +132,80 @@ async function resetCommand(argv: string[]): Promise<number> {
   }
 }
 
+const line = (label: string, value: string) => console.log(`  ${label.padEnd(22)}${value}`);
+
+/**
+ * Read-only, so it needs no confirmation and no server: the log is in the same
+ * database the board uses. It prints p50 and p90 rather than a mean, because one
+ * turn that hit a cold map should not be described as "the average turn".
+ */
+async function metricsCommand(argv: string[]): Promise<number> {
+  let root = process.cwd();
+  let limit = 200;
+  let json = false;
+
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--json") json = true;
+    else if (argv[i] === "--root") root = resolve(argv[++i] ?? root);
+    else if (argv[i] === "--limit") limit = Number(argv[++i] ?? limit);
+  }
+
+  const file = join(resolve(root), ".zelio", "zelio.db");
+  if (!existsSync(file)) {
+    console.log(`No board at ${file} — nothing has been planned here yet.`);
+    return 0;
+  }
+
+  const db = new ZelioDb(file);
+  try {
+    const turns = db.listPlannerTurns(Number.isFinite(limit) ? limit : 200);
+    if (json) {
+      console.log(JSON.stringify({ all: summariseTurns(turns), turns }, null, 2));
+      return 0;
+    }
+    if (turns.length === 0) {
+      console.log("No planner turns yet.");
+      return 0;
+    }
+
+    const all = summariseTurns(turns);
+    console.log(`\n  ${turns.length} planner turn${turns.length === 1 ? "" : "s"}\n`);
+    line("time to plan (p50)", `${(all.p50Ms / 1000).toFixed(1)}s`);
+    line("time to plan (p90)", `${(all.p90Ms / 1000).toFixed(1)}s`);
+    line(
+      "first event (p50)",
+      all.p50FirstEventMs === null ? "—" : `${(all.p50FirstEventMs / 1000).toFixed(2)}s`,
+    );
+    line("tool calls (avg)", String(all.avgToolCalls));
+    line("waiting on the map", `${all.avgIndexMs}ms`);
+    if (all.failed > 0) line("turns that failed", String(all.failed));
+
+    // The wizard's door is the one people complain about, so it gets its own line.
+    const wizard = summariseTurns(turns.filter((turn) => turn.mode === "new-task"));
+    if (wizard.count > 0) {
+      console.log("");
+      line(
+        "new-task turns",
+        `${wizard.count} · p50 ${(wizard.p50Ms / 1000).toFixed(1)}s · ${wizard.avgToolCalls} tools`,
+      );
+    }
+
+    console.log("\n  recent");
+    for (const turn of turns.slice(0, 10)) {
+      const when = new Date(turn.started_at).toISOString().slice(11, 19);
+      const outcome = turn.ok ? `${turn.cards} card${turn.cards === 1 ? "" : "s"}` : "failed";
+      const tools = `${turn.tool_calls} tool${turn.tool_calls === 1 ? "" : "s"}`;
+      console.log(
+        `  ${when}  ${turn.kind}/${turn.mode ?? "chat"}  ${(turn.duration_ms / 1000).toFixed(1).padStart(6)}s  ${tools.padEnd(9)} ${outcome}`,
+      );
+    }
+    console.log("");
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * The agent's shell needs a `zelio` command. Put a shim beside the board state
  * and prepend it to PATH for ticket runs, rather than assuming the package is
@@ -157,6 +237,10 @@ if (argv[0] === "ticket") {
 }
 if (argv[0] === "reset") {
   process.exitCode = await resetCommand(argv.slice(1));
+  process.exit(process.exitCode);
+}
+if (argv[0] === "metrics") {
+  process.exitCode = await metricsCommand(argv.slice(1));
   process.exit(process.exitCode);
 }
 

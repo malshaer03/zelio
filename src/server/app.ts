@@ -4,12 +4,14 @@ import { streamSSE } from "hono/streaming";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { ZelioDb, BoardEvent, NewTicket } from "../db/db.js";
+import type { BoardEvent, NewTicket, ZelioDb } from "../db/db.js";
 import { MAX_MESSAGE_CHARS } from "../limits.js";
+import { summariseTurns } from "../metrics.js";
 import { TransitionError, canTransition, describeRefusal, type State } from "../db/lifecycle.js";
 import {
   MAX_CARDS,
   OrchestratorError,
+  EMPTY_TURN_STATS,
   assignIds,
   fallbackHandoff,
   normaliseCard,
@@ -17,6 +19,7 @@ import {
   runOrchestrator,
   summarizeConversation,
   type BoardTicket,
+  type TurnStats,
 } from "../orchestrator/runtime.js";
 import type {
   ChatMessage,
@@ -133,6 +136,10 @@ class AlreadyPlanningError extends Error {
     this.name = "AlreadyPlanningError";
   }
 }
+
+/** Whatever went wrong, said in one line for the log. */
+const describeError = (cause: unknown): string =>
+  cause instanceof Error ? cause.message.slice(0, 300) : "the turn failed";
 
 /** The conversation a turn was addressed to is gone, or was never created. */
 class UnknownConversationError extends Error {
@@ -352,6 +359,8 @@ export function createApp({
       board: BoardTicket[],
       onStatus?: (status: TurnStatus) => void,
       handoff?: Handoff | null,
+      mode?: PlanMode,
+      onStats?: (stats: TurnStats) => void,
     ) =>
       runOrchestrator({
         repoRoot: root,
@@ -360,8 +369,12 @@ export function createApp({
         plan: draft,
         board,
         handoff,
+        // The door changes the directive. Dropping it here silently gave every
+        // real turn the chat prompt while tests saw the new-task one.
+        mode,
         command: harness,
         onStatus,
+        onStats,
       }));
 
   // A test that injected the planner explicitly asked for no subprocess. Only
@@ -558,6 +571,27 @@ export function createApp({
 
   app.use("/api/*", auth);
 
+  /**
+   * What recent planner turns cost. This is a diagnostic surface, not a board
+   * one: it reads the log and changes nothing. Percentiles, because the p90 is
+   * the number a person actually feels — the average hides the turn that hit a
+   * cold map after a week away.
+   */
+  app.get("/api/metrics", (c) => {
+    const limit = Math.min(500, Math.max(1, Number(c.req.query("limit") ?? 200) || 200));
+    const turns = db.listPlannerTurns(limit);
+    const forDoor = (kind: string) => turns.filter((turn) => turn.kind === kind);
+    const forMode = (mode: string) => turns.filter((turn) => turn.mode === mode);
+
+    return c.json({
+      all: summariseTurns(turns),
+      panel: summariseTurns(forDoor("panel")),
+      task: summariseTurns(forDoor("task")),
+      newTask: summariseTurns(forMode("new-task")),
+      recent: turns.slice(0, 20),
+    });
+  });
+
   app.get("/api/tickets", (c) => c.json({ tickets: db.listTickets() }));
 
   app.get("/api/tickets/:id", (c) => {
@@ -676,6 +710,47 @@ export function createApp({
     if (planning) throw new AlreadyPlanningError();
     planning = true;
     publish({ label: "Thinking", tool: null });
+    const startedAt = Date.now();
+    let indexMs = 0;
+    let stats: TurnStats = EMPTY_TURN_STATS;
+    let kind = "panel";
+    let door: string | null = options.mode ?? null;
+    let session = options.conversationId ?? "";
+
+    /**
+     * One row per turn. It never throws: a measurement that can fail a turn is a
+     * measurement that changes the thing it measures.
+     */
+    const measure = (outcome: {
+      ok: boolean;
+      error?: string;
+      questions?: number;
+      cards?: number;
+    }) => {
+      try {
+        db.recordPlannerTurn({
+          conversation_id: session,
+          kind,
+          mode: door,
+          ok: outcome.ok,
+          error: outcome.error ?? null,
+          duration_ms: Date.now() - startedAt,
+          index_ms: indexMs,
+          first_event_ms: stats.firstEventMs,
+          harness_ms: stats.harnessMs,
+          tool_calls: stats.toolCalls,
+          tool_errors: stats.toolErrors,
+          prompt_chars: stats.promptChars,
+          output_chars: stats.outputChars,
+          questions: outcome.questions ?? 0,
+          cards: outcome.cards ?? 0,
+          started_at: new Date(startedAt).toISOString(),
+        });
+      } catch {
+        // The log is diagnostics; losing one row must never lose the turn.
+      }
+    };
+
     try {
       // Which chat this turn belongs to. The panel writes into the board's active
       // conversation; a wizard writes into its own session, so a person drafting
@@ -685,6 +760,8 @@ export function createApp({
         ? db.getConversation(options.conversationId)
         : db.activeConversation();
       if (!target) throw new UnknownConversationError(options.conversationId ?? "");
+      kind = target.kind ?? "panel";
+      session = target.id;
 
       // What the person chose travels in their own turn, so the planner reads it
       // and the cards are written from the same source below.
@@ -760,9 +837,11 @@ export function createApp({
       // head check is one git call. When it is not free — a first run, or a
       // checkout that just changed — the build is minutes of silence with no
       // harness to report anything, so the turn says what it is waiting for.
+      const indexStarted = Date.now();
       const index = await ensureIndex(false, () =>
         publish({ label: "Indexing the repo", tool: "index" }),
       );
+      indexMs = Date.now() - indexStarted;
       const drafted = await runPlan(
         conversation.messages,
         index ? renderBrief(index) : "",
@@ -771,6 +850,9 @@ export function createApp({
         publish,
         handoff,
         options.mode,
+        (measured) => {
+          stats = measured;
+        },
       );
       // Card identity is the server's, not the model's: the draft it just wrote
       // has to line up with the draft a person may already be editing.
@@ -785,7 +867,15 @@ export function createApp({
       const cards =
         answered.decided.length > 0 ? applyDecided(next.cards, answered.decided) : next.cards;
       if (next.reply) db.appendMessage("assistant", next.reply, "message", conversation.id);
-      return db.setPlan({ ...next, cards }, conversation.id);
+      const saved = db.setPlan({ ...next, cards }, conversation.id);
+      session = conversation.id;
+      measure({ ok: true, questions: next.questions.length, cards: cards.length });
+      return saved;
+    } catch (cause) {
+      // A failed turn is the most interesting row in the log: it is the only one
+      // that says how long the person waited for nothing.
+      measure({ ok: false, error: describeError(cause) });
+      throw cause;
     } finally {
       planning = false;
       publish(null);
