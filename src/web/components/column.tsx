@@ -1,3 +1,5 @@
+import { Plus } from "lucide-react";
+
 import type { Comment, RunStatus, State, Ticket } from "../lib/api";
 import { TicketCard } from "./ticket-card";
 import type { ColumnConfig } from "./columns";
@@ -19,24 +21,25 @@ export function Column({
   onNewTask: () => void;
   onMove: (ticketId: string, to: State) => void;
 }) {
+  const Icon = column.icon;
+
   return (
     <section
       data-column={column.id}
       aria-label={column.label}
-      className="flex min-h-0 min-w-[360px] flex-1 flex-col"
+      className="column-shell flex min-w-[400px] flex-1 flex-col self-start rounded-xl p-3"
     >
-      <header className="mb-4 flex items-center gap-2.5">
-        <span className="pill-tone rounded-full px-3 py-1.5 text-[11px] font-bold tracking-[0.06em] uppercase">
+      <header className="flex items-center gap-3 px-1 pt-0.5 pb-1">
+        <span className="pill-tone flex items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] font-bold tracking-[0.04em] uppercase">
+          <Icon className="size-[18px]" strokeWidth={2} />
           {column.label}
         </span>
         {tickets.length > 0 && (
-          <span className="text-[13px] font-semibold text-ink-faint tabular-nums">
-            {tickets.length}
-          </span>
+          <span className="accent-text text-[15px] font-medium tabular-nums">{tickets.length}</span>
         )}
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+      <div className="mt-2 flex flex-col gap-3">
         {tickets.map((ticket) => (
           <TicketCard
             key={ticket.id}
@@ -49,14 +52,15 @@ export function Column({
         ))}
 
         {tickets.length === 0 && (
-          <div className="column-empty flex min-h-[280px] flex-1 flex-col items-center justify-center px-6 pb-6 text-center">
-            <p className="text-[13px] font-medium text-ink-faint">{column.empty}</p>
+          <div className="px-2 pt-1 pb-2">
+            <p className="text-[12.5px] leading-relaxed text-ink-faint">{column.empty}</p>
             {column.id === "todo" && (
               <button
                 type="button"
                 onClick={onNewTask}
-                className="mt-1.5 text-[12.5px] font-medium text-ink-soft underline decoration-line-strong underline-offset-2 hover:text-ink"
+                className="mt-2 flex items-center gap-1.5 text-[13px] font-medium text-ink-soft hover:text-ink"
               >
+                <Plus className="size-4" strokeWidth={2} />
                 Write one down
               </button>
             )}
