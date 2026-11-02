@@ -165,7 +165,59 @@ const MIGRATIONS: readonly string[] = [
     json       TEXT NOT NULL
   );
   `,
+  `
+  -- What each planner turn cost. A log, not a record: nothing on the board reads
+  -- it, so it is written once and never updated. Tokens are absent on purpose —
+  -- the harness does not report them, and a guessed number is worse than none.
+  CREATE TABLE IF NOT EXISTS planner_turns (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL,
+    kind            TEXT NOT NULL,
+    mode            TEXT,
+    ok              INTEGER NOT NULL,
+    error           TEXT,
+    duration_ms     INTEGER NOT NULL,
+    index_ms        INTEGER NOT NULL DEFAULT 0,
+    first_event_ms  INTEGER,
+    harness_ms      INTEGER NOT NULL DEFAULT 0,
+    tool_calls      INTEGER NOT NULL DEFAULT 0,
+    tool_errors     INTEGER NOT NULL DEFAULT 0,
+    prompt_chars    INTEGER NOT NULL DEFAULT 0,
+    output_chars    INTEGER NOT NULL DEFAULT 0,
+    questions       INTEGER NOT NULL DEFAULT 0,
+    cards           INTEGER NOT NULL DEFAULT 0,
+    started_at      TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_planner_turns_started
+    ON planner_turns(started_at);
+  `,
 ];
+
+/** One planner turn, as it is stored. */
+export interface PlannerTurn {
+  id: string;
+  conversation_id: string;
+  /** Which surface asked: the panel's chat, or a new-task wizard session. */
+  kind: string;
+  /** `new-task` when the turn came from the wizard's description box. */
+  mode: string | null;
+  ok: boolean;
+  error: string | null;
+  duration_ms: number;
+  /** Time the turn spent waiting on the repo map, which is not model time. */
+  index_ms: number;
+  /** Spawn → the first record the harness wrote. Null if it never spoke. */
+  first_event_ms: number | null;
+  harness_ms: number;
+  tool_calls: number;
+  tool_errors: number;
+  prompt_chars: number;
+  output_chars: number;
+  questions: number;
+  cards: number;
+  started_at: string;
+}
 
 type Row = Record<string, unknown>;
 
@@ -703,6 +755,64 @@ export class ZelioDb {
       .run(index.head, index.indexed_at, index.duration_ms, JSON.stringify(index));
   }
 
+  /** One row per planner turn. Append-only: a turn is a fact that already ended. */
+  recordPlannerTurn(turn: Omit<PlannerTurn, "id">): PlannerTurn {
+    const row: PlannerTurn = { ...turn, id: randomUUID() };
+    this.db
+      .prepare(
+        `INSERT INTO planner_turns (id, conversation_id, kind, mode, ok, error, duration_ms,
+           index_ms, first_event_ms, harness_ms, tool_calls, tool_errors, prompt_chars,
+           output_chars, questions, cards, started_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        row.conversation_id,
+        row.kind,
+        row.mode,
+        row.ok ? 1 : 0,
+        row.error,
+        row.duration_ms,
+        row.index_ms,
+        row.first_event_ms,
+        row.harness_ms,
+        row.tool_calls,
+        row.tool_errors,
+        row.prompt_chars,
+        row.output_chars,
+        row.questions,
+        row.cards,
+        row.started_at,
+      );
+    return row;
+  }
+
+  /** Newest first. The reader only ever wants recent turns. */
+  listPlannerTurns(limit = 50): PlannerTurn[] {
+    const rows = this.db
+      .prepare("SELECT * FROM planner_turns ORDER BY started_at DESC, rowid DESC LIMIT ?")
+      .all(limit) as Row[];
+    return rows.map((row) => ({
+      id: String(row.id),
+      conversation_id: String(row.conversation_id),
+      kind: String(row.kind),
+      mode: row.mode === null ? null : String(row.mode),
+      ok: Number(row.ok) === 1,
+      error: row.error === null ? null : String(row.error),
+      duration_ms: Number(row.duration_ms),
+      index_ms: Number(row.index_ms),
+      first_event_ms: row.first_event_ms === null ? null : Number(row.first_event_ms),
+      harness_ms: Number(row.harness_ms),
+      tool_calls: Number(row.tool_calls),
+      tool_errors: Number(row.tool_errors),
+      prompt_chars: Number(row.prompt_chars),
+      output_chars: Number(row.output_chars),
+      questions: Number(row.questions),
+      cards: Number(row.cards),
+      started_at: String(row.started_at),
+    }));
+  }
+
   /** Tickets in a state where something is (or is about to be) running. */
   runningTickets(): Ticket[] {
     const rows = this.db
@@ -745,6 +855,8 @@ export class ZelioDb {
       // exist, so keeping it after deleting them leaves a plan for nothing.
       this.db.exec("DELETE FROM orchestrator_messages");
       this.db.exec("DELETE FROM conversations");
+      // Measurements of turns that no longer exist would outlive their subject.
+      this.db.exec("DELETE FROM planner_turns");
       this.db.exec("COMMIT");
     } catch (cause) {
       this.db.exec("ROLLBACK");

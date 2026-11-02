@@ -334,6 +334,40 @@ The dwell throttle matters more here than in the panel: six fast reads would oth
 
 **Open.** Does Confirm stay "everything on screen" when there are three cards? A wizard that runs three cards on one click is the "check all" that PLAN.md §3 refuses for the drafts dialog.
 
+## 24. Measure the turn, or every tuning argument is a guess
+
+**Decision.** Every planner turn writes one row to `planner_turns` in `.zelio/`: which door asked, whether it produced a plan, how long it took, how long it waited on the repo map, when the harness first spoke, how many tools it ran and how many of them failed, and how many characters went in and came out. `zelio metrics` prints p50/p90 and the last ten; `GET /api/metrics` serves the same numbers; `--json` for anything that wants to plot them.
+
+**Why.** The first honest question about this product — "why did that take 1.8 minutes?" — could not be answered from the running system. It was answered by cloning a repo and writing a throwaway SSE probe, which is not a thing a person maintaining this should have to do twice. Percentiles rather than means: one turn that hit a cold map after a week away should not be described as "the average turn", and the p90 is the number a person actually feels.
+
+**What is not recorded, and why.** Tokens. The RPC does not report them, and a token count derived from character count is a number that will be wrong the first time someone quotes it. Characters are recorded instead, labelled as characters, and `prompt_chars` is the one to watch when prompt size is the question.
+
+**Notes.**
+
+- **The log is not the board.** It is append-only, nothing reads it to draw anything, and `zelio reset` deletes it with everything else: a measurement of a turn whose tickets are gone has outlived its subject.
+- **A measurement never fails a turn.** The write is wrapped: losing a row is a diagnostic bug, losing a turn is a product bug, and they are not the same size.
+- **The failed turn is the most interesting row.** It is the only one that says how long the person waited for nothing, and its `error` is the harness's own words.
+- **The first thing it caught was a bug this document could not see.** `mode` — the door the person came through — was dropped by the wrapper between `planTurn` and `runOrchestrator`, so every real turn got the chat prompt while every test planner got `<new-task>`. Tests passed because they inject the planner above the wrapper. The first measured new-task turn then showed 16 tool calls against the 9 a probe had recorded before the fix: the directive the wizard was supposed to have all along instructs the planner to read the repo, and it does.
+- **The honest reading of that number.** The wizard's door is now measurably the slow one — 32s p50 with 16 tools, against 4s and 0 tools for a chat turn. That is the cost that §23 and this section exist to argue about, and the next change (§4 of the outside spec: a turn and tool-call budget, plus an explore subagent) has a baseline to beat.
+
+**Open.** Does the budget belong in the card's profile, so a person can trade plan depth for speed per repo, or is it one number for the whole product?
+
+## 25. Two prompts, one contract
+
+**Decision.** The new-task dialog gets its own planner prompt — `new-task-prompt.ts` — and the panel keeps `prompt.ts`. What they share moved to `contract.ts`: the rules for what a ticket must contain, and the JSON block with its field rules. `runOrchestrator` picks the system prompt by the door the person came through.
+
+**Why.** The chat's doctrine contains rules that are actively wrong for a dialog with one turn: "conversation is the default", "do not create or change a draft until the person signals", "keep those cards current". In the wizard there is no conversation, drafting _is_ the job, and there is nothing to refine. Running one prompt with a mode flag meant every improvement to the dialog had to be argued against the chat's habits.
+
+**The strategic half.** If this door turns out to be the product — a person types what they want, answers two questions, gets a ticket, and never opens the panel — then this file has to be able to grow on its own. Two doctrines sharing a contract can do that; one prompt with a flag cannot. The orchestrator's prompt becoming the optional one is now a possible outcome rather than a rewrite.
+
+**What is shared, and why sharing is safe.** The contract is a _protocol_, not taste: both doors emit the same JSON into the same parser. The invariants that matter are enforced in code — `validatePlan` clamps card count and question count, `normaliseQuestions` drops an option with no cost, `checkSpec` refuses a card missing a field — so the prose can drift a little without becoming a lie. The prose is also duplicated in spirit and not in text: each door argues its own version of "ask only what changes the diff", and that is the point of separating them.
+
+**Measured, and honestly inconclusive.** The first turn on the new prompt produced a better card than the one on the chat prompt: it found the existing `/api/health`, said it extended it rather than adding a second endpoint, and wrote acceptance as observable behaviour instead of a restatement. It was also slower — 38.3s with 19 tool calls against 32.4s with 16 — but those were **different asks**, so the comparison is not valid and the numbers are not a claim. The claim is the baseline: `zelio metrics` now exists, so the next change (a turn and tool-call budget) has something to be wrong against.
+
+**Notes.** The user turn keeps one line — "this is the start of a task; draft the card in this turn" — next to the person's words, because recency matters more than a paragraph in the system prompt. Everything else moved.
+
+**Open.** Does the chat survive its own success? And does the dialog want a different model from the chat, now that they are separate units — the panel may want the strong one, the dialog may want the fast one.
+
 ## Open questions, collected
 
 1. Does the review inbox replace the board as the landing view?
@@ -347,3 +381,5 @@ The dwell throttle matters more here than in the panel: six fast reads would oth
 9. Does a retry count toward the three-round-trips rule, or is "stalled twice" its own signal?
 10. Does a failed step's output outlive the run, or is the diff enough once the card reaches Review?
 11. Does the new-task wizard confirm every card on screen, or per-card when a turn produces more than one?
+12. Does the planner's tool-call budget live in the profile, or is it one number for the product?
+13. If the new-task dialog is the product, does the orchestrator panel become optional, or does it become the place tickets are edited after the fact?

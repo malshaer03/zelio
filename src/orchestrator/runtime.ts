@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 
+import { NEW_TASK_PROMPT } from "./new-task-prompt.js";
 import { ORCHESTRATOR_PROMPT, SUMMARY_PROMPT } from "./prompt.js";
 import type {
   ChatMessage,
@@ -38,6 +39,36 @@ export interface BoardTicket {
   state: string;
 }
 
+/**
+ * What one planner turn actually cost, as observed.
+ *
+ * Only things the process reported: when it first spoke, how long it ran, which
+ * tools it ran, how much text went in and came out. Tokens are deliberately
+ * absent — the RPC does not report them, and a made-up token count is a metric
+ * that cannot be trusted later.
+ */
+export interface TurnStats {
+  /** Spawn → the first record the harness wrote. The "it is alive" number. */
+  firstEventMs: number | null;
+  /** Spawn → exit. The model's time, not the board's. */
+  harnessMs: number;
+  toolCalls: number;
+  /** Tools that reported `isError`. A failed grep is a round the planner paid for. */
+  toolErrors: number;
+  promptChars: number;
+  outputChars: number;
+}
+
+/** Nothing ran: a turn served by an injected planner in a test. */
+export const EMPTY_TURN_STATS: TurnStats = {
+  firstEventMs: null,
+  harnessMs: 0,
+  toolCalls: 0,
+  toolErrors: 0,
+  promptChars: 0,
+  outputChars: 0,
+};
+
 export interface RunOptions {
   repoRoot: string;
   messages: ChatMessage[];
@@ -66,6 +97,8 @@ export interface RunOptions {
    * these lines, so they come from tool events and never from a phase name.
    */
   onStatus?: (status: TurnStatus) => void;
+  /** Everything the turn cost, reported once when the harness exits. */
+  onStats?: (stats: TurnStats) => void;
 }
 
 export interface SummaryOptions {
@@ -78,6 +111,8 @@ export interface SummaryOptions {
   command?: string;
   timeoutMs?: number;
   onStatus?: (status: TurnStatus) => void;
+  /** Everything the turn cost, reported once when the harness exits. */
+  onStats?: (stats: TurnStats) => void;
 }
 
 /** A summary is allowed to take a while, but never as long as a planning turn. */
@@ -457,10 +492,29 @@ interface HarnessOptions {
   prompt: string;
   id: string;
   onStatus?: (status: TurnStatus) => void;
+  onStats?: (stats: TurnStats) => void;
 }
 
 /** One harness process, one prompt, and the text it produced. */
 async function runHarness(options: HarnessOptions): Promise<string> {
+  const spawnedAt = Date.now();
+  let firstEventMs: number | null = null;
+  let toolCalls = 0;
+  let toolErrors = 0;
+  const spoken = () => {
+    // The first record the process writes is the only honest answer to "is it
+    // alive yet"; the synthetic `Thinking` below is ours, not the harness's.
+    if (firstEventMs === null) firstEventMs = Date.now() - spawnedAt;
+  };
+  const stats = (): TurnStats => ({
+    firstEventMs,
+    harnessMs: Date.now() - spawnedAt,
+    toolCalls,
+    toolErrors,
+    promptChars: options.systemPrompt.length + options.prompt.length,
+    outputChars: text.length,
+  });
+
   const child = spawn(
     options.command,
     [
@@ -518,6 +572,7 @@ async function runHarness(options: HarnessOptions): Promise<string> {
           assistantMessageEvent?: { type?: string; delta?: string };
           toolName?: string;
           args?: unknown;
+          isError?: boolean;
         };
         try {
           record = JSON.parse(line) as typeof record;
@@ -532,10 +587,13 @@ async function runHarness(options: HarnessOptions): Promise<string> {
           record.type === "message_update" &&
           record.assistantMessageEvent?.type === "text_delta"
         ) {
+          spoken();
           text += record.assistantMessageEvent.delta ?? "";
         }
 
         if (record.type === "tool_execution_start" && record.toolName) {
+          spoken();
+          toolCalls += 1;
           options.onStatus?.({
             label: toolLabel(record.toolName, record.args),
             tool: record.toolName,
@@ -544,6 +602,7 @@ async function runHarness(options: HarnessOptions): Promise<string> {
 
         // The tool is done and the model is thinking about what it found.
         if (record.type === "tool_execution_end") {
+          if (record.isError) toolErrors += 1;
           options.onStatus?.({ label: "Thinking", tool: null });
         }
 
@@ -579,6 +638,7 @@ async function runHarness(options: HarnessOptions): Promise<string> {
   });
 
   await done;
+  options.onStats?.(stats());
   return text;
 }
 
@@ -604,7 +664,10 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
     repoRoot: options.repoRoot,
     command: options.command ?? process.env.ZELIO_HARNESS ?? "pi",
     timeoutMs: options.timeoutMs ?? 240_000,
-    systemPrompt: ORCHESTRATOR_PROMPT,
+    // The door decides who you are. A description in the dialog is a different
+    // job from a conversation in the panel, and a mode flag on one prompt could
+    // not grow one without dragging the other along.
+    systemPrompt: options.mode === "new-task" ? NEW_TASK_PROMPT : ORCHESTRATOR_PROMPT,
     prompt: buildPrompt(
       options.messages,
       options.brief ?? "",
@@ -615,6 +678,7 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
     ),
     id: "plan-1",
     onStatus: options.onStatus,
+    onStats: options.onStats,
   });
 
   const plan = parsePlan(text);
