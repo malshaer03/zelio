@@ -68,7 +68,11 @@ The spine, in three sentences: **Review is the product surface, not a column you
 
 **Notes.** The risk is real: a comment box invites a person to spend the day writing instructions to agents, which is the "longer and longer prompts" failure the README opens with. The antidote is spec quality, not a better comment box.
 
-**Open.** How many round trips before it is better to rewrite the ticket than keep commenting?
+**Awareness.** An agent does not know that it went wrong, and after the run there is nothing for it to know with: reporting review stops the process. Its knowledge is exactly the contents of its next prompt, so the design question is not whether the agent knows but what the send-back carries. It should carry a briefing rather than a nudge — the person's note, whatever the board flagged (over budget, no test, failed check), and what changed since the previous round.
+
+Mid-run is the harder half, and it should not depend on the agent noticing. Self-detection fails silently, and the agent that is drifting is the least likely to report it. The compensation is deterministic: the check runner runs while the agent works, a failing check lands on the timeline as it happens, and the prompt says fix it or report blocked. That converts awareness into an observed fact rather than a hope. The only channel allowed to interrupt an agent mid-run stays the `decision` blocker — it asks, the person answers, it resumes. Everything else waits for review.
+
+**Open.** How many round trips before it is better to rewrite the ticket than keep commenting? And does round N's prompt include the agent's earlier attempts, or a clean brief with only the note?
 
 ## 9. Profiles: tuning as checks, not as workflow
 
