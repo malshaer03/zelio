@@ -14,6 +14,12 @@ import { TicketDrawer } from "./components/ticket-panel";
 import { TokenGate } from "./components/token-gate";
 import { TopBar } from "./components/top-bar";
 
+/**
+ * Temporarily off while the board design is being tested. The panel and its
+ * folded rail are both gone from the layout; flip this back on to restore them.
+ */
+const SHOW_ORCHESTRATOR = false;
+
 export function App() {
   const [token, setToken] = useState(readToken);
   const {
@@ -281,7 +287,7 @@ export function App() {
        * hidden behind the panel while you are reading a ticket.
        */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <main className="flex min-h-0 min-w-0 flex-1 gap-6 overflow-x-auto px-6 pt-7 pb-10 md:gap-8 md:px-8 xl:gap-9 xl:px-9">
+        <main className="flex min-h-0 min-w-0 flex-1 items-start gap-5 overflow-auto p-6">
           {byColumn.map(({ column, tickets: columnTickets }) => (
             <Column
               key={column.id}
@@ -296,37 +302,38 @@ export function App() {
           ))}
         </main>
 
-        {panelOpen ? (
-          <PlanPanel
-            messages={messages}
-            plan={plan}
-            busy={planning || turnStatus !== null}
-            error={planError}
-            repo={repo}
-            status={turnStatus}
-            onSend={send}
-            onConfirm={confirm}
-            onSavePlan={savePlan}
-            onReset={reset}
-            onMinimize={() => setPanelOpen(false)}
-          />
-        ) : (
-          // Folded away, not gone. The rail is the way back, so hiding the
-          // panel never costs a trip to the top bar.
-          <button
-            type="button"
-            onClick={() => setPanelOpen(true)}
-            className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
-            aria-label="Open orchestrator"
-            aria-expanded={false}
-            title="Open orchestrator"
-          >
-            <ChevronsLeft className="size-4" />
-            <span className="rotate-180 text-[11.5px] font-medium tracking-wide [writing-mode:vertical-rl]">
-              Orchestrator
-            </span>
-          </button>
-        )}
+        {SHOW_ORCHESTRATOR &&
+          (panelOpen ? (
+            <PlanPanel
+              messages={messages}
+              plan={plan}
+              busy={planning || turnStatus !== null}
+              error={planError}
+              repo={repo}
+              status={turnStatus}
+              onSend={send}
+              onConfirm={confirm}
+              onSavePlan={savePlan}
+              onReset={reset}
+              onMinimize={() => setPanelOpen(false)}
+            />
+          ) : (
+            // Folded away, not gone. The rail is the way back, so hiding the
+            // panel never costs a trip to the top bar.
+            <button
+              type="button"
+              onClick={() => setPanelOpen(true)}
+              className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+              aria-label="Open orchestrator"
+              aria-expanded={false}
+              title="Open orchestrator"
+            >
+              <ChevronsLeft className="size-4" />
+              <span className="rotate-180 text-[11.5px] font-medium tracking-wide [writing-mode:vertical-rl]">
+                Orchestrator
+              </span>
+            </button>
+          ))}
       </div>
 
       {newTaskOpen && (

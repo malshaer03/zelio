@@ -1,23 +1,38 @@
-import { Paperclip, UserRound } from "lucide-react";
+import type { ReactNode } from "react";
+import { CalendarDays, CircleUserRound, Flag, Tag } from "lucide-react";
 
 import { checkSpecGaps, type Comment, type RunStatus, type State, type Ticket } from "../lib/api";
 import { cn } from "../lib/utils";
 import { RunActivity } from "./run-activity";
 import { Card } from "./ui/card";
 
-/**
- * There is no avatar field yet, so a profile gets a stable placeholder face
- * rather than a real image. Hashing the name means the same person keeps the
- * same face across cards and reloads, which is enough to scan the board.
- */
-const FACES = ["👩🏽‍💻", "👨🏼‍💻", "👩🏻‍🎨", "🧑🏽‍🚀", "👨🏿‍🔧", "👩🏼‍🔬"];
+function MetaChip({
+  title,
+  tone,
+  children,
+}: {
+  title: string;
+  tone?: "danger" | "accent";
+  children: ReactNode;
+}) {
+  return (
+    <span
+      title={title}
+      className={cn(
+        "grid size-8 place-items-center rounded-lg border border-[#ededed] bg-white text-[#8a8a8a]",
+        tone === "danger" && "border-red-200 text-red-500",
+        tone === "accent" && "accent-text",
+      )}
+    >
+      {children}
+    </span>
+  );
+}
 
-function faceFor(seed: string): string {
-  let hash = 0;
-  for (let index = 0; index < seed.length; index++) {
-    hash = (hash * 31 + seed.charCodeAt(index)) | 0;
-  }
-  return FACES[Math.abs(hash) % FACES.length] ?? "🧑";
+function createdLabel(createdAt: string): string {
+  const date = new Date(createdAt);
+  if (Number.isNaN(date.getTime())) return "an unknown date";
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 export function TicketCard({
@@ -35,12 +50,12 @@ export function TicketCard({
 }) {
   const isDraft = ticket.state === "proposed";
   const gaps = isDraft ? checkSpecGaps(ticket) : [];
-  const inProgress = ticket.state === "in_progress";
+  const blocked = ticket.state === "blocked" && Boolean(ticket.blocker_reason);
 
   return (
     <Card
       className={cn(
-        "group relative cursor-pointer overflow-hidden p-5 transition-shadow",
+        "group cursor-pointer p-4 transition-shadow",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
         isDraft && "card-draft",
         !isDraft && "hover:card-surface-hover",
@@ -55,16 +70,31 @@ export function TicketCard({
       }}
       aria-label={`Open ${ticket.id} timeline`}
     >
-      {inProgress && (
-        <span
-          aria-hidden
-          className="absolute inset-y-0 left-0 w-[4px] rounded-l-[15px] bg-[#3b76f6]"
-        />
-      )}
-
-      <h3 className="text-[16px] leading-[1.35] font-semibold tracking-[-0.01em] break-words text-ink">
+      <h3 className="text-[16.5px] leading-snug font-semibold tracking-[-0.01em] break-words text-ink">
         {ticket.title}
       </h3>
+
+      <div className="mt-3 flex items-center gap-2">
+        <MetaChip title={ticket.profile ? `Assigned to ${ticket.profile}` : "Unassigned"}>
+          <CircleUserRound className="size-[18px]" strokeWidth={1.8} />
+        </MetaChip>
+        <MetaChip title={`Created ${createdLabel(ticket.created_at)}`}>
+          <CalendarDays className="size-[18px]" strokeWidth={1.8} />
+        </MetaChip>
+        <MetaChip
+          title={blocked ? `Blocked: ${ticket.blocker_reason}` : "No blocker"}
+          tone={blocked ? "danger" : undefined}
+        >
+          <Flag className="size-[18px]" strokeWidth={1.8} />
+        </MetaChip>
+        <MetaChip
+          title={`${ticket.likely_files.length} likely file${
+            ticket.likely_files.length === 1 ? "" : "s"
+          }${comments.length > 0 ? ` · ${comments.length} comment${comments.length === 1 ? "" : "s"}` : ""}`}
+        >
+          <Tag className="size-[18px]" strokeWidth={1.8} />
+        </MetaChip>
+      </div>
 
       {ticket.state === "in_progress" && run && (
         <div className="mt-3">
@@ -83,7 +113,7 @@ export function TicketCard({
                 onMove("review");
               }}
               title="Nothing is running on this card. The worktree and its diff are still here."
-              className="mt-2 rounded-md border border-line-strong/70 bg-white px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-[#f1f5f9] hover:text-ink"
+              className="mt-2 rounded-md border border-line-strong/70 bg-white px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-[#f5f5f5] hover:text-ink"
             >
               Move to review
             </button>
@@ -91,63 +121,18 @@ export function TicketCard({
         </div>
       )}
 
-      {ticket.state === "blocked" && ticket.blocker_reason && (
-        <div className="mt-3 rounded-lg bg-red-50 px-3 py-2.5">
-          <p className="text-[10.5px] font-bold tracking-[0.06em] text-red-700 uppercase">
-            {ticket.blocker_kind === "needs_human" ? "Needs you" : "Question"}
-          </p>
-          <p className="mt-1 line-clamp-3 text-[12.5px] leading-relaxed text-red-900/85">
-            {ticket.blocker_reason}
-          </p>
-        </div>
+      {blocked && (
+        <p className="mt-3 line-clamp-2 rounded-md bg-red-50 px-2.5 py-1.5 text-[12px] leading-snug text-red-700">
+          {ticket.blocker_kind === "needs_human" ? "Needs you: " : "Question: "}
+          {ticket.blocker_reason}
+        </p>
       )}
 
       {isDraft && (
-        <div className="mt-3 rounded-lg border border-dashed border-line-strong/80 bg-white/45 px-3 py-2">
-          <p className="text-[10.5px] font-bold tracking-[0.06em] text-ink-faint uppercase">
-            Draft
-          </p>
-          <p className="mt-0.5 text-[12px] leading-relaxed text-ink-soft">
-            {gaps.length ? `Needs ${gaps.join(", ")}` : "Needs confirming"}
-          </p>
-        </div>
+        <p className="mt-3 text-[11.5px] leading-snug text-ink-faint">
+          Draft · {gaps.length ? `needs ${gaps.join(", ")}` : "needs confirming"}
+        </p>
       )}
-
-      <div className="mt-5 flex items-center gap-2">
-        <span className="id-tone rounded-md px-2 py-1 font-mono text-[11px] font-medium">
-          {ticket.id}
-        </span>
-        {ticket.state === "queued" && (
-          <span className="text-[11px] font-medium text-ink-faint">queued</span>
-        )}
-
-        <div className="ml-auto flex items-center gap-2.5 text-ink-faint">
-          {comments.length > 0 && (
-            <span
-              className="inline-flex items-center gap-1 text-[11.5px] font-medium tabular-nums"
-              title={`${comments.length} ${comments.length === 1 ? "comment" : "comments"}`}
-            >
-              <Paperclip className="size-3.5" strokeWidth={1.8} />
-              {comments.length}
-            </span>
-          )}
-
-          <span
-            className="grid size-6 shrink-0 place-items-center rounded-full text-[17px] leading-none"
-            role="img"
-            aria-label={ticket.profile ? `Assigned to ${ticket.profile}` : "Unassigned"}
-            title={ticket.profile ?? "Unassigned"}
-          >
-            {ticket.profile ? (
-              faceFor(ticket.profile)
-            ) : (
-              <span className="grid size-6 place-items-center rounded-full bg-[#f1f5f9] text-ink-faint">
-                <UserRound className="size-3.5" strokeWidth={1.8} />
-              </span>
-            )}
-          </span>
-        </div>
-      </div>
     </Card>
   );
 }
