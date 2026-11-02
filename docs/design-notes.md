@@ -131,6 +131,101 @@ Unchanged from `review-notes.md`, and the decisions above do not move it:
 
 The reason this ordering survives the design work is that everything interesting in this document assumes a closed loop. A review inbox with nothing to merge is furniture.
 
+## 15. The authority rule — the board never leaves the machine
+
+**Decision.** Authority and presence are different things. **Authority** is who may decide what is true: the machine that owns the repo, always and only. **Presence** is where a copy exists: the phone's cache, a push payload, a screenshot. Presence is allowed as long as it is labelled with its age and can never act. So: the board writes status only on the machine that owns the repo. Everything else reads, or asks.
+
+**Why.** Sync would give the phone its own copy of the board, which is a second source of truth for the one thing `PLAN.md` §1 says can never lie. A phone confidently showing `In Progress` for a run that settled twenty minutes ago is exactly the failure the product exists to delete — now invisible, because the phone looks certain. The rule is also structural rather than taste: **`done` is a git commit in a local repo**, and no cloud can observe that. Merge authority is anchored to where the work physically is.
+
+**Forbids.**
+
+- Cloud writes to ticket state. The relay may queue an _intent_; the local server accepts or refuses it.
+- Offline mutations, and optimistic UI. A queued action renders greyed — "waiting for your desktop".
+- A second database. Not D1, not IndexedDB-as-board, not a JSON mirror.
+- Last-write-wins anywhere. LWW presumes multiple writers, which this rule outlaws.
+- State-bearing push payloads. Send "T-12 needs you", never "T-12 done".
+
+**Notes.** The test to put in the PR template: _with a stale connection, can I make the board say anything that is not true on disk?_ If yes, it is a bug, not a feature request.
+
+The cost is accepted explicitly: if the machine dies there is no truth. That makes one distinction load-bearing — **backup is not sync.** A one-way, append-only, encrypted snapshot of `.zelio/`, read only on an explicit restore, carries no authority and is compatible with this section.
+
+## 16. What the phone is for
+
+**Decision.** The phone is the pager and the unblock console, not a pocket kanban. It reads the board, reads a ticket, answers a `decision`, clicks **Verify**, and sends back. It does not merge, assign, or start.
+
+| Touchpoint                         | On a phone                                                     |
+| ---------------------------------- | -------------------------------------------------------------- |
+| Read the board                     | Yes                                                            |
+| Read a ticket                      | Yes                                                            |
+| Answer a `decision`                | Yes                                                            |
+| `needs_human`: steps, then Verify  | **Best case** — you are at the console with the value to paste |
+| Read a spec, tweak a line, confirm | Marginal: reading fine, editing painful                        |
+| Review a diff                      | Bad. Small diffs yes; anything real, no                        |
+| Approve and merge                  | **No.** A half-read merge is how people stop trusting the tool |
+
+**Why.** `needs_human` is the one task that is genuinely better on a phone: you are away from the desk, in someone else's console, with a redirect URI to paste and a box to tick. Merging is the opposite, and "the human merges" is only worth anything if the human read it.
+
+**Notes.** Bounded on purpose. A phone that can merge becomes the default review device, and the diff is the one thing that does not survive a small screen.
+
+## 17. The pipe: our Worker, not `cloudflared`
+
+**Decision.** No second binary to install. `zelio` dials **out** to `wss://…/t/<boardId>`; a Durable Object keyed by board holds the socket; remote HTTP is forwarded down it as correlated frames.
+
+```text
+→ {id, t:"req",   method, path, headers, body}
+← {id, t:"head",  status, headers}
+← {id, t:"chunk", data}      … ~64KB each
+← {id, t:"end"}
+```
+
+**Why.** `cloudflared` is one more thing to install, one more daemon to trust, and one more support surface in front of the install story `npx zelio`. Outbound-only means no open ports and no public IP, and the same socket is the heartbeat the dead-man's switch needs. The pattern is not novel — `wrangler dev --remote` forwards edge requests to a local process the same way.
+
+**Notes.** Two constraints belong in the protocol rather than being discovered:
+
+- **Per-message size caps.** Diffs exceed one frame, so chunking ships in the first version instead of being added when a diff breaks it.
+- **Long-lived streams keep the Durable Object awake.** Use the WebSocket **hibernation** API, and have the phone **poll** while it is visible rather than holding SSE open: a poll lets the DO sleep between requests, and a thin client makes a missed poll cost nothing.
+
+A dropped socket 502s; the phone says the desktop is unreachable and shows the snapshot with its age; the Mac reconnects with backoff. Nothing reconciles, because nothing was stored.
+
+**Open.** Path-routed boards (`zelio.app/b/<id>/…`) versus a subdomain each. A path needs no wildcard certificate and makes the switcher a path; subdomains make per-board access policies tidier later. Take the path for v1, with opaque ids either way.
+
+## 18. Pairing and devices
+
+**Decision.** A QR code pairs; it does not sync. One-time 128-bit nonce, two-minute TTL, carried in the URL **fragment** so it never reaches the relay's logs. The phone generates a **non-extractable** ECDSA key with WebCrypto, sends only the public key, and proves itself per request by signing a challenge.
+
+**Why.** A PWA on iOS has no keychain, so a bearer token sitting in `localStorage` is the wrong shape. A non-extractable `CryptoKey` in IndexedDB cannot be read out by script at all.
+
+**Notes.** The Mac keeps a devices list — name, created, last seen, scope — and revoking tells the relay to drop the subscription. A read-only device scope makes a stolen phone a read leak rather than a shell. Several repos mean several boards and several tunnels, so the phone needs a board switcher from the first version or week two becomes "which of these is the auth one?"
+
+## 19. Push, and what the relay may do
+
+**Decision.** Push is the one job the relay does alone, because the whole point is reaching you when the Mac will not. The Mac sends a minimal, signed event on `needs_human` and `Review`; the relay fans out Web Push.
+
+|       | Holds                                      | May decide            |
+| ----- | ------------------------------------------ | --------------------- |
+| Mac   | repo, `.zelio/`, worktrees, device list    | everything            |
+| Relay | board→socket map, subscriptions, heartbeat | routing and push only |
+| Phone | non-extractable key, one stale snapshot    | nothing               |
+
+**Why.** The relay is independently authenticated from the app: the phone proves itself with a key the relay never sees, and the Mac authenticates the socket with a key the phone never sees. A compromised relay can lie about reachability; it cannot act as your Mac, because it holds no credential your Mac would accept. That is a stronger claim than "Cloudflare terminates TLS", and the README should state the one it can actually keep.
+
+**Notes.** iOS delivers Web Push only to a home-screen-installed PWA, so the pairing flow has to end in "Add to Home Screen", not a bookmark. Payloads stay state-free (§15). The heartbeat doubles as a dead-man's switch — a box that goes quiet mid-run is a stall the board cannot see.
+
+**Open.** Does the relay forward ciphered frames only, with phone and Mac doing ECDH so the ticket channel is unreadable to the relay? The frame envelope makes that a later layer rather than a rewrite, so ship on TLS and say so plainly.
+
+## 20. Mobile: not building, and when
+
+**Not building.** Offline mutations. Merging from the phone. Two-way state sync, CRDT or otherwise. A D1 copy of the board. A `cloudflared` dependency. Hosted execution, at any price: it makes "your machine, your keys" false and, worse, it sells throughput in a product whose bottleneck is review. Optimistic UI. State-bearing notifications.
+
+**When.** After the loop closes, not before.
+
+1. **Split the auth surface** — name the _human verbs_ (read, comment, answer, verify, send back) as their own routes with a scope, so the tunnel later exposes them and nothing else. An afternoon now, a refactor in three weeks.
+2. **The relay** — cheap, and it makes the M7 dogfood real: a blocker that lands while you are away should be visible.
+3. **Pairing and the PWA shell** — the React app reused, a service worker, a remote base URL.
+4. **E2E frames** — only if teams ask.
+
+Nothing here moves earlier because an unclosed loop has nothing to notify you about.
+
 ## Open questions, collected
 
 1. Does the review inbox replace the board as the landing view?
@@ -138,3 +233,6 @@ The reason this ordering survives the design work is that everything interesting
 3. How many round trips before the ticket, not the agent, is treated as the failure?
 4. Who writes the brief when the agent fails to — a fallback agent call, or facts only?
 5. Does a cheap-lane batch merge still count as "a human merges"? It is a human click, but it is not a human read.
+6. Does the QR pair the board, or the device and then a board?
+7. Is the phone allowed to send back, or only read, comment and Verify?
+8. Does the relay run in Zelio's Cloudflare, or the customer's own account? E2E makes the answer less load-bearing.
