@@ -68,6 +68,29 @@ export function useBoard(token: string) {
     };
   }, []);
 
+  /**
+   * A deleted card takes its timeline and its live run with it. Both are keyed
+   * by ticket id and can never be reached again, and the drawer closes on its
+   * own because it is selected out of this list.
+   */
+  const forget = useMemo(() => {
+    return (ticketId: string) => {
+      setTickets((current) => current.filter((ticket) => ticket.id !== ticketId));
+      setComments((current) => {
+        if (!(ticketId in current)) return current;
+        const next = { ...current };
+        delete next[ticketId];
+        return next;
+      });
+      setRunStatuses((current) => {
+        if (!(ticketId in current)) return current;
+        const next = { ...current };
+        delete next[ticketId];
+        return next;
+      });
+    };
+  }, []);
+
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
@@ -98,6 +121,7 @@ export function useBoard(token: string) {
     const onEvent = (message: MessageEvent<string>) => {
       const event = JSON.parse(message.data) as BoardEvent;
       if (event.type === "ticket_created" || event.type === "ticket_updated") upsert(event.ticket);
+      else if (event.type === "ticket_deleted") forget(event.ticket.id);
     };
 
     const onComment = (message: MessageEvent<string>) => {
@@ -111,6 +135,7 @@ export function useBoard(token: string) {
 
     source.addEventListener("ticket_created", onEvent as EventListener);
     source.addEventListener("ticket_updated", onEvent as EventListener);
+    source.addEventListener("ticket_deleted", onEvent as EventListener);
     source.addEventListener("comment_added", onComment as EventListener);
 
     const onTurn = (message: MessageEvent<string>) => setTurnStatus(readTurnStatus(message));
@@ -124,7 +149,7 @@ export function useBoard(token: string) {
     source.addEventListener("run_status", onRun as EventListener);
 
     return () => source.close();
-  }, [api, token, upsert]);
+  }, [api, token, upsert, forget]);
 
   return {
     tickets,

@@ -73,6 +73,12 @@ function open(): string {
   return `printf '%s\\n' '${JSON.stringify({ state: "OPEN", url: "https://github.com/example/repo/pull/12" })}'`;
 }
 
+/** Closed without a merge: the work is not landing, whatever the diff said. */
+function closed(delaySeconds = 0): string {
+  const wait = delaySeconds > 0 ? `sleep ${delaySeconds}\n` : "";
+  return `${wait}printf '%s\\n' '${JSON.stringify({ state: "CLOSED", url: "https://github.com/example/repo/pull/12" })}'`;
+}
+
 /** A ticket that has been worked on and is waiting for its pull request. */
 async function inReview(db: ZelioDb, root: string): Promise<Ticket> {
   const ticket = db.createTicket({
@@ -183,5 +189,55 @@ describe("watching a merge", () => {
     expect(db.getTicket(ticket.id)?.state).toBe("review");
     expect(existsSync(join(path, ".git"))).toBe(true);
     expect((await app.request(`http://${HOST}/api/health`)).status).toBe(200);
+  });
+});
+
+describe("a pull request closed without a merge", () => {
+  it("deletes the ticket, its history and its worktree, and keeps the branch", async () => {
+    const root = repo();
+    const gh = fakeGh(closed());
+    const { db } = board(root, gh.command);
+    const ticket = await inReview(db, root);
+    const path = worktreePath(root, ticket.id);
+    db.addComment({ ticket_id: ticket.id, type: "done", text: "Pushed and opened a PR" });
+
+    const deleted: string[] = [];
+    db.onChange((event) => {
+      if (event.type === "ticket_deleted") deleted.push(event.ticket.id);
+    });
+
+    await waitFor(() => db.getTicket(ticket.id) === null, "the card to be deleted");
+
+    // The card is gone from the board, and so is everything hanging off it: a
+    // comment on a ticket nobody can open is debris, not a record.
+    expect(db.listTickets()).toHaveLength(0);
+    expect(db.listComments(ticket.id)).toHaveLength(0);
+
+    // The board is told, or it would keep drawing a card that no longer exists.
+    expect(deleted).toEqual([ticket.id]);
+
+    // The checkout follows the card; the branch outlives both, because with the
+    // row gone it is the only account of what the ticket did.
+    await waitFor(() => !existsSync(path), "the worktree to go away");
+    expect(git(root, "worktree", "list", "--porcelain")).not.toContain(path);
+    expect(git(root, "branch", "--list", `zelio/${ticket.id}`)).toContain(`zelio/${ticket.id}`);
+  });
+
+  it("leaves a card that was sent back while gh was answering", async () => {
+    const root = repo();
+    // Slow enough that the card can move out of review mid-observation.
+    const gh = fakeGh(closed(0.6));
+    const { db } = board(root, gh.command);
+    const ticket = await inReview(db, root);
+    const path = worktreePath(root, ticket.id);
+
+    await waitFor(() => gh.calls().length >= 1, "gh to be asked");
+    db.transition(ticket.id, "in_progress");
+
+    // Past the point where the answer arrives.
+    await new Promise((resolve) => setTimeout(resolve, 800));
+
+    expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+    expect(existsSync(join(path, ".git"))).toBe(true);
   });
 });

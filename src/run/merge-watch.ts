@@ -7,15 +7,22 @@ import type { Ticket, ZelioDb } from "../db/db.js";
 import { removeWorktree, worktreePath } from "./worktree.js";
 
 /**
- * The one step Zelio cannot take for you is the merge. Once it happens on
- * GitHub, though, the board can stop pretending the ticket is still waiting:
- * `review` is done, the checkout has nothing left to protect, and the card
- * should say so without a person clicking anything.
+ * A review card is waiting on something that happens outside Zelio: the pull
+ * request on GitHub. So the board reads that one fact back, and reconciles the
+ * card with it — `review` is only true while a diff is actually waiting.
  *
- * So this is a read-only observer. It asks `gh` about the ticket's own branch,
- * and only the two facts it needs come back: the pull request's state and URL.
- * It never merges, never pushes, never touches the local base branch, and it
- * leaves `zelio/T-<id>` alone so the branch still explains what landed.
+ * Two outcomes and nothing else:
+ *
+ * - **merged** — `done`, the checkout goes, the branch stays. The card stops
+ *   pretending the ticket is still someone's job without a person clicking.
+ * - **closed without merging** — the work is not landing, so the card is deleted
+ *   rather than parked. There is no diff to review and no merge to approve, and
+ *   leaving it would fill the review column with cards that can never leave it.
+ *
+ * This is a read-only observer. It asks `gh` about the ticket's own branch, and
+ * only the two facts it needs come back: the pull request's state and URL. It
+ * never merges, never pushes, never touches the local base branch, and it never
+ * deletes `zelio/T-<id>`, so the branch still explains what the ticket did.
  */
 
 const exec = promisify(execFile);
@@ -73,9 +80,10 @@ export interface MergeWatcherOptions {
 }
 
 /**
- * Watches the `review` column for a merge on GitHub. One pass reads each
- * review ticket's own checkout, so a ticket whose worktree is gone (or a
- * person's unrelated PR in the repo root) can never move the wrong card.
+ * Watches the `review` column against GitHub, so a card is only in it while a
+ * diff is really waiting for a person. One pass reads each review ticket's own
+ * checkout, so a ticket whose worktree is gone (or a person's unrelated PR in
+ * the repo root) can never move the wrong card.
  */
 export class MergeWatcher {
   private readonly db: ZelioDb;
@@ -148,11 +156,20 @@ export class MergeWatcher {
     if (!existsSync(join(path, ".git"))) return;
 
     const pr = await readPullRequest(path, this.ghCommand);
-    if (!pr || pr.state !== "MERGED") return;
+    if (!pr) return;
 
-    // `gh` took a moment; the person may have moved the card meanwhile.
+    // `gh` took a moment; the person may have sent the card back meanwhile, in
+    // which case the PR is no longer this board's to reconcile.
     const current = this.db.getTicket(ticket.id);
     if (!current || current.state !== "review") return;
+
+    // A closed PR is never a merge: GitHub reports a merged one as `MERGED`,
+    // whatever the person pressed to get there.
+    if (pr.state === "CLOSED") {
+      await this.discard(current);
+      return;
+    }
+    if (pr.state !== "MERGED") return;
 
     try {
       this.db.transition(ticket.id, "done");
@@ -171,6 +188,22 @@ export class MergeWatcher {
 
     // The merge is the review, so the checkout has served its purpose. The
     // branch stays: removing it would erase what actually landed.
+    await removeWorktree(this.root, ticket.id).catch(() => false);
+  }
+
+  /**
+   * Somebody closed the pull request, which is the person saying this work is
+   * not landing. The card was waiting for a diff, so it stops waiting: the row
+   * goes and the checkout goes with it.
+   *
+   * The branch stays, exactly as it does for a merge, and it matters more here:
+   * the row is gone, so `git log zelio/T-<id>` is all that is left of what the
+   * ticket did. A checkout git refuses to remove is not worth failing a
+   * background pass over — the card has already stopped lying either way.
+   */
+  private async discard(ticket: Ticket): Promise<void> {
+    const removed = this.db.deleteTicket(ticket.id);
+    if (!removed) return;
     await removeWorktree(this.root, ticket.id).catch(() => false);
   }
 }
