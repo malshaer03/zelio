@@ -247,7 +247,15 @@ export function NewTaskDialog({
   const missing = cards.flatMap((card) => checkSpecGaps(card));
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-[rgb(16_18_25/0.28)] p-4 pt-[12vh]">
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center bg-[rgb(16_18_25/0.28)] p-4 pt-[12vh]"
+      onClick={(event) => {
+        // A click on the backdrop is the same door as Escape and the close
+        // button. Checking the target keeps a drag that began inside the card
+        // from closing it when the pointer happens to leave the panel.
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
       <div
         role="dialog"
         aria-modal="true"
