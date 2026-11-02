@@ -247,7 +247,7 @@ export function TicketDrawer({ ticket, comments, run, onClose }: TicketPanelProp
         if (!open) onClose();
       }}
     >
-      <DrawerContent className="w-[420px] max-w-[86vw] sm:max-w-[420px]">
+      <DrawerContent className="w-[60vw] max-w-[60vw] sm:max-w-[60vw]">
         <DrawerTitle className="sr-only">Ticket {ticket.id}</DrawerTitle>
         <DrawerDescription className="sr-only">
           {ticket.title} — overview, activity, changes and specs
