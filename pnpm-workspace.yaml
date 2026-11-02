@@ -1,0 +1,6 @@
+# pnpm 11 refuses to run a dependency's build scripts unless they are listed
+# here, and lefthook's postinstall is what syncs the git hooks. Without this,
+# a fresh clone fails `pnpm install` with ERR_PNPM_IGNORED_BUILDS — and
+# `pnpm run <script>` with it, since pnpm checks the deps status first.
+allowBuilds:
+  lefthook: true
