@@ -256,7 +256,12 @@ export function PlanPanel({
 
       {questions.length > 0 && (
         <div className="shrink-0 border-t border-line bg-canvas p-2.5">
+          {/*
+           * Keyed by the questions themselves: a new turn can reuse q1 for a
+           * different decision, and a stale highlight would answer the old one.
+           */}
           <PlanningQuestions
+            key={JSON.stringify(questions)}
             questions={questions}
             onAnswer={(text, answers) => onSend(text, answers)}
             onSkip={() => onSend(SKIP_ANSWER)}

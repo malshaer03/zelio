@@ -171,6 +171,7 @@ function applyDecided(cards: DraftCard[], decided: string[]): DraftCard[] {
   }
   return out;
 }
+
 export function createApp({
   db,
   token,
