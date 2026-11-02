@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronsLeft } from "lucide-react";
 import type { ChatMessage, DraftCard, Plan, PlanAnswer } from "../orchestrator/types.js";
 
-import { createApi, readToken, type RepoStatus } from "./lib/api";
+import { createApi, readToken, type RepoStatus, type State } from "./lib/api";
 import { isTextEntry } from "./lib/capture";
 import { useBoard } from "./lib/use-board";
 import { usePanelOpen } from "./lib/use-panel-open";
@@ -36,6 +36,7 @@ export function App() {
   const [repo, setRepo] = useState<RepoStatus | null>(null);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
+  const [moveError, setMoveError] = useState<string | null>(null);
 
   // The conversation lives on the server, so a reload (or a closed lid) comes
   // back to the same transcript and the same draft plan.
@@ -194,6 +195,19 @@ export function App() {
     void loadComments(ticketId).catch(() => undefined);
   };
 
+  /**
+   * The board's one write. It is not optimistic: the card moves when the server
+   * says it moved, and a refusal lands here as a line rather than a revert.
+   */
+  const move = (ticketId: string, to: State) => {
+    setMoveError(null);
+    void api
+      .transition(ticketId, to)
+      .catch((cause: unknown) =>
+        setMoveError(cause instanceof Error ? cause.message : "could not move that ticket"),
+      );
+  };
+
   const byColumn = useMemo(() => {
     return COLUMNS.map((column) => ({
       column,
@@ -214,9 +228,9 @@ export function App() {
         onNewTask={() => setNewTaskOpen(true)}
       />
 
-      {error && (
+      {(error || moveError) && (
         <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-[13px] text-red-800">
-          {error} — is the `zelio` process still running?
+          {error ? `${error} — is the \`zelio\` process still running?` : moveError}
         </div>
       )}
 
@@ -236,6 +250,7 @@ export function App() {
               comments={comments}
               onSelect={openTicket}
               onNewTask={() => setNewTaskOpen(true)}
+              onMove={move}
             />
           ))}
         </main>

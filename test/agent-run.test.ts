@@ -13,6 +13,7 @@ import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
 import { readRunStatus } from "../src/web/lib/api.js";
 import { RunActivity } from "../src/web/components/run-activity.js";
+import { TicketCard } from "../src/web/components/ticket-card.js";
 
 const PORT = 7440;
 const HOST = `127.0.0.1:${PORT}`;
@@ -268,7 +269,10 @@ describe("starting a ticket", () => {
     expect(seenCwd).toBe(body.worktree.path);
     expect(seenPrompt).toContain("Add email digests");
     expect(seenPrompt).toContain("One digest per thread per day");
-    expect(record.state).toBe("completed");
+    // The run ended without reporting a status, so it is a stall and not a clean
+    // finish: the work is real, and nothing told the board the ticket was done.
+    expect(record.state).toBe("stalled");
+    expect(record.error).toContain("without reporting a status");
     expect(record.git_status).toBe("");
     expect(record.git_diff).toContain("+changed by the ticket");
     const comments = db.listComments(ticket.id);
@@ -341,7 +345,9 @@ describe("starting a ticket", () => {
 
     release();
     const record = await waitForRun(db, ticket.id);
-    expect(record.state).toBe("completed");
+    // The fixture never reports a status, so the run is a stall rather than a
+    // clean finish: the commit is real, and nobody was told the ticket was done.
+    expect(record.state).toBe("stalled");
     expect(db.listComments(ticket.id).filter((comment) => comment.author === "git")).toHaveLength(
       1,
     );
@@ -562,6 +568,56 @@ describe("starting a ticket", () => {
   });
 });
 
+describe("a restart", () => {
+  it("adopts a ticket that was running when the server stopped", () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    // The state a restart leaves behind: the card says it is running, and the
+    // process that was doing the work died with the server.
+    db.transition(ticket.id, "in_progress");
+    db.startAgentRun(ticket.id);
+
+    createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      indexOnStart: false,
+      mergePollMs: 0,
+    });
+
+    const record = db.latestAgentRun(ticket.id);
+    expect(record?.state).toBe("stalled");
+    expect(record?.error).toContain("restarted");
+    // Adopted, not moved: the worktree is still there and only a person decides
+    // whether the work is reviewable or should be thrown away.
+    expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+  });
+
+  it("leaves a finished run alone", () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    db.transition(ticket.id, "in_progress");
+    const run = db.startAgentRun(ticket.id);
+    db.finishAgentRun(run.id, {
+      state: "failed",
+      exit_code: 1,
+      git_status: null,
+      git_diff: null,
+      error: "the agent timed out",
+    });
+
+    createApp({ db, token, port: PORT, repoRoot, indexOnStart: false, mergePollMs: 0 });
+
+    // A failure already explains itself; a restart must not relabel it.
+    expect(db.latestAgentRun(ticket.id)?.state).toBe("failed");
+  });
+});
+
 describe("run activity on the board", () => {
   it("reads the last terminal lines from the event stream", () => {
     const event = new MessageEvent("run_status", {
@@ -598,5 +654,82 @@ describe("run activity on the board", () => {
     expect(html).toContain("Reading README.md");
     expect(html).toContain('data-run-phase="running"');
     expect(html).toContain("animate-spin");
+  });
+
+  it("keeps a stall a stall instead of reading it as running", () => {
+    const event = new MessageEvent("run_status", {
+      data: JSON.stringify({
+        run: {
+          ticketId: "T-123",
+          runId: "run-1",
+          label: "No status reported",
+          tool: null,
+          startedAt: Date.now(),
+          phase: "stalled",
+        },
+      }),
+    });
+
+    // A phase the client does not recognise is read as `running`, which would
+    // put a spinner on a card with nothing behind it: the bug this fixes.
+    expect(readRunStatus(event)?.phase).toBe("stalled");
+
+    const html = renderToStaticMarkup(
+      createElement(RunActivity, {
+        run: {
+          ticketId: "T-123",
+          runId: "run-1",
+          label: "No status reported",
+          tool: null,
+          startedAt: Date.now(),
+          phase: "stalled",
+        },
+      }),
+    );
+
+    expect(html).toContain("No status reported");
+    expect(html).toContain('data-run-phase="stalled"');
+    expect(html).not.toContain("animate-spin");
+  });
+
+  it("offers the one move a person can make on a stalled card", () => {
+    const stalled: RunStatus = {
+      ticketId: "T-1",
+      runId: "run-1",
+      label: "No status reported",
+      tool: null,
+      startedAt: Date.now(),
+      phase: "stalled",
+      error: "the agent finished without reporting a status",
+    };
+
+    const card = (phase: RunStatus["phase"]) =>
+      renderToStaticMarkup(
+        createElement(TicketCard, {
+          ticket: {
+            id: "T-1",
+            title: "Add email digests",
+            goal: "One digest per thread per day",
+            out_of_scope: "Per-user frequency",
+            acceptance: "3 comments produce 1 digest",
+            likely_files: ["src/digest/"],
+            state: "in_progress",
+            profile: "developer",
+            blocker_kind: null,
+            blocker_reason: null,
+            blocker_unblock: null,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+            confirmed_at: new Date().toISOString(),
+          },
+          run: { ...stalled, phase },
+          onMove: () => undefined,
+        }),
+      );
+
+    // Nothing is running, so the card cannot only describe the problem: the
+    // diff is sitting in the worktree and review is one click away.
+    expect(card("stalled")).toContain("Move to review");
+    expect(card("running")).not.toContain("Move to review");
   });
 });

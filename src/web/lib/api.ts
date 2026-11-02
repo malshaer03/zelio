@@ -154,7 +154,10 @@ export function readRunStatus(message: MessageEvent<string>): RunStatus | null {
     const run = body.run;
     if (!run || typeof run.ticketId !== "string" || typeof run.label !== "string") return null;
     const phase =
-      run.phase === "done" || run.phase === "failed" || run.phase === "cancelled"
+      run.phase === "done" ||
+      run.phase === "failed" ||
+      run.phase === "cancelled" ||
+      run.phase === "stalled"
         ? run.phase
         : "running";
     return {
@@ -233,6 +236,27 @@ export function createApi(token: string) {
 
     events(): EventSource {
       return new EventSource(`/api/events?t=${encodeURIComponent(token)}`);
+    },
+
+    /**
+     * One board move. The board only offers moves the state machine allows, and
+     * the server refuses the rest: a card that moves on screen has already
+     * moved in the database.
+     */
+    async transition(id: string, to: State): Promise<Ticket> {
+      const response = await fetch(`/api/tickets/${encodeURIComponent(id)}/transition`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ to }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not move the ticket (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { ticket: Ticket }).ticket;
     },
 
     /** Whether the repo map is ready, and what it covers. */

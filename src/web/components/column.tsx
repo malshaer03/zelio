@@ -1,6 +1,7 @@
 import { Plus } from "lucide-react";
 
-import type { Comment, RunStatus, Ticket } from "../lib/api";
+import type { Comment, RunStatus, State, Ticket } from "../lib/api";
+import { cn } from "../lib/utils";
 import { TicketCard } from "./ticket-card";
 import type { ColumnConfig } from "./columns";
 
@@ -11,6 +12,7 @@ export function Column({
   comments,
   onSelect,
   onNewTask,
+  onMove,
 }: {
   column: ColumnConfig;
   tickets: Ticket[];
@@ -18,6 +20,7 @@ export function Column({
   comments: Record<string, Comment[]>;
   onSelect: (ticketId: string) => void;
   onNewTask: () => void;
+  onMove: (ticketId: string, to: State) => void;
 }) {
   const Icon = column.icon;
 
@@ -56,6 +59,7 @@ export function Column({
             run={runStatuses[ticket.id]}
             comments={comments[ticket.id]}
             onOpen={() => onSelect(ticket.id)}
+            onMove={(to) => onMove(ticket.id, to)}
           />
         ))}
 

@@ -245,6 +245,12 @@ export function createApp({
     factsPollMs,
   );
 
+  // A restart empties the run map, so any ticket that was mid-run comes back
+  // claiming `in_progress` with nothing behind it. Adopt those before the first
+  // client connects: nobody is working on those cards, and the board has to say
+  // so rather than leave them looking busy.
+  runs.reconcileOrphans();
+
   // Observing a merge is not running anything: the card is in `review`, no
   // process is alive, and the only question is whether GitHub finished the
   // step the person owns. The watcher moves the card and drops the checkout;
