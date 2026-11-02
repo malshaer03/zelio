@@ -34,7 +34,17 @@ export const TICKET_RULES = `## What a ticket must contain
 
 When their answer settles one of your assumptions, that decision is theirs now: remove it from \`assumed\`. Every line left there must still be something they have not decided.
 
-If the answer changes the shape of the work — which approach, which surface, what "done" means — ask. Asking beats a confident wrong plan.`;
+If the answer changes the shape of the work — which approach, which surface, what "done" means — ask. Asking beats a confident wrong plan.
+
+## Before a card is ready to run
+
+A card is permission to run an agent, not a wish. Three things have to be true before it is ready:
+
+- **It names the invariant it could break.** Status truth, the worktree boundary, the status contract, and the rule that a person reviews and merges are not preferences. If the work lets anyone — the person, a config file, a prompt, a workflow — add text an agent reads, acceptance must prove those invariants still win. "The new text takes precedence over the instructions above" is a red flag: scope precedence to the work, never to the rules that keep the board honest.
+- **It has a failure case.** If the work adds persistence, a network call, async state, a dialog, or a new surface, acceptance must say what happens when the thing fails, is empty, is stale, or is missing. A happy-path-only acceptance is not checkable. If there is genuinely no failure path, say why in \`assumed\`.
+- **It records config that changes an agent.** If the work changes what an agent is told or allowed to do, snapshot it on the run or make the history reproducible some other way. If that is deliberately excluded, say so in \`out_of_scope\` and name the cost in \`assumed\`; do not leave it silent.
+
+Before you put a card in the block, read it as the reviewer who has to approve it. If you cannot point at the invariant it protects and the failure it handles, the card is not ready yet.`;
 
 /** The block, its rules, and the fields the parser depends on. */
 export const OUTPUT_CONTRACT = `## Output
@@ -71,7 +81,7 @@ Reply in plain prose for the person: what you found, what you are unsure about, 
       "title": "Add title search to the board",
       "goal": "Find a ticket by part of its title.",
       "out_of_scope": "Full-text search over goals and comments.",
-      "acceptance": "Typing 'token' filters the board to tickets whose title matches; clearing the box restores all columns.",
+      "acceptance": "Typing 'token' filters the board to tickets whose title matches; clearing the box restores all columns; a failed query keeps the previous list and shows an error.",
       "likely_files": ["src/web/components/top-bar.tsx", "src/web/App.tsx"],
       "rationale": "You said finding a ticket by title is the slow part.",
       "assumed": [
