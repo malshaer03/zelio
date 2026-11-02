@@ -2,11 +2,14 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { Conversation, Plan, PlanningQuestion } from "../src/orchestrator/types.js";
+import type { Conversation, DraftCard, Plan, PlanningQuestion } from "../src/orchestrator/types.js";
+import { ZelioDb } from "../src/db/db.js";
+import { createApp } from "../src/server/app.js";
+import { generateToken } from "../src/server/auth.js";
 import { answerPayload, isTextEntry, SKIP_ANSWER } from "../src/web/lib/capture.js";
 import { createApi } from "../src/web/lib/api.js";
 import { NewTaskDialog } from "../src/web/components/new-task.js";
-import { PlanningQuestions } from "../src/web/components/plan-panel.js";
+import { CardRow, PlanningQuestions } from "../src/web/components/plan-panel.js";
 
 const questions: PlanningQuestion[] = [
   {
@@ -93,6 +96,22 @@ describe("the question cards", () => {
   });
 });
 
+describe("a conversation stored before options existed", () => {
+  it("still renders its question, with nothing to click", () => {
+    const html = renderToStaticMarkup(
+      createElement(PlanningQuestions, {
+        questions: [{ id: "q1", text: "Which repo?", options: [], derived: false }],
+        onAnswer: () => undefined,
+        onSkip: () => undefined,
+      }),
+    );
+
+    expect(html).toContain("Which repo?");
+    // Nothing to pick means nothing to send; the composer is still there.
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Send answers<\/button>/);
+  });
+});
+
 describe("answering in one turn", () => {
   it("turns every chosen option into a single message", () => {
     const payload = answerPayload(questions, { q1: "q1o1", q2: "q2o2" });
@@ -174,6 +193,77 @@ describe("the capture call", () => {
     await api.send("just thinking out loud");
 
     expect(calls[0]!.body).toEqual({ text: "just thinking out loud" });
+  });
+});
+
+const row = (card: DraftCard) =>
+  renderToStaticMarkup(
+    createElement(CardRow, {
+      card,
+      checked: false,
+      gaps: [],
+      onToggle: () => undefined,
+      onChange: () => undefined,
+      onRemove: () => undefined,
+    }),
+  );
+
+const draft = (over: Partial<DraftCard> = {}): DraftCard => ({
+  id: "c1",
+  title: "Weekly digests",
+  goal: "Digests are weekly.",
+  out_of_scope: "Daily digests.",
+  acceptance: "One digest exists for the week that was.",
+  likely_files: ["src/digest.ts"],
+  rationale: "You said weekly.",
+  assumed: ["goal: assumed one digest per week, not per user"],
+  decided: [],
+  ...over,
+});
+
+describe("what the person decided on a draft", () => {
+  it("shows a decision beside the assumptions, and never as one of them", () => {
+    const html = row(draft({ decided: ["person chose Reuse the existing table"] }));
+
+    expect(html).toContain("You chose");
+    expect(html).toContain("Reuse the existing table");
+    expect(html).toContain("Decided for you");
+    expect(html).toContain("assumed one digest per week");
+  });
+
+  it("still starts unchecked, because a decision is not an approval", () => {
+    const html = row(draft({ decided: ["person chose Reuse the existing table"] }));
+    const checkbox = html.match(/<input[^>]*type="checkbox"[^>]*>/)?.[0] ?? "";
+
+    // The checkbox is permission to run, so an answer is not permission.
+    expect(checkbox).not.toBe("");
+    expect(checkbox).not.toContain("checked");
+  });
+
+  it("keeps the decision and the assumption apart in the served draft", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const planned: Plan = {
+      reply: "",
+      questions: [],
+      cards: [draft({ decided: ["person chose Reuse the existing table"] })],
+    };
+    const app = createApp({ db, token, port: 7431, plan: async () => planned });
+
+    const created = await app.request("http://127.0.0.1:7431/api/orchestrator/intent", {
+      method: "POST",
+      headers: {
+        host: "127.0.0.1:7431",
+        "x-zelio-token": token,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ title: "weekly digests" }),
+    });
+    expect(created.status).toBe(200);
+    const body = (await created.json()) as { conversation: { plan: Plan } };
+    expect(body.conversation.plan.cards[0]!.decided).toEqual([
+      "person chose Reuse the existing table",
+    ]);
   });
 });
 
