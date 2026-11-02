@@ -24,6 +24,18 @@ describe("what both planners share", () => {
     expect(TICKET_RULES).toContain("out_of_scope");
     expect(TICKET_RULES).toContain("Never invent the user's acceptance criteria");
   });
+
+  it("makes the non-negotiables part of what makes a card ready", () => {
+    // The root cause of a bad PR is usually a card that only describes the
+    // happy path. Both doors share these three checks, so neither can omit them.
+    expect(TICKET_RULES).toContain("It names the invariant it could break");
+    expect(TICKET_RULES).toContain("It has a failure case");
+    expect(TICKET_RULES).toContain("It records config that changes an agent");
+
+    // The example is part of the contract too: it must model the failure path,
+    // not just the successful click.
+    expect(OUTPUT_CONTRACT).toContain("a failed query keeps the previous list");
+  });
 });
 
 describe("what the wizard's planner must not inherit", () => {
