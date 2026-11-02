@@ -56,6 +56,8 @@ const wizard = (over: Partial<Parameters<typeof NewTaskDialog>[0]> = {}) =>
   renderToStaticMarkup(
     createElement(NewTaskDialog, {
       busy: false,
+      status: null,
+      indexing: false,
       // A turn comes back with the session it landed in, never with panel state:
       // the wizard's conversation is not the chat the panel shows.
       onStart: async () => ({ id: "s1", plan: null }),

@@ -320,6 +320,8 @@ export function App() {
       {newTaskOpen && (
         <NewTaskDialog
           busy={planning || turnStatus !== null}
+          status={turnStatus}
+          indexing={Boolean(repo?.indexing)}
           onStart={startTask}
           onAnswer={answerTask}
           onConfirm={confirmTask}

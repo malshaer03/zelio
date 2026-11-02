@@ -3,15 +3,10 @@ import { createPortal } from "react-dom";
 import {
   AlertCircle,
   ArrowUp,
-  Brain,
   ChevronsRight,
-  FileText,
-  Folder,
-  Globe,
   ListChecks,
   Loader2,
   MessageSquarePlus,
-  Search,
   Sparkles,
   X,
 } from "lucide-react";
@@ -24,6 +19,7 @@ import type {
 } from "../../orchestrator/types.js";
 import { checkSpecGaps, type RepoStatus, type TurnStatus } from "../lib/api";
 import { answerPayload, SKIP_ANSWER } from "../lib/capture";
+import { TurnLine, useNow } from "./turn-line";
 import { cn } from "../lib/utils";
 
 /**
@@ -43,19 +39,6 @@ import { cn } from "../lib/utils";
 
 /** Two drafts are the same draft when their fields match, including ids. */
 const signature = (cards: DraftCard[]): string => JSON.stringify(cards);
-
-/**
- * A clock the transcript can trust. "2m ago" and "12s" are both claims about
- * time, and a component that renders once makes them false the moment after.
- */
-function useNow(intervalMs: number): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), intervalMs);
-    return () => window.clearInterval(timer);
-  }, [intervalMs]);
-  return now;
-}
 
 export function PlanPanel({
   messages,
@@ -716,65 +699,8 @@ export function Turn({ message }: { message: ChatMessage }) {
  * reads as long instead of as chatter.
  */
 function Working({ indexing, status }: { indexing: boolean; status: TurnStatus | null }) {
-  const [mountedAt] = useState(() => Date.now());
-  const now = useNow(1000);
-  // The server stamps the turn, so a window that joins one late still counts
-  // from the turn's start instead of restarting the clock at 0.
-  const seconds = Math.max(0, Math.round((now - (status?.startedAt ?? mountedAt)) / 1000));
-
-  // Indexing is the one phase the server can prove, because it owns the flag.
-  // Everything else is a tool event or the honest gap between them.
-  const wanted = indexing ? "Indexing the repo" : (status?.label ?? "Thinking");
-
-  // Six fast reads would otherwise flash six labels in two seconds, which reads
-  // as chaos rather than progress. Each label is held long enough to be read.
-  const [shown, setShown] = useState(wanted);
-  const changedAt = useRef(Date.now());
-  useEffect(() => {
-    if (wanted === shown) return;
-    const wait = Math.max(0, MIN_DWELL_MS - (Date.now() - changedAt.current));
-    const timer = window.setTimeout(() => {
-      setShown(wanted);
-      changedAt.current = Date.now();
-    }, wait);
-    return () => window.clearTimeout(timer);
-  }, [wanted, shown]);
-
-  return (
-    <p className="flex items-center gap-2 text-[12.5px] text-ink-faint" aria-live="polite">
-      <StatusIcon tool={indexing ? null : (status?.tool ?? null)} indexing={indexing} />
-      <span className="shimmer-text">{shown}</span>
-      <span className="tabular-nums">· {seconds}s</span>
-    </p>
-  );
-}
-
-/** How long one label stays on screen, however fast the next event arrives. */
-const MIN_DWELL_MS = 600;
-
-/**
- * One icon per tool, from the tool's name. An unknown tool gets the loader glyph
- * rather than a guessed picture: the label is the fact, the icon is decoration.
- */
-function StatusIcon({ tool, indexing }: { tool: string | null; indexing: boolean }) {
-  const className = "size-3.5 shrink-0";
-  if (indexing) return <Folder className={className} />;
-  switch (tool) {
-    case null:
-      return <Brain className={className} />;
-    case "read":
-      return <FileText className={className} />;
-    case "grep":
-    case "find":
-      return <Search className={className} />;
-    case "ls":
-      return <Folder className={className} />;
-    case "web_search":
-    case "web_fetch":
-      return <Globe className={className} />;
-    default:
-      return <Loader2 className={className} />;
-  }
+  // The same line the new-task wizard shows: one turn, reported one way.
+  return <TurnLine status={status} indexing={indexing} />;
 }
 
 export function CardRow({

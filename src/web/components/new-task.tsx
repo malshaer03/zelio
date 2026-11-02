@@ -1,20 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import {
-  ArrowLeft,
-  ArrowRight,
-  CornerDownLeft,
-  Loader2,
-  Plus,
-  Sparkles,
-  Trash2,
-  X,
-} from "lucide-react";
+import { ArrowLeft, ArrowRight, CornerDownLeft, Plus, Sparkles, Trash2, X } from "lucide-react";
 
-import type { DraftCard, Plan, PlanAnswer, PlanningQuestion } from "../../orchestrator/types.js";
+import type {
+  DraftCard,
+  Plan,
+  PlanAnswer,
+  PlanningQuestion,
+  TurnStatus,
+} from "../../orchestrator/types.js";
 import { MAX_MESSAGE_CHARS } from "../../limits.js";
 import { checkSpecGaps } from "../lib/api";
 import { isTextEntry, picksPayload, SKIP_ANSWER, type PlanPick } from "../lib/capture";
 import { cn } from "../lib/utils";
+import { TurnLine, TurnSteps, useTurnSteps } from "./turn-line";
 
 /**
  * Capture is a conversation, not a field.
@@ -64,6 +62,8 @@ const message = (cause: unknown, fallback: string): string =>
 
 export function NewTaskDialog({
   busy,
+  status,
+  indexing,
   onStart,
   onAnswer,
   onConfirm,
@@ -72,6 +72,10 @@ export function NewTaskDialog({
 }: {
   /** A turn is already in flight, so the wizard must not start a second one. */
   busy: boolean;
+  /** What the harness says the turn is doing, off the board's event stream. */
+  status: TurnStatus | null;
+  /** The repo map is being built: the one slow stretch the harness cannot report. */
+  indexing: boolean;
   /** One description in; the planner's first turn back, in its own session. */
   onStart: (text: string) => Promise<TaskTurn>;
   onAnswer: (session: string, text: string, answers: PlanAnswer[]) => Promise<TaskTurn>;
@@ -94,6 +98,8 @@ export function NewTaskDialog({
   const [picks, setPicks] = useState<Record<string, PlanPick | undefined>>({});
   const [working, setWorking] = useState(false);
   const [local, setLocal] = useState<string | null>(null);
+  // Folded away by default: the live line is the answer, the list is the audit.
+  const steps = useTurnSteps(working ? status : null);
 
   const questions = stage === "questions" ? (plan?.questions ?? []) : [];
   const question: PlanningQuestion | undefined = questions[at];
@@ -345,13 +351,16 @@ export function NewTaskDialog({
           )}
 
           {working && (
-            <p
-              className="flex items-center gap-2 pt-2 text-[12.5px] text-ink-faint"
-              aria-live="polite"
-            >
-              <Loader2 className="size-3.5 animate-spin" />
-              <span className="shimmer-text">Reading the repo and writing the card…</span>
-            </p>
+            <div className="pt-2">
+              {/*
+               * What the turn is doing, not a sentence about what it is doing.
+               * A first turn reads the repo and builds the map, which is the one
+               * stretch that used to sit on a fixed line for a minute and look
+               * like nothing was happening.
+               */}
+              <TurnLine status={status} indexing={indexing} />
+              <TurnSteps steps={steps} />
+            </div>
           )}
 
           {local && (
