@@ -96,11 +96,36 @@ Mid-run is the harder half, and it should not depend on the agent noticing. Self
 
 ## 11. Card chrome
 
-**Decision.** Tabs follow the moment. **In progress:** comments (default), spec, and terminal output as a drawer rather than a peer tab. **Review:** the verdict strip pinned at the top — criteria, checks, size, tests — then Brief and Diff. The three-dot menu holds named settings (checklist, budget, reviewer) and an "apply to profile" action; it never holds a free-text prompt field.
+**Decision.** Tabs follow the moment, not the ticket. The same card in two states is answering two different questions, so it gets two different tab sets — and never more than three tabs in either.
+
+Above them, one **pinned strip** carries the facts and the single action: whether this card needs a person. The three-dot menu holds named settings (checklist, budget, reviewer) and an "apply to profile" action; it never holds a free-text prompt field.
+
+| State           | Strip, left                                                                      | Strip, right                                 |
+| --------------- | -------------------------------------------------------------------------------- | -------------------------------------------- |
+| **In progress** | `Running · attempt 1 of 2 · 4m` / `No status reported` / `Needs you: <one line>` | **Cancel** / **Move to review** / **Verify** |
+| **Review**      | `criteria 3/3 · checks pass · 84 lines / 2 files (budget 150) · +1 test`         | **Approve** **Send back**                    |
+
+| State           | Tabs                                                                       |
+| --------------- | -------------------------------------------------------------------------- |
+| **In progress** | **Activity** (default) · **Change** (live) · **Spec** — output as a drawer |
+| **Review**      | **Brief** (default) · **Diff** · **Activity**                              |
+
+Terminal output is a drawer rather than a peer tab. For a task ticket the Diff slot renders the artifact instead.
 
 **Why.** Watching agents is the behaviour this product exists to replace, so the terminal must not be one click from being the default. The spec has to be read-only during a run: the agent is executing a document, and editing it mid-flight means no diff will make sense afterwards. Snapshotting the spec per run also removes most of the reason to look at the terminal, since the person can see the exact prompt instead of inferring it from output. A per-ticket prompt field is where the product leaks: tune three cards by hand and the orchestrator's specs stop meaning anything.
 
 **Notes.** Tab priority is state-dependent. Trouble while running surfaces through the timeline — a `blocker` or `decision` comment, or silence measured in minutes — not through output. Trouble after the fact surfaces in Brief and Diff.
+
+**Rules that keep the tab bar from growing.**
+
+1. **Three tabs, in both states.** A fourth candidate is either a fact (the strip), an action (the strip), or a profile setting.
+2. **The default tab answers the state's question.** Activity while running ("is it alive?"), Brief while reviewing ("what am I approving?"). The detail is one click; the answer is zero.
+3. **Delete a tab whose content the strip fully summarises.** That is what kills "Checks", "Status" and "Metadata" before they are built.
+4. **Never nested.** No tab inside a tab; the diff's file list is a list, not a second tab bar.
+5. **`1`/`2`/`3` switch, `Enter` fires the strip's action** — the same keyboard logic as the review inbox.
+6. **No chat tab, no prompt tab, no terminal tab.** §13 already bans the first two.
+
+The strip is facts only — nothing a model wrote — and it is where a failing fact demotes the action (§6 already demotes Approve for an over-budget card). On a phone, the card is the strip and Activity; Brief at a push, Diff never (§16).
 
 **Rule of thumb.** If you would want the setting on the next ticket too, it belongs in the profile. The three-dot menu should offer "apply to profile" so that choice is one click and explicit.
 
