@@ -16,7 +16,16 @@ import {
   summarizeConversation,
   type BoardTicket,
 } from "../orchestrator/runtime.js";
-import type { ChatMessage, DraftCard, Handoff, Plan, TurnStatus } from "../orchestrator/types.js";
+import type {
+  ChatMessage,
+  Conversation,
+  DraftCard,
+  Handoff,
+  Plan,
+  PlanAnswer,
+  PlanMode,
+  TurnStatus,
+} from "../orchestrator/types.js";
 import { buildIndex, readHead, readRepoName, renderBrief, type RepoIndex } from "../repo/index.js";
 import { RunAlreadyActiveError, RunManager } from "../run/manager.js";
 import { MergeWatcher } from "../run/merge-watch.js";
@@ -50,6 +59,7 @@ export interface AppOptions {
     board: BoardTicket[],
     onStatus?: (status: TurnStatus) => void,
     handoff?: Handoff | null,
+    mode?: PlanMode,
   ) => Promise<Plan>;
   /** Injected in tests so the handoff summary does not spawn a subprocess. */
   summarize?: (request: SummaryRequest) => Promise<string>;
@@ -91,6 +101,82 @@ const asCount = (value: unknown) =>
 
 const MAX_MESSAGES = 20;
 const MAX_MESSAGE_CHARS = 4000;
+/** A title, not a paragraph: capture is meant to cost one line. */
+const MAX_TITLE_CHARS = 120;
+
+/** A turn is already in flight, so this one is refused rather than queued. */
+class AlreadyPlanningError extends Error {
+  constructor() {
+    super("the orchestrator is already planning");
+    this.name = "AlreadyPlanningError";
+  }
+}
+
+interface ResolvedAnswers {
+  /** "person chose …" — written by the server, never by the model. */
+  decided: string[];
+  /** What the planner reads, appended to the person's own words. */
+  block: string;
+}
+
+const EMPTY_ANSWERS: ResolvedAnswers = { decided: [], block: "" };
+
+/** Answers as they arrive from the panel: anything unreadable is simply not an answer. */
+function asAnswers(value: unknown): PlanAnswer[] {
+  if (!Array.isArray(value)) return [];
+  const answers: PlanAnswer[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const body = raw as Partial<PlanAnswer>;
+    const questionId = asText(body.questionId);
+    if (!questionId) continue;
+    const optionId = asText(body.optionId);
+    const text = asText(body.text);
+    answers.push({
+      questionId,
+      ...(optionId ? { optionId } : {}),
+      ...(text ? { text } : {}),
+    });
+  }
+  return answers;
+}
+
+/**
+ * An answer is resolved against the questions the person was actually looking
+ * at. The model sees the same lines in their turn, but the cards get the record
+ * from here, because a model that forgets is exactly what this avoids.
+ */
+function resolveAnswers(previous: Plan | null, answers: PlanAnswer[]): ResolvedAnswers {
+  const lines: string[] = [];
+  const decided: string[] = [];
+
+  for (const answer of answers) {
+    const question = previous?.questions.find((item) => item.id === answer.questionId);
+    if (!question) continue;
+    const option = question.options.find((item) => item.id === answer.optionId);
+    const chosen = option?.label ?? asText(answer.text);
+    if (!chosen) continue;
+    lines.push(`- ${question.text} → ${chosen}`);
+    decided.push(option ? `person chose ${option.label}` : `person said: ${chosen}`);
+  }
+
+  if (lines.length === 0) return EMPTY_ANSWERS;
+  return {
+    decided: [...new Set(decided)],
+    block: `Answers to your questions:\n${lines.join("\n")}`,
+  };
+}
+
+/** A decision was made about the plan in front of the person, so it lands on its cards. */
+function applyDecided(cards: DraftCard[], decided: string[]): DraftCard[] {
+  const out: DraftCard[] = [];
+  for (const card of cards) {
+    const merged = [...card.decided];
+    for (const entry of decided) if (!merged.includes(entry)) merged.push(entry);
+    out.push({ ...card, decided: merged });
+  }
+  return out;
+}
 export function createApp({
   db,
   token,
@@ -520,21 +606,26 @@ export function createApp({
   });
 
   /**
-   * The server owns the transcript. The client sends one message and gets the
-   * whole conversation back, so a second tab, a reload, or a failed run all end
-   * up reading the same record instead of a client-side copy of it.
+   * One planner turn, whichever door the person came through. Both doors share
+   * it because the rules that matter — the message cap, the handoff, one turn in
+   * flight, the transcript — are rules about the turn, not about the route.
    */
-  app.post("/api/orchestrator/messages", async (c) => {
-    const body = await c.req.json<{ text?: unknown }>().catch(() => ({}) as { text?: unknown });
-    const text = typeof body.text === "string" ? body.text.trim() : "";
-
-    if (!text) return c.json({ error: "text is required" }, 400);
-    if (text.length > MAX_MESSAGE_CHARS) return c.json({ error: "message too long" }, 400);
-    if (planning) return c.json({ error: "the orchestrator is already planning" }, 409);
-
+  const planTurn = async (
+    text: string,
+    options: { mode?: PlanMode; answers?: PlanAnswer[] } = {},
+  ): Promise<Conversation> => {
+    if (planning) throw new AlreadyPlanningError();
     planning = true;
     publish({ label: "Thinking", tool: null });
     try {
+      // What the person chose travels in their own turn, so the planner reads it
+      // and the cards are written from the same source below.
+      const answered =
+        options.answers && options.answers.length > 0
+          ? resolveAnswers(db.activeConversation().plan, options.answers)
+          : EMPTY_ANSWERS;
+      const said = answered.block ? `${text}\n\n${answered.block}` : text;
+
       let conversation = db.activeConversation();
       // Accepted cards are tickets. Without them the planner re-proposes
       // work the person already said yes to, in the same words.
@@ -588,11 +679,11 @@ export function createApp({
           "note",
           fresh.id,
         );
-        conversation = db.appendMessage("user", text, "message", fresh.id);
+        conversation = db.appendMessage("user", said, "message", fresh.id);
         draft = ended.plan;
         handoff = { conversationId: ended.id, summary, messageCount: count };
       } else {
-        conversation = db.appendMessage("user", text, "message", conversation.id);
+        conversation = db.appendMessage("user", said, "message", conversation.id);
       }
 
       // Waiting here is usually free: the index is built at startup and the
@@ -606,6 +697,7 @@ export function createApp({
         board,
         publish,
         handoff,
+        options.mode,
       );
       // Card identity is the server's, not the model's: the draft it just wrote
       // has to line up with the draft a person may already be editing.
@@ -617,11 +709,64 @@ export function createApp({
       // The assistant turn is the prose. Questions are structured now, so they
       // live in `plan` and the panel draws them as cards with their options;
       // pasting them here as well would show every question twice.
+      const cards =
+        answered.decided.length > 0 ? applyDecided(next.cards, answered.decided) : next.cards;
       if (next.reply) db.appendMessage("assistant", next.reply, "message", conversation.id);
-      return c.json({ conversation: db.setPlan(next, conversation.id) });
+      return db.setPlan({ ...next, cards }, conversation.id);
     } finally {
       planning = false;
       publish(null);
+    }
+  };
+
+  /**
+   * The server owns the transcript. The client sends one message and gets the
+   * whole conversation back, so a second tab, a reload, or a failed run all end
+   * up reading the same record instead of a client-side copy of it.
+   */
+  app.post("/api/orchestrator/messages", async (c) => {
+    const body = await c.req
+      .json<{ text?: unknown; answers?: unknown }>()
+      .catch(() => ({}) as { text?: unknown; answers?: unknown });
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+
+    if (!text) return c.json({ error: "text is required" }, 400);
+    if (text.length > MAX_MESSAGE_CHARS) return c.json({ error: "message too long" }, 400);
+
+    try {
+      return c.json({
+        conversation: await planTurn(text, { answers: asAnswers(body.answers) }),
+      });
+    } catch (cause) {
+      if (cause instanceof AlreadyPlanningError) {
+        return c.json({ error: "the orchestrator is already planning" }, 409);
+      }
+      throw cause;
+    }
+  });
+
+  /**
+   * Cheap capture: one line and Enter. It is a shortcut *into* the planner, not
+   * a way around it — a title has no scope and no checkable criteria, so the
+   * cards still have to pass the spec gate in the drafts dialog, which stays the
+   * only door a ticket can come through.
+   */
+  app.post("/api/orchestrator/intent", async (c) => {
+    const body = await c.req.json<{ title?: unknown }>().catch(() => ({}) as { title?: unknown });
+    const title = typeof body.title === "string" ? body.title.trim().replace(/\s+/g, " ") : "";
+
+    if (!title) return c.json({ error: "title is required" }, 400);
+    if (title.length > MAX_TITLE_CHARS) return c.json({ error: "title is too long" }, 400);
+
+    try {
+      return c.json({
+        conversation: await planTurn(`(new task) ${title}`, { mode: "new-task" }),
+      });
+    } catch (cause) {
+      if (cause instanceof AlreadyPlanningError) {
+        return c.json({ error: "the orchestrator is already planning" }, 409);
+      }
+      throw cause;
     }
   });
 

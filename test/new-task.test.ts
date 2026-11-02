@@ -1,0 +1,265 @@
+import { describe, expect, it } from "vitest";
+
+import { ZelioDb } from "../src/db/db.js";
+import { buildPrompt } from "../src/orchestrator/runtime.js";
+import type { DraftCard, Plan, PlanMode } from "../src/orchestrator/types.js";
+import { createApp } from "../src/server/app.js";
+import { generateToken } from "../src/server/auth.js";
+
+const PORT = 7430;
+const HOST = `127.0.0.1:${PORT}`;
+
+const card = (over: Partial<DraftCard> = {}): DraftCard => ({
+  id: "c1",
+  title: "Weekly digests",
+  goal: "Digests arrive once a week.",
+  out_of_scope: "Daily digests.",
+  acceptance: "A digest exists for the week that was.",
+  likely_files: ["src/digest.ts"],
+  rationale: "You said digests should be weekly.",
+  assumed: ["goal: assumed one digest per week, not per user"],
+  decided: [],
+  ...over,
+});
+
+const empty: Plan = { reply: "Tell me more.", questions: [], cards: [] };
+
+async function post(
+  app: ReturnType<typeof createApp>,
+  path: string,
+  token: string,
+  body: unknown,
+): Promise<Response> {
+  return app.request(`http://${HOST}${path}`, {
+    method: "POST",
+    headers: { host: HOST, "x-zelio-token": token, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+interface Turn {
+  messages: { role: string; content: string }[];
+  plan: Plan | null;
+}
+
+describe("one line into the planner", () => {
+  it("reaches a draft card without any other field", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const modes: (PlanMode | undefined)[] = [];
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      plan: async (_messages, _brief, _draft, _board, _onStatus, _handoff, mode) => {
+        modes.push(mode);
+        return { reply: "Drafted it.", questions: [], cards: [card()] };
+      },
+    });
+
+    const response = await post(app, "/api/orchestrator/intent", token, {
+      title: "digests should be weekly",
+    });
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { conversation: Turn };
+    expect(body.conversation.plan?.cards).toHaveLength(1);
+    // One turn, and it is the new-task turn: the planner is told the person
+    // typed a line and pressed Enter, which is not how a conversation starts.
+    expect(modes).toEqual(["new-task"]);
+    expect(body.conversation.messages[0]).toEqual({
+      role: "user",
+      content: "(new task) digests should be weekly",
+      kind: "message",
+    });
+    // Capture is not filing: nothing runs and nothing becomes a ticket.
+    expect(db.listTickets()).toEqual([]);
+  });
+
+  it("refuses a title with nothing in it", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({ db, token, port: PORT });
+    const response = await post(app, "/api/orchestrator/intent", token, { title: "   " });
+
+    expect(response.status).toBe(400);
+    expect(db.stats().messages).toBe(0);
+  });
+
+  it("refuses a title that is a paragraph", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({ db, token, port: PORT, plan: async () => empty });
+    const response = await post(app, "/api/orchestrator/intent", token, {
+      title: "x".repeat(121),
+    });
+
+    expect(response.status).toBe(400);
+    expect(db.stats().messages).toBe(0);
+  });
+
+  it("refuses a second intent while the first is still planning", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    // A planner that parks, so the second Enter lands in the window where one
+    // turn is already in flight.
+    const gate: { open: () => void } = { open: () => undefined };
+    const parked = new Promise<void>((resolve) => {
+      gate.open = resolve;
+    });
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      plan: async () => {
+        await parked;
+        return empty;
+      },
+    });
+
+    const first = post(app, "/api/orchestrator/intent", token, { title: "weekly digests" });
+    // The first turn is parked inside the planner, which is exactly the window
+    // a second Enter would race into.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const second = await post(app, "/api/orchestrator/intent", token, {
+      title: "also weekly digests",
+    });
+
+    expect(second.status).toBe(409);
+    gate.open();
+    expect((await first).status).toBe(200);
+    // One turn ran, so one title is in the transcript.
+    expect(db.stats().messages).toBe(2);
+  });
+});
+
+describe("the new-task directive", () => {
+  it("tells the planner that a typed line is all the context there is", () => {
+    const prompt = buildPrompt(
+      [{ role: "user", content: "(new task) digests should be weekly" }],
+      "",
+      null,
+      [],
+      null,
+      "new-task",
+    );
+
+    expect(prompt).toContain("<new-task>");
+    expect(prompt).toContain("drafts dialog");
+  });
+
+  it("stays out of ordinary conversation", () => {
+    const prompt = buildPrompt([{ role: "user", content: "hello" }]);
+    expect(prompt).not.toContain("<new-task>");
+  });
+});
+
+describe("answering a question", () => {
+  const asked: Plan = {
+    reply: "Which table?",
+    cards: [],
+    questions: [
+      {
+        id: "q1",
+        text: "Reuse the digests table or add one?",
+        derived: true,
+        evidence: "src/db/db.ts:88 already has digests",
+        options: [
+          {
+            id: "q1o1",
+            label: "Reuse the existing table",
+            cost: "+40 lines, db.ts",
+            recommended: true,
+          },
+          { id: "q1o2", label: "Add a second table", cost: "+120 lines", recommended: false },
+        ],
+      },
+    ],
+  };
+
+  it("records the choice on the cards and shows it to the planner", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const seen: string[] = [];
+    let turn = 0;
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      plan: async (messages) => {
+        seen.push(messages.at(-1)?.content ?? "");
+        turn += 1;
+        return turn === 1 ? asked : { reply: "Drafted.", questions: [], cards: [card()] };
+      },
+    });
+
+    await post(app, "/api/orchestrator/intent", token, { title: "weekly digests" });
+    const response = await post(app, "/api/orchestrator/messages", token, {
+      text: "reuse it",
+      answers: [{ questionId: "q1", optionId: "q1o1" }],
+    });
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { conversation: Turn };
+    // The model is told what was chosen, rather than trusted to remember it.
+    expect(seen[1]).toContain("Reuse the existing table");
+    expect(body.conversation.plan?.cards[0]!.decided).toEqual([
+      "person chose Reuse the existing table",
+    ]);
+  });
+
+  const runOnce = async (answers?: { questionId: string; optionId?: string }[]) => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    let turn = 0;
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      plan: async () => {
+        turn += 1;
+        return turn === 1 ? asked : { reply: "Drafted.", questions: [], cards: [card()] };
+      },
+    });
+    await post(app, "/api/orchestrator/intent", token, { title: "weekly digests" });
+    const response = await post(app, "/api/orchestrator/messages", token, {
+      text: answers ? "reuse it" : "no preference",
+      ...(answers ? { answers } : {}),
+    });
+    return ((await response.json()) as { conversation: Turn }).conversation.plan;
+  };
+
+  it("records the same card count and ids whether or not a question was answered", async () => {
+    const answered = await runOnce([{ questionId: "q1", optionId: "q1o1" }]);
+    const skipped = await runOnce();
+
+    expect(answered?.cards.map((item) => item.id)).toEqual(skipped?.cards.map((item) => item.id));
+    expect(answered?.cards).toHaveLength(skipped?.cards.length ?? -1);
+    expect(skipped?.cards[0]!.decided).toEqual([]);
+  });
+
+  it("ignores an answer to a question that is no longer on the table", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    let turn = 0;
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      plan: async () => {
+        turn += 1;
+        return turn === 1 ? asked : { reply: "Drafted.", questions: [], cards: [card()] };
+      },
+    });
+
+    await post(app, "/api/orchestrator/intent", token, { title: "weekly digests" });
+    const response = await post(app, "/api/orchestrator/messages", token, {
+      text: "that one",
+      answers: [{ questionId: "nope", optionId: "gone" }],
+    });
+
+    const body = (await response.json()) as { conversation: Turn };
+    expect(response.status).toBe(200);
+    expect(body.conversation.plan?.cards[0]!.decided).toEqual([]);
+  });
+});
