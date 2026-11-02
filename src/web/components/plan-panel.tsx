@@ -351,7 +351,7 @@ export function PlanPanel({
  * moment it is dismissed. Esc and the close button both land you back in the
  * composer, which is the thing #22 was trying to protect.
  */
-function DraftReview({
+export function DraftReview({
   cards,
   checked,
   gapped,
@@ -772,7 +772,7 @@ function StatusIcon({ tool, indexing }: { tool: string | null; indexing: boolean
   }
 }
 
-function CardRow({
+export function CardRow({
   card,
   checked,
   gaps,
@@ -841,6 +841,22 @@ function CardRow({
             }
             multiline
           />
+
+          {/*
+           * What the person answered and what the agent guessed are different
+           * things, so they are drawn differently: a decision is settled and
+           * needs no second look, an assumption is the reason to look at all.
+           */}
+          {card.decided.length > 0 && (
+            <div className="rounded border border-line bg-white px-2 py-1.5">
+              <p className="text-[11.5px] font-medium text-ink-soft">You chose</p>
+              <ul className="mt-0.5 space-y-0.5 text-[12px] leading-snug text-ink-soft">
+                {card.decided.map((entry, index) => (
+                  <li key={`${entry}-${index}`}>{entry}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {card.assumed.length > 0 && (
             <div className="rounded border border-amber-200 bg-amber-50 px-2 py-1.5">
