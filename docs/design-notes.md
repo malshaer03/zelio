@@ -267,6 +267,44 @@ The retry has to differ from the first attempt or it is just paying twice. Two t
 
 **Open.** Does a retry count as a send-back for §8's three-round-trips rule, or is it a separate signal? Both mean "the ticket is the problem", so one counter with two causes is probably right, and merging them after the fact is cheaper than deciding now.
 
+## 22. What the agent is doing: a trace, not a tail
+
+**Decision.** A running ticket shows a bounded **activity trace** instead of terminal output. One row per tool call — the semantic label, how long it took, and whether it worked. The live row shimmers; finished rows are still. Raw output is kept only under a **failed** step, where it expands in place.
+
+```
+◐ Running pnpm test                        12s
+✓ Edited src/db/db.ts                       3s
+✓ Read src/run/manager.ts                   1s
+✓ Searching the repo for "ensureColumn"     1s
+✗ Running pnpm exec vitest run              8s   ⌄ expands to the failing output
+── Attempt 2 of 2 ────────────────────────────
+✓ Read src/db/db.ts                         1s
+```
+
+**Why.** A tail is three failures at once: it has no semantics (a test passing and a stack trace look alike until read), it is unbounded (no beginning, no end, no count), and it is _watching_, which §11 names as the behaviour this product replaces. The trace is the same information the person actually wants — what it did, in order, and what broke — rendered as claims rather than as text.
+
+Nothing needs computing for this. `tool_execution_start` already carries the tool and its arguments, which is what `toolLabel` turns into "Reading src/db/db.ts", and `tool_execution_end` already carries `isError`. The data has existed since M3b; only the rendering was wrong.
+
+**One vocabulary for two agents.** The row, its icon and the shimmer are the planner panel's (`StatusIcon`, `toolLabel`, the `MIN_DWELL_MS` throttle), lifted into a shared component so the planner and the worker look like the same kind of thing. Three differences are deliberate:
+
+|           | Planner turn                      | Worker run                               |
+| --------- | --------------------------------- | ---------------------------------------- |
+| Lifetime  | vanishes when the turn ends       | **is the record**; persists on the card  |
+| Length    | one current step; history is chat | bounded: last ~12, "8 earlier" collapsed |
+| Structure | flat                              | **attempt dividers**, from §21           |
+
+The dwell throttle matters more here than in the panel: six fast reads would otherwise flash six labels in two seconds, which reads as chaos rather than progress.
+
+**Silence is a fact, not a phase.** `Thinking` stays for the gap between tool calls. What the strip adds is elapsed time, so `Thinking · 4m` goes amber on its own. No new state is invented: §11 already said trouble while running surfaces as "silence measured in minutes", and this is where that sentence becomes a screen.
+
+**Supersedes** the output drawer in §11. Output stops being a surface at all and becomes evidence attached to the step that failed, which is the only place it was ever load-bearing.
+
+**Not building.** Streaming assistant prose, auto-follow or scroll lock, log levels and colours, token counts, per-step actions, and any "Runs" tab — the trace is the run.
+
+**Notes.** Order of work if this is built: swap the card and strip to the shared line first and drop the tail (an hour, most of the value), then accumulate steps in `RunManager` with their duration and error, and publish them, throttled, over the existing SSE.
+
+**Open.** Does a failed step keep its output forever, or only until the diff lands and Review becomes the place to look?
+
 ## Open questions, collected
 
 1. Does the review inbox replace the board as the landing view?
@@ -278,3 +316,4 @@ The retry has to differ from the first attempt or it is just paying twice. Two t
 7. Is the phone allowed to send back, or only read, comment and Verify?
 8. Does the relay run in Zelio's Cloudflare, or the customer's own account? E2E makes the answer less load-bearing.
 9. Does a retry count toward the three-round-trips rule, or is "stalled twice" its own signal?
+10. Does a failed step's output outlive the run, or is the diff enough once the card reaches Review?
