@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { OUTPUT_CONTRACT, TICKET_RULES } from "../src/orchestrator/contract.js";
 import { NEW_TASK_PROMPT } from "../src/orchestrator/new-task-prompt.js";
 import { ORCHESTRATOR_PROMPT } from "../src/orchestrator/prompt.js";
+import { parsePlan } from "../src/orchestrator/runtime.js";
 
 /**
  * Two doors, two doctrines, one contract. These tests pin the split: what must
@@ -35,6 +36,22 @@ describe("what both planners share", () => {
     // The example is part of the contract too: it must model the failure path,
     // not just the successful click.
     expect(OUTPUT_CONTRACT).toContain("a failed query keeps the previous list");
+  });
+
+  it("keeps the example, the field rules, and the parser in sync", () => {
+    // The example is the shape the model copies, so it goes through the same
+    // parser the real answer does. A field added to the prose and forgotten in
+    // the example fails here, not in production.
+    const plan = parsePlan(OUTPUT_CONTRACT);
+    const card = plan.cards[0]!;
+    const question = plan.questions[0]!;
+
+    expect(card.decided).toEqual(["acceptance: person chose case-insensitive matching"]);
+    expect(card.assumed).toEqual(["out_of_scope: assumed comments and goals are not searched"]);
+    expect(question.derived).toBe(true);
+    expect(question.evidence).toBe("src/db/db.ts:88 already has a digests table");
+    expect(question.options[0]?.cost).toBe("+40 lines, db.ts, needs a backfill test");
+    expect(question.options[0]?.recommended).toBe(true);
   });
 });
 
