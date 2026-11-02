@@ -1,7 +1,6 @@
 import { Plus } from "lucide-react";
 
 import type { Comment, RunStatus, Ticket } from "../lib/api";
-import { cn } from "../lib/utils";
 import { TicketCard } from "./ticket-card";
 import type { ColumnConfig } from "./columns";
 
@@ -11,12 +10,14 @@ export function Column({
   runStatuses,
   comments,
   onSelect,
+  onNewTask,
 }: {
   column: ColumnConfig;
   tickets: Ticket[];
   runStatuses: Record<string, RunStatus>;
   comments: Record<string, Comment[]>;
   onSelect: (ticketId: string) => void;
+  onNewTask: () => void;
 }) {
   const Icon = column.icon;
 
@@ -32,11 +33,16 @@ export function Column({
           {column.label}
         </span>
         <span className="text-[13px] font-semibold accent-text tabular-nums">{tickets.length}</span>
+        {/*
+         * The same door as the top bar: one title, then the planner. There is no
+         * column to choose, because a title has not decided anything yet.
+         */}
         <button
           type="button"
-          disabled
-          title="Adding tasks arrives with the orchestrator (M2)"
-          className="ml-auto grid size-7 place-items-center rounded-md text-ink-faint/70 transition-colors hover:bg-white/70 hover:text-ink-soft disabled:cursor-not-allowed"
+          onClick={onNewTask}
+          aria-label="New task"
+          title="New task (n)"
+          className="ml-auto grid size-7 place-items-center rounded-md text-ink-faint/70 transition-colors hover:bg-white/70 hover:text-ink-soft"
         >
           <Plus className="size-4" />
         </button>
@@ -54,9 +60,18 @@ export function Column({
         ))}
 
         {tickets.length === 0 && (
-          <p className={cn("px-2 py-6 text-[13px] leading-relaxed text-ink-faint")}>
-            {column.empty}
-          </p>
+          <div className="px-2 py-6">
+            <p className="text-[13px] leading-relaxed text-ink-faint">{column.empty}</p>
+            {column.id === "todo" && (
+              <button
+                type="button"
+                onClick={onNewTask}
+                className="mt-2 text-[12.5px] font-medium text-ink-soft underline decoration-line-strong underline-offset-2 hover:text-ink"
+              >
+                Write one down
+              </button>
+            )}
+          </div>
         )}
       </div>
     </section>

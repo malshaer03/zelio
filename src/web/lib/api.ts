@@ -1,4 +1,4 @@
-import type { Conversation, DraftCard, TurnStatus } from "../../orchestrator/types.js";
+import type { Conversation, DraftCard, PlanAnswer, TurnStatus } from "../../orchestrator/types.js";
 import type { RunStatus } from "../../run/types.js";
 
 export type { RunStatus, TurnStatus };
@@ -255,12 +255,33 @@ export function createApi(token: string) {
       return ((await response.json()) as { conversation: Conversation }).conversation;
     },
 
-    /** One message in; the whole conversation back. Slow: it reads the repo first. */
-    async send(text: string): Promise<Conversation> {
+    /**
+     * One line in, the whole conversation back. Capture is a door into the
+     * planner, so the draft it returns still has to pass the drafts dialog.
+     */
+    async newTask(title: string): Promise<Conversation> {
+      const response = await fetch("/api/orchestrator/intent", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ title: title.trim() }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(body.error ?? `capture failed (${response.status})`, response.status);
+      }
+      return ((await response.json()) as { conversation: Conversation }).conversation;
+    },
+
+    /**
+     * One message in; the whole conversation back. Slow: it reads the repo first.
+     * Answers ride along in the same message, because several questions are one
+     * turn, not one turn each.
+     */
+    async send(text: string, answers?: PlanAnswer[]): Promise<Conversation> {
       const response = await fetch("/api/orchestrator/messages", {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify(answers && answers.length > 0 ? { text, answers } : { text }),
       });
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
