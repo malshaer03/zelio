@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronsLeft } from "lucide-react";
 import type { ChatMessage, DraftCard, Plan, PlanAnswer } from "../orchestrator/types.js";
 
-import { createApi, readToken, type RepoStatus, type State } from "./lib/api";
+import { createApi, readToken, type RepoStatus, type State, type WorkflowColumn } from "./lib/api";
 import { isTextEntry } from "./lib/capture";
 import { useBoard } from "./lib/use-board";
 import { usePanelOpen } from "./lib/use-panel-open";
 import { Column } from "./components/column";
-import { COLUMNS } from "./components/columns";
+import { ColumnWorkflowDialog } from "./components/column-workflow";
+import { COLUMNS, type ColumnConfig } from "./components/columns";
 import { NewTaskDialog, type TaskTurn } from "./components/new-task";
 import { PlanPanel } from "./components/plan-panel";
 import { TicketTimeline } from "./components/ticket-timeline";
@@ -37,6 +38,9 @@ export function App() {
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
+  /** Standing instructions saved per column. Config, so it never moves with a run. */
+  const [workflows, setWorkflows] = useState<Partial<Record<WorkflowColumn, string>>>({});
+  const [workflowColumn, setWorkflowColumn] = useState<ColumnConfig | null>(null);
 
   // The conversation lives on the server, so a reload (or a closed lid) comes
   // back to the same transcript and the same draft plan.
@@ -57,6 +61,38 @@ export function App() {
       live = false;
     };
   }, [api, token]);
+
+  // What each column already has saved. Fetched once, then kept in step by the
+  // save below: this is config, so there is no event stream and no reason for one.
+  useEffect(() => {
+    if (!token) return;
+    let live = true;
+    api
+      .workflows()
+      .then((loaded) => {
+        if (live) setWorkflows(loaded);
+      })
+      .catch(() => {
+        // An empty map is a safe fallback; saving surfaces the real error.
+      });
+    return () => {
+      live = false;
+    };
+  }, [api, token]);
+
+  /**
+   * The board's one config write. It is not optimistic either: the dialog stays
+   * open until the server says what it stored, so a save that fails is visible.
+   */
+  const saveWorkflow = async (column: WorkflowColumn, prompt: string) => {
+    const saved = await api.saveWorkflow(column, prompt);
+    setWorkflows((current) => {
+      const next = { ...current };
+      if (saved.prompt.trim()) next[saved.column] = saved.prompt;
+      else delete next[saved.column];
+      return next;
+    });
+  };
 
   // The repo map is built at startup, and rebuilt when a turn finds the commit
   // moved. Poll while either is possible: a rebuild during a message is exactly
@@ -280,6 +316,8 @@ export function App() {
               onSelect={openTicket}
               onNewTask={() => setNewTaskOpen(true)}
               onMove={move}
+              workflow={workflows[column.id] ?? ""}
+              onEditWorkflow={() => setWorkflowColumn(column)}
             />
           ))}
         </main>
@@ -327,6 +365,16 @@ export function App() {
           onConfirm={confirmTask}
           onDiscard={discardTask}
           onClose={() => setNewTaskOpen(false)}
+        />
+      )}
+
+      {workflowColumn && (
+        <ColumnWorkflowDialog
+          column={workflowColumn.id}
+          label={workflowColumn.label}
+          text={workflows[workflowColumn.id] ?? ""}
+          onSave={(prompt) => saveWorkflow(workflowColumn.id, prompt)}
+          onClose={() => setWorkflowColumn(null)}
         />
       )}
 

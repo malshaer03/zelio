@@ -192,6 +192,17 @@ const MIGRATIONS: readonly string[] = [
   CREATE INDEX IF NOT EXISTS idx_planner_turns_started
     ON planner_turns(started_at);
   `,
+  `
+  -- Standing instructions a person saved against a column. Config, not a
+  -- record: it is read every time a run starts, and it is deliberately not
+  -- copied onto agent_runs. An empty column has no row rather than an empty
+  -- string, so "nothing saved" and "saved as blank" cannot disagree.
+  CREATE TABLE IF NOT EXISTS column_workflows (
+    column_id  TEXT PRIMARY KEY,
+    prompt     TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  `,
 ];
 
 /** One planner turn, as it is stored. */
@@ -811,6 +822,44 @@ export class ZelioDb {
       cards: Number(row.cards),
       started_at: String(row.started_at),
     }));
+  }
+
+  /**
+   * Standing instructions per column, as the person saved them. Only columns
+   * that have one are present; a missing key means nothing was saved.
+   */
+  listColumnWorkflows(): Record<string, string> {
+    const rows = this.db
+      .prepare("SELECT column_id, prompt FROM column_workflows ORDER BY column_id")
+      .all() as { column_id: string; prompt: string }[];
+    return Object.fromEntries(rows.map((row) => [row.column_id, row.prompt]));
+  }
+
+  getColumnWorkflow(columnId: string): string {
+    const row = this.db
+      .prepare("SELECT prompt FROM column_workflows WHERE column_id = ?")
+      .get(columnId) as { prompt: string } | undefined;
+    return row?.prompt ?? "";
+  }
+
+  /**
+   * Saves a column's instructions; blank text clears them. Returns what is
+   * stored afterwards, which is what the client should show next time.
+   */
+  setColumnWorkflow(columnId: string, prompt: string): string {
+    if (!prompt.trim()) {
+      this.db.prepare("DELETE FROM column_workflows WHERE column_id = ?").run(columnId);
+      return "";
+    }
+
+    this.db
+      .prepare(
+        `INSERT INTO column_workflows (column_id, prompt, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(column_id) DO UPDATE SET prompt = excluded.prompt,
+           updated_at = excluded.updated_at`,
+      )
+      .run(columnId, prompt, new Date().toISOString());
+    return prompt;
   }
 
   /** Tickets in a state where something is (or is about to be) running. */

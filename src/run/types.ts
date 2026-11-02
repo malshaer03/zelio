@@ -19,6 +19,11 @@ export interface AgentRun {
 export interface AgentSpawnOptions {
   /** Extra environment for the process; never include secrets in the prompt. */
   env?: Record<string, string>;
+  /**
+   * The harness system prompt for this run. Defaults to `CODING_AGENT_PROMPT`;
+   * the manager passes the composed one when a column workflow is saved.
+   */
+  systemPrompt?: string;
 }
 
 export interface AgentRuntime {

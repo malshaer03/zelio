@@ -11,6 +11,12 @@ export interface ColumnConfig {
   /** States this column renders, in display order. */
   states: State[];
   empty: string;
+  /**
+   * Whether this column carries standing instructions injected into runs. Only
+   * In Progress does: it is the only column a run starts from, and a prompt
+   * saved anywhere else would be a setting that quietly does nothing.
+   */
+  workflow: boolean;
 }
 
 export const COLUMNS: ColumnConfig[] = [
@@ -20,6 +26,7 @@ export const COLUMNS: ColumnConfig[] = [
     icon: CircleDot,
     states: ["proposed", "todo", "queued"],
     empty: "Nothing queued for an agent.",
+    workflow: false,
   },
   {
     id: "in_progress",
@@ -27,6 +34,7 @@ export const COLUMNS: ColumnConfig[] = [
     icon: LoaderCircle,
     states: ["in_progress"],
     empty: "No agent is running.",
+    workflow: true,
   },
   {
     id: "blocked",
@@ -34,6 +42,7 @@ export const COLUMNS: ColumnConfig[] = [
     icon: AlertTriangle,
     states: ["blocked"],
     empty: "Nothing needs you.",
+    workflow: false,
   },
   {
     id: "review",
@@ -41,6 +50,7 @@ export const COLUMNS: ColumnConfig[] = [
     icon: Eye,
     states: ["review"],
     empty: "No diffs waiting.",
+    workflow: false,
   },
   {
     id: "done",
@@ -48,6 +58,7 @@ export const COLUMNS: ColumnConfig[] = [
     icon: PackageCheck,
     states: ["done"],
     empty: "Nothing merged yet.",
+    workflow: false,
   },
 ];
 

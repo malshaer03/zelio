@@ -40,6 +40,18 @@ export interface Comment {
   created_at: string;
 }
 
+/**
+ * The columns that can carry standing instructions. Ids match the board's
+ * `data-column`, labels match what the header shows.
+ */
+export type WorkflowColumn = "todo" | "in_progress" | "blocked" | "review" | "done";
+
+/** One column's saved instructions, as the server stored them. */
+export interface ColumnWorkflow {
+  column: WorkflowColumn;
+  prompt: string;
+}
+
 export interface RepoStatus {
   /** The git repo the CLI is running in, for display. */
   name: string;
@@ -259,6 +271,35 @@ export function createApi(token: string) {
         );
       }
       return ((await response.json()) as { ticket: Ticket }).ticket;
+    },
+
+    /** The standing instructions saved per column. Missing means none saved. */
+    async workflows(): Promise<Partial<Record<WorkflowColumn, string>>> {
+      const response = await fetch("/api/workflows", { headers });
+      if (!response.ok)
+        throw new BoardError(`could not load workflows (${response.status})`, response.status);
+      const body = (await response.json()) as { workflows?: Record<string, string> };
+      return (body.workflows ?? {}) as Partial<Record<WorkflowColumn, string>>;
+    },
+
+    /**
+     * Saves one column's instructions. Blank text clears them, which is why the
+     * answer is what the server stored rather than what was sent.
+     */
+    async saveWorkflow(column: WorkflowColumn, prompt: string): Promise<ColumnWorkflow> {
+      const response = await fetch(`/api/workflows/${encodeURIComponent(column)}`, {
+        method: "PUT",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ prompt }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not save the workflow (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { workflow: ColumnWorkflow }).workflow;
     },
 
     /** Whether the repo map is ready, and what it covers. */

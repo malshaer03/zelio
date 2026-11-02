@@ -1,4 +1,4 @@
-import { Plus } from "lucide-react";
+import { NotebookPen, Plus } from "lucide-react";
 
 import type { Comment, RunStatus, State, Ticket } from "../lib/api";
 import { TicketCard } from "./ticket-card";
@@ -12,6 +12,8 @@ export function Column({
   onSelect,
   onNewTask,
   onMove,
+  workflow,
+  onEditWorkflow,
 }: {
   column: ColumnConfig;
   tickets: Ticket[];
@@ -20,6 +22,9 @@ export function Column({
   onSelect: (ticketId: string) => void;
   onNewTask: () => void;
   onMove: (ticketId: string, to: State) => void;
+  /** The instructions saved for this column, if it can carry any. */
+  workflow: string;
+  onEditWorkflow: () => void;
 }) {
   const Icon = column.icon;
 
@@ -35,19 +40,44 @@ export function Column({
           {column.label}
         </span>
         <span className="text-[13px] font-semibold accent-text tabular-nums">{tickets.length}</span>
-        {/*
-         * The same door as the top bar: one title, then the planner. There is no
-         * column to choose, because a title has not decided anything yet.
-         */}
-        <button
-          type="button"
-          onClick={onNewTask}
-          aria-label="New task"
-          title="New task (n)"
-          className="ml-auto grid size-7 place-items-center rounded-md text-ink-faint/70 transition-colors hover:bg-white/70 hover:text-ink-soft"
-        >
-          <Plus className="size-4" />
-        </button>
+        <div className="ml-auto flex items-center gap-1">
+          {/*
+           * Only the column a run starts from carries instructions: a prompt
+           * saved on Review would be a setting that quietly does nothing.
+           */}
+          {column.workflow && (
+            <button
+              type="button"
+              onClick={onEditWorkflow}
+              aria-label={`${column.label} workflow`}
+              title={
+                workflow.trim()
+                  ? "Edit this column's instructions"
+                  : "Add instructions for runs started here"
+              }
+              className={
+                workflow.trim()
+                  ? "grid size-7 place-items-center rounded-md accent-text hover:bg-white/70"
+                  : "grid size-7 place-items-center rounded-md text-ink-faint/70 transition-colors hover:bg-white/70 hover:text-ink-soft"
+              }
+            >
+              <NotebookPen className="size-4" />
+            </button>
+          )}
+          {/*
+           * The same door as the top bar: one title, then the planner. There is
+           * no column to choose, because a title has not decided anything yet.
+           */}
+          <button
+            type="button"
+            onClick={onNewTask}
+            aria-label="New task"
+            title="New task (n)"
+            className="grid size-7 place-items-center rounded-md text-ink-faint/70 transition-colors hover:bg-white/70 hover:text-ink-soft"
+          >
+            <Plus className="size-4" />
+          </button>
+        </div>
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">

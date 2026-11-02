@@ -65,6 +65,53 @@ curl -fsS -X POST "$ZELIO_STATUS_URL" \
 
 These credentials only move this ticket. Do not change the ticket in any other way, and do not claim a status you did not send.`;
 
+/**
+ * The column ids the board renders, with the names it shows. A workflow is
+ * stored against the id and spoken in the prompt by its name, because the
+ * agent has never seen the board.
+ */
+export const COLUMN_LABELS = {
+  todo: "To Do",
+  in_progress: "In Progress",
+  blocked: "Blocked",
+  review: "Review",
+  done: "Done",
+} as const;
+
+export type WorkflowColumn = keyof typeof COLUMN_LABELS;
+
+export const WORKFLOW_COLUMNS = Object.keys(COLUMN_LABELS) as WorkflowColumn[];
+
+export function isWorkflowColumn(value: string): value is WorkflowColumn {
+  return Object.hasOwn(COLUMN_LABELS, value);
+}
+
+/**
+ * The system prompt one run gets: the standing prompt, then the person's
+ * instructions for the column the run started from.
+ *
+ * With nothing saved this is exactly `CODING_AGENT_PROMPT` — not a copy with a
+ * trailing newline or an empty heading, because a run with no workflow must be
+ * indistinguishable from the board before workflows existed. The last line
+ * matters as much as the text above it: two sets of instructions can disagree,
+ * and the person's own words win over the generic doctrine.
+ */
+export function buildSystemPrompt(columnId: WorkflowColumn, workflow: string): string {
+  const text = workflow.trim();
+  if (!text) return CODING_AGENT_PROMPT;
+
+  const label = COLUMN_LABELS[columnId];
+  return [
+    CODING_AGENT_PROMPT,
+    "",
+    `## ${label} column instructions`,
+    "",
+    text,
+    "",
+    `The ${label} column instructions take precedence where they conflict with the instructions above.`,
+  ].join("\n");
+}
+
 export function buildTicketPrompt(
   ticket: Ticket,
   attempt: { number: number; of: number } = { number: 1, of: 1 },

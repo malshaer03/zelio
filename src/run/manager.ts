@@ -8,7 +8,7 @@ import {
   worktreeHead,
   type RunFacts,
 } from "./diff.js";
-import { buildTicketPrompt } from "./prompt.js";
+import { buildSystemPrompt, buildTicketPrompt } from "./prompt.js";
 import type { AgentRun, AgentRuntime, RunStatus } from "./types.js";
 import type { Worktree } from "./worktree.js";
 
@@ -186,13 +186,20 @@ export class RunManager {
         ZELIO_TICKET_TOKEN: statusToken,
       };
       if (this.agentPath) env.PATH = `${this.agentPath}:${process.env.PATH ?? ""}`;
+      // Read per run, not snapshotted: editing the column changes the next run
+      // and never rewrites what an earlier one was told. A run only ever starts
+      // from In Progress, so that is the column whose instructions it gets.
+      const systemPrompt = buildSystemPrompt(
+        "in_progress",
+        this.db.getColumnWorkflow("in_progress"),
+      );
       run = this.runtime.spawn(
         worktree.path,
         buildTicketPrompt(ticket, {
           number: attempt,
           of: this.retry.maxAttempts,
         }),
-        { env },
+        { env, systemPrompt },
       );
     } catch (cause) {
       const error = cause instanceof Error ? cause.message : "the agent could not start";

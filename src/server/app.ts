@@ -35,6 +35,7 @@ import { buildIndex, readHead, readRepoName, renderBrief, type RepoIndex } from 
 import { RunAlreadyActiveError, RunManager, type RetryPolicy } from "../run/manager.js";
 import { MergeWatcher } from "../run/merge-watch.js";
 import { PiRpcRuntime } from "../run/pi-rpc.js";
+import { isWorkflowColumn } from "../run/prompt.js";
 import type { AgentRuntime, RunStatus } from "../run/types.js";
 import { WorktreeError, ensureWorktree, type Worktree } from "../run/worktree.js";
 import { createAuth } from "./auth.js";
@@ -593,6 +594,30 @@ export function createApp({
   });
 
   app.get("/api/tickets", (c) => c.json({ tickets: db.listTickets() }));
+
+  /**
+   * Standing instructions per column. This is config, not board state: the
+   * person writes it once and every run started from that column receives it.
+   * It is read when a run starts and never copied onto the run, so editing the
+   * text changes the next run rather than the record of an earlier one.
+   */
+  app.get("/api/workflows", (c) => c.json({ workflows: db.listColumnWorkflows() }));
+
+  app.put("/api/workflows/:column", async (c) => {
+    const column = c.req.param("column");
+    if (!isWorkflowColumn(column)) return c.json({ error: `no such column: ${column}` }, 400);
+
+    const body = await c.req.json<{ prompt?: unknown }>().catch(() => ({}) as { prompt?: unknown });
+    if (typeof body.prompt !== "string") {
+      return c.json({ error: "prompt must be a string" }, 400);
+    }
+    if (body.prompt.length > MAX_MESSAGE_CHARS) {
+      return c.json({ error: "that prompt is too long" }, 400);
+    }
+
+    const prompt = db.setColumnWorkflow(column, body.prompt);
+    return c.json({ workflow: { column, prompt } });
+  });
 
   app.get("/api/tickets/:id", (c) => {
     const ticket = db.getTicket(c.req.param("id"));
