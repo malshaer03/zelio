@@ -35,6 +35,15 @@ import { cn } from "../lib/utils";
 /** Two rounds of questions, then the card. A third round is a ticket problem. */
 const MAX_ROUNDS = 2;
 
+/**
+ * One wizard turn. The id is the session the turn landed in — it changes only if
+ * the server handed the conversation off, and the next turn follows it.
+ */
+export interface TaskTurn {
+  id: string;
+  plan: Plan | null;
+}
+
 export type WizardStage = "describe" | "questions" | "review" | "empty";
 
 /**
@@ -55,7 +64,6 @@ const message = (cause: unknown, fallback: string): string =>
 
 export function NewTaskDialog({
   busy,
-  error,
   onStart,
   onAnswer,
   onConfirm,
@@ -64,16 +72,21 @@ export function NewTaskDialog({
 }: {
   /** A turn is already in flight, so the wizard must not start a second one. */
   busy: boolean;
-  error: string | null;
-  /** One description in; the planner's first plan back. */
-  onStart: (text: string) => Promise<Plan | null>;
-  onAnswer: (text: string, answers: PlanAnswer[]) => Promise<Plan | null>;
-  onConfirm: (cards: DraftCard[]) => Promise<void>;
-  onDiscard: (cards: DraftCard[]) => Promise<void>;
+  /** One description in; the planner's first turn back, in its own session. */
+  onStart: (text: string) => Promise<TaskTurn>;
+  onAnswer: (session: string, text: string, answers: PlanAnswer[]) => Promise<TaskTurn>;
+  onConfirm: (session: string, cards: DraftCard[]) => Promise<void>;
+  onDiscard: (session: string, cards: DraftCard[]) => Promise<void>;
   onClose: () => void;
 }) {
   const [stage, setStage] = useState<WizardStage>("describe");
   const [text, setText] = useState("");
+  /**
+   * The conversation these turns belong to. It is not the panel's chat: the
+   * questions this wizard asks never show up in the orchestrator transcript,
+   * and the panel's draft is never something the wizard half-wrote.
+   */
+  const [session, setSession] = useState<string | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [cards, setCards] = useState<DraftCard[]>([]);
   const [round, setRound] = useState(0);
@@ -90,11 +103,12 @@ export function NewTaskDialog({
   const stuck = working || busy;
 
   /** Where the turn landed, whatever door it came through. */
-  const advance = (next: Plan | null, asked: number) => {
-    setPlan(next);
+  const advance = (turn: TaskTurn, asked: number) => {
+    setSession(turn.id);
+    setPlan(turn.plan);
     setLocal(null);
-    setCards(next?.cards ?? []);
-    const landed = nextStage(next, asked);
+    setCards(turn.plan?.cards ?? []);
+    const landed = nextStage(turn.plan, asked);
     if (landed === "questions") {
       setRound(asked);
       setAt(0);
@@ -121,14 +135,14 @@ export function NewTaskDialog({
   // One turn per round, not per question: three clicked answers are one message,
   // and sending them one at a time would cost three trips and three drafts.
   const answer = async (skip = false) => {
-    if (stuck) return;
+    if (stuck || !session) return;
     const payload = skip
       ? { text: SKIP_ANSWER, answers: [] as PlanAnswer[] }
       : picksPayload(questions, picks);
     setWorking(true);
     setLocal(null);
     try {
-      advance(await onAnswer(payload.text, payload.answers), round + 1);
+      advance(await onAnswer(session, payload.text, payload.answers), round + 1);
     } catch (cause) {
       setLocal(message(cause, "the planner could not take that answer"));
     } finally {
@@ -137,11 +151,11 @@ export function NewTaskDialog({
   };
 
   const confirm = async () => {
-    if (stuck) return;
+    if (stuck || !session) return;
     setWorking(true);
     setLocal(null);
     try {
-      await onConfirm(cards);
+      await onConfirm(session, cards);
       onClose();
     } catch (cause) {
       setLocal(message(cause, "could not create those tickets"));
@@ -151,10 +165,13 @@ export function NewTaskDialog({
   };
 
   const discard = async () => {
-    if (working) return;
+    if (working || !session) {
+      onClose();
+      return;
+    }
     setWorking(true);
     try {
-      await onDiscard(cards);
+      await onDiscard(session, cards);
     } catch {
       // Whatever is left on the board is still a draft, and a draft is not a
       // ticket: failing to drop it costs the person a click, not a run.
@@ -181,7 +198,6 @@ export function NewTaskDialog({
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const shown = local ?? error;
   const missing = cards.flatMap((card) => checkSpecGaps(card));
 
   return (
@@ -314,9 +330,9 @@ export function NewTaskDialog({
             </p>
           )}
 
-          {shown && (
+          {local && (
             <p className="mt-2 rounded-md border border-red-200 bg-red-50 px-2.5 py-2 text-[12.5px] text-red-800">
-              {shown}
+              {local}
             </p>
           )}
         </div>

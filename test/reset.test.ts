@@ -25,9 +25,11 @@ describe("resetting the board", () => {
   it("empties tickets and comments and reports what it removed", () => {
     const { db } = withTickets();
 
-    expect(db.stats()).toEqual({ tickets: 2, comments: 1, messages: 2 });
-    expect(db.reset()).toEqual({ tickets: 2, comments: 1, messages: 2 });
-    expect(db.stats()).toEqual({ tickets: 0, comments: 0, messages: 0 });
+    // The two messages live in one conversation, and reset takes it with them.
+    const before = { tickets: 2, comments: 1, messages: 2, conversations: 1 };
+    expect(db.stats()).toEqual(before);
+    expect(db.reset()).toEqual(before);
+    expect(db.stats()).toEqual({ tickets: 0, comments: 0, messages: 0, conversations: 0 });
     expect(db.activeConversation().messages).toEqual([]);
   });
 

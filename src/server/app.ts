@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -102,6 +103,27 @@ const asText = (value: unknown) => (typeof value === "string" ? value.trim() : "
 const asCount = (value: unknown) =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;
 
+/**
+ * Which conversation a write was addressed to. Absent means the panel's own
+ * chat, which is what every route did before there were two surfaces.
+ */
+const asConversationId = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim() ? value.trim() : undefined;
+
+/**
+ * The two answers a turn can refuse with. Everything else is a real failure and
+ * belongs in the log rather than in a status code someone has to interpret.
+ */
+function turnRefusal(c: Context, cause: unknown) {
+  if (cause instanceof AlreadyPlanningError) {
+    return c.json({ error: "the orchestrator is already planning" }, 409);
+  }
+  if (cause instanceof UnknownConversationError) {
+    return c.json({ error: "no such conversation" }, 404);
+  }
+  throw cause;
+}
+
 const MAX_MESSAGES = 20;
 
 /** A turn is already in flight, so this one is refused rather than queued. */
@@ -109,6 +131,14 @@ class AlreadyPlanningError extends Error {
   constructor() {
     super("the orchestrator is already planning");
     this.name = "AlreadyPlanningError";
+  }
+}
+
+/** The conversation a turn was addressed to is gone, or was never created. */
+class UnknownConversationError extends Error {
+  constructor(id: string) {
+    super(`no conversation ${id}`);
+    this.name = "UnknownConversationError";
   }
 }
 
@@ -619,23 +649,41 @@ export function createApp({
    * it because the rules that matter — the message cap, the handoff, one turn in
    * flight, the transcript — are rules about the turn, not about the route.
    */
+  /**
+   * The conversation a route was told to act on, or the panel's own chat when it
+   * was not told. `null` means the id was given and is not there.
+   */
+  const addressedConversation = (value: unknown): Conversation | null => {
+    const id = asConversationId(value);
+    return id ? db.getConversation(id) : db.activeConversation();
+  };
+
   const planTurn = async (
     text: string,
-    options: { mode?: PlanMode; answers?: PlanAnswer[] } = {},
+    options: { mode?: PlanMode; answers?: PlanAnswer[]; conversationId?: string } = {},
   ): Promise<Conversation> => {
     if (planning) throw new AlreadyPlanningError();
     planning = true;
     publish({ label: "Thinking", tool: null });
     try {
+      // Which chat this turn belongs to. The panel writes into the board's active
+      // conversation; a wizard writes into its own session, so a person drafting
+      // a ticket never finds the questions they answered sitting in the chat
+      // they have with the orchestrator.
+      const target = options.conversationId
+        ? db.getConversation(options.conversationId)
+        : db.activeConversation();
+      if (!target) throw new UnknownConversationError(options.conversationId ?? "");
+
       // What the person chose travels in their own turn, so the planner reads it
       // and the cards are written from the same source below.
       const answered =
         options.answers && options.answers.length > 0
-          ? resolveAnswers(db.activeConversation().plan, options.answers)
+          ? resolveAnswers(target.plan, options.answers)
           : EMPTY_ANSWERS;
       const said = answered.block ? `${text}\n\n${answered.block}` : text;
 
-      let conversation = db.activeConversation();
+      let conversation = target;
       // Accepted cards are tickets. Without them the planner re-proposes
       // work the person already said yes to, in the same words.
       const board: BoardTicket[] = db.listTickets().map((ticket) => ({
@@ -679,9 +727,11 @@ export function createApp({
         }
 
         // The old row keeps its own final summary. The new row inherits it so
-        // every later turn in this chat still knows what carried over.
+        // every later turn in this chat still knows what carried over. A wizard
+        // session hands off as a wizard session: the continuation is still not
+        // the panel's chat.
         db.setSummary(ended.id, summary, null);
-        const fresh = db.newConversation({ summary, from: ended.id });
+        const fresh = db.newConversation({ summary, from: ended.id }, ended.kind ?? "panel");
         db.appendMessage(
           "assistant",
           `Continuing in a new chat — ${count} messages carried over.`,
@@ -735,8 +785,8 @@ export function createApp({
    */
   app.post("/api/orchestrator/messages", async (c) => {
     const body = await c.req
-      .json<{ text?: unknown; answers?: unknown }>()
-      .catch(() => ({}) as { text?: unknown; answers?: unknown });
+      .json<{ text?: unknown; answers?: unknown; conversationId?: unknown }>()
+      .catch(() => ({}) as { text?: unknown; answers?: unknown; conversationId?: unknown });
     const text = typeof body.text === "string" ? body.text.trim() : "";
 
     if (!text) return c.json({ error: "text is required" }, 400);
@@ -744,13 +794,13 @@ export function createApp({
 
     try {
       return c.json({
-        conversation: await planTurn(text, { answers: asAnswers(body.answers) }),
+        conversation: await planTurn(text, {
+          answers: asAnswers(body.answers),
+          conversationId: asConversationId(body.conversationId),
+        }),
       });
     } catch (cause) {
-      if (cause instanceof AlreadyPlanningError) {
-        return c.json({ error: "the orchestrator is already planning" }, 409);
-      }
-      throw cause;
+      return turnRefusal(c, cause);
     }
   });
 
@@ -769,15 +819,23 @@ export function createApp({
       return c.json({ error: "that description is too long" }, 400);
     }
 
+    // A fresh session, not the panel's chat. The wizard's questions and the
+    // card it drafts belong to this description, and the person confirming it
+    // is not having a conversation with the orchestrator while they do it.
+    // The row is kept afterwards: it is the record of why the ticket exists.
+    const session = db.newTaskConversation();
     try {
       return c.json({
-        conversation: await planTurn(`(new task) ${text}`, { mode: "new-task" }),
+        conversation: await planTurn(`(new task) ${text}`, {
+          mode: "new-task",
+          conversationId: session.id,
+        }),
       });
     } catch (cause) {
-      if (cause instanceof AlreadyPlanningError) {
-        return c.json({ error: "the orchestrator is already planning" }, 409);
-      }
-      throw cause;
+      // The client never got this session's id, so nothing can ever address it.
+      // A failed first turn leaves a row nobody can see and nobody can close.
+      db.deleteConversation(session.id);
+      return turnRefusal(c, cause);
     }
   });
 
@@ -787,8 +845,11 @@ export function createApp({
    * see their wording, not the model's.
    */
   app.put("/api/orchestrator/plan", async (c) => {
-    const body = await c.req.json<{ cards?: unknown }>().catch(() => ({}) as { cards?: unknown });
-    const conversation = db.activeConversation();
+    const body = await c.req
+      .json<{ cards?: unknown; conversationId?: unknown }>()
+      .catch(() => ({}) as { cards?: unknown; conversationId?: unknown });
+    const conversation = addressedConversation(body.conversationId);
+    if (!conversation) return c.json({ error: "no such conversation" }, 404);
     if (!conversation.plan) return c.json({ error: "there is no draft to edit" }, 409);
     if (!Array.isArray(body.cards)) return c.json({ error: "cards must be a list" }, 400);
 
@@ -803,7 +864,7 @@ export function createApp({
     }
 
     return c.json({
-      conversation: db.setPlan({ ...conversation.plan, cards }),
+      conversation: db.setPlan({ ...conversation.plan, cards }, conversation.id),
     });
   });
 
@@ -817,8 +878,11 @@ export function createApp({
    */
   app.post("/api/orchestrator/confirmed", async (c) => {
     const body = await c.req
-      .json<{ created?: unknown; kept?: unknown }>()
-      .catch(() => ({}) as { created?: unknown; kept?: unknown });
+      .json<{ created?: unknown; kept?: unknown; conversationId?: unknown }>()
+      .catch(() => ({}) as { created?: unknown; kept?: unknown; conversationId?: unknown });
+
+    const conversation = addressedConversation(body.conversationId);
+    if (!conversation) return c.json({ error: "no such conversation" }, 404);
 
     const created = asCount(body.created);
     const kept = asCount(body.kept);
@@ -828,8 +892,8 @@ export function createApp({
     if (kept > 0) parts.push(`Kept ${kept} as draft${kept === 1 ? "" : "s"}.`);
     if (parts.length === 0) parts.push("Nothing was selected; the plan was dropped.");
 
-    db.appendMessage("assistant", parts.join(" "));
-    return c.json({ conversation: db.setPlan(null) });
+    db.appendMessage("assistant", parts.join(" "), "message", conversation.id);
+    return c.json({ conversation: db.setPlan(null, conversation.id) });
   });
 
   app.post("/api/tickets/:id/transition", async (c) => {

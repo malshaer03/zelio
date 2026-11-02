@@ -304,11 +304,21 @@ export function createApi(token: string) {
      * Answers ride along in the same message, because several questions are one
      * turn, not one turn each.
      */
-    async send(text: string, answers?: PlanAnswer[]): Promise<Conversation> {
+    async send(
+      text: string,
+      answers?: PlanAnswer[],
+      conversationId?: string,
+    ): Promise<Conversation> {
       const response = await fetch("/api/orchestrator/messages", {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify(answers && answers.length > 0 ? { text, answers } : { text }),
+        body: JSON.stringify({
+          text,
+          ...(answers && answers.length > 0 ? { answers } : {}),
+          // Omitted by the panel, which means "the chat on screen". A wizard
+          // sends its own session id so the turn lands there instead.
+          ...(conversationId ? { conversationId } : {}),
+        }),
       });
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
@@ -318,11 +328,11 @@ export function createApi(token: string) {
     },
 
     /** An edit made in the review sheet, so the next turn sees the person's wording. */
-    async savePlan(cards: DraftCard[]): Promise<Conversation> {
+    async savePlan(cards: DraftCard[], conversationId?: string): Promise<Conversation> {
       const response = await fetch("/api/orchestrator/plan", {
         method: "PUT",
         headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ cards }),
+        body: JSON.stringify({ cards, ...(conversationId ? { conversationId } : {}) }),
       });
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
@@ -343,11 +353,14 @@ export function createApi(token: string) {
     },
 
     /** Closes the review: the cards exist now, so the plan is no longer a draft. */
-    async planConfirmed(counts: { created: number; kept: number }): Promise<Conversation> {
+    async planConfirmed(
+      counts: { created: number; kept: number },
+      conversationId?: string,
+    ): Promise<Conversation> {
       const response = await fetch("/api/orchestrator/confirmed", {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify(counts),
+        body: JSON.stringify({ ...counts, ...(conversationId ? { conversationId } : {}) }),
       });
       if (!response.ok) {
         throw new BoardError(`could not close the plan (${response.status})`, response.status);

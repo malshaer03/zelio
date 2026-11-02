@@ -3,7 +3,12 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 
-import type { ChatMessage, Conversation, DraftCard } from "../orchestrator/types.js";
+import type {
+  ChatMessage,
+  Conversation,
+  ConversationKind,
+  DraftCard,
+} from "../orchestrator/types.js";
 import type { RepoIndex } from "../repo/index.js";
 import {
   canTransition,
@@ -102,11 +107,17 @@ const MIGRATIONS: readonly string[] = [
   -- The orchestrator conversation outlives the tab: a reload, a laptop lid, or
   -- a plan you did not confirm should not be lost. One conversation is active
   -- at a time; "new chat" starts another row rather than deleting the old one.
+  --
+  -- "kind" keeps two surfaces apart. A "task" conversation belongs to one
+  -- new-task wizard session: the person drafting a ticket is not chatting with
+  -- the orchestrator, so those turns must never appear in the panel, and the
+  -- panel's chat must never be what a wizard's turn writes into.
   CREATE TABLE IF NOT EXISTS conversations (
     id           TEXT PRIMARY KEY,
     plan         TEXT,
     summary      TEXT,
     summary_from TEXT,
+    kind         TEXT NOT NULL DEFAULT 'panel',
     created_at   TEXT NOT NULL,
     updated_at   TEXT NOT NULL
   );
@@ -221,6 +232,14 @@ export interface NewTicket {
  * Thin persistence layer. It owns the schema and the state machine; it does not
  * know about HTTP, React, or agents.
  */
+/** What `zelio reset` reports, and what it deletes. */
+export interface BoardCounts {
+  tickets: number;
+  comments: number;
+  messages: number;
+  conversations: number;
+}
+
 export class ZelioDb {
   private readonly db: DatabaseSync;
   private readonly listeners = new Set<(event: BoardEvent) => void>();
@@ -236,6 +255,7 @@ export class ZelioDb {
     // guard makes the ALTER idempotent: SQLite has no ADD COLUMN IF NOT EXISTS.
     this.ensureColumn("conversations", "summary", "TEXT");
     this.ensureColumn("conversations", "summary_from", "TEXT");
+    this.ensureColumn("conversations", "kind", "TEXT NOT NULL DEFAULT 'panel'");
     this.ensureColumn("orchestrator_messages", "kind", "TEXT NOT NULL DEFAULT 'message'");
     this.ensureColumn("comments", "blocker_kind", "TEXT");
     this.ensureColumn("agent_runs", "attempt", "INTEGER NOT NULL DEFAULT 1");
@@ -421,13 +441,19 @@ export class ZelioDb {
   /**
    * The conversation the panel shows. Created on first read so the client never
    * has to deal with "no conversation yet" as a special case.
+   *
+   * `kind = 'panel'` is not a detail: a new-task wizard session is a conversation
+   * too, and it must never become the chat the person is having with the
+   * orchestrator — including by being the most recently touched row.
    */
   activeConversation(): Conversation {
     // rowid breaks a millisecond tie in favour of the row inserted last. A new
     // conversation can be minted in the same millisecond as the last message
     // of the old one, and `id DESC` would then pick the wrong chat.
     const row = this.db
-      .prepare("SELECT id FROM conversations ORDER BY updated_at DESC, rowid DESC LIMIT 1")
+      .prepare(
+        "SELECT id FROM conversations WHERE kind = 'panel' ORDER BY updated_at DESC, rowid DESC LIMIT 1",
+      )
       .get() as { id: string } | undefined;
     if (!row) return this.newConversation();
     return this.readConversation(row.id);
@@ -440,16 +466,41 @@ export class ZelioDb {
     return row ? this.readConversation(row.id) : null;
   }
 
-  newConversation(handoff?: { summary: string; from: string }): Conversation {
+  newConversation(
+    handoff?: { summary: string; from: string },
+    kind: ConversationKind = "panel",
+  ): Conversation {
     const now = new Date().toISOString();
     const id = randomUUID();
     this.db
       .prepare(
-        `INSERT INTO conversations (id, plan, summary, summary_from, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO conversations (id, plan, summary, summary_from, kind, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, null, handoff?.summary ?? null, handoff?.from ?? null, now, now);
+      .run(id, null, handoff?.summary ?? null, handoff?.from ?? null, kind, now, now);
     return this.readConversation(id);
+  }
+
+  /** One wizard session. Never active, never shown in the panel. */
+  newTaskConversation(): Conversation {
+    return this.newConversation(undefined, "task");
+  }
+
+  /**
+   * A session the client never received — the turn it was created for failed
+   * before returning. Nothing ever displayed this row, so nothing can refer to
+   * it; that is what makes deleting it safe where discarding a draft is not.
+   */
+  deleteConversation(id: string): void {
+    this.db.exec("BEGIN");
+    try {
+      this.db.prepare("DELETE FROM orchestrator_messages WHERE conversation_id = ?").run(id);
+      this.db.prepare("DELETE FROM conversations WHERE id = ?").run(id);
+      this.db.exec("COMMIT");
+    } catch (cause) {
+      this.db.exec("ROLLBACK");
+      throw cause;
+    }
   }
 
   appendMessage(
@@ -514,6 +565,7 @@ export class ZelioDb {
         kind: message.kind === "note" ? "note" : "message",
       })),
       plan: this.readPlan(row.plan),
+      kind: row.kind === "task" ? "task" : "panel",
       summary: row.summary === null || row.summary === undefined ? null : String(row.summary),
       summaryFrom:
         row.summary_from === null || row.summary_from === undefined
@@ -666,17 +718,20 @@ export class ZelioDb {
    * why the CLI asks first and why it refuses while work is in flight: a
    * worktree on disk with no ticket pointing at it is worse than a bad ticket.
    */
-  stats(): { tickets: number; comments: number; messages: number } {
+  stats(): BoardCounts {
     return {
       tickets: (this.db.prepare("SELECT count(*) AS n FROM tickets").get() as { n: number }).n,
       comments: (this.db.prepare("SELECT count(*) AS n FROM comments").get() as { n: number }).n,
       messages: (
         this.db.prepare("SELECT count(*) AS n FROM orchestrator_messages").get() as { n: number }
       ).n,
+      conversations: (
+        this.db.prepare("SELECT count(*) AS n FROM conversations").get() as { n: number }
+      ).n,
     };
   }
 
-  reset(): { tickets: number; comments: number; messages: number } {
+  reset(): BoardCounts {
     const counts = this.stats();
 
     this.db.exec("BEGIN");

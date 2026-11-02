@@ -8,7 +8,7 @@ import { useBoard } from "./lib/use-board";
 import { usePanelOpen } from "./lib/use-panel-open";
 import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
-import { NewTaskDialog } from "./components/new-task";
+import { NewTaskDialog, type TaskTurn } from "./components/new-task";
 import { PlanPanel } from "./components/plan-panel";
 import { TicketTimeline } from "./components/ticket-timeline";
 import { TokenGate } from "./components/token-gate";
@@ -87,10 +87,8 @@ export function App() {
   }, [api, token, planning]);
 
   /**
-   * One planner turn, whichever door it came through: the panel's composer or
-   * the new-task wizard. It throws so the wizard can stay on the step that
-   * failed; the panel's caller swallows, because the panel already shows the
-   * message it just set.
+   * The panel's turn. It writes into the conversation the panel shows, so a
+   * wizard turn must never come through here: see `startTask` below.
    */
   const runTurn = async (
     optimistic: string,
@@ -125,24 +123,48 @@ export function App() {
   };
 
   /**
-   * The wizard's first turn. The panel opens behind it, because that is where
-   * the transcript lives, but the dialog stays put: the questions are for the
-   * person who just typed them, not something to go looking for on the board.
+   * The new-task wizard's turns, and the whole reason they are separate: they
+   * run in their own conversation, so nothing here touches `messages`, `plan` or
+   * the panel. Drafting a ticket is not a conversation with the orchestrator,
+   * and the chat the person left has to look untouched when they come back.
    */
-  const startTask = (text: string) => {
-    setPanelOpen(true);
-    return runTurn(`(new task) ${text}`, () => api.newTask(text));
+  const startTask = async (text: string): Promise<TaskTurn> => {
+    const conversation = await api.newTask(text);
+    return { id: conversation.id, plan: conversation.plan };
+  };
+
+  const answerTask = async (
+    session: string,
+    text: string,
+    answers: PlanAnswer[],
+  ): Promise<TaskTurn> => {
+    const conversation = await api.send(text, answers, session);
+    return { id: conversation.id, plan: conversation.plan };
+  };
+
+  /** Confirming is permission to run, exactly as it is in the drafts dialog. */
+  const confirmTask = async (session: string, cards: DraftCard[]) => {
+    let created = 0;
+    for (const card of cards) {
+      // Sequential on purpose: creation order is the order the cards appear,
+      // and each confirm is a separate write to the same database.
+      // oxlint-disable-next-line no-await-in-loop
+      const ticket = await api.createTicket(card);
+      // oxlint-disable-next-line no-await-in-loop
+      await api.confirmTicket(ticket.id);
+      created += 1;
+    }
+    await api.planConfirmed({ created, kept: 0 }, session);
   };
 
   /**
-   * Discarding is dropping the draft, not rewriting the record: the turn that
-   * produced the cards stays in the transcript, so the reason is still there
-   * when the person asks for it again.
+   * Discarding drops the session's draft. The session row stays behind: it is
+   * the record of what was asked and answered, and it is not in anyone's way
+   * because the panel only ever reads its own conversation.
    */
-  const discardDraft = async (cards: DraftCard[]) => {
+  const discardTask = async (session: string, cards: DraftCard[]) => {
     if (cards.length === 0) return;
-    const conversation = await api.savePlan([]);
-    setPlan(conversation.plan);
+    await api.savePlan([], session);
   };
 
   // `n` is capture without reaching for the mouse, and it stays out of the way
@@ -298,11 +320,10 @@ export function App() {
       {newTaskOpen && (
         <NewTaskDialog
           busy={planning || turnStatus !== null}
-          error={planError}
           onStart={startTask}
-          onAnswer={(text, answers) => runTurn(text, () => api.send(text, answers))}
-          onConfirm={(cards) => confirm(cards.map((card) => ({ card, checked: true })))}
-          onDiscard={discardDraft}
+          onAnswer={answerTask}
+          onConfirm={confirmTask}
+          onDiscard={discardTask}
           onClose={() => setNewTaskOpen(false)}
         />
       )}

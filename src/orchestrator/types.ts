@@ -103,6 +103,13 @@ export interface TurnStatus {
  * plan is part of the conversation, not the request, because a reload in the
  * middle of a review must not throw the draft away.
  */
+/**
+ * Which surface a conversation belongs to. `panel` is the chat with the
+ * orchestrator; `task` is one new-task wizard session, which the panel must
+ * never show and never write into.
+ */
+export type ConversationKind = "panel" | "task";
+
 export interface Conversation {
   id: string;
   messages: ChatMessage[];
@@ -111,4 +118,6 @@ export interface Conversation {
   summary?: string | null;
   /** When set, the conversation id whose summary this chat inherited. */
   summaryFrom?: string | null;
+  /** The surface this conversation belongs to. Older rows read as `panel`. */
+  kind?: ConversationKind;
 }
