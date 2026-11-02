@@ -13,7 +13,7 @@ import {
 import type { DraftCard, Plan, PlanAnswer, PlanningQuestion } from "../../orchestrator/types.js";
 import { MAX_MESSAGE_CHARS } from "../../limits.js";
 import { checkSpecGaps } from "../lib/api";
-import { picksPayload, SKIP_ANSWER, type PlanPick } from "../lib/capture";
+import { isTextEntry, picksPayload, SKIP_ANSWER, type PlanPick } from "../lib/capture";
 import { cn } from "../lib/utils";
 
 /**
@@ -92,7 +92,6 @@ export function NewTaskDialog({
   const [round, setRound] = useState(0);
   const [at, setAt] = useState(0);
   const [picks, setPicks] = useState<Record<string, PlanPick | undefined>>({});
-  const [typing, setTyping] = useState<Record<string, boolean | undefined>>({});
   const [working, setWorking] = useState(false);
   const [local, setLocal] = useState<string | null>(null);
 
@@ -113,10 +112,26 @@ export function NewTaskDialog({
       setRound(asked);
       setAt(0);
       setPicks({});
-      setTyping({});
     }
     setStage(landed);
   };
+
+  /**
+   * Clicking an option and typing are one answer, and the last thing touched
+   * wins: a click clears what was typed, typing clears the click. Two half
+   * answers would have to be merged by nobody.
+   */
+  const pickOption = (optionId: string) => {
+    if (!question) return;
+    setPicks((current) => ({ ...current, [question.id]: { optionId } }));
+  };
+
+  const pickTyped = (value: string) => {
+    if (!question) return;
+    setPicks((current) => ({ ...current, [question.id]: value ? { text: value } : {} }));
+  };
+
+  const next = () => (last ? void answer() : setAt((current) => current + 1));
 
   const start = async () => {
     const said = text.trim();
@@ -187,16 +202,41 @@ export function NewTaskDialog({
     if (stage === "describe") field.current?.focus();
   }, [stage]);
 
+  /**
+   * The keyboard is the same three things the footer offers, and nothing else:
+   * `1`–`9` pick an option, `Enter` advances, `Escape` leaves. A keystroke that
+   * belongs to a field belongs to the field — typing "2" into an answer is not a
+   * shortcut, which is why the answer box is never focused for the person.
+   */
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "Escape") {
         event.preventDefault();
         onClose();
+        return;
+      }
+      if (stage !== "questions" || !question || stuck) return;
+      // The answer box and the composer own their own keys, including Enter.
+      if (isTextEntry(event.target)) return;
+
+      const digit = /^[1-9]$/.test(event.key) ? Number(event.key) : 0;
+      const option = digit > 0 ? question.options[digit - 1] : undefined;
+      if (option) {
+        event.preventDefault();
+        pickOption(option.id);
+        return;
+      }
+      // A focused button owns Enter: pressing it twice must not both press the
+      // button and advance the screen.
+      if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) {
+        event.preventDefault();
+        next();
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  });
 
   const missing = cards.flatMap((card) => checkSpecGaps(card));
 
@@ -264,25 +304,9 @@ export function NewTaskDialog({
             <QuestionStep
               question={question}
               pick={pick}
-              typing={Boolean(typing[question.id])}
-              onPick={(optionId) => {
-                setPicks((current) => ({
-                  ...current,
-                  [question.id]: { optionId, text: current[question.id]?.text },
-                }));
-                setTyping((current) => ({ ...current, [question.id]: false }));
-              }}
-              onType={() => {
-                setPicks((current) => ({
-                  ...current,
-                  [question.id]: { text: current[question.id]?.text ?? "" },
-                }));
-                setTyping((current) => ({ ...current, [question.id]: true }));
-              }}
-              onTyped={(value) =>
-                setPicks((current) => ({ ...current, [question.id]: { text: value } }))
-              }
-              onNext={() => (last ? void answer() : setAt((current) => current + 1))}
+              onPick={(optionId) => pickOption(optionId)}
+              onTyped={(value) => pickTyped(value)}
+              onNext={next}
             />
           )}
 
@@ -380,7 +404,7 @@ export function NewTaskDialog({
               <button
                 type="button"
                 disabled={stuck}
-                onClick={() => (last ? void answer() : setAt((current) => current + 1))}
+                onClick={next}
                 className="ml-auto flex items-center gap-1 rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-white disabled:opacity-30"
               >
                 {last ? "Continue" : "Next"}
@@ -460,20 +484,22 @@ function Hint({ children }: { children: ReactNode }) {
 export function QuestionStep({
   question,
   pick,
-  typing,
   onPick,
-  onType,
   onTyped,
   onNext,
 }: {
   question: PlanningQuestion;
   pick: PlanPick | undefined;
-  typing: boolean;
   onPick: (optionId: string) => void;
-  onType: () => void;
   onTyped: (value: string) => void;
   onNext: () => void;
 }) {
+  // The field is a peer of the options, not a reveal behind one: a person who
+  // has an answer the planner did not think of should not have to find a door.
+  // What it must not become is the default — so it sits below the list, in the
+  // same weight as an option, and says "or".
+  const typed = Boolean(pick?.text?.trim());
+
   return (
     <section aria-label="Question" className="space-y-2">
       <p className="text-[14px] font-medium leading-snug text-ink">{question.text}</p>
@@ -482,8 +508,8 @@ export function QuestionStep({
       </p>
 
       <div className="space-y-1 pt-1">
-        {question.options.map((option) => {
-          const picked = !typing && pick?.optionId === option.id;
+        {question.options.map((option, index) => {
+          const picked = !typed && pick?.optionId === option.id;
           return (
             <button
               key={option.id}
@@ -491,54 +517,50 @@ export function QuestionStep({
               aria-pressed={picked}
               onClick={() => onPick(option.id)}
               className={cn(
-                "block w-full rounded-md border bg-white px-2.5 py-1.5 text-left transition-colors",
+                "flex w-full items-start gap-2 rounded-md border bg-white px-2.5 py-1.5 text-left transition-colors",
                 picked ? "border-ink-faint" : "border-line hover:border-ink-faint",
               )}
             >
-              <span className="flex items-center gap-1.5 text-[13px] text-ink">
-                {option.label}
-                {option.recommended && (
-                  <span className="rounded bg-[#f1f1f3] px-1 py-0.5 text-[10px] font-medium text-ink-soft">
-                    Recommended
-                  </span>
-                )}
-              </span>
-              <span className="mt-0.5 block text-[11.5px] leading-snug text-ink-faint">
-                {option.cost}
+              {/* The number is the shortcut, so it has to be visible to be one. */}
+              <kbd className="mt-0.5 grid size-4 shrink-0 place-items-center rounded border border-line bg-canvas text-[10px] text-ink-faint tabular-nums">
+                {index + 1}
+              </kbd>
+              <span className="min-w-0">
+                <span className="flex items-center gap-1.5 text-[13px] text-ink">
+                  {option.label}
+                  {option.recommended && (
+                    <span className="rounded bg-[#f1f1f3] px-1 py-0.5 text-[10px] font-medium text-ink-soft">
+                      Recommended
+                    </span>
+                  )}
+                </span>
+                <span className="mt-0.5 block text-[11.5px] leading-snug text-ink-faint">
+                  {option.cost}
+                </span>
               </span>
             </button>
           );
         })}
-
-        <button
-          type="button"
-          aria-pressed={typing}
-          onClick={onType}
-          className={cn(
-            "block w-full rounded-md border border-dashed px-2.5 py-1.5 text-left text-[13px] text-ink-soft transition-colors",
-            typing ? "border-ink-faint" : "border-line hover:border-ink-faint",
-          )}
-        >
-          Something else — type it
-        </button>
       </div>
 
-      {typing && (
+      <label className="block pt-0.5">
+        <span className="text-[11px] text-ink-faint">or say it in your own words</span>
         <input
-          autoFocus
           value={pick?.text ?? ""}
           aria-label="Your answer"
-          placeholder="Say it in your own words…"
+          placeholder={`None of these — ${question.text.replace(/\?$/, "").toLowerCase()}`}
           onChange={(event) => onTyped(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              onNext();
-            }
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            onNext();
           }}
-          className="w-full rounded-md border border-line bg-white px-2.5 py-1.5 text-[13px] text-ink outline-none focus:border-ink-faint"
+          className={cn(
+            "mt-0.5 w-full rounded-md border bg-white px-2.5 py-1.5 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint",
+            typed ? "border-ink-faint" : "border-line focus:border-ink-faint",
+          )}
         />
-      )}
+      </label>
     </section>
   );
 }
