@@ -46,9 +46,9 @@ npx zelio
 
 A board opens in your browser. Everything stays on your machine — your repo, your keys, your harness, your model.
 
-**1. Capture.** Type a wish: "emails should have digests." No form, no schema. Wishes are free-form on purpose; the cost of capturing should be near zero.
+**1. Capture.** Describe the work: "emails should have digests." No form, no schema — a sentence, or a paragraph. The planner reads the repo and asks the few decisions it cannot make for you, one at a time, each option carrying what it costs. Wishes are free-form on purpose; the cost of capturing should be near zero.
 
-**2. Promote.** A wish becomes a ticket when it's worth doing. The ticket carries what an agent actually needs: goal, out of scope, acceptance criteria, likely files, and which profile should do it. You or the orchestrator can do the promoting.
+**2. Promote.** The planner writes the ticket for you — goal, out of scope, acceptance criteria, likely files, and which profile should do it — and you confirm or discard it in the same dialog. Nothing is drafted from your taste alone, and no field is one you had to fill in.
 
 **3. Assign.** Pick a profile from the right-hand panel. A `touches_repo` flag on the profile decides whether it competes for a slot with the other code agents. Assigning is not starting.
 

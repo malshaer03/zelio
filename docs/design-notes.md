@@ -305,6 +305,25 @@ The dwell throttle matters more here than in the panel: six fast reads would oth
 
 **Open.** Does a failed step keep its output forever, or only until the diff lands and Review becomes the place to look?
 
+## 23. Capture is a wizard, and it stays open
+
+**Decision.** The new-task dialog is a conversation held in one place, driven by the planner: describe the task in one box → answer its questions one screen at a time (click an option, or type your own) with **Back** and **Next** → read the card it wrote, every field editable → **Confirm** or **Discard**. The dialog stays open for all of it.
+
+**Why.** Capture used to be one line that closed the modal on Enter and moved the person to the side panel, which is where the questions then arrived. One thought, two surfaces, and a hop in between — the dialog is the place the person said what they wanted, so it is the place to finish the sentence. The 120-character cap was the same mistake in miniature: it is a title's cap, and a person with a paragraph of intent had to compress it or lose it, so the box now takes a message (4000, one cap shared by the box and the route).
+
+**Notes.**
+
+- **One turn per round, not per question.** Three clicked answers are one message, and the reviewer's answers ride along as structured `PlanAnswer`s so the card records `person chose …` rather than trusting the model to remember.
+- **Two rounds, then the card.** A third round is a ticket problem (§3 already says a card with more than two flags is the problem, not the question set).
+- **"Not sure" is a payload.** Sending `no preference — use your judgement` is a real answer the planner can act on; a dead-end question is what makes people abandon capture entirely.
+- **Typing is always offered.** The options are the planner's guesses from repo evidence; the last option is the person's own words, because a list that has no exit is a form.
+- **Closing is not discarding.** Esc and the close button leave the cards as drafts in the panel — "not yet" is not "no". Discard is the explicit one, and it drops the draft while keeping the turn in the transcript.
+- **No field the planner could have written.** Title, goal, out-of-scope, acceptance and files all arrive filled in. Editing is correction, not authoring.
+
+**Tension, named.** The README says capture should cost near zero and every field is a reason to write the task down later instead of now. The wizard is the opposite shape, and the reason it is not that failure is the guard above: the person is never asked to author the spec, only to decide the things the planner could not. What changed is where capture _ends_, not what it costs — the first box is still one sentence.
+
+**Open.** Does Confirm stay "everything on screen" when there are three cards? A wizard that runs three cards on one click is the "check all" that PLAN.md §3 refuses for the drafts dialog.
+
 ## Open questions, collected
 
 1. Does the review inbox replace the board as the landing view?
@@ -317,3 +336,4 @@ The dwell throttle matters more here than in the panel: six fast reads would oth
 8. Does the relay run in Zelio's Cloudflare, or the customer's own account? E2E makes the answer less load-bearing.
 9. Does a retry count toward the three-round-trips rule, or is "stalled twice" its own signal?
 10. Does a failed step's output outlive the run, or is the diff enough once the card reaches Review?
+11. Does the new-task wizard confirm every card on screen, or per-card when a turn produces more than one?

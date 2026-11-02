@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
+import { MAX_MESSAGE_CHARS } from "../src/limits.js";
 import { buildPrompt } from "../src/orchestrator/runtime.js";
 import type { DraftCard, Plan, PlanMode } from "../src/orchestrator/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
+import { nextStage } from "../src/web/components/new-task.js";
 
 const PORT = 7430;
 const HOST = `127.0.0.1:${PORT}`;
@@ -58,14 +60,14 @@ describe("one line into the planner", () => {
     });
 
     const response = await post(app, "/api/orchestrator/intent", token, {
-      title: "digests should be weekly",
+      text: "digests should be weekly",
     });
 
     expect(response.status).toBe(200);
     const body = (await response.json()) as { conversation: Turn };
     expect(body.conversation.plan?.cards).toHaveLength(1);
     // One turn, and it is the new-task turn: the planner is told the person
-    // typed a line and pressed Enter, which is not how a conversation starts.
+    // described the work rather than arriving mid-conversation.
     expect(modes).toEqual(["new-task"]);
     expect(body.conversation.messages[0]).toEqual({
       role: "user",
@@ -76,22 +78,48 @@ describe("one line into the planner", () => {
     expect(db.listTickets()).toEqual([]);
   });
 
-  it("refuses a title with nothing in it", async () => {
+  it("refuses a description with nothing in it", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
     const app = createApp({ db, token, port: PORT });
-    const response = await post(app, "/api/orchestrator/intent", token, { title: "   " });
+    const response = await post(app, "/api/orchestrator/intent", token, { text: "   " });
 
     expect(response.status).toBe(400);
     expect(db.stats().messages).toBe(0);
   });
 
-  it("refuses a title that is a paragraph", async () => {
+  it("takes a paragraph, and keeps its line breaks", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const seen: string[] = [];
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      plan: async (messages) => {
+        seen.push(messages.at(-1)?.content ?? "");
+        return { reply: "Drafted it.", questions: [], cards: [card()] };
+      },
+    });
+
+    const said = [
+      "Digests should be weekly, not daily.",
+      "They should go out Monday morning, and only to people who opted in.",
+    ].join("\n");
+    const response = await post(app, "/api/orchestrator/intent", token, { text: said });
+
+    expect(response.status).toBe(200);
+    // A description is not a title: the planner reads what the person wrote,
+    // including the shape they wrote it in.
+    expect(seen[0]).toBe(`(new task) ${said}`);
+  });
+
+  it("refuses a description that is a message-length essay", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
     const app = createApp({ db, token, port: PORT, plan: async () => empty });
     const response = await post(app, "/api/orchestrator/intent", token, {
-      title: "x".repeat(121),
+      text: "x".repeat(MAX_MESSAGE_CHARS + 1),
     });
 
     expect(response.status).toBe(400);
@@ -117,12 +145,12 @@ describe("one line into the planner", () => {
       },
     });
 
-    const first = post(app, "/api/orchestrator/intent", token, { title: "weekly digests" });
+    const first = post(app, "/api/orchestrator/intent", token, { text: "weekly digests" });
     // The first turn is parked inside the planner, which is exactly the window
     // a second Enter would race into.
     await new Promise((resolve) => setTimeout(resolve, 10));
     const second = await post(app, "/api/orchestrator/intent", token, {
-      title: "also weekly digests",
+      text: "also weekly digests",
     });
 
     expect(second.status).toBe(409);
@@ -134,7 +162,7 @@ describe("one line into the planner", () => {
 });
 
 describe("the new-task directive", () => {
-  it("tells the planner that a typed line is all the context there is", () => {
+  it("tells the planner that a description is all the context there is", () => {
     const prompt = buildPrompt(
       [{ role: "user", content: "(new task) digests should be weekly" }],
       "",
@@ -145,7 +173,9 @@ describe("the new-task directive", () => {
     );
 
     expect(prompt).toContain("<new-task>");
-    expect(prompt).toContain("drafts dialog");
+    // The card comes back in the dialog the person is already in, so the
+    // planner is not asked to point at a surface that is behind it.
+    expect(prompt).toContain("confirm or discard");
   });
 
   it("stays out of ordinary conversation", () => {
@@ -193,7 +223,7 @@ describe("answering a question", () => {
       },
     });
 
-    await post(app, "/api/orchestrator/intent", token, { title: "weekly digests" });
+    await post(app, "/api/orchestrator/intent", token, { text: "weekly digests" });
     const response = await post(app, "/api/orchestrator/messages", token, {
       text: "reuse it",
       answers: [{ questionId: "q1", optionId: "q1o1" }],
@@ -221,7 +251,7 @@ describe("answering a question", () => {
         return turn === 1 ? asked : { reply: "Drafted.", questions: [], cards: [card()] };
       },
     });
-    await post(app, "/api/orchestrator/intent", token, { title: "weekly digests" });
+    await post(app, "/api/orchestrator/intent", token, { text: "weekly digests" });
     const response = await post(app, "/api/orchestrator/messages", token, {
       text: answers ? "reuse it" : "no preference",
       ...(answers ? { answers } : {}),
@@ -252,7 +282,7 @@ describe("answering a question", () => {
       },
     });
 
-    await post(app, "/api/orchestrator/intent", token, { title: "weekly digests" });
+    await post(app, "/api/orchestrator/intent", token, { text: "weekly digests" });
     const response = await post(app, "/api/orchestrator/messages", token, {
       text: "that one",
       answers: [{ questionId: "nope", optionId: "gone" }],
@@ -261,5 +291,39 @@ describe("answering a question", () => {
     const body = (await response.json()) as { conversation: Turn };
     expect(response.status).toBe(200);
     expect(body.conversation.plan?.cards[0]!.decided).toEqual([]);
+  });
+});
+
+describe("the wizard's next step", () => {
+  const asked: Plan = {
+    reply: "Which table?",
+    cards: [card()],
+    questions: [
+      {
+        id: "q1",
+        text: "Reuse the digests table or add one?",
+        derived: false,
+        options: [{ id: "q1o1", label: "Reuse it", cost: "+40 lines", recommended: true }],
+      },
+    ],
+  };
+
+  it("asks before it shows the card, because an answer can change it", () => {
+    expect(nextStage(asked, 0)).toBe("questions");
+  });
+
+  it("stops asking after two rounds and shows the card", () => {
+    // A third round is a ticket problem, not a question problem.
+    expect(nextStage(asked, 1)).toBe("questions");
+    expect(nextStage(asked, 2)).toBe("review");
+  });
+
+  it("goes straight to the card when there is nothing to ask", () => {
+    expect(nextStage({ ...asked, questions: [] }, 0)).toBe("review");
+  });
+
+  it("says so plainly when a turn produced neither", () => {
+    expect(nextStage({ reply: "Tell me more.", questions: [], cards: [] }, 0)).toBe("empty");
+    expect(nextStage(null, 0)).toBe("empty");
   });
 });

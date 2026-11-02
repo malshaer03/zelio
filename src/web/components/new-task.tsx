@@ -1,72 +1,662 @@
-import { useState } from "react";
-import { CornerDownLeft, Plus } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  CornerDownLeft,
+  Loader2,
+  Plus,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
+
+import type { DraftCard, Plan, PlanAnswer, PlanningQuestion } from "../../orchestrator/types.js";
+import { MAX_MESSAGE_CHARS } from "../../limits.js";
+import { checkSpecGaps } from "../lib/api";
+import { picksPayload, SKIP_ANSWER, type PlanPick } from "../lib/capture";
+import { cn } from "../lib/utils";
 
 /**
- * Capture costs one line. There is no second field on purpose: a title is
- * enough to start the planner, and every field added here is a reason to write
- * the task down later instead of now. The spec is the planner's job, the gate is
- * the drafts dialog's job, and this is neither.
+ * Capture is a conversation, not a field.
+ *
+ * The wizard is the same planner the panel talks to, held in one place: describe
+ * the task, answer what the planner cannot decide alone, read the card it wrote,
+ * confirm or discard. It stays open because the work is a sequence — closing on
+ * Enter was throwing the person back to a board that had nothing on it yet —
+ * and because the questions are the part that needs an answer, so they should
+ * not arrive somewhere else on the screen.
+ *
+ * Two rules keep this from becoming a form. The person never types anything the
+ * planner could have written (title, goal, scope, criteria all arrive filled
+ * in), and everything typed is editable on the last step, because a generated
+ * field is a draft until someone confirms it.
  */
+
+/** Two rounds of questions, then the card. A third round is a ticket problem. */
+const MAX_ROUNDS = 2;
+
+export type WizardStage = "describe" | "questions" | "review" | "empty";
+
+/**
+ * Where the wizard goes after a turn. Kept as a pure function because it is the
+ * one piece of wizard state worth a test: every other branch is a rendering.
+ *
+ * A question left over when the rounds run out is not lost: it stays on the
+ * plan, so the panel behind the dialog is still asking it once the wizard closes.
+ */
+export function nextStage(plan: Plan | null, answered: number): WizardStage {
+  if (plan && plan.questions.length > 0 && answered < MAX_ROUNDS) return "questions";
+  if (plan && plan.cards.length > 0) return "review";
+  return "empty";
+}
+
+const message = (cause: unknown, fallback: string): string =>
+  cause instanceof Error ? cause.message : fallback;
+
 export function NewTaskDialog({
-  onSubmit,
+  busy,
+  error,
+  onStart,
+  onAnswer,
+  onConfirm,
+  onDiscard,
   onClose,
 }: {
-  onSubmit: (title: string) => void;
+  /** A turn is already in flight, so the wizard must not start a second one. */
+  busy: boolean;
+  error: string | null;
+  /** One description in; the planner's first plan back. */
+  onStart: (text: string) => Promise<Plan | null>;
+  onAnswer: (text: string, answers: PlanAnswer[]) => Promise<Plan | null>;
+  onConfirm: (cards: DraftCard[]) => Promise<void>;
+  onDiscard: (cards: DraftCard[]) => Promise<void>;
   onClose: () => void;
 }) {
-  const [title, setTitle] = useState("");
+  const [stage, setStage] = useState<WizardStage>("describe");
+  const [text, setText] = useState("");
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [cards, setCards] = useState<DraftCard[]>([]);
+  const [round, setRound] = useState(0);
+  const [at, setAt] = useState(0);
+  const [picks, setPicks] = useState<Record<string, PlanPick | undefined>>({});
+  const [typing, setTyping] = useState<Record<string, boolean | undefined>>({});
+  const [working, setWorking] = useState(false);
+  const [local, setLocal] = useState<string | null>(null);
 
-  const submit = () => {
-    const text = title.trim();
-    if (!text) return;
-    onSubmit(text);
+  const questions = stage === "questions" ? (plan?.questions ?? []) : [];
+  const question: PlanningQuestion | undefined = questions[at];
+  const last = at >= questions.length - 1;
+  const pick = question ? picks[question.id] : undefined;
+  const stuck = working || busy;
+
+  /** Where the turn landed, whatever door it came through. */
+  const advance = (next: Plan | null, asked: number) => {
+    setPlan(next);
+    setLocal(null);
+    setCards(next?.cards ?? []);
+    const landed = nextStage(next, asked);
+    if (landed === "questions") {
+      setRound(asked);
+      setAt(0);
+      setPicks({});
+      setTyping({});
+    }
+    setStage(landed);
   };
 
+  const start = async () => {
+    const said = text.trim();
+    if (!said || stuck) return;
+    setWorking(true);
+    setLocal(null);
+    try {
+      advance(await onStart(said), 0);
+    } catch (cause) {
+      setLocal(message(cause, "the planner could not start"));
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  // One turn per round, not per question: three clicked answers are one message,
+  // and sending them one at a time would cost three trips and three drafts.
+  const answer = async (skip = false) => {
+    if (stuck) return;
+    const payload = skip
+      ? { text: SKIP_ANSWER, answers: [] as PlanAnswer[] }
+      : picksPayload(questions, picks);
+    setWorking(true);
+    setLocal(null);
+    try {
+      advance(await onAnswer(payload.text, payload.answers), round + 1);
+    } catch (cause) {
+      setLocal(message(cause, "the planner could not take that answer"));
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const confirm = async () => {
+    if (stuck) return;
+    setWorking(true);
+    setLocal(null);
+    try {
+      await onConfirm(cards);
+      onClose();
+    } catch (cause) {
+      setLocal(message(cause, "could not create those tickets"));
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const discard = async () => {
+    if (working) return;
+    setWorking(true);
+    try {
+      await onDiscard(cards);
+    } catch {
+      // Whatever is left on the board is still a draft, and a draft is not a
+      // ticket: failing to drop it costs the person a click, not a run.
+    } finally {
+      setWorking(false);
+      onClose();
+    }
+  };
+
+  // A step is a screen, so the thing it is asking you to do has the focus.
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (stage === "describe") field.current?.focus();
+  }, [stage]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const shown = local ?? error;
+  const missing = cards.flatMap((card) => checkSpecGaps(card));
+
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/20 p-4 pt-[16vh]"
-      onMouseDown={onClose}
-    >
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-[rgb(16_18_25/0.28)] p-4 pt-[12vh]">
       <div
         role="dialog"
         aria-modal="true"
         aria-label="New task"
-        className="w-full max-w-lg overflow-hidden rounded-xl border border-line bg-surface shadow-xl"
-        onMouseDown={(event) => event.stopPropagation()}
+        data-stage={stage}
+        className="flex max-h-[78vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-xl"
       >
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            submit();
-          }}
-        >
-          <label className="flex items-center gap-2 px-3.5 py-3">
-            <Plus className="size-4 shrink-0 text-ink-faint" />
-            <input
-              autoFocus
-              value={title}
-              maxLength={120}
-              aria-label="Task title"
-              placeholder="What needs doing?"
-              onChange={(event) => setTitle(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  onClose();
-                }
-              }}
-              className="w-full bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-faint"
-            />
-          </label>
-          <div className="flex items-center gap-1.5 border-t border-line px-3.5 py-2 text-[11.5px] text-ink-faint">
-            <CornerDownLeft className="size-3.5" />
-            Enter to draft · Esc to cancel
-            <span className="ml-auto hidden sm:inline">
-              The planner asks at most three questions.
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4">
+          <span className="grid size-6 place-items-center rounded-md bg-[#f1f1f3]">
+            <Sparkles className="size-3.5 text-ink-soft" />
+          </span>
+          <h2 className="text-[13.5px] font-semibold text-ink">{heading(stage, cards.length)}</h2>
+          {stage === "questions" && questions.length > 0 && (
+            <span className="text-[12px] text-ink-faint tabular-nums">
+              question {at + 1} of {questions.length}
             </span>
-          </div>
-        </form>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="ml-auto grid size-7 place-items-center rounded-md text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+            aria-label="Close new task"
+          >
+            <X className="size-4" />
+          </button>
+        </header>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+          {stage === "describe" && (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void start();
+              }}
+            >
+              <label className="flex items-start gap-2">
+                <Plus className="mt-2 size-4 shrink-0 text-ink-faint" />
+                <textarea
+                  ref={field}
+                  autoFocus
+                  rows={4}
+                  value={text}
+                  maxLength={MAX_MESSAGE_CHARS}
+                  aria-label="Describe the task"
+                  placeholder="What needs doing? A sentence is enough — the planner asks about the rest, and writes the title, scope and criteria for you."
+                  onChange={(event) => setText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      void start();
+                    }
+                  }}
+                  className="max-h-48 w-full resize-none bg-transparent text-[14px] leading-relaxed text-ink outline-none placeholder:text-ink-faint"
+                />
+              </label>
+            </form>
+          )}
+
+          {stage === "questions" && question && (
+            <QuestionStep
+              question={question}
+              pick={pick}
+              typing={Boolean(typing[question.id])}
+              onPick={(optionId) => {
+                setPicks((current) => ({
+                  ...current,
+                  [question.id]: { optionId, text: current[question.id]?.text },
+                }));
+                setTyping((current) => ({ ...current, [question.id]: false }));
+              }}
+              onType={() => {
+                setPicks((current) => ({
+                  ...current,
+                  [question.id]: { text: current[question.id]?.text ?? "" },
+                }));
+                setTyping((current) => ({ ...current, [question.id]: true }));
+              }}
+              onTyped={(value) =>
+                setPicks((current) => ({ ...current, [question.id]: { text: value } }))
+              }
+              onNext={() => (last ? void answer() : setAt((current) => current + 1))}
+            />
+          )}
+
+          {stage === "review" && (
+            <div className="space-y-3">
+              <p className="text-[12.5px] leading-snug text-ink-soft">
+                {plan?.reply?.trim() || "Here is what I would run."} Everything below is editable —
+                nothing starts until you confirm.
+              </p>
+              {cards.map((card, index) => (
+                <CardSheet
+                  key={card.id || index}
+                  card={card}
+                  index={index}
+                  total={cards.length}
+                  onChange={(patch) =>
+                    setCards((current) =>
+                      current.map((item, i) => (i === index ? { ...item, ...patch } : item)),
+                    )
+                  }
+                />
+              ))}
+            </div>
+          )}
+
+          {stage === "empty" && (
+            <div className="space-y-2 py-2">
+              <p className="text-[13px] leading-relaxed text-ink">
+                {plan?.reply?.trim() || "I could not turn that into a card."}
+              </p>
+              <p className="text-[12px] leading-snug text-ink-faint">
+                Nothing was created. Say it another way, or add what a finished version would look
+                like.
+              </p>
+            </div>
+          )}
+
+          {working && (
+            <p
+              className="flex items-center gap-2 pt-2 text-[12.5px] text-ink-faint"
+              aria-live="polite"
+            >
+              <Loader2 className="size-3.5 animate-spin" />
+              <span className="shimmer-text">Reading the repo and writing the card…</span>
+            </p>
+          )}
+
+          {shown && (
+            <p className="mt-2 rounded-md border border-red-200 bg-red-50 px-2.5 py-2 text-[12.5px] text-red-800">
+              {shown}
+            </p>
+          )}
+        </div>
+
+        <footer className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-2.5">
+          {stage === "describe" && (
+            <>
+              <Hint>
+                <CornerDownLeft className="size-3.5" />
+                Enter to start · Shift+Enter for a new line
+              </Hint>
+              <button
+                type="button"
+                disabled={stuck || !text.trim()}
+                onClick={() => void start()}
+                className="ml-auto rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-white disabled:opacity-30"
+              >
+                Start
+              </button>
+            </>
+          )}
+
+          {stage === "questions" && (
+            <>
+              <button
+                type="button"
+                disabled={at === 0 || stuck}
+                onClick={() => setAt((current) => Math.max(0, current - 1))}
+                className="flex items-center gap-1 rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-[#f1f1f3] disabled:opacity-30"
+              >
+                <ArrowLeft className="size-3.5" />
+                Back
+              </button>
+              {/* An unanswered question is not a blocker: the planner drafts
+                  anyway, and a card is easier to correct than a question. */}
+              <button
+                type="button"
+                disabled={stuck}
+                onClick={() => void answer(true)}
+                className="rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-[#f1f1f3] disabled:opacity-30"
+                title="Send the rest of the answers and let the planner choose"
+              >
+                Not sure
+              </button>
+              <button
+                type="button"
+                disabled={stuck}
+                onClick={() => (last ? void answer() : setAt((current) => current + 1))}
+                className="ml-auto flex items-center gap-1 rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-white disabled:opacity-30"
+              >
+                {last ? "Continue" : "Next"}
+                <ArrowRight className="size-3.5" />
+              </button>
+            </>
+          )}
+
+          {stage === "review" && (
+            <>
+              <Hint>
+                {missing.length > 0
+                  ? `${missing.length} field${missing.length === 1 ? "" : "s"} still missing`
+                  : `${cards.length} card${cards.length === 1 ? "" : "s"} · starts as soon as you confirm`}
+              </Hint>
+              <button
+                type="button"
+                disabled={stuck}
+                onClick={() => void discard()}
+                className="ml-auto flex items-center gap-1 rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-[#f1f1f3] disabled:opacity-30"
+              >
+                <Trash2 className="size-3.5" />
+                Discard
+              </button>
+              <button
+                type="button"
+                disabled={stuck || cards.length === 0 || missing.length > 0}
+                onClick={() => void confirm()}
+                className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-white disabled:opacity-30"
+              >
+                {working ? "Creating…" : "Confirm"}
+              </button>
+            </>
+          )}
+
+          {stage === "empty" && (
+            <>
+              <Hint>Nothing was created.</Hint>
+              <button
+                type="button"
+                disabled={stuck}
+                onClick={() => setStage("describe")}
+                className="ml-auto rounded-md border border-line px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-[#f1f1f3] disabled:opacity-30"
+              >
+                Rewrite it
+              </button>
+            </>
+          )}
+        </footer>
       </div>
     </div>
+  );
+}
+
+function heading(stage: WizardStage, cards: number): string {
+  switch (stage) {
+    case "questions":
+      return "A decision before I draft";
+    case "review":
+      return cards === 1 ? "Review the card" : `Review ${cards} cards`;
+    case "empty":
+      return "Not enough to go on";
+    default:
+      return "New task";
+  }
+}
+
+function Hint({ children }: { children: ReactNode }) {
+  return <span className="flex items-center gap-1.5 text-[11.5px] text-ink-faint">{children}</span>;
+}
+
+/**
+ * One question, one screen. The options are the ones the planner derived, each
+ * with what it costs; "something else" is always the last option, because the
+ * planner's list is a guess and the person's own words are not.
+ */
+export function QuestionStep({
+  question,
+  pick,
+  typing,
+  onPick,
+  onType,
+  onTyped,
+  onNext,
+}: {
+  question: PlanningQuestion;
+  pick: PlanPick | undefined;
+  typing: boolean;
+  onPick: (optionId: string) => void;
+  onType: () => void;
+  onTyped: (value: string) => void;
+  onNext: () => void;
+}) {
+  return (
+    <section aria-label="Question" className="space-y-2">
+      <p className="text-[14px] font-medium leading-snug text-ink">{question.text}</p>
+      <p className="text-[11.5px] leading-snug text-ink-faint">
+        {question.derived && question.evidence ? question.evidence : "my guess, not the repo"}
+      </p>
+
+      <div className="space-y-1 pt-1">
+        {question.options.map((option) => {
+          const picked = !typing && pick?.optionId === option.id;
+          return (
+            <button
+              key={option.id}
+              type="button"
+              aria-pressed={picked}
+              onClick={() => onPick(option.id)}
+              className={cn(
+                "block w-full rounded-md border bg-white px-2.5 py-1.5 text-left transition-colors",
+                picked ? "border-ink-faint" : "border-line hover:border-ink-faint",
+              )}
+            >
+              <span className="flex items-center gap-1.5 text-[13px] text-ink">
+                {option.label}
+                {option.recommended && (
+                  <span className="rounded bg-[#f1f1f3] px-1 py-0.5 text-[10px] font-medium text-ink-soft">
+                    Recommended
+                  </span>
+                )}
+              </span>
+              <span className="mt-0.5 block text-[11.5px] leading-snug text-ink-faint">
+                {option.cost}
+              </span>
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          aria-pressed={typing}
+          onClick={onType}
+          className={cn(
+            "block w-full rounded-md border border-dashed px-2.5 py-1.5 text-left text-[13px] text-ink-soft transition-colors",
+            typing ? "border-ink-faint" : "border-line hover:border-ink-faint",
+          )}
+        >
+          Something else — type it
+        </button>
+      </div>
+
+      {typing && (
+        <input
+          autoFocus
+          value={pick?.text ?? ""}
+          aria-label="Your answer"
+          placeholder="Say it in your own words…"
+          onChange={(event) => onTyped(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              onNext();
+            }
+          }}
+          className="w-full rounded-md border border-line bg-white px-2.5 py-1.5 text-[13px] text-ink outline-none focus:border-ink-faint"
+        />
+      )}
+    </section>
+  );
+}
+
+/**
+ * The card the planner wrote, as fields. It is a sheet rather than a summary on
+ * purpose: the person is agreeing to run this, and every line here is something
+ * an agent will act on.
+ */
+export function CardSheet({
+  card,
+  index,
+  total,
+  onChange,
+}: {
+  card: DraftCard;
+  index: number;
+  total: number;
+  onChange: (patch: Partial<DraftCard>) => void;
+}) {
+  const gaps = checkSpecGaps(card);
+
+  return (
+    <div
+      className={cn(
+        "rounded-lg border bg-canvas p-2.5",
+        gaps.length ? "border-dashed border-amber-300" : "border-line",
+      )}
+    >
+      {total > 1 && (
+        <p className="pb-1 text-[11px] font-medium uppercase tracking-wide text-ink-faint">
+          Card {index + 1} of {total}
+        </p>
+      )}
+      <div className="space-y-2">
+        <Field label="Title" value={card.title} onChange={(value) => onChange({ title: value })} />
+        <Field label="Goal" value={card.goal} multiline onChange={(goal) => onChange({ goal })} />
+        <Field
+          label="Out of scope"
+          value={card.out_of_scope}
+          multiline
+          onChange={(out_of_scope) => onChange({ out_of_scope })}
+        />
+        <Field
+          label="Acceptance criteria"
+          value={card.acceptance}
+          multiline
+          rows={3}
+          onChange={(acceptance) => onChange({ acceptance })}
+        />
+        <Field
+          label="Likely files"
+          value={card.likely_files.join(", ")}
+          onChange={(value) =>
+            onChange({
+              likely_files: value
+                .split(",")
+                .map((item) => item.trim())
+                .filter(Boolean),
+            })
+          }
+        />
+      </div>
+
+      {card.assumed.length > 0 && (
+        <ul className="mt-2 space-y-0.5 border-t border-line pt-1.5">
+          {card.assumed.map((line) => (
+            <li key={line} className="text-[11px] leading-snug text-amber-800">
+              assumed · {line}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {card.decided.length > 0 && (
+        <ul className="mt-1.5 space-y-0.5 border-t border-line pt-1.5">
+          {card.decided.map((line) => (
+            <li key={line} className="text-[11px] leading-snug text-emerald-800">
+              you chose · {line}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {card.rationale && (
+        <p className="mt-1.5 border-t border-line pt-1.5 text-[11px] leading-snug text-ink-faint">
+          {card.rationale}
+        </p>
+      )}
+
+      {gaps.length > 0 && (
+        <p className="mt-1.5 text-[11px] leading-snug text-amber-800">
+          Needs {gaps.join(", ")} before it can run.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Field({
+  label,
+  value,
+  multiline,
+  rows = 2,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  multiline?: boolean;
+  rows?: number;
+  onChange: (value: string) => void;
+}) {
+  const className =
+    "w-full resize-none rounded-md border border-line bg-white px-2 py-1.5 text-[12.5px] leading-snug text-ink outline-none focus:border-ink-faint";
+
+  return (
+    <label className="block space-y-0.5">
+      <span className="text-[10.5px] font-medium uppercase tracking-wide text-ink-faint">
+        {label}
+      </span>
+      {multiline ? (
+        <textarea
+          value={value}
+          rows={rows}
+          onChange={(event) => onChange(event.target.value)}
+          className={className}
+        />
+      ) : (
+        <input
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          className={className}
+        />
+      )}
+    </label>
   );
 }

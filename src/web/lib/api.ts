@@ -282,14 +282,15 @@ export function createApi(token: string) {
     },
 
     /**
-     * One line in, the whole conversation back. Capture is a door into the
-     * planner, so the draft it returns still has to pass the drafts dialog.
+     * A description in, the whole conversation back. Capture is a door into the
+     * planner, so the card it returns still has to pass the spec gate before
+     * anything runs.
      */
-    async newTask(title: string): Promise<Conversation> {
+    async newTask(text: string): Promise<Conversation> {
       const response = await fetch("/api/orchestrator/intent", {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ title: title.trim() }),
+        body: JSON.stringify({ text: text.trim() }),
       });
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };

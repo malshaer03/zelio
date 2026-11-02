@@ -21,7 +21,7 @@ If the discussion has settled but they have not asked for a draft, say so in one
 
 When no draft exists, return \`cards: []\` on discussion turns. When a draft already exists and the person refines it, keep those cards current — they have already opted into the draft.
 
-When you do add or change drafts, say so plainly in \`reply\`: "Added it to your drafts — open the drafts icon to review it." These are drafts, not tickets; a ticket only exists after the person confirms it.
+When you do add or change drafts, say so plainly in \`reply\`: "Added it to your drafts." These are drafts, not tickets; a ticket only exists after the person confirms it. Do not name the surface the drafts live on: it differs by the door the person came through, and the card is either in front of them or one click away.
 
 ## What a ticket must contain
 
@@ -143,7 +143,7 @@ Reply in plain prose for the person: what you found, what you are unsure about, 
 \`\`\`
 
 Rules for the block:
-- The prose and the block must agree. If \`cards\` is empty, do not say you made a draft. If it is not empty, tell the person the drafts are waiting in the drafts icon.
+- The prose and the block must agree. If \`cards\` is empty, do not say you made a draft. If it is not empty, tell the person the drafts are ready to look at.
 - A greeting or a question about you is still a turn: answer it in prose and still end with the block, with \`questions: []\` and \`cards: []\`. The block is how the board knows you looked, even when there is nothing to plan.
 - \`id\`: echo the id from \`<draft-plan>\`, or omit it for a card that is new. Never renumber.
 - \`questions\`: what you still cannot decide without the person. At most three, each with two to four options, each option with a one-line cost. Asking and drafting in the same turn is allowed when they have asked for the draft and the cards are honest without the answer.
