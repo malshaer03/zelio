@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import type { RunStatus, Ticket } from "../src/web/lib/api.js";
-import { TicketPanel } from "../src/web/components/ticket-panel.js";
+import { TicketPanel, type TicketTab } from "../src/web/components/ticket-panel.js";
 
 function ticket(patch: Partial<Ticket> = {}): Ticket {
   return {
@@ -37,13 +37,14 @@ function run(patch: Partial<RunStatus> = {}): RunStatus {
   };
 }
 
-const panel = (ticketPatch: Partial<Ticket> = {}, currentRun?: RunStatus) =>
+const panel = (ticketPatch: Partial<Ticket> = {}, currentRun?: RunStatus, initialTab?: TicketTab) =>
   renderToStaticMarkup(
     createElement(TicketPanel, {
       ticket: ticket(ticketPatch),
       comments: [],
       run: currentRun,
       onClose: () => undefined,
+      initialTab,
     }),
   );
 
@@ -58,17 +59,32 @@ describe("the ticket panel", () => {
     expect(html).not.toContain("fixed inset-0");
   });
 
+  it("gives the drawer the design's four tabs", () => {
+    const html = panel();
+
+    expect(html).toContain('role="tablist"');
+    for (const label of ["Overview", "Activity", "Changes", "Specs"]) {
+      expect(html).toContain(label);
+    }
+    expect(html).toContain('aria-selected="true"');
+    expect(html).toContain("Agent summary");
+    expect(html).toContain("File changes");
+  });
+
   it("carries the ticket's state and spec in one place", () => {
-    const html = panel({ state: "blocked" });
+    const html = panel({ state: "blocked" }, undefined, "specs");
 
     expect(html).toContain('data-state="blocked"');
     expect(html).toContain("Show a ticket beside the board");
-    expect(html).toContain("Spec");
     expect(html).toContain('data-ticket-field="Goal"');
   });
 
   it("shows the run as the planner's trace, not a terminal tail", () => {
-    const html = panel({ state: "in_progress" }, run({ tail: ["$ pnpm test", "PASS"] }));
+    const html = panel(
+      { state: "in_progress" },
+      run({ tail: ["$ pnpm test", "PASS"] }),
+      "activity",
+    );
 
     expect(html).toContain("Reading src/server/app.ts");
     expect(html).toContain("data-run-trace");
@@ -85,6 +101,7 @@ describe("the ticket panel", () => {
         phase: "failed",
         error: "the agent finished without reporting a status",
       }),
+      "activity",
     );
 
     expect(html).toContain("No status reported");
@@ -94,6 +111,6 @@ describe("the ticket panel", () => {
   });
 
   it("says there is no run rather than leaving an empty trace", () => {
-    expect(panel()).toContain("No active run.");
+    expect(panel({}, undefined, "activity")).toContain("No active run.");
   });
 });

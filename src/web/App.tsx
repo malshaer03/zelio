@@ -10,7 +10,7 @@ import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
 import { NewTaskDialog, type TaskTurn } from "./components/new-task";
 import { PlanPanel } from "./components/plan-panel";
-import { TicketPanel } from "./components/ticket-panel";
+import { TicketDrawer } from "./components/ticket-panel";
 import { TokenGate } from "./components/token-gate";
 import { TopBar } from "./components/top-bar";
 
@@ -284,15 +284,7 @@ export function App() {
           ))}
         </main>
 
-        {selectedTicket ? (
-          <TicketPanel
-            key={selectedTicket.id}
-            ticket={selectedTicket}
-            comments={comments[selectedTicket.id] ?? []}
-            run={runStatuses[selectedTicket.id]}
-            onClose={() => setSelectedTicketId(null)}
-          />
-        ) : panelOpen ? (
+        {panelOpen ? (
           <PlanPanel
             messages={messages}
             plan={plan}
@@ -335,6 +327,16 @@ export function App() {
           onConfirm={confirmTask}
           onDiscard={discardTask}
           onClose={() => setNewTaskOpen(false)}
+        />
+      )}
+
+      {selectedTicket && (
+        <TicketDrawer
+          key={selectedTicket.id}
+          ticket={selectedTicket}
+          comments={comments[selectedTicket.id] ?? []}
+          run={runStatuses[selectedTicket.id]}
+          onClose={() => setSelectedTicketId(null)}
         />
       )}
     </div>

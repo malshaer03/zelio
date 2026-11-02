@@ -1,9 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  Bot,
   CheckCircle2,
-  CircleDot,
+  FileCode2,
   FileText,
   MessageSquare,
   X,
@@ -14,6 +15,7 @@ import { cn } from "../lib/utils";
 import { columnForState } from "./columns";
 import { RunTrace } from "./run-activity";
 import { Badge } from "./ui/badge";
+import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "./ui/drawer";
 
 /** Keep PR and issue URLs clickable without turning comments into HTML. */
 function TextWithLinks({ text }: { text: string }) {
@@ -219,147 +221,306 @@ export function TicketFields({ ticket }: { ticket: Ticket }) {
   );
 }
 
+export type TicketTab = "overview" | "activity" | "changes" | "specs";
+
+export interface TicketPanelProps {
+  ticket: Ticket;
+  comments: Comment[];
+  run?: RunStatus;
+  onClose: () => void;
+  /** Tests and future deep links can land on a tab other than Overview. */
+  initialTab?: TicketTab;
+}
+
 /**
- * The ticket as a right-hand panel, beside the board rather than over it.
- *
- * The board stays readable while a ticket is open, and the panel is a sibling
- * in the flex row for the same reason the orchestrator is: a person reading a
- * ticket should not lose the context that put it in front of them. The
- * orchestrator and this panel share the right edge — a ticket is the thing
- * being looked at, so it takes the edge while it is open and hands it back
- * when it closes.
+ * The ticket as a shadcn drawer on the right edge. Vaul owns the overlay, the
+ * focus trap, Escape and the slide; this wrapper only decides which edge and
+ * how wide. The panel's content is kept separate so the board stays testable
+ * without a portal.
  */
+export function TicketDrawer({ ticket, comments, run, onClose }: TicketPanelProps) {
+  return (
+    <Drawer
+      open
+      direction="right"
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DrawerContent className="w-[420px] max-w-[86vw] sm:max-w-[420px]">
+        <DrawerTitle className="sr-only">Ticket {ticket.id}</DrawerTitle>
+        <DrawerDescription className="sr-only">
+          {ticket.title} — overview, activity, changes and specs
+        </DrawerDescription>
+        <TicketPanel ticket={ticket} comments={comments} run={run} onClose={onClose} />
+      </DrawerContent>
+    </Drawer>
+  );
+}
+
+/** The contents of the ticket drawer, with no portal around it. */
 export function TicketPanel({
   ticket,
   comments,
   run,
   onClose,
-}: {
-  ticket: Ticket;
-  comments: Comment[];
-  run?: RunStatus;
-  onClose: () => void;
-}) {
-  const panel = useRef<HTMLElement>(null);
-  const opener = useRef<Element | null>(null);
+  initialTab = "overview",
+}: TicketPanelProps) {
   const column = columnForState(ticket.state);
-
-  useEffect(() => {
-    opener.current = document.activeElement;
-    panel.current?.focus();
-    return () => {
-      if (opener.current instanceof HTMLElement) opener.current.focus();
-    };
-  }, []);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      // A dialog owns Escape while it is open: the new-task wizard sits over
-      // this panel, and one key must not close both surfaces.
-      if (document.querySelector('[aria-modal="true"]')) return;
-      event.stopPropagation();
-      onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const [tab, setTab] = useState<TicketTab>(initialTab);
+  const files = ticket.likely_files;
+  const tabs: { id: TicketTab; label: string; count?: number }[] = [
+    { id: "overview", label: "Overview" },
+    { id: "activity", label: "Activity" },
+    { id: "changes", label: "Changes", count: files.length },
+    { id: "specs", label: "Specs" },
+  ];
 
   return (
-    <aside
-      ref={panel}
+    <div
       data-ticket-panel={ticket.id}
       data-column={column?.id}
       data-state={ticket.state}
       aria-labelledby="ticket-panel-title"
-      tabIndex={-1}
-      className="flex min-h-0 w-[420px] shrink-0 flex-col border-l border-line bg-surface outline-none max-[900px]:w-[86vw]"
+      className="flex min-h-0 flex-1 flex-col bg-surface"
     >
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
-        <span className="grid size-6 place-items-center rounded-md bg-canvas" aria-hidden>
-          <CircleDot className="size-3.5 text-ink-soft" />
-        </span>
-        <span className="font-mono text-[11px] text-ink-faint">{ticket.id}</span>
-        <Badge variant="soft" size="sm" className="capitalize">
-          {ticket.state.replaceAll("_", " ")}
-        </Badge>
+      <header className="flex shrink-0 items-start gap-3 px-5 pt-4 pb-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="font-mono text-[11.5px] text-ink-faint">{ticket.id}</span>
+            <Badge variant="soft" size="sm" className="uppercase tracking-wide">
+              {ticket.state.replaceAll("_", " ")}
+            </Badge>
+          </div>
+          <h2
+            id="ticket-panel-title"
+            className="mt-1 truncate text-[19px] leading-tight font-bold tracking-[-0.01em] text-ink"
+          >
+            {ticket.title}
+          </h2>
+        </div>
         <button
           type="button"
           onClick={onClose}
-          className="ml-auto grid size-7 shrink-0 place-items-center rounded-md text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+          className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
           aria-label="Close ticket panel"
         >
-          <X className="size-4" />
+          <X className="size-5" />
         </button>
       </header>
 
-      <div className="shrink-0 border-b border-line px-4 py-3">
-        <h2 id="ticket-panel-title" className="text-[15px] leading-snug font-semibold text-ink">
-          {ticket.title}
-        </h2>
-        <p className="mt-1 text-[12px] text-ink-faint">
-          {ticket.profile ?? "unassigned"} · {comments.length} typed event
-          {comments.length === 1 ? "" : "s"} · not a chat thread
-        </p>
+      <div
+        role="tablist"
+        aria-label="Ticket sections"
+        className="flex shrink-0 items-end gap-5 overflow-x-auto border-b border-line px-5"
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+          event.preventDefault();
+          const index = tabs.findIndex((item) => item.id === tab);
+          const step = event.key === "ArrowRight" ? 1 : -1;
+          setTab(tabs[(index + step + tabs.length) % tabs.length]!.id);
+        }}
+      >
+        {tabs.map((item) => {
+          const active = item.id === tab;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              tabIndex={active ? 0 : -1}
+              onClick={() => setTab(item.id)}
+              className={cn(
+                "relative flex shrink-0 items-center gap-1.5 pt-1 pb-2.5 text-[11px] font-semibold tracking-[0.08em] uppercase transition-colors",
+                active
+                  ? "text-[#5b3df5] after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-[#5b3df5]"
+                  : "text-ink-faint hover:text-ink-soft",
+              )}
+            >
+              {item.label}
+              {item.count !== undefined && item.count > 0 && (
+                <span
+                  className={cn(
+                    "rounded-full px-1.5 py-0.5 text-[10px] tabular-nums",
+                    active ? "bg-[#eeeaff] text-[#5b3df5]" : "bg-[#f1f1f3] text-ink-faint",
+                  )}
+                >
+                  {item.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-        <section aria-labelledby="ticket-spec-heading">
-          <div className="flex items-center gap-1.5 px-1">
-            <FileText className="size-3.5 text-ink-faint" />
-            <h3
-              id="ticket-spec-heading"
-              className="text-[11px] font-semibold tracking-wide text-ink-soft uppercase"
-            >
-              Spec
-            </h3>
-          </div>
-          <div className="mt-1.5 rounded-xl border border-line bg-canvas p-3">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {tab === "overview" && (
+          <OverviewTab ticket={ticket} comments={comments} run={run} files={files} />
+        )}
+        {tab === "activity" && <ActivityTab comments={comments} run={run} />}
+        {tab === "changes" && <ChangesTab files={files} />}
+        {tab === "specs" && (
+          <div className="px-5 py-5">
             <TicketFields ticket={ticket} />
           </div>
-        </section>
-
-        <section aria-labelledby="ticket-activity-heading">
-          <div className="flex items-center gap-1.5 px-1">
-            <Activity className="size-3.5 text-ink-faint" />
-            <h3
-              id="ticket-activity-heading"
-              className="text-[11px] font-semibold tracking-wide text-ink-soft uppercase"
-            >
-              Activity
-            </h3>
-            <span className="ml-auto text-[11px] text-ink-faint">{run ? run.phase : "no run"}</span>
-          </div>
-          {/*
-           * The run's trace, not its terminal tail. The key is the run id, so a
-           * retry starts a fresh list instead of continuing the failed one.
-           */}
-          <div className="mt-1.5 rounded-xl border border-line bg-canvas p-3">
-            <RunTrace key={run?.runId || "no-run"} run={run} />
-          </div>
-        </section>
-
-        <section className="space-y-2" aria-labelledby="ticket-timeline-heading">
-          <div className="flex items-center gap-1.5 px-1">
-            <MessageSquare className="size-3.5 text-ink-faint" />
-            <h3
-              id="ticket-timeline-heading"
-              className="text-[11px] font-semibold tracking-wide text-ink-soft uppercase"
-            >
-              Timeline
-            </h3>
-          </div>
-          {comments.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-line px-3 py-6 text-center text-[12.5px] text-ink-faint">
-              Nothing recorded yet. Decisions, blockers and finished work will appear here.
-            </p>
-          ) : (
-            comments.map((comment) => (
-              <CommentPreview key={comment.id} comment={comment} compact={false} />
-            ))
-          )}
-        </section>
+        )}
       </div>
-    </aside>
+    </div>
   );
+}
+
+function OverviewTab({
+  ticket,
+  comments,
+  run,
+  files,
+}: {
+  ticket: Ticket;
+  comments: Comment[];
+  run?: RunStatus;
+  files: string[];
+}) {
+  const summary = comments.toReversed().find((comment) => comment.type === "done")?.text;
+  const timeline = run
+    ? `Started ${ago(new Date(run.startedAt).toISOString())}`
+    : `Updated ${ago(ticket.updated_at)}`;
+
+  return (
+    <div className="space-y-5 px-5 py-5">
+      <dl className="grid grid-cols-2 gap-x-5 gap-y-5">
+        <Fact label="Assignee">
+          <span className="flex items-center gap-2">
+            <span className="size-4 rounded-full bg-[#6d4aff]" aria-hidden />
+            {ticket.profile ?? "Unassigned"}
+          </span>
+        </Fact>
+        <Fact label="Timeline">{timeline}</Fact>
+        <Fact label="Branch">
+          <span className="font-mono text-[12.5px] text-[#5b3df5]">zelio/{ticket.id}</span>
+        </Fact>
+        <Fact label="Files">{files.length} predicted</Fact>
+      </dl>
+
+      <section>
+        <h3 className="flex items-center gap-1.5 text-[11px] font-bold tracking-[0.08em] text-ink uppercase">
+          <Bot className="size-4 text-ink-soft" />
+          Agent summary
+        </h3>
+        <div className="mt-2 rounded-xl bg-canvas px-4 py-3 text-[13px] leading-relaxed text-ink-soft">
+          {summary ? <FieldText text={summary} /> : "No agent summary recorded yet."}
+        </div>
+      </section>
+
+      <section>
+        <div className="flex items-center gap-1.5">
+          <FileCode2 className="size-4 text-ink-soft" />
+          <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">
+            File changes
+          </h3>
+          <span className="ml-auto text-[11px] text-ink-faint">predicted, not the diff</span>
+        </div>
+        <div className="mt-2 rounded-xl border border-line bg-surface p-3">
+          {files.length > 0 ? (
+            <ul className="space-y-1 font-mono text-[11.5px] text-ink-soft">
+              {files.map((file) => (
+                <li key={file} className="truncate" title={file}>
+                  {file}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[12px] text-ink-faint">No files predicted.</p>
+          )}
+          <p className="mt-2 border-t border-line pt-2 text-[11.5px] text-ink-faint">
+            The diff attaches when this card reaches Review.
+          </p>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function ActivityTab({ comments, run }: { comments: Comment[]; run?: RunStatus }) {
+  return (
+    <div className="space-y-4 px-5 py-5">
+      <section>
+        <div className="flex items-center gap-1.5">
+          <Activity className="size-4 text-ink-soft" />
+          <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">Run</h3>
+          <span className="ml-auto text-[11px] text-ink-faint">{run ? run.phase : "no run"}</span>
+        </div>
+        {/* The run's trace, not its terminal tail. The key belongs to the run,
+            so a retry starts a fresh list instead of continuing the old one. */}
+        <div className="mt-2 rounded-xl border border-line bg-canvas p-3">
+          <RunTrace key={run?.runId || "no-run"} run={run} />
+        </div>
+      </section>
+
+      <section className="space-y-2">
+        <div className="flex items-center gap-1.5">
+          <MessageSquare className="size-4 text-ink-soft" />
+          <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">Timeline</h3>
+          <span className="ml-auto text-[11px] text-ink-faint">
+            {comments.length} event{comments.length === 1 ? "" : "s"}
+          </span>
+        </div>
+        {comments.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-line px-3 py-6 text-center text-[12.5px] text-ink-faint">
+            Nothing recorded yet. Decisions, blockers and finished work will appear here.
+          </p>
+        ) : (
+          comments.map((comment) => (
+            <CommentPreview key={comment.id} comment={comment} compact={false} />
+          ))
+        )}
+      </section>
+    </div>
+  );
+}
+
+function ChangesTab({ files }: { files: string[] }) {
+  return (
+    <div className="space-y-3 px-5 py-5">
+      <p className="text-[12.5px] leading-relaxed text-ink-soft">
+        The diff is not loaded into this drawer yet. These are the files the ticket predicted it
+        would touch.
+      </p>
+      {files.length > 0 ? (
+        <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
+          {files.map((file) => (
+            <li key={file} className="flex items-center gap-2 px-3 py-2.5">
+              <FileText className="size-3.5 shrink-0 text-ink-faint" />
+              <span className="truncate font-mono text-[12px] text-ink-soft" title={file}>
+                {file}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="rounded-lg border border-dashed border-line px-3 py-6 text-center text-[12.5px] text-ink-faint">
+          No files predicted for this ticket.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <dt className="text-[10.5px] font-bold tracking-[0.08em] text-ink-faint uppercase">
+        {label}
+      </dt>
+      <dd className="mt-1 text-[13px] text-ink">{children}</dd>
+    </div>
+  );
+}
+
+function ago(iso: string): string {
+  const seconds = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`;
+  if (seconds < 86_400) return `${Math.round(seconds / 3600)}h ago`;
+  return `${Math.round(seconds / 86_400)}d ago`;
 }
