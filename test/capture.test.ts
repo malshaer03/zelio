@@ -102,9 +102,7 @@ const step = (over: Partial<Parameters<typeof QuestionStep>[0]> = {}) =>
     createElement(QuestionStep, {
       question: questions[0]!,
       pick: undefined,
-      typing: false,
       onPick: () => undefined,
-      onType: () => undefined,
       onTyped: () => undefined,
       onNext: () => undefined,
       ...over,
@@ -122,14 +120,34 @@ describe("one question in the wizard", () => {
     expect(html).toContain("src/db/db.ts:88 already has digests");
   });
 
-  it("always offers typing, and only opens the box when asked", () => {
-    expect(step()).toContain("Something else — type it");
-    expect(step()).not.toContain("<input");
+  it("offers the numbers, because they are the shortcut", () => {
+    const html = step();
 
-    // The list is the planner's guess; the person's own words are not.
-    const typing = step({ typing: true, pick: { text: "a third table" } });
-    expect(typing).toContain('aria-label="Your answer"');
-    expect(typing).toContain('value="a third table"');
+    // `1`–`9` pick an option, so the number has to be on screen to be one.
+    expect(html).toContain(">1</kbd>");
+    expect(html).toContain(">2</kbd>");
+    expect(html).not.toContain(">3</kbd>");
+  });
+
+  it("puts the answer box beside the options rather than behind one", () => {
+    const html = step();
+
+    // A person with an answer the planner did not think of should not have to
+    // find a door: the field is there, saying "or".
+    expect(html).toContain("or say it in your own words");
+    expect(html).toContain('aria-label="Your answer"');
+    expect(html).not.toContain("Something else — type it");
+    // Empty and undecorated until it is used.
+    expect(html).toContain('value=""');
+  });
+
+  it("marks the box instead of an option when the person typed", () => {
+    const typed = step({ pick: { text: "a third table" } });
+
+    expect(typed).toContain('value="a third table"');
+    // One answer, not two: typing clears the clicked option.
+    expect(typed).not.toContain('aria-pressed="true"');
+    expect(step({ pick: { optionId: "q1o1" } })).toContain('aria-pressed="true"');
   });
 });
 
