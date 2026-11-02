@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronsLeft } from "lucide-react";
-import type { ChatMessage, DraftCard, Plan } from "../orchestrator/types.js";
+import type { ChatMessage, DraftCard, Plan, PlanAnswer } from "../orchestrator/types.js";
 
 import { createApi, readToken, type RepoStatus } from "./lib/api";
+import { isTextEntry } from "./lib/capture";
 import { useBoard } from "./lib/use-board";
 import { usePanelOpen } from "./lib/use-panel-open";
 import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
+import { NewTaskDialog } from "./components/new-task";
 import { PlanPanel } from "./components/plan-panel";
 import { TicketTimeline } from "./components/ticket-timeline";
 import { TokenGate } from "./components/token-gate";
@@ -33,6 +35,7 @@ export function App() {
   const [planError, setPlanError] = useState<string | null>(null);
   const [repo, setRepo] = useState<RepoStatus | null>(null);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  const [newTaskOpen, setNewTaskOpen] = useState(false);
 
   // The conversation lives on the server, so a reload (or a closed lid) comes
   // back to the same transcript and the same draft plan.
@@ -82,14 +85,14 @@ export function App() {
     };
   }, [api, token, planning]);
 
-  const send = async (text: string) => {
+  const send = async (text: string, answers?: PlanAnswer[]) => {
     // Optimistic: the message appears before the round-trip. The server keeps
     // it too, so a failed run leaves an honest record of what was asked.
     setMessages((current) => [...current, { role: "user", content: text, kind: "message" }]);
     setPlanning(true);
     setPlanError(null);
     try {
-      const conversation = await api.send(text);
+      const conversation = await api.send(text, answers);
       setMessages(conversation.messages);
       setPlan(conversation.plan);
       // The run may have rebuilt the map (a new commit), and it has just left
@@ -104,6 +107,49 @@ export function App() {
       setPlanning(false);
     }
   };
+
+  /**
+   * One typed line, then out of the way. The panel opens because that is where
+   * the questions land, but the drafts dialog does not: the counter pulses, and
+   * reading the cards stays something the person chose to do.
+   */
+  const capture = async (title: string) => {
+    setNewTaskOpen(false);
+    setPanelOpen(true);
+    setMessages((current) => [
+      ...current,
+      { role: "user", content: `(new task) ${title}`, kind: "message" },
+    ]);
+    setPlanning(true);
+    setPlanError(null);
+    try {
+      const conversation = await api.newTask(title);
+      setMessages(conversation.messages);
+      setPlan(conversation.plan);
+      void api
+        .repo()
+        .then(setRepo)
+        .catch(() => undefined);
+    } catch (cause) {
+      setPlanError(cause instanceof Error ? cause.message : "could not start that task");
+    } finally {
+      setPlanning(false);
+    }
+  };
+
+  // `n` is capture without reaching for the mouse, and it stays out of the way
+  // whenever a keystroke already belongs to something else.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "n" || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented || isTextEntry(event.target)) return;
+      if (selectedTicketId) return;
+      event.preventDefault();
+      setNewTaskOpen(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedTicketId]);
 
   const reset = async () => {
     setMessages([]);
@@ -161,7 +207,12 @@ export function App() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <TopBar connected={connected} repo="zelio" total={tickets.length} />
+      <TopBar
+        connected={connected}
+        repo="zelio"
+        total={tickets.length}
+        onNewTask={() => setNewTaskOpen(true)}
+      />
 
       {error && (
         <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-[13px] text-red-800">
@@ -184,6 +235,7 @@ export function App() {
               runStatuses={runStatuses}
               comments={comments}
               onSelect={openTicket}
+              onNewTask={() => setNewTaskOpen(true)}
             />
           ))}
         </main>
@@ -220,6 +272,13 @@ export function App() {
           </button>
         )}
       </div>
+
+      {newTaskOpen && (
+        <NewTaskDialog
+          onSubmit={(title) => void capture(title)}
+          onClose={() => setNewTaskOpen(false)}
+        />
+      )}
 
       {selectedTicket && (
         <TicketTimeline

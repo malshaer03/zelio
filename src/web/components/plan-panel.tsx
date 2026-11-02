@@ -15,8 +15,15 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import type { ChatMessage, DraftCard, Plan } from "../../orchestrator/types.js";
+import type {
+  ChatMessage,
+  DraftCard,
+  Plan,
+  PlanAnswer,
+  PlanningQuestion,
+} from "../../orchestrator/types.js";
 import { checkSpecGaps, type RepoStatus, type TurnStatus } from "../lib/api";
+import { answerPayload, SKIP_ANSWER } from "../lib/capture";
 import { cn } from "../lib/utils";
 
 /**
@@ -70,7 +77,7 @@ export function PlanPanel({
   /** What the harness says the turn is doing, or null between turns. */
   status: TurnStatus | null;
   error: string | null;
-  onSend: (text: string) => void;
+  onSend: (text: string, answers?: PlanAnswer[]) => void;
   onConfirm: (cards: { card: DraftCard; checked: boolean }[]) => Promise<void>;
   onSavePlan: (cards: DraftCard[]) => Promise<void>;
   onReset: () => void;
@@ -137,6 +144,10 @@ export function PlanPanel({
   const draftSignature = signature(cards);
   const unseen = cards.length > 0 && !reviewing && draftSignature !== seen;
   const gapped = cards.filter((card) => checkSpecGaps(card).length > 0).length;
+  // Questions are drawn as cards with their options, so answering is a click and
+  // never a paragraph. They come from the plan, which is stored, so a reload
+  // puts them back.
+  const questions = plan?.questions ?? [];
 
   const save = (next: DraftCard[]) => {
     if (saveTimer.current !== undefined) window.clearTimeout(saveTimer.current);
@@ -242,6 +253,16 @@ export function PlanPanel({
           </div>
         )}
       </div>
+
+      {questions.length > 0 && (
+        <div className="shrink-0 border-t border-line bg-canvas p-2.5">
+          <PlanningQuestions
+            questions={questions}
+            onAnswer={(text, answers) => onSend(text, answers)}
+            onSkip={() => onSend(SKIP_ANSWER)}
+          />
+        </div>
+      )}
 
       <footer className="shrink-0 border-t border-line p-2.5">
         <div className="rounded-2xl border border-line bg-white p-2 transition-colors focus-within:border-ink-faint">
@@ -525,6 +546,85 @@ function ago(iso: string, now: number): string {
  * draft set: React remounts the ring for a new arrival, and a rerender for any
  * other reason leaves the finished animation finished instead of looping it.
  */
+/**
+ * The questions this turn cannot decide. Each option carries its own cost, and
+ * a recommendation says where it came from: repo evidence, or the model's taste.
+ * Answering all of them is one turn, because a form of three submits is a form.
+ */
+export function PlanningQuestions({
+  questions,
+  onAnswer,
+  onSkip,
+}: {
+  questions: PlanningQuestion[];
+  onAnswer: (text: string, answers: PlanAnswer[]) => void;
+  onSkip: () => void;
+}) {
+  const [chosen, setChosen] = useState<Record<string, string>>({});
+  const payload = answerPayload(questions, chosen);
+  const enough = payload.answers.length > 0;
+
+  return (
+    <section aria-label="Questions" className="space-y-2.5">
+      {questions.map((question) => (
+        <div key={question.id} className="space-y-1">
+          <p className="px-0.5 text-[12.5px] font-medium text-ink">{question.text}</p>
+          <p className="px-0.5 text-[11px] text-ink-faint">
+            {question.derived && question.evidence ? question.evidence : "my guess, not the repo"}
+          </p>
+          <div className="space-y-1 pt-0.5">
+            {question.options.map((option) => {
+              const picked = chosen[question.id] === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={picked}
+                  onClick={() => setChosen((current) => ({ ...current, [question.id]: option.id }))}
+                  className={cn(
+                    "block w-full rounded-md border bg-white px-2 py-1.5 text-left transition-colors",
+                    picked ? "border-ink-faint" : "border-line hover:border-ink-faint",
+                  )}
+                >
+                  <span className="flex items-center gap-1.5 text-[12.5px] text-ink">
+                    {option.label}
+                    {option.recommended && (
+                      <span className="rounded bg-[#f1f1f3] px-1 py-0.5 text-[10px] font-medium text-ink-soft">
+                        Recommended
+                      </span>
+                    )}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] leading-snug text-ink-faint">
+                    {option.cost}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+
+      <div className="flex items-center gap-2 pt-0.5">
+        <button
+          type="button"
+          disabled={!enough}
+          onClick={() => onAnswer(payload.text, payload.answers)}
+          className="rounded-md bg-ink px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-30"
+        >
+          Send answers
+        </button>
+        <button
+          type="button"
+          onClick={onSkip}
+          className="rounded-md px-2 py-1 text-[12px] text-ink-soft hover:bg-[#f1f1f3]"
+        >
+          {SKIP_ANSWER}
+        </button>
+      </div>
+    </section>
+  );
+}
+
 export function DraftsButton({
   count,
   unseen,
