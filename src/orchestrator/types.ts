@@ -44,6 +44,16 @@ export interface PlanningQuestion {
   evidence?: string;
 }
 
+/** Which door the person came through. Only capture differs; the rules do not. */
+export type PlanMode = "new-task";
+
+/** One answer from the panel: an option the person clicked, or typed words. */
+export interface PlanAnswer {
+  questionId: string;
+  optionId?: string;
+  text?: string;
+}
+
 export interface Plan {
   reply: string;
   questions: PlanningQuestion[];

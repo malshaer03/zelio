@@ -8,6 +8,7 @@ import type {
   Plan,
   PlanningOption,
   PlanningQuestion,
+  PlanMode,
   TurnStatus,
 } from "./types.js";
 
@@ -55,6 +56,8 @@ export interface RunOptions {
   board?: BoardTicket[];
   /** The summary carried over from a conversation that reached its limit. */
   handoff?: Handoff | null;
+  /** The door the person came through, when it changes what this turn is for. */
+  mode?: PlanMode;
   /** Defaults to ZELIO_HARNESS or `pi`. */
   command?: string;
   timeoutMs?: number;
@@ -144,26 +147,11 @@ export function toolLabel(tool: string, args: unknown): string {
 
 export function buildPrompt(
   messages: ChatMessage[],
-  brief?: string,
-  plan?: Plan | null,
-  board?: BoardTicket[],
-  handoff?: Handoff | null,
-): string;
-export function buildPrompt(
-  messages: ChatMessage[],
-  brief?: string,
-  plan?: Plan | null,
-  board?: BoardTicket[],
-  summary?: string | null,
-  conversationId?: string,
-): string;
-export function buildPrompt(
-  messages: ChatMessage[],
   brief = "",
   plan: Plan | null = null,
   board: BoardTicket[] = [],
   handoff: Handoff | string | null = null,
-  conversationId?: string,
+  mode?: PlanMode,
 ): string {
   // Notes are records for the panel (a handoff divider), not things either
   // person said. They are stored in the transcript but not replayed as speech.
@@ -180,9 +168,7 @@ export function buildPrompt(
 
   const parts: string[] = [];
   const carried = renderHandoff(
-    typeof handoff === "string"
-      ? { summary: handoff, conversationId: conversationId ?? "the previous conversation" }
-      : handoff,
+    typeof handoff === "string" ? { summary: handoff, conversationId: "earlier" } : handoff,
   );
   if (carried) parts.push(carried);
   parts.push(transcript);
@@ -196,7 +182,29 @@ export function buildPrompt(
       `<repo-index>\n${brief}\n</repo-index>\n\nThe index above is the repo as of the last commit. Trust it for paths and manifests; read a file only when the detail matters to a card.`,
     );
   }
+  const directive = renderMode(mode);
+  if (directive) parts.push(directive);
   return parts.join("\n\n");
+}
+
+/**
+ * Why this turn exists. A typed line is not a conversation opener: there is no
+ * transcript behind it, no agreed shape, and one turn to get to cards the drafts
+ * dialog can act on. Saying so in the prompt is the difference between the
+ * planner asking three good questions and asking the person to explain
+ * themselves first.
+ */
+export function renderMode(mode?: PlanMode): string {
+  if (mode !== "new-task") return "";
+
+  return `<new-task>
+The person typed one line and pressed Enter. That line is the whole context: there is no earlier conversation, no goal, no scope and no acceptance criteria behind it.
+
+- Do not send them away to write a better description. You have the repo; read it.
+- Ask at most three questions, and only where the repo cannot answer. Everything else is a draft plus an \`assumed\` line.
+- Draft in this same turn. The cards go to the drafts dialog whether or not a question is answered; an unanswered question is what the person is about to decide, not a reason to withhold the card.
+- A guess with a flag is better here than a question, because the person can edit a card and cannot edit a conversation.
+</new-task>`;
 }
 
 /**
@@ -602,6 +610,7 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
       options.plan ?? null,
       options.board ?? [],
       options.handoff ?? null,
+      options.mode,
     ),
     id: "plan-1",
     onStatus: options.onStatus,
