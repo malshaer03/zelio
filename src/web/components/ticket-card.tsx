@@ -2,7 +2,7 @@ import { FileCode2, UserRound } from "lucide-react";
 
 import { checkSpecGaps, type Comment, type RunStatus, type State, type Ticket } from "../lib/api";
 import { cn } from "../lib/utils";
-import { CommentPreview } from "./ticket-timeline";
+import { CommentPreview } from "./ticket-panel";
 import { RunActivity } from "./run-activity";
 import { Badge } from "./ui/badge";
 import { Card, CardFooter, CardHeader, CardTitle } from "./ui/card";

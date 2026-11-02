@@ -13,7 +13,7 @@ import type { AgentEvent, AgentRuntime, AgentSpawnOptions } from "../src/run/typ
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
 import { ticketCommand } from "../src/ticket-cli.js";
-import { CommentPreview } from "../src/web/components/ticket-timeline.js";
+import { CommentPreview } from "../src/web/components/ticket-panel.js";
 
 const PORT = 7470;
 const HOST = `127.0.0.1:${PORT}`;

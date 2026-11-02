@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2, Loader2, Square, TriangleAlert } from "lucid
 
 import type { RunStatus } from "../lib/api";
 import { cn } from "../lib/utils";
+import { TurnLine, TurnSteps, useTurnSteps } from "./turn-line";
 
 function useNow(intervalMs: number): number {
   const [now, setNow] = useState(() => Date.now());
@@ -58,5 +59,42 @@ export function RunActivity({ run }: { run: RunStatus }) {
       )}
       <span className="shrink-0 tabular-nums text-ink-faint">· {seconds}s</span>
     </p>
+  );
+}
+
+/**
+ * The trace a ticket's run leaves, in the same voice as the planner. While it
+ * is live the line is the wizard's line: what the tool is doing, how long, and
+ * the steps so far folded underneath. When it ends, the line keeps the run's
+ * phase so a failure is not dressed up as work still in flight.
+ *
+ * This replaces the terminal tail on the ticket. Raw output was unbounded and
+ * had no semantics; a tool label and an error are the two facts a person can
+ * act on. The key on this component belongs to the run id, so a new attempt
+ * starts a new trace instead of inheriting the previous one.
+ */
+export function RunTrace({ run }: { run?: RunStatus }) {
+  const steps = useTurnSteps(run ?? null);
+
+  if (!run) {
+    return (
+      <p className="text-[12.5px] leading-relaxed text-ink-faint" data-run-trace="">
+        No active run.
+      </p>
+    );
+  }
+
+  const live = run.phase === "running";
+
+  return (
+    <div className="space-y-1" data-run-trace="">
+      {live ? <TurnLine status={run} /> : <RunActivity run={run} />}
+      <TurnSteps steps={steps} />
+      {!live && run.error && (
+        <p className="pl-5 text-[11.5px] leading-snug text-red-700" data-run-error="">
+          {run.error}
+        </p>
+      )}
+    </div>
   );
 }

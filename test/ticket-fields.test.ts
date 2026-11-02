@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import type { Ticket } from "../src/web/lib/api.js";
-import { FieldText, TicketFields } from "../src/web/components/ticket-timeline.js";
+import { FieldText, TicketFields } from "../src/web/components/ticket-panel.js";
 
 function ticket(patch: Partial<Ticket> = {}): Ticket {
   return {

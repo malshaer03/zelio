@@ -1,9 +1,19 @@
 import { useEffect, useRef } from "react";
-import { createPortal } from "react-dom";
-import { AlertTriangle, CheckCircle2, MessageSquare, Terminal, X } from "lucide-react";
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  CircleDot,
+  FileText,
+  MessageSquare,
+  X,
+} from "lucide-react";
 
 import type { Comment, RunStatus, Ticket } from "../lib/api";
 import { cn } from "../lib/utils";
+import { columnForState } from "./columns";
+import { RunTrace } from "./run-activity";
+import { Badge } from "./ui/badge";
 
 /** Keep PR and issue URLs clickable without turning comments into HTML. */
 function TextWithLinks({ text }: { text: string }) {
@@ -209,8 +219,17 @@ export function TicketFields({ ticket }: { ticket: Ticket }) {
   );
 }
 
-/** The ticket's typed history, opened from its card. */
-export function TicketTimeline({
+/**
+ * The ticket as a right-hand panel, beside the board rather than over it.
+ *
+ * The board stays readable while a ticket is open, and the panel is a sibling
+ * in the flex row for the same reason the orchestrator is: a person reading a
+ * ticket should not lose the context that put it in front of them. The
+ * orchestrator and this panel share the right edge — a ticket is the thing
+ * being looked at, so it takes the edge while it is open and hands it back
+ * when it closes.
+ */
+export function TicketPanel({
   ticket,
   comments,
   run,
@@ -221,16 +240,14 @@ export function TicketTimeline({
   run?: RunStatus;
   onClose: () => void;
 }) {
-  const panel = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLElement>(null);
   const opener = useRef<Element | null>(null);
+  const column = columnForState(ticket.state);
 
   useEffect(() => {
     opener.current = document.activeElement;
     panel.current?.focus();
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     return () => {
-      document.body.style.overflow = previous;
       if (opener.current instanceof HTMLElement) opener.current.focus();
     };
   }, []);
@@ -238,6 +255,9 @@ export function TicketTimeline({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      // A dialog owns Escape while it is open: the new-task wizard sits over
+      // this panel, and one key must not close both surfaces.
+      if (document.querySelector('[aria-modal="true"]')) return;
       event.stopPropagation();
       onClose();
     };
@@ -245,88 +265,101 @@ export function TicketTimeline({
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[rgb(16_18_25/0.28)] p-4"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
+  return (
+    <aside
+      ref={panel}
+      data-ticket-panel={ticket.id}
+      data-column={column?.id}
+      data-state={ticket.state}
+      aria-labelledby="ticket-panel-title"
+      tabIndex={-1}
+      className="flex min-h-0 w-[420px] shrink-0 flex-col border-l border-line bg-surface outline-none max-[900px]:w-[86vw]"
     >
-      <div
-        ref={panel}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="ticket-timeline-title"
-        tabIndex={-1}
-        className="flex max-h-[86vh] w-full max-w-[680px] flex-col rounded-xl border border-line bg-surface shadow-xl outline-none"
-      >
-        <header className="flex items-start gap-3 border-b border-line px-4 py-3">
-          <div className="min-w-0">
-            <p className="font-mono text-[11px] text-ink-faint">{ticket.id}</p>
-            <h2
-              id="ticket-timeline-title"
-              className="mt-0.5 text-[14px] leading-snug font-semibold text-ink"
-            >
-              {ticket.title}
-            </h2>
-            <p className="mt-1 text-[12px] text-ink-faint">
-              {comments.length} typed event{comments.length === 1 ? "" : "s"} · not a chat thread
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="ml-auto grid size-7 shrink-0 place-items-center rounded-md text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
-            aria-label="Close ticket timeline"
-          >
-            <X className="size-4" />
-          </button>
-        </header>
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
+        <span className="grid size-6 place-items-center rounded-md bg-canvas" aria-hidden>
+          <CircleDot className="size-3.5 text-ink-soft" />
+        </span>
+        <span className="font-mono text-[11px] text-ink-faint">{ticket.id}</span>
+        <Badge variant="soft" size="sm" className="capitalize">
+          {ticket.state.replaceAll("_", " ")}
+        </Badge>
+        <button
+          type="button"
+          onClick={onClose}
+          className="ml-auto grid size-7 shrink-0 place-items-center rounded-md text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+          aria-label="Close ticket panel"
+        >
+          <X className="size-4" />
+        </button>
+      </header>
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-          <section className="rounded-xl border border-line bg-canvas p-3">
-            <TicketFields ticket={ticket} />
-          </section>
-
-          <section>
-            <div className="flex items-center gap-1.5 px-1">
-              <Terminal className="size-3.5 text-ink-faint" />
-              <h3 className="text-[11px] font-semibold tracking-wide text-ink-soft uppercase">
-                Terminal
-              </h3>
-              <span className="ml-auto text-[11px] text-ink-faint">
-                {run ? `${run.label} · ${run.phase}` : "no run"}
-              </span>
-            </div>
-            <pre className="mt-1.5 max-h-28 overflow-y-auto rounded-lg bg-[#17181d] px-3 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-[#d8dbe2]">
-              {run?.tail && run.tail.length > 0
-                ? run.tail.join("\n")
-                : run
-                  ? "Waiting for output…"
-                  : "No active run."}
-            </pre>
-          </section>
-
-          <section className="space-y-2">
-            <div className="flex items-center gap-1.5 px-1">
-              <MessageSquare className="size-3.5 text-ink-faint" />
-              <h3 className="text-[11px] font-semibold tracking-wide text-ink-soft uppercase">
-                Timeline
-              </h3>
-            </div>
-            {comments.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-line px-3 py-6 text-center text-[12.5px] text-ink-faint">
-                Nothing recorded yet. Decisions, blockers and finished work will appear here.
-              </p>
-            ) : (
-              comments.map((comment) => (
-                <CommentPreview key={comment.id} comment={comment} compact={false} />
-              ))
-            )}
-          </section>
-        </div>
+      <div className="shrink-0 border-b border-line px-4 py-3">
+        <h2 id="ticket-panel-title" className="text-[15px] leading-snug font-semibold text-ink">
+          {ticket.title}
+        </h2>
+        <p className="mt-1 text-[12px] text-ink-faint">
+          {ticket.profile ?? "unassigned"} · {comments.length} typed event
+          {comments.length === 1 ? "" : "s"} · not a chat thread
+        </p>
       </div>
-    </div>,
-    document.body,
+
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+        <section aria-labelledby="ticket-spec-heading">
+          <div className="flex items-center gap-1.5 px-1">
+            <FileText className="size-3.5 text-ink-faint" />
+            <h3
+              id="ticket-spec-heading"
+              className="text-[11px] font-semibold tracking-wide text-ink-soft uppercase"
+            >
+              Spec
+            </h3>
+          </div>
+          <div className="mt-1.5 rounded-xl border border-line bg-canvas p-3">
+            <TicketFields ticket={ticket} />
+          </div>
+        </section>
+
+        <section aria-labelledby="ticket-activity-heading">
+          <div className="flex items-center gap-1.5 px-1">
+            <Activity className="size-3.5 text-ink-faint" />
+            <h3
+              id="ticket-activity-heading"
+              className="text-[11px] font-semibold tracking-wide text-ink-soft uppercase"
+            >
+              Activity
+            </h3>
+            <span className="ml-auto text-[11px] text-ink-faint">{run ? run.phase : "no run"}</span>
+          </div>
+          {/*
+           * The run's trace, not its terminal tail. The key is the run id, so a
+           * retry starts a fresh list instead of continuing the failed one.
+           */}
+          <div className="mt-1.5 rounded-xl border border-line bg-canvas p-3">
+            <RunTrace key={run?.runId || "no-run"} run={run} />
+          </div>
+        </section>
+
+        <section className="space-y-2" aria-labelledby="ticket-timeline-heading">
+          <div className="flex items-center gap-1.5 px-1">
+            <MessageSquare className="size-3.5 text-ink-faint" />
+            <h3
+              id="ticket-timeline-heading"
+              className="text-[11px] font-semibold tracking-wide text-ink-soft uppercase"
+            >
+              Timeline
+            </h3>
+          </div>
+          {comments.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-line px-3 py-6 text-center text-[12.5px] text-ink-faint">
+              Nothing recorded yet. Decisions, blockers and finished work will appear here.
+            </p>
+          ) : (
+            comments.map((comment) => (
+              <CommentPreview key={comment.id} comment={comment} compact={false} />
+            ))
+          )}
+        </section>
+      </div>
+    </aside>
   );
 }
