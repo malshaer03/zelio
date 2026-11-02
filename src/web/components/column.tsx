@@ -1,5 +1,3 @@
-import { Plus } from "lucide-react";
-
 import type { Comment, RunStatus, State, Ticket } from "../lib/api";
 import { TicketCard } from "./ticket-card";
 import type { ColumnConfig } from "./columns";
@@ -36,19 +34,6 @@ export function Column({
             {tickets.length}
           </span>
         )}
-        {/*
-         * The same door as the top bar: one title, then the planner. There is no
-         * column to choose, because a title has not decided anything yet.
-         */}
-        <button
-          type="button"
-          onClick={onNewTask}
-          aria-label={`New task in ${column.label}`}
-          title="New task (n)"
-          className="ml-auto grid size-8 place-items-center rounded-lg text-ink-faint transition-colors hover:bg-white hover:text-ink-soft"
-        >
-          <Plus className="size-[18px]" strokeWidth={1.8} />
-        </button>
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
