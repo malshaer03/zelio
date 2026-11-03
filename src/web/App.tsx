@@ -13,6 +13,7 @@ import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
 import { NewTaskDialog, type TaskTurn } from "./components/new-task";
 import {
+  AgentsPage,
   IntegrationsPage,
   InsightsPage,
   ProfilePage,
@@ -434,6 +435,7 @@ export function App() {
         {page === "projects" && <ProjectsPage repo={repo} onOpenBoard={() => navigate("board")} />}
         {page === "insights" && <InsightsPage />}
         {page === "integrations" && <IntegrationsPage />}
+        {page === "agents" && <AgentsPage api={api} />}
         {page === "profile" && <ProfilePage />}
         {page === "settings" && <SettingsPage />}
       </div>

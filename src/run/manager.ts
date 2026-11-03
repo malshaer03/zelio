@@ -8,7 +8,7 @@ import {
   worktreeHead,
   type RunFacts,
 } from "./diff.js";
-import { buildTicketPrompt } from "./prompt.js";
+import { buildTicketPrompt, CODING_AGENT_PROMPT, withExtraInstructions } from "./prompt.js";
 import { profileFor } from "./profiles.js";
 import type { AgentRun, AgentRuntime, RunStatus } from "./types.js";
 import type { Worktree } from "./worktree.js";
@@ -199,6 +199,16 @@ export class RunManager {
 
     const record = this.db.startAgentRun(ticket.id, attempt);
     const statusToken = randomBytes(24).toString("hex");
+    // A stored row wins, so an edit on the Agents page is what the next run
+    // actually uses. The static profile is only the fallback for a name that
+    // predates the table.
+    const profile = this.db.getProfile(resolvedJob.profile) ?? profileFor(resolvedJob.profile);
+    const basePrompt = resolvedJob.systemPrompt ?? CODING_AGENT_PROMPT;
+    // Empty extra prompt must leave the prompt untouched, including "undefined"
+    // so the runtime applies its own default exactly as before.
+    const systemPrompt = profile.extraPrompt.trim()
+      ? withExtraInstructions(basePrompt, profile.extraPrompt)
+      : resolvedJob.systemPrompt;
     const status: RunStatus = {
       ticketId: ticket.id,
       runId: record.id,
@@ -224,8 +234,10 @@ export class RunManager {
       if (this.agentPath) env.PATH = `${this.agentPath}:${process.env.PATH ?? ""}`;
       run = this.runtime.spawn(worktree.path, resolvedJob.prompt, {
         env,
-        thinking: profileFor(resolvedJob.profile).thinking,
-        systemPrompt: resolvedJob.systemPrompt,
+        thinking: profile.thinking,
+        model: profile.model.trim() || undefined,
+        command: profile.harness.trim() || undefined,
+        systemPrompt,
       });
     } catch (cause) {
       const error = cause instanceof Error ? cause.message : "the agent could not start";
@@ -426,6 +438,7 @@ export class RunManager {
     let exitCode: number | null = null;
     let stderr = "";
     let timedOut = false;
+    let spawnError = false;
     let error: string | null = null;
 
     const factsTimer = setInterval(() => {
@@ -448,6 +461,7 @@ export class RunManager {
           exitCode = event.code;
           stderr = event.stderr;
           timedOut = event.timedOut;
+          spawnError = event.spawnError === true;
         }
       }
     } catch (cause) {
@@ -480,12 +494,14 @@ export class RunManager {
     // "the agent exited with code 143".
     const stoppedByUs = active.settled || cancelled;
     const cleanExit = stoppedByUs || exitCode === null || exitCode === 0;
-    const failed = !cancelled && (error !== null || timedOut || !cleanExit);
+    const failed = !cancelled && (error !== null || timedOut || spawnError || !cleanExit);
 
     if (!cancelled && failed) {
-      error ??= timedOut
-        ? "the agent timed out"
-        : `the agent exited with code ${exitCode ?? "unknown"}`;
+      error ??= spawnError
+        ? "the harness could not start"
+        : timedOut
+          ? "the agent timed out"
+          : `the agent exited with code ${exitCode ?? "unknown"}`;
       const detail = tail(stderr);
       if (detail) error = `${error}: ${detail}`;
     }

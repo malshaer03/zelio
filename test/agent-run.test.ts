@@ -1,14 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ZelioDb, type Ticket } from "../src/db/db.js";
 import { PiRpcRuntime, runToolLabel } from "../src/run/pi-rpc.js";
-import type { AgentEvent, AgentRuntime, RunStatus } from "../src/run/types.js";
+import { CODING_AGENT_PROMPT, REVIEW_AGENT_PROMPT } from "../src/run/prompt.js";
+import type { AgentEvent, AgentRuntime, AgentSpawnOptions, RunStatus } from "../src/run/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
 import { readRunStatus } from "../src/web/lib/api.js";
@@ -903,5 +905,199 @@ describe("run activity on the board", () => {
     // diff is sitting in the worktree and review is one click away.
     expect(card("stalled")).toContain("Move to review");
     expect(card("running")).not.toContain("Move to review");
+  });
+});
+
+const FIXTURE = fileURLToPath(new URL("./fixtures/fake-harness.mjs", import.meta.url));
+
+/** Captures what the manager asks the runtime to spawn, without spawning. */
+function capturingRuntime() {
+  const calls: { prompt: string; options?: AgentSpawnOptions }[] = [];
+  const runtime: AgentRuntime = {
+    spawn(_cwd, prompt, options = {}) {
+      calls.push({ prompt, options });
+      return {
+        aborted: false,
+        abort() {},
+        events: (async function* () {
+          yield { type: "exit" as const, code: 0, stderr: "", timedOut: false };
+        })(),
+      };
+    },
+  };
+  return { calls, runtime };
+}
+
+function queuedAs(db: ZelioDb, profile: string): Ticket {
+  const ticket = db.createTicket({
+    title: "Add email digests",
+    goal: "One digest per thread per day",
+    out_of_scope: "Per-user frequency",
+    acceptance: "3 comments produce 1 digest with 3 rows",
+    likely_files: ["src/digest/"],
+  });
+  db.confirmTicket(ticket.id);
+  return db.transition(ticket.id, "queued", { profile });
+}
+
+/** A harness command that records which profile's command really ran. */
+function markingHarness(dir: string, name: string, marker: string, mark: string): string {
+  const file = join(dir, name);
+  writeFileSync(
+    file,
+    `#!/bin/sh\necho ${JSON.stringify(mark)} >> ${JSON.stringify(marker)}\nexec ${JSON.stringify(
+      process.execPath,
+    )} ${JSON.stringify(FIXTURE)} "$@"\n`,
+  );
+  chmodSync(file, 0o755);
+  return file;
+}
+
+describe("profile prompts", () => {
+  it("appends the developer's extra prompt after the unchanged base prompt", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    db.updateProfile("developer", { extraPrompt: "Prefer the existing mailer queue." });
+    const token = generateToken();
+    const ticket = queued(db);
+    const { calls, runtime } = capturingRuntime();
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+
+    const response = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "in_progress",
+    });
+    expect(response.status).toBe(200);
+    await waitFor(() => calls.length > 0, "the run to spawn");
+
+    const system = calls[0]?.options?.systemPrompt ?? "";
+    expect(system.slice(0, CODING_AGENT_PROMPT.length)).toBe(CODING_AGENT_PROMPT);
+    const extraAt = system.indexOf("<extra-instructions>");
+    expect(extraAt).toBeGreaterThan(CODING_AGENT_PROMPT.length);
+    expect(system.indexOf("You own exactly one ticket in one git worktree")).toBeLessThan(extraAt);
+    expect(system.indexOf("ZELIO_STATUS_URL")).toBeLessThan(extraAt);
+    expect(system).toContain("Prefer the existing mailer queue.");
+  });
+
+  it("leaves the system prompt untouched when the extra prompt is empty", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    const { calls, runtime } = capturingRuntime();
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+    await waitFor(() => calls.length > 0, "the run to spawn");
+
+    // Today the manager leaves the choice to the runtime, which applies
+    // CODING_AGENT_PROMPT. Empty must stay byte-identical to that.
+    expect(calls[0]?.options?.systemPrompt).toBeUndefined();
+  });
+
+  it("keeps the reviewer's read-only base before its extra instructions", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    db.updateProfile("reviewer", { extraPrompt: "Check the migration order too." });
+    const token = generateToken();
+    const ticket = queuedAs(db, "developer");
+    db.transition(ticket.id, "in_progress");
+    db.transition(ticket.id, "review");
+    const { calls, runtime } = capturingRuntime();
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+
+    const response = await post(app, `/api/tickets/${ticket.id}/comments`, token, {
+      text: "@reviewer please check the retry path",
+    });
+    expect(response.status).toBe(201);
+    await waitFor(() => calls.length > 0, "the review to spawn");
+
+    const system = calls[0]?.options?.systemPrompt ?? "";
+    expect(system.slice(0, REVIEW_AGENT_PROMPT.length)).toBe(REVIEW_AGENT_PROMPT);
+    const extraAt = system.indexOf("<extra-instructions>");
+    expect(extraAt).toBeGreaterThan(REVIEW_AGENT_PROMPT.length);
+    expect(system.indexOf("You are read-only")).toBeLessThan(extraAt);
+    expect(system).toContain("Check the migration order too.");
+  });
+
+  it("spawns the reviewer with REVIEW_AGENT_PROMPT when it has no extra prompt", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queuedAs(db, "developer");
+    db.transition(ticket.id, "in_progress");
+    db.transition(ticket.id, "review");
+    const { calls, runtime } = capturingRuntime();
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+
+    await post(app, `/api/tickets/${ticket.id}/comments`, token, {
+      text: "@reviewer please check the retry path",
+    });
+    await waitFor(() => calls.length > 0, "the review to spawn");
+
+    expect(calls[0]?.options?.systemPrompt).toBe(REVIEW_AGENT_PROMPT);
+  });
+});
+
+describe("per-profile harnesses", () => {
+  it("spawns each profile's own harness command", async () => {
+    const repoRoot = repo();
+    const marker = join(tempDir(), "harnesses.log");
+    const dir = tempDir();
+    const developerHarness = markingHarness(dir, "harness-dev", marker, "developer");
+    const testerHarness = markingHarness(dir, "harness-tester", marker, "tester");
+
+    const db = new ZelioDb(":memory:");
+    db.updateProfile("developer", { harness: developerHarness });
+    db.updateProfile("tester", { harness: testerHarness, thinking: "low" });
+    const token = generateToken();
+    const first = queuedAs(db, "developer");
+    const second = queuedAs(db, "tester");
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      retryPolicy: { maxAttempts: 1 },
+    });
+
+    await post(app, `/api/tickets/${first.id}/transition`, token, { to: "in_progress" });
+    await post(app, `/api/tickets/${second.id}/transition`, token, { to: "in_progress" });
+    await waitForRun(db, first.id);
+    await waitForRun(db, second.id);
+
+    const marks = readFileSync(marker, "utf8").split("\n").filter(Boolean);
+    expect(marks).toContain("developer");
+    expect(marks).toContain("tester");
+  });
+
+  it("records a failed run when a profile's harness does not exist", async () => {
+    const repoRoot = repo();
+    const missing = join(tempDir(), "no-such-harness");
+    const db = new ZelioDb(":memory:");
+    db.updateProfile("tester", { harness: missing });
+    const token = generateToken();
+    const ticket = queuedAs(db, "tester");
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      retryPolicy: { maxAttempts: 1 },
+    });
+
+    const response = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "in_progress",
+    });
+    expect(response.status).toBe(200);
+
+    const record = await waitForRun(db, ticket.id);
+    expect(record.state).toBe("failed");
+    expect(record.error).toContain("the harness could not start");
+    expect(record.error).toContain("ENOENT");
+    // The server is still serving after the failed spawn.
+    const tickets = await app.request(`http://${HOST}/api/tickets`, {
+      headers: { host: HOST, origin: ORIGIN, "x-zelio-token": token },
+    });
+    expect(tickets.status).toBe(200);
   });
 });

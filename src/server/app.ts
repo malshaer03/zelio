@@ -47,8 +47,9 @@ import {
   COMMENT_AGENT_PROMPT,
   REVIEW_AGENT_PROMPT,
 } from "../run/prompt.js";
-import { PROFILES, profileFor } from "../run/profiles.js";
-import type { ThinkingLevel } from "../run/thinking.js";
+import { listAgentModels } from "../run/models.js";
+import { profileFor, type ProfilePatch } from "../run/profiles.js";
+import { parseThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "../run/thinking.js";
 import type { AgentRuntime, RunStatus } from "../run/types.js";
 import { WorktreeError, ensureWorktree, type Worktree } from "../run/worktree.js";
 import { createAuth } from "./auth.js";
@@ -685,7 +686,53 @@ export function createApp({
 
   app.use("/api/*", auth);
 
-  app.get("/api/profiles", (c) => c.json({ profiles: Object.values(PROFILES) }));
+  app.get("/api/profiles", (c) => c.json({ profiles: db.listProfiles() }));
+
+  /**
+   * The editable half of a profile. Permissions (whether it touches the repo and
+   * shares the writer cap) are deliberately not in this body: changing what an
+   * agent may do is a code decision, not a form field.
+   */
+  app.put("/api/profiles/:name", async (c) => {
+    const name = c.req.param("name");
+    if (!db.getProfile(name)) return c.json({ error: "no such profile" }, 404);
+
+    const body = await c.req
+      .json<Record<string, unknown>>()
+      .catch(() => ({}) as Record<string, unknown>);
+    const patch: ProfilePatch = {};
+    for (const field of ["model", "harness", "extraPrompt"] as const) {
+      if (body[field] === undefined) continue;
+      if (typeof body[field] !== "string") {
+        return c.json({ error: `${field} must be a string` }, 400);
+      }
+      patch[field] = body[field];
+    }
+    if (body.thinking !== undefined) {
+      const level =
+        typeof body.thinking === "string" ? parseThinkingLevel(body.thinking) : undefined;
+      if (!level) {
+        return c.json({ error: `thinking must be one of ${THINKING_LEVELS.join(", ")}` }, 400);
+      }
+      patch.thinking = level;
+    }
+
+    return c.json({ profile: db.updateProfile(name, patch) });
+  });
+
+  /** Back to the seed rows. The only way an edited profile forgets its edits. */
+  app.post("/api/profiles/reset", (c) => c.json({ profiles: db.resetProfiles() }));
+
+  /**
+   * What a harness says it can run. Discovery is a suggestion for the model
+   * field, never a gate: a harness that is missing, slow or broken returns an
+   * error payload and the page keeps its free-text field.
+   */
+  app.get("/api/agent-models", async (c) => {
+    const command = asText(c.req.query("harness")) || process.env.ZELIO_HARNESS?.trim() || "pi";
+    const result = await listAgentModels(command);
+    return c.json({ harness: command, models: result.models, error: result.error });
+  });
 
   /**
    * A person's comment. Mentions are resolved here, not in the browser, so a

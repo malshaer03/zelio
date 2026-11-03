@@ -1,6 +1,7 @@
 import {
   Blocks,
   Box,
+  Bot,
   ChartNoAxesColumnIncreasing,
   LayoutDashboard,
   LayoutGrid,
@@ -17,6 +18,7 @@ const NAV: { id: Page; label: string; icon: LucideIcon }[] = [
   { id: "board", label: "Board", icon: LayoutDashboard },
   { id: "insights", label: "Insights", icon: ChartNoAxesColumnIncreasing },
   { id: "integrations", label: "Integrations", icon: Blocks },
+  { id: "agents", label: "Agents", icon: Bot },
   { id: "profile", label: "Profile", icon: UserRound },
   { id: "settings", label: "Settings", icon: Settings },
 ];

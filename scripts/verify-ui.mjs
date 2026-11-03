@@ -23,6 +23,7 @@ const ROUTES = [
   { name: "settings", hash: "#/settings" },
   { name: "insights", hash: "#/insights" },
   { name: "integrations", hash: "#/integrations" },
+  { name: "agents", hash: "#/agents" },
   { name: "profile", hash: "#/profile" },
 ];
 

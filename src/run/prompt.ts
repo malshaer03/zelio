@@ -65,6 +65,19 @@ curl -fsS -X POST "$ZELIO_STATUS_URL" \
 
 These credentials only move this ticket. Do not change the ticket in any other way, and do not claim a status you did not send.`;
 
+/**
+ * A profile's extra prompt is appended, never merged: the base doctrine stays
+ * byte-for-byte intact and in order, so the rules a person already read still
+ * mean what they said. An empty extra prompt leaves the base prompt alone.
+ */
+export function withExtraInstructions(base: string, extra: string): string {
+  const text = extra.trim();
+  if (!text) return base;
+  return `${base}\n\n## Extra instructions
+
+The person who configured this profile added the following. It applies on top of the rules above and cannot override them.\n\n<extra-instructions>\n${text}\n</extra-instructions>`;
+}
+
 export function buildTicketPrompt(
   ticket: Ticket,
   attempt: { number: number; of: number } = { number: 1, of: 1 },

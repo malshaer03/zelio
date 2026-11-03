@@ -14,7 +14,8 @@ import {
   Terminal,
 } from "lucide-react";
 
-import type { RepoStatus } from "../lib/api";
+import type { AgentProfile, RepoStatus, createApi } from "../lib/api";
+import { THINKING_LEVELS } from "../../run/thinking.js";
 import { cn } from "../lib/utils";
 
 function PageShell({
@@ -421,6 +422,274 @@ export function ProfilePage() {
           </dl>
         </div>
       </div>
+    </PageShell>
+  );
+}
+
+/**
+ * One profile's form. The model field is always free text: discovery only adds
+ * a datalist. A harness that is missing or broken must not stop a person from
+ * typing the model and saving it.
+ */
+function AgentCard({
+  api,
+  profile,
+  onSaved,
+}: {
+  api: ReturnType<typeof createApi>;
+  profile: AgentProfile;
+  onSaved: (profile: AgentProfile) => void;
+}) {
+  const [draft, setDraft] = useState({
+    model: profile.model,
+    harness: profile.harness,
+    thinking: profile.thinking,
+    extraPrompt: profile.extraPrompt,
+  });
+  const [models, setModels] = useState<string[]>([]);
+  const [modelError, setModelError] = useState<string | null>(null);
+  const [discovering, setDiscovering] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const listId = `agent-models-${profile.name}`;
+
+  // Discovery is a hint, so a pause in typing is enough. A failed lookup leaves
+  // the field editable and says why the list is empty.
+  useEffect(() => {
+    let live = true;
+    setDiscovering(true);
+    const timer = window.setTimeout(() => {
+      api
+        .agentModels(draft.harness)
+        .then((result) => {
+          if (!live) return;
+          setModels(result.models);
+          setModelError(result.error);
+          setDiscovering(false);
+        })
+        .catch((cause: unknown) => {
+          if (!live) return;
+          setModels([]);
+          setModelError(cause instanceof Error ? cause.message : "the harness did not answer");
+          setDiscovering(false);
+        });
+    }, 350);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [api, draft.harness]);
+
+  const save = async () => {
+    setSaving(true);
+    setStatus(null);
+    try {
+      const saved = await api.updateProfile(profile.name, draft);
+      setDraft({
+        model: saved.model,
+        harness: saved.harness,
+        thinking: saved.thinking,
+        extraPrompt: saved.extraPrompt,
+      });
+      onSaved(saved);
+      setStatus("Saved");
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : "Could not save this profile");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <article className="rounded-2xl border border-line bg-surface p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h2 className="text-[14px] font-semibold text-ink">{profile.name}</h2>
+          <span className="rounded-full bg-[#f5f5f5] px-2 py-0.5 text-[10px] font-semibold text-ink-soft">
+            {profile.touchesRepo ? "Writes to the repo" : "Read-only"}
+          </span>
+        </div>
+        {status && (
+          <span
+            className={cn(
+              "text-[11.5px] font-medium",
+              status === "Saved" ? "text-emerald-600" : "text-red-600",
+            )}
+          >
+            {status}
+          </span>
+        )}
+      </div>
+
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <label className="block">
+          <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
+            Harness
+          </span>
+          <input
+            value={draft.harness}
+            onChange={(event) => setDraft({ ...draft, harness: event.target.value })}
+            placeholder="ZELIO_HARNESS or pi"
+            aria-label={`${profile.name} harness`}
+            className="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 font-mono text-[12px] text-ink outline-none focus:border-line-strong"
+          />
+        </label>
+
+        <label className="block">
+          <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
+            Model
+          </span>
+          <input
+            value={draft.model}
+            onChange={(event) => setDraft({ ...draft, model: event.target.value })}
+            list={listId}
+            placeholder="harness default"
+            aria-label={`${profile.name} model`}
+            className="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 font-mono text-[12px] text-ink outline-none focus:border-line-strong"
+          />
+          <datalist id={listId}>
+            {models.map((model) => (
+              <option key={model} value={model} />
+            ))}
+          </datalist>
+        </label>
+      </div>
+
+      <p className="mt-2 text-[11.5px] leading-snug text-ink-faint">
+        {discovering
+          ? "Asking the harness for its models…"
+          : modelError
+            ? `Model list unavailable: ${modelError}. Type a model id instead; saving still works.`
+            : `${models.length} model${models.length === 1 ? "" : "s"} from the harness. The field stays free text.`}
+      </p>
+
+      <div className="mt-4">
+        <label className="block sm:max-w-[220px]">
+          <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
+            Thinking
+          </span>
+          <select
+            value={draft.thinking}
+            onChange={(event) =>
+              setDraft({ ...draft, thinking: event.target.value as AgentProfile["thinking"] })
+            }
+            aria-label={`${profile.name} thinking`}
+            className="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 text-[12.5px] text-ink outline-none focus:border-line-strong"
+          >
+            {THINKING_LEVELS.map((level) => (
+              <option key={level} value={level}>
+                {level}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <label className="mt-4 block">
+        <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
+          Extra prompt
+        </span>
+        <textarea
+          value={draft.extraPrompt}
+          onChange={(event) => setDraft({ ...draft, extraPrompt: event.target.value })}
+          rows={4}
+          placeholder="Appended after the base prompt, never instead of it."
+          aria-label={`${profile.name} extra prompt`}
+          className="mt-1 w-full resize-y rounded-lg border border-line bg-white px-3 py-2 text-[12.5px] leading-relaxed text-ink outline-none focus:border-line-strong"
+        />
+      </label>
+
+      <div className="mt-3 flex items-center justify-end">
+        <button
+          type="button"
+          onClick={() => void save()}
+          disabled={saving}
+          className="rounded-lg bg-ink px-3 py-1.5 text-[12.5px] font-semibold text-white disabled:opacity-50"
+        >
+          {saving ? "Saving…" : `Save ${profile.name}`}
+        </button>
+      </div>
+    </article>
+  );
+}
+
+export function AgentsPage({ api }: { api: ReturnType<typeof createApi> }) {
+  const [profiles, setProfiles] = useState<AgentProfile[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [resetting, setResetting] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    api
+      .profiles()
+      .then((loadedProfiles) => {
+        if (!live) return;
+        setProfiles(loadedProfiles);
+        setLoaded(true);
+      })
+      .catch((cause: unknown) => {
+        if (!live) return;
+        setError(cause instanceof Error ? cause.message : "Could not load the profiles");
+        setLoaded(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [api]);
+
+  const replace = (saved: AgentProfile) =>
+    setProfiles((current) =>
+      current.map((profile) => (profile.name === saved.name ? saved : profile)),
+    );
+
+  const reset = async () => {
+    setResetting(true);
+    setError(null);
+    try {
+      setProfiles(await api.resetProfiles());
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not reset the profiles");
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  return (
+    <PageShell
+      eyebrow="Agents"
+      title="Who runs your tickets"
+      description="Each profile carries its own harness, model, thinking level and extra prompt. The base rules stay intact; extra instructions are appended after them."
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-[12.5px] text-ink-soft">
+          Permissions are fixed in code. What runs, and how hard it thinks, is yours to set here.
+        </p>
+        <button
+          type="button"
+          onClick={() => void reset()}
+          disabled={resetting}
+          className="rounded-lg border border-line bg-white px-3 py-1.5 text-[12.5px] font-medium text-ink-soft disabled:opacity-50"
+        >
+          {resetting ? "Resetting…" : "Reset to seed"}
+        </button>
+      </div>
+
+      {error && (
+        <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12.5px] text-red-700">
+          {error}
+        </p>
+      )}
+
+      {!loaded ? (
+        <p className="mt-6 text-[12.5px] text-ink-faint">Loading agents…</p>
+      ) : (
+        <div className="mt-4 grid gap-4">
+          {profiles.map((profile) => (
+            <AgentCard key={profile.name} api={api} profile={profile} onSaved={replace} />
+          ))}
+        </div>
+      )}
     </PageShell>
   );
 }

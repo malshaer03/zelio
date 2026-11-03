@@ -10,6 +10,8 @@ import type {
   DraftCard,
 } from "../orchestrator/types.js";
 import type { RepoIndex } from "../repo/index.js";
+import { PROFILES, type AgentProfile, type ProfilePatch } from "../run/profiles.js";
+import { parseThinkingLevel } from "../run/thinking.js";
 import {
   canTransition,
   checkSpec,
@@ -197,6 +199,20 @@ const MIGRATIONS: readonly string[] = [
   CREATE INDEX IF NOT EXISTS idx_planner_turns_started
     ON planner_turns(started_at);
   `,
+  `
+  -- Agent profiles are configuration, not board record: they survive a board
+  -- reset and are only rewritten by the profile routes. The seed rows are
+  -- inserted below so a fresh board opens with the four known agents.
+  CREATE TABLE IF NOT EXISTS agent_profiles (
+    name         TEXT PRIMARY KEY,
+    model        TEXT NOT NULL DEFAULT '',
+    harness      TEXT NOT NULL DEFAULT '',
+    thinking     TEXT NOT NULL,
+    touches_repo INTEGER NOT NULL DEFAULT 0,
+    extra_prompt TEXT NOT NULL DEFAULT '',
+    position     INTEGER NOT NULL DEFAULT 0
+  );
+  `,
 ];
 
 /** One planner turn, as it is stored. */
@@ -229,6 +245,17 @@ export interface PlannerTurn {
 }
 
 type Row = Record<string, unknown>;
+
+function toProfile(row: Row): AgentProfile {
+  return {
+    name: String(row.name),
+    model: String(row.model ?? ""),
+    harness: String(row.harness ?? ""),
+    thinking: parseThinkingLevel(String(row.thinking)) ?? "low",
+    touchesRepo: Number(row.touches_repo) === 1,
+    extraPrompt: String(row.extra_prompt ?? ""),
+  };
+}
 
 function toTicket(row: Row): Ticket {
   return {
@@ -322,6 +349,32 @@ export class ZelioDb {
     this.ensureColumn("agent_runs", "attempt", "INTEGER NOT NULL DEFAULT 1");
     this.ensureColumn("planner_turns", "tool_budget", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("planner_turns", "capped", "TEXT");
+
+    this.seedProfiles();
+  }
+
+  /**
+   * Seed once, then leave the rows alone: a restart must not undo an edit, and
+   * `INSERT OR IGNORE` keeps this idempotent. `resetProfiles()` is the explicit
+   * way back to these values.
+   */
+  private seedProfiles(): void {
+    const insert = this.db.prepare(
+      `INSERT OR IGNORE INTO agent_profiles
+         (name, model, harness, thinking, touches_repo, extra_prompt, position)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    Object.values(PROFILES).forEach((profile, position) => {
+      insert.run(
+        profile.name,
+        profile.model,
+        profile.harness,
+        profile.thinking,
+        profile.touchesRepo ? 1 : 0,
+        profile.extraPrompt,
+        position,
+      );
+    });
   }
 
   private ensureColumn(table: string, column: string, definition: string): void {
@@ -354,6 +407,42 @@ export class ZelioDb {
   getTicket(id: string): Ticket | null {
     const row = this.db.prepare("SELECT * FROM tickets WHERE id = ?").get(id) as Row | undefined;
     return row ? toTicket(row) : null;
+  }
+
+  /** In seed order, so the Agents page is stable across loads. */
+  listProfiles(): AgentProfile[] {
+    const rows = this.db
+      .prepare("SELECT * FROM agent_profiles ORDER BY position ASC, name ASC")
+      .all() as Row[];
+    return rows.map(toProfile);
+  }
+
+  getProfile(name: string): AgentProfile | null {
+    const row = this.db.prepare("SELECT * FROM agent_profiles WHERE name = ?").get(name) as
+      | Row
+      | undefined;
+    return row ? toProfile(row) : null;
+  }
+
+  /** Edits the half a person owns; the permissions stay as seeded. */
+  updateProfile(name: string, patch: ProfilePatch): AgentProfile | null {
+    const current = this.getProfile(name);
+    if (!current) return null;
+    const next: AgentProfile = { ...current, ...patch };
+    this.db
+      .prepare(
+        `UPDATE agent_profiles SET model = ?, harness = ?, thinking = ?, extra_prompt = ?
+         WHERE name = ?`,
+      )
+      .run(next.model, next.harness, next.thinking, next.extraPrompt, name);
+    return this.getProfile(name);
+  }
+
+  /** The Agents page's "Reset to seed": every row back to the four defaults. */
+  resetProfiles(): AgentProfile[] {
+    this.db.exec("DELETE FROM agent_profiles");
+    this.seedProfiles();
+    return this.listProfiles();
   }
 
   createTicket(input: NewTicket): Ticket {
