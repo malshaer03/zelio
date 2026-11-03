@@ -20,6 +20,7 @@ function ticket(patch: Partial<Ticket> = {}): Ticket {
     out_of_scope: "Editing the spec from this panel.",
     acceptance: "The ticket renders in the right-hand panel.",
     likely_files: ["src/web/App.tsx"],
+    attachments: [],
     state: "review",
     profile: "developer",
     blocker_kind: null,

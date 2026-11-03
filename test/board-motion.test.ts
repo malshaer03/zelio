@@ -22,6 +22,7 @@ function ticket(id: string, state: State): Ticket {
     out_of_scope: "",
     acceptance: "",
     likely_files: [],
+    attachments: [],
     state,
     profile: null,
     blocker_kind: null,

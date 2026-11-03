@@ -282,8 +282,8 @@ export function App() {
    * the panel. Drafting a ticket is not a conversation with the orchestrator,
    * and the chat the person left has to look untouched when they come back.
    */
-  const startTask = async (text: string): Promise<TaskTurn> => {
-    const conversation = await api.newTask(text);
+  const startTask = async (text: string, attachments: string[]): Promise<TaskTurn> => {
+    const conversation = await api.newTask(text, attachments);
     return { id: conversation.id, plan: conversation.plan };
   };
 
@@ -291,19 +291,20 @@ export function App() {
     session: string,
     text: string,
     answers: PlanAnswer[],
+    attachments: string[],
   ): Promise<TaskTurn> => {
-    const conversation = await api.send(text, answers, session);
+    const conversation = await api.send(text, answers, session, attachments);
     return { id: conversation.id, plan: conversation.plan };
   };
 
   /** Confirming is permission to run, exactly as it is in the drafts dialog. */
-  const confirmTask = async (session: string, cards: DraftCard[]) => {
+  const confirmTask = async (session: string, cards: DraftCard[], attachments: string[]) => {
     let created = 0;
     for (const card of cards) {
       // Sequential on purpose: creation order is the order the cards appear,
       // and each confirm is a separate write to the same database.
       // oxlint-disable-next-line no-await-in-loop
-      const ticket = await api.createTicket(card);
+      const ticket = await api.createTicket(card, attachments);
       // oxlint-disable-next-line no-await-in-loop
       await api.confirmTicket(ticket.id);
       created += 1;
@@ -568,6 +569,8 @@ export function App() {
           onStart={startTask}
           onAnswer={answerTask}
           onConfirm={confirmTask}
+          onUpload={async (file) => (await api.uploadImage(file)).path}
+          onForget={(paths) => api.deleteImages(paths)}
           onDiscard={discardTask}
           onClose={() => setNewTaskOpen(false)}
           dictation={dictation}

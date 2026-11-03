@@ -29,6 +29,7 @@ function ticket(patch: Partial<Ticket> = {}): Ticket {
     out_of_scope: "Push notifications.",
     acceptance: "A toast, a bell badge, and a desktop alert.",
     likely_files: ["src/web/App.tsx"],
+    attachments: [],
     state: "review",
     profile: "developer",
     blocker_kind: null,
