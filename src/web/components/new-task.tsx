@@ -23,7 +23,7 @@ import { checkSpecGaps } from "../lib/api";
 import { isTextEntry, picksPayload, SKIP_ANSWER, type PlanPick } from "../lib/capture";
 import { cn } from "../lib/utils";
 import type { Dictation } from "../lib/voice";
-import { TurnLine, TurnSteps, useTurnSteps } from "./turn-line";
+import { ActionList, TurnLine } from "./turn-line";
 import { VoiceButton } from "./voice-button";
 
 /**
@@ -116,8 +116,6 @@ export function NewTaskDialog({
   const [picks, setPicks] = useState<Record<string, PlanPick | undefined>>({});
   const [working, setWorking] = useState(false);
   const [local, setLocal] = useState<string | null>(null);
-  // Folded away by default: the live line is the answer, the list is the audit.
-  const steps = useTurnSteps(working ? status : null);
 
   const questions = stage === "questions" ? (plan?.questions ?? []) : [];
   const question: PlanningQuestion | undefined = questions[at];
@@ -402,7 +400,7 @@ export function NewTaskDialog({
                * like nothing was happening.
                */}
               <TurnLine status={status} indexing={indexing} />
-              <TurnSteps steps={steps} />
+              <ActionList actions={status?.actions} />
             </div>
           )}
 

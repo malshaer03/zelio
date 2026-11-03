@@ -1,3 +1,5 @@
+import type { AgentAction } from "../run/types.js";
+
 export interface DraftCard {
   /**
    * Stable within a conversation, assigned by the server and never by the
@@ -96,6 +98,12 @@ export interface TurnStatus {
    * loads in the middle of a turn counts from the turn and not from itself.
    */
   startedAt?: number;
+  /**
+   * The bounded trace of tool calls the turn has made, newest last. It travels
+   * with the status rather than in a second stream: one event describes one
+   * moment of the same process.
+   */
+  actions?: AgentAction[];
 }
 
 /**

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 
+import { clip, stripWorktreeCd, toolResultText } from "./actions.js";
 import { CODING_AGENT_PROMPT } from "./prompt.js";
 import { resolveThinkingLevel, thinkingArgs, type ThinkingLevel } from "./thinking.js";
 import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "./types.js";
@@ -7,41 +8,6 @@ import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "./ty
 /** A ticket can be a long job; the timeout is a backstop, not a turn budget. */
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 const KILL_GRACE_MS = 2_000;
-/** Enough to fill the board's tail many times over, small enough to buffer. */
-const MAX_TOOL_TEXT = 8_000;
-
-const clip = (value: string, max: number): string => {
-  const text = value.replace(/\s+/g, " ").trim();
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-};
-
-/**
- * A ticket command usually opens with `cd <worktree> &&` or `cd <worktree>;`.
- * The worktree is already implied by the ticket, so drop it and keep the rest.
- */
-const stripWorktreeCd = (command: string): string =>
-  command
-    .trim()
-    .replace(/^cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:&&|;)\s*/, "")
-    .trim();
-
-/**
- * Tool results arrive as `content` parts. Only text is useful on the board, and
- * a huge result is cut from the head: the last lines are what just happened.
- */
-const toolText = (result: unknown): string => {
-  const content = (result as { content?: unknown } | null)?.content;
-  if (!Array.isArray(content)) return "";
-  const text = content
-    .map((part) => {
-      if (!part || typeof part !== "object") return "";
-      const { type, text: value } = part as { type?: unknown; text?: unknown };
-      return type === "text" && typeof value === "string" ? value : "";
-    })
-    .join("");
-  return text.length > MAX_TOOL_TEXT ? text.slice(-MAX_TOOL_TEXT) : text;
-};
-
 /** The same honest labels as the panel, without depending on the planner. */
 export function runToolLabel(tool: string, args: unknown): string {
   const fields = (args ?? {}) as Record<string, unknown>;
@@ -199,7 +165,7 @@ export class PiRpcRuntime implements AgentRuntime {
     const pushToolText = (record: RpcRecord, raw: unknown) => {
       const tool = record.toolName ?? "tool";
       const id = record.toolCallId ?? tool;
-      const text = toolText(raw);
+      const text = toolResultText(raw);
       if (!text) return;
       const seen = toolOutputs.get(id) ?? "";
       const cumulative = text.startsWith(seen);

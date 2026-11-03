@@ -301,8 +301,22 @@ describe("turn status", () => {
         throw new Error("git is missing");
       },
       plan: async (_messages, _brief, _draft, _board, onStatus) => {
-        onStatus?.({ label: "Thinking", tool: null });
-        onStatus?.({ label: "Reading src/server/app.ts", tool: "read" });
+        onStatus?.({ label: "Thinking", tool: null, actions: [] });
+        onStatus?.({
+          label: "Reading src/server/app.ts",
+          tool: "read",
+          actions: [
+            {
+              id: "action-1",
+              tool: "read",
+              name: "Read",
+              detail: "src/server/app.ts",
+              label: "Reading src/server/app.ts",
+              state: "running",
+              startedAt: Date.now(),
+            },
+          ],
+        });
         return { reply: "ok", questions: [], cards: [] };
       },
     });
@@ -345,6 +359,11 @@ describe("turn status", () => {
 
     expect(buffered).toContain("event: turn_status");
     expect(buffered).toContain("Reading src/server/app.ts");
+    // The planner's trace is on the same frame, so the wizard and the panel
+    // fold the same rows instead of growing a second vocabulary.
+    expect(buffered).toContain('"actions":[');
+    expect(buffered).toContain('"name":"Read"');
+    expect(buffered).toContain('"detail":"src/server/app.ts"');
     // The turn's clock rides the status: a page that joins late still counts
     // the turn instead of restarting at zero.
     expect(buffered).toMatch(/"startedAt":\d+/);

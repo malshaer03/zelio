@@ -19,7 +19,7 @@ import type {
 } from "../../orchestrator/types.js";
 import { checkSpecGaps, type RepoStatus, type TurnStatus } from "../lib/api";
 import { answerPayload, SKIP_ANSWER } from "../lib/capture";
-import { TurnLine, useNow } from "./turn-line";
+import { ActionList, TurnLine, useNow } from "./turn-line";
 import { cn } from "../lib/utils";
 
 /**
@@ -699,8 +699,14 @@ export function Turn({ message }: { message: ChatMessage }) {
  * reads as long instead of as chatter.
  */
 function Working({ indexing, status }: { indexing: boolean; status: TurnStatus | null }) {
-  // The same line the new-task wizard shows: one turn, reported one way.
-  return <TurnLine status={status} indexing={indexing} />;
+  // The same line and the same trace the new-task wizard shows: one turn,
+  // reported one way.
+  return (
+    <div className="space-y-1">
+      <TurnLine status={status} indexing={indexing} />
+      <ActionList actions={status?.actions} />
+    </div>
+  );
 }
 
 export function CardRow({

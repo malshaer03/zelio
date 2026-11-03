@@ -43,6 +43,33 @@ export interface AgentRuntime {
 
 export type RunPhase = "running" | "done" | "failed" | "cancelled" | "stalled";
 
+export type ActionState = "running" | "done" | "failed" | "cancelled";
+
+/**
+ * One tool call the agent made, as a row the person can fold open. The label is
+ * the sentence the harness already produced; `name` and `detail` split it for a
+ * trace where the tool and its subject line sit in their own columns.
+ *
+ * `output` is evidence, not a log: only a failed call keeps it, because that is
+ * the one place the raw text answers a question the label cannot.
+ */
+export interface AgentAction {
+  id: string;
+  /** Null is the gap between calls: the model is thinking, not running a tool. */
+  tool: string | null;
+  /** Short display name: Bash, Read, Grep, Think. */
+  name: string;
+  /** What the call touched: a command, a path, a query. May be empty. */
+  detail: string;
+  /** The harness-shaped one-liner, kept for titles and older consumers. */
+  label: string;
+  state: ActionState;
+  startedAt: number;
+  endedAt?: number;
+  /** The tail of a failed call's output, bounded. Absent for every other state. */
+  output?: string;
+}
+
 /**
  * Ephemeral activity for one running ticket. `done`, `failed`, `cancelled` and
  * `stalled` describe the run, never the ticket; only the agent (or a person)
@@ -69,6 +96,8 @@ export interface RunStatus {
   attempts?: number;
   /** Last few lines of terminal-like activity, newest last. */
   tail?: string[];
+  /** The bounded trace of tool calls, newest last. Ephemeral, like the run. */
+  actions?: AgentAction[];
   error?: string | null;
   /**
    * The workflow this run was started with, snapshotted. Present only when the
