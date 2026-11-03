@@ -2,7 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronsLeft } from "lucide-react";
 import type { ChatMessage, DraftCard, Plan, PlanAnswer } from "../orchestrator/types.js";
 
-import { createApi, readToken, type AgentProfile, type RepoStatus, type State } from "./lib/api";
+import {
+  createApi,
+  readToken,
+  type AgentProfile,
+  type DiffSummary,
+  type RepoStatus,
+  type State,
+} from "./lib/api";
 import { isTextEntry } from "./lib/capture";
 import { cardsForColumn } from "./lib/move-motion";
 import { useBoard } from "./lib/use-board";
@@ -76,6 +83,7 @@ export function App() {
   const [planError, setPlanError] = useState<string | null>(null);
   const [repo, setRepo] = useState<RepoStatus | null>(null);
   const [profiles, setProfiles] = useState<AgentProfile[]>([]);
+  const [ticketDiff, setTicketDiff] = useState<DiffSummary | null>(null);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -95,6 +103,46 @@ export function App() {
       live = false;
     };
   }, [api, token]);
+
+  // The changes card is lazy: opening a ticket should not pay for its diff, and
+  // a reviewer run can be newer than the developer run that actually changed it.
+  useEffect(() => {
+    if (!selectedTicketId) {
+      setTicketDiff(null);
+      return;
+    }
+    let live = true;
+    setTicketDiff(null);
+    api
+      .ticketDiff(selectedTicketId)
+      .then((loaded) => {
+        if (live) setTicketDiff(loaded);
+      })
+      .catch(() => {
+        if (live) setTicketDiff(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [api, selectedTicketId]);
+
+  // A run finishing while the ticket is open is exactly when the card has
+  // something new to show.
+  useEffect(() => {
+    if (!selectedTicketId) return;
+    const run = runStatuses[selectedTicketId];
+    if (!run || run.phase === "running") return;
+    let live = true;
+    api
+      .ticketDiff(selectedTicketId)
+      .then((loaded) => {
+        if (live) setTicketDiff(loaded);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [api, selectedTicketId, runStatuses]);
 
   // The conversation lives on the server, so a reload (or a closed lid) comes
   // back to the same transcript and the same draft plan.
@@ -469,6 +517,7 @@ export function App() {
           ticket={selectedTicket}
           comments={comments[selectedTicket.id] ?? []}
           run={runStatuses[selectedTicket.id]}
+          diff={ticketDiff}
           profiles={profiles}
           onComment={(text) => api.comment(selectedTicket.id, text)}
           onClose={() => setSelectedTicketId(null)}
