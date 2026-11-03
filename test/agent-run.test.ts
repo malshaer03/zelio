@@ -1275,6 +1275,7 @@ describe("run activity on the board", () => {
             out_of_scope: "Per-user frequency",
             acceptance: "3 comments produce 1 digest",
             likely_files: ["src/digest/"],
+            attachments: [],
             state: "in_progress",
             profile: "developer",
             blocker_kind: null,

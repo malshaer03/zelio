@@ -5,7 +5,18 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { BoardEvent, Comment, NewTicket, Ticket, ZelioDb } from "../db/db.js";
-import { MAX_MESSAGE_CHARS } from "../limits.js";
+import {
+  AttachmentError,
+  absoluteAttachments,
+  attachmentPaths,
+  deleteAttachments,
+  imageMime,
+  readAttachmentImages,
+  saveAttachment,
+  sniffImage,
+  type AttachmentImage,
+} from "../attachments.js";
+import { MAX_IMAGE_BYTES, MAX_MESSAGE_CHARS } from "../limits.js";
 import { summariseTurns } from "../metrics.js";
 import { TransitionError, canTransition, describeRefusal, type State } from "../db/lifecycle.js";
 import {
@@ -88,6 +99,9 @@ export interface AppOptions {
     onStatus?: (status: TurnStatus) => void,
     handoff?: Handoff | null,
     mode?: PlanMode,
+    onStats?: (stats: TurnStats) => void,
+    attachments?: string[],
+    images?: AttachmentImage[],
   ) => Promise<Plan>;
   /** Injected in tests so the handoff summary does not spawn a subprocess. */
   summarize?: (request: SummaryRequest) => Promise<string>;
@@ -322,6 +336,7 @@ export function createApp({
     ghCommand,
     factsPollMs,
     retryPolicy,
+    root,
   );
 
   // A restart empties the run map, so any ticket that was mid-run comes back
@@ -437,8 +452,13 @@ export function createApp({
     const reviewer = profile.name === "reviewer";
     const job: RunJob = {
       prompt: reviewer
-        ? buildReviewPrompt(ticket, comment, latestPullRequestUrl(ticket.id))
-        : buildCommentPrompt(ticket, comment),
+        ? buildReviewPrompt(
+            ticket,
+            comment,
+            latestPullRequestUrl(ticket.id),
+            absoluteAttachments(root, ticket.attachments),
+          )
+        : buildCommentPrompt(ticket, comment, absoluteAttachments(root, ticket.attachments)),
       profile: profile.name,
       systemPrompt: reviewer ? REVIEW_AGENT_PROMPT : COMMENT_AGENT_PROMPT,
       label: reviewer ? "Reviewing the diff" : "Working on your comment",
@@ -510,6 +530,8 @@ export function createApp({
       handoff?: Handoff | null,
       mode?: PlanMode,
       onStats?: (stats: TurnStats) => void,
+      attachments: string[] = [],
+      images: AttachmentImage[] = [],
     ) =>
       runOrchestrator({
         repoRoot: root,
@@ -521,6 +543,8 @@ export function createApp({
         // The door changes the directive. Dropping it here silently gave every
         // real turn the chat prompt while tests saw the new-task one.
         mode,
+        attachments,
+        images,
         command: harness,
         thinking: plannerThinking,
         budget: plannerToolBudget,
@@ -623,6 +647,7 @@ export function createApp({
   };
 
   app.onError((error, c) => {
+    if (error instanceof AttachmentError) return c.json({ error: error.message }, 400);
     if (error instanceof TransitionError) {
       return c.json({ error: error.message, from: error.from, to: error.to }, 409);
     }
@@ -927,12 +952,15 @@ export function createApp({
   app.post("/api/tickets", async (c) => {
     const body = await c.req.json<Partial<NewTicket>>().catch(() => ({}) as Partial<NewTicket>);
     if (!body.title?.trim()) return c.json({ error: "title is required" }, 400);
+    const attachments = attachmentPaths(body.attachments);
+    if (!attachments) return c.json({ error: "those screenshots are not the board's" }, 400);
 
     const ticket = db.createTicket({
       title: body.title.trim(),
       goal: asText(body.goal),
       out_of_scope: asText(body.out_of_scope),
       acceptance: asText(body.acceptance),
+      attachments,
       likely_files: Array.isArray(body.likely_files)
         ? body.likely_files.filter((file): file is string => typeof file === "string")
         : [],
@@ -1005,6 +1033,49 @@ export function createApp({
   });
 
   /**
+   * A screenshot on its way to a planner turn. The browser sends the file's own
+   * bytes; the bytes decide whether it is an image, not the content-type. The
+   * file lands in the board's state directory, because a later ticket run needs
+   * a path a process can read in a worktree it does not share with this request.
+   */
+  app.post("/api/attachments", async (c) => {
+    const declared = imageMime(c.req.header("content-type"));
+    if (!declared) {
+      return c.json({ error: "send a png, jpeg, webp or gif" }, 415);
+    }
+
+    // Checked before the body is read, for the same reason the audio route does:
+    // a huge upload should cost the sender bandwidth, not this process's memory.
+    const length = Number(c.req.header("content-length"));
+    if (Number.isFinite(length) && length > MAX_IMAGE_BYTES) {
+      return c.json({ error: "that image is too large" }, 413);
+    }
+
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    if (bytes.byteLength > MAX_IMAGE_BYTES) {
+      return c.json({ error: "that image is too large" }, 413);
+    }
+    if (bytes.byteLength === 0) return c.json({ error: "the image is empty" }, 400);
+
+    const sniffed = sniffImage(bytes);
+    if (!sniffed) return c.json({ error: "that file is not an image" }, 415);
+
+    return c.json({ attachment: await saveAttachment(root, bytes, sniffed) }, 201);
+  });
+
+  /**
+   * Screenshots a person decided not to use. Only the board's own paths are
+   * touched, so a malformed body cannot turn this into a file-delete endpoint.
+   */
+  app.delete("/api/attachments", async (c) => {
+    const body = await c.req.json<{ paths?: unknown }>().catch(() => ({}) as { paths?: unknown });
+    const paths = attachmentPaths(body.paths);
+    if (!paths) return c.json({ error: "those screenshots are not the board's" }, 400);
+    await deleteAttachments(root, paths);
+    return c.json({ deleted: paths.length });
+  });
+
+  /**
    * One planner turn, whichever door the person came through. Both doors share
    * it because the rules that matter — the message cap, the handoff, one turn in
    * flight, the transcript — are rules about the turn, not about the route.
@@ -1020,8 +1091,18 @@ export function createApp({
 
   const planTurn = async (
     text: string,
-    options: { mode?: PlanMode; answers?: PlanAnswer[]; conversationId?: string } = {},
+    options: {
+      mode?: PlanMode;
+      answers?: PlanAnswer[];
+      conversationId?: string;
+      /** Screenshots the person attached, relative to the repo root. */
+      attachments?: string[];
+    } = {},
   ): Promise<Conversation> => {
+    // Read before the turn takes the lock: a screenshot that vanished is this
+    // request's error, not a turn that has to be waited out by the next person.
+    const attachments = options.attachments ?? [];
+    const images = attachments.length > 0 ? await readAttachmentImages(root, attachments) : [];
     if (planning) throw new AlreadyPlanningError();
     planning = true;
     publish({ label: "Thinking", tool: null });
@@ -1170,6 +1251,8 @@ export function createApp({
         (measured) => {
           stats = measured;
         },
+        attachments,
+        images,
       );
       // Card identity is the server's, not the model's: the draft it just wrote
       // has to line up with the draft a person may already be editing.
@@ -1206,18 +1289,34 @@ export function createApp({
    */
   app.post("/api/orchestrator/messages", async (c) => {
     const body = await c.req
-      .json<{ text?: unknown; answers?: unknown; conversationId?: unknown }>()
-      .catch(() => ({}) as { text?: unknown; answers?: unknown; conversationId?: unknown });
+      .json<{
+        text?: unknown;
+        answers?: unknown;
+        conversationId?: unknown;
+        attachments?: unknown;
+      }>()
+      .catch(
+        () =>
+          ({}) as {
+            text?: unknown;
+            answers?: unknown;
+            conversationId?: unknown;
+            attachments?: unknown;
+          },
+      );
     const text = typeof body.text === "string" ? body.text.trim() : "";
 
     if (!text) return c.json({ error: "text is required" }, 400);
     if (text.length > MAX_MESSAGE_CHARS) return c.json({ error: "message too long" }, 400);
+    const attachments = attachmentPaths(body.attachments);
+    if (!attachments) return c.json({ error: "those screenshots are not the board's" }, 400);
 
     try {
       return c.json({
         conversation: await planTurn(text, {
           answers: asAnswers(body.answers),
           conversationId: asConversationId(body.conversationId),
+          attachments,
         }),
       });
     } catch (cause) {
@@ -1232,13 +1331,17 @@ export function createApp({
    * one message's cap rather than a title's.
    */
   app.post("/api/orchestrator/intent", async (c) => {
-    const body = await c.req.json<{ text?: unknown }>().catch(() => ({}) as { text?: unknown });
+    const body = await c.req
+      .json<{ text?: unknown; attachments?: unknown }>()
+      .catch(() => ({}) as { text?: unknown; attachments?: unknown });
     const text = typeof body.text === "string" ? body.text.trim() : "";
 
     if (!text) return c.json({ error: "a description is required" }, 400);
     if (text.length > MAX_MESSAGE_CHARS) {
       return c.json({ error: "that description is too long" }, 400);
     }
+    const attachments = attachmentPaths(body.attachments);
+    if (!attachments) return c.json({ error: "those screenshots are not the board's" }, 400);
 
     // A fresh session, not the panel's chat. The wizard's questions and the
     // card it drafts belong to this description, and the person confirming it
@@ -1250,6 +1353,7 @@ export function createApp({
         conversation: await planTurn(`(new task) ${text}`, {
           mode: "new-task",
           conversationId: session.id,
+          attachments,
         }),
       });
     } catch (cause) {

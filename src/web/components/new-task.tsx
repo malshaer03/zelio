@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   CornerDownLeft,
+  ImagePlus,
   NotebookPen,
   Plus,
   Sparkles,
@@ -17,10 +18,17 @@ import type {
   PlanningQuestion,
   TurnStatus,
 } from "../../orchestrator/types.js";
-import { MAX_MESSAGE_CHARS } from "../../limits.js";
+import { MAX_ATTACHMENTS, MAX_MESSAGE_CHARS } from "../../limits.js";
 import { hasWorkflow, type StageWorkflow } from "../../run/workflow.js";
 import { checkSpecGaps } from "../lib/api";
-import { isTextEntry, picksPayload, SKIP_ANSWER, type PlanPick } from "../lib/capture";
+import {
+  IMAGE_ACCEPT,
+  isTextEntry,
+  pickImages,
+  picksPayload,
+  SKIP_ANSWER,
+  type PlanPick,
+} from "../lib/capture";
 import { cn } from "../lib/utils";
 import type { Dictation } from "../lib/voice";
 import { ActionList, TurnLine } from "./turn-line";
@@ -81,6 +89,8 @@ export function NewTaskDialog({
   onAnswer,
   onConfirm,
   onDiscard,
+  onUpload,
+  onForget,
   onClose,
   dictation,
 }: {
@@ -93,10 +103,19 @@ export function NewTaskDialog({
   /** The In Progress workflow the confirmed cards will run under. */
   workflow?: StageWorkflow;
   /** One description in; the planner's first turn back, in its own session. */
-  onStart: (text: string) => Promise<TaskTurn>;
-  onAnswer: (session: string, text: string, answers: PlanAnswer[]) => Promise<TaskTurn>;
-  onConfirm: (session: string, cards: DraftCard[]) => Promise<void>;
+  onStart: (text: string, attachments: string[]) => Promise<TaskTurn>;
+  onAnswer: (
+    session: string,
+    text: string,
+    answers: PlanAnswer[],
+    attachments: string[],
+  ) => Promise<TaskTurn>;
+  onConfirm: (session: string, cards: DraftCard[], attachments: string[]) => Promise<void>;
   onDiscard: (session: string, cards: DraftCard[]) => Promise<void>;
+  /** A screenshot, stored by the board; the answer is the path to send back. */
+  onUpload: (file: File) => Promise<string>;
+  /** Drops screenshots a discarded plan never used. Best effort. */
+  onForget?: (paths: string[]) => Promise<void>;
   onClose: () => void;
   /** Local dictation. Words land in the field; they never start the turn. */
   dictation: Dictation;
@@ -116,6 +135,18 @@ export function NewTaskDialog({
   const [picks, setPicks] = useState<Record<string, PlanPick | undefined>>({});
   const [working, setWorking] = useState(false);
   const [local, setLocal] = useState<string | null>(null);
+  /**
+   * Pasted, dropped or picked screenshots, held as blob URLs until the turn is
+   * sent. Nothing is uploaded before then: a dialog someone closes without a
+   * description must not leave files behind.
+   */
+  const [shots, setShots] = useState<{ file: File; url: string }[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const uploaded = useRef<string[]>([]);
+  const picker = useRef<HTMLInputElement>(null);
+  const shotUrls = useRef<string[]>([]);
+  shotUrls.current = shots.map((shot) => shot.url);
+  useEffect(() => () => shotUrls.current.forEach((url) => URL.revokeObjectURL(url)), []);
 
   const questions = stage === "questions" ? (plan?.questions ?? []) : [];
   const question: PlanningQuestion | undefined = questions[at];
@@ -155,13 +186,50 @@ export function NewTaskDialog({
 
   const next = () => (last ? void answer() : setAt((current) => current + 1));
 
+  /**
+   * One door for a paste, a drop and the picker. The strip is the limit, so the
+   * board refuses the fifth screenshot here rather than at upload time, and any
+   * new file clears the cached paths: the set the server knows has changed.
+   */
+  const attach = (files: readonly File[]) => {
+    const picked = pickImages(files, MAX_ATTACHMENTS - shots.length);
+    if (picked.error) setLocal(picked.error);
+    if (picked.files.length === 0) return;
+    // A screenshot that landed clears the last refusal; the strip is the answer.
+    if (!picked.error) setLocal(null);
+    uploaded.current = [];
+    setShots((current) => [
+      ...current,
+      ...picked.files.map((file) => ({ file, url: URL.createObjectURL(file) })),
+    ]);
+  };
+
+  const removeShot = (index: number) => {
+    const shot = shots[index];
+    if (shot) URL.revokeObjectURL(shot.url);
+    uploaded.current = [];
+    setShots((current) => current.filter((_, position) => position !== index));
+  };
+
+  /** Uploads once, then reuses the paths for every later turn in this session. */
+  const uploadShots = async (): Promise<string[]> => {
+    if (uploaded.current.length === shots.length) return uploaded.current;
+    const paths: string[] = [];
+    for (const shot of shots) {
+      // oxlint-disable-next-line no-await-in-loop
+      paths.push(await onUpload(shot.file));
+    }
+    uploaded.current = paths;
+    return paths;
+  };
+
   const start = async () => {
     const said = text.trim();
     if (!said || stuck) return;
     setWorking(true);
     setLocal(null);
     try {
-      advance(await onStart(said), 0);
+      advance(await onStart(said, await uploadShots()), 0);
     } catch (cause) {
       setLocal(message(cause, "the planner could not start"));
     } finally {
@@ -179,7 +247,7 @@ export function NewTaskDialog({
     setWorking(true);
     setLocal(null);
     try {
-      advance(await onAnswer(session, payload.text, payload.answers), round + 1);
+      advance(await onAnswer(session, payload.text, payload.answers, uploaded.current), round + 1);
     } catch (cause) {
       setLocal(message(cause, "the planner could not take that answer"));
     } finally {
@@ -192,7 +260,7 @@ export function NewTaskDialog({
     setWorking(true);
     setLocal(null);
     try {
-      await onConfirm(session, cards);
+      await onConfirm(session, cards, uploaded.current);
       onClose();
     } catch (cause) {
       setLocal(message(cause, "could not create those tickets"));
@@ -213,6 +281,8 @@ export function NewTaskDialog({
       // Whatever is left on the board is still a draft, and a draft is not a
       // ticket: failing to drop it costs the person a click, not a run.
     } finally {
+      // Nothing on the board points at these files, and the person said no.
+      if (uploaded.current.length > 0) void onForget?.(uploaded.current).catch(() => undefined);
       setWorking(false);
       onClose();
     }
@@ -271,13 +341,35 @@ export function NewTaskDialog({
         // from closing it when the pointer happens to leave the panel.
         if (event.target === event.currentTarget) onClose();
       }}
+      onDragOver={(event) => {
+        if (stage !== "describe" || !event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(event) => {
+        // Moving between children is not leaving the dialog; only a pointer
+        // that has left it ends the highlight.
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        setDragging(false);
+      }}
+      onDrop={(event) => {
+        // Dropping a file on a page without this handler opens the file and
+        // loses the sentence, so the whole dialog accepts the drop.
+        if (stage !== "describe") return;
+        event.preventDefault();
+        setDragging(false);
+        attach([...event.dataTransfer.files]);
+      }}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="New task"
         data-stage={stage}
-        className="flex max-h-[78vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-xl"
+        className={cn(
+          "flex max-h-[78vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border bg-surface shadow-xl transition-shadow",
+          dragging ? "border-ink-faint ring-2 ring-ink-faint" : "border-line",
+        )}
       >
         <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4">
           <span className="grid size-6 place-items-center rounded-md bg-[#f1f1f3]">
@@ -318,6 +410,15 @@ export function NewTaskDialog({
                   aria-label="Describe the task"
                   placeholder="What needs doing? A sentence is enough — the planner asks about the rest, and writes the title, scope and criteria for you."
                   onChange={(event) => setText(event.target.value)}
+                  onPaste={(event) => {
+                    // A screenshot paste is the screenshot, not a filename. Text
+                    // in the clipboard still pastes normally, so the same box
+                    // takes both without a mode.
+                    const files = [...event.clipboardData.files];
+                    if (files.length === 0) return;
+                    event.preventDefault();
+                    attach(files);
+                  }}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && !event.shiftKey) {
                       event.preventDefault();
@@ -327,6 +428,28 @@ export function NewTaskDialog({
                   className="max-h-48 w-full resize-none bg-transparent text-[14px] leading-relaxed text-ink outline-none placeholder:text-ink-faint"
                 />
               </label>
+
+              {shots.length > 0 && (
+                <ul aria-label="Attached screenshots" className="mt-1 flex flex-wrap gap-2 pl-6">
+                  {shots.map((shot, index) => (
+                    <li key={shot.url} className="relative">
+                      <img
+                        src={shot.url}
+                        alt={shot.file.name || `Screenshot ${index + 1}`}
+                        className="h-16 w-24 rounded-md border border-line object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removeShot(index)}
+                        aria-label={`Remove ${shot.file.name || "screenshot"}`}
+                        className="absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-full border border-line bg-white text-ink-soft shadow-sm hover:text-ink"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </form>
           )}
 
@@ -359,6 +482,26 @@ export function NewTaskDialog({
                     : "Will run with the board defaults."}
                 </p>
               </div>
+              {shots.length > 0 && (
+                <div className="flex items-center gap-2 rounded-lg border border-line bg-canvas px-3 py-2">
+                  <div className="flex gap-1.5">
+                    {shots.map((shot) => (
+                      <img
+                        key={shot.url}
+                        src={shot.url}
+                        alt=""
+                        className="h-9 w-12 rounded border border-line object-cover"
+                      />
+                    ))}
+                  </div>
+                  <p className="text-[12px] leading-snug text-ink-soft">
+                    {shots.length === 1
+                      ? "The screenshot goes"
+                      : `All ${shots.length} screenshots go`}{" "}
+                    with the ticket as a reference for the agent.
+                  </p>
+                </div>
+              )}
               <p className="text-[12.5px] leading-snug text-ink-soft">
                 {plan?.reply?.trim() || "Here is what I would run."} Everything below is editable —
                 nothing starts until you confirm.
@@ -414,6 +557,32 @@ export function NewTaskDialog({
         <footer className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-2.5">
           {stage === "describe" && (
             <>
+              <button
+                type="button"
+                disabled={stuck || shots.length >= MAX_ATTACHMENTS}
+                onClick={() => picker.current?.click()}
+                aria-label="Attach a screenshot"
+                title={
+                  shots.length >= MAX_ATTACHMENTS
+                    ? `Up to ${MAX_ATTACHMENTS} screenshots`
+                    : "Attach a screenshot — or paste one, or drop it on the box"
+                }
+                className="grid size-7 place-items-center rounded-md text-ink-faint hover:bg-[#f1f1f3] hover:text-ink disabled:opacity-30"
+              >
+                <ImagePlus className="size-4" />
+              </button>
+              <input
+                ref={picker}
+                type="file"
+                accept={IMAGE_ACCEPT}
+                multiple
+                hidden
+                onChange={(event) => {
+                  attach([...(event.target.files ?? [])]);
+                  // The same file cannot be picked twice in a row otherwise.
+                  event.target.value = "";
+                }}
+              />
               <VoiceButton
                 dictation={dictation}
                 disabled={stuck}

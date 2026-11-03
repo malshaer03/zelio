@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 
+import { absoluteAttachments, type AttachmentImage } from "../attachments.js";
 import { actionDetail, finishAction, startAction, toolResultText } from "../run/actions.js";
 import { resolveThinkingLevel, thinkingArgs, type ThinkingLevel } from "../run/thinking.js";
 import type { AgentAction } from "../run/types.js";
@@ -104,6 +105,14 @@ export interface RunOptions {
   board?: BoardTicket[];
   /** The summary carried over from a conversation that reached its limit. */
   handoff?: Handoff | null;
+  /**
+   * Screenshots the person attached, relative to the repo root. The planner sees
+   * the images directly and the paths in its prompt, so a later turn — and the
+   * run it writes — can find the same files again.
+   */
+  attachments?: string[];
+  /** The images themselves, read from those paths by the caller. */
+  images?: AttachmentImage[];
   /** The door the person came through, when it changes what this turn is for. */
   mode?: PlanMode;
   /** Defaults to ZELIO_HARNESS or `pi`. */
@@ -282,6 +291,7 @@ export function buildPrompt(
   mode?: PlanMode,
   budget = 0,
   workflow: StageWorkflow | null = null,
+  attachments: string[] = [],
 ): string {
   // Notes are records for the panel (a handoff divider), not things either
   // person said. They are stored in the transcript but not replayed as speech.
@@ -309,6 +319,8 @@ export function buildPrompt(
   if (tickets) parts.push(tickets);
   const workflowBrief = workflow ? renderWorkflowBrief(workflow) : "";
   if (workflowBrief) parts.push(workflowBrief);
+  const shots = renderScreenshots(attachments);
+  if (shots) parts.push(shots);
   if (brief.trim()) {
     parts.push(
       `<repo-index>\n${brief}\n</repo-index>\n\nThe index above is the repo as of the last commit. Trust it for paths and manifests; read a file only when the detail matters to a card.`,
@@ -502,6 +514,23 @@ export function renderDraft(plan: Plan): string {
   return `<draft-plan>\n${parts.join("\n\n")}\n</draft-plan>\n\nYour json block replaces this draft: keep the id of every card you still want, leave out the ones you are removing, and change only what the last message asks for.`;
 }
 
+/**
+ * The screenshots are part of the brief, not decoration. The images themselves
+ * ride with the prompt; these paths are how a later turn — or the coding agent
+ * that picks the ticket up — opens the same picture after this process is gone.
+ */
+export function renderScreenshots(paths: string[]): string {
+  if (paths.length === 0) return "";
+  const one = paths.length === 1;
+  return `<screenshots>
+The person attached ${one ? "a screenshot" : `${paths.length} screenshots`} to this task. Look at ${one ? "it" : "them"} before drafting: ${one ? "it is" : "they are"} the reference for what the work should look like, and a card that contradicts the picture is wrong.
+
+${paths.map((path) => `- ${path}`).join("\n")}
+
+Do not copy these files into the repo or describe them as assets. They are a reference for the person's intent; the card is what the run will act on, and its \`likely_files\` are repo paths, not screenshot paths.
+</screenshots>`;
+}
+
 const norm = (value: string): string => value.toLowerCase().replace(/\s+/g, " ").trim();
 
 /**
@@ -591,6 +620,8 @@ interface HarnessOptions {
   systemPrompt: string;
   prompt: string;
   id: string;
+  /** Images sent with the prompt, as pi's prompt command takes them. */
+  images?: AttachmentImage[];
   /** Zero means the turn is not bounded. */
   budget?: number;
   onStatus?: (status: TurnStatus) => void;
@@ -809,6 +840,7 @@ async function runHarness(options: HarnessOptions): Promise<string> {
         id: options.id,
         type: "prompt",
         message: options.prompt,
+        ...(options.images && options.images.length > 0 ? { images: options.images } : {}),
       }) + "\n",
     );
   });
@@ -867,7 +899,9 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
       options.mode,
       budget,
       options.workflow ?? null,
+      absoluteAttachments(options.repoRoot, options.attachments ?? []),
     ),
+    images: options.images,
     budget,
     id: "plan-1",
     onStatus: options.onStatus,

@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
+import { absoluteAttachments } from "../attachments.js";
 import type { AgentRunRecord, Ticket, ZelioDb } from "../db/db.js";
 import {
   actionDetail,
@@ -138,6 +139,8 @@ export class RunManager {
     private readonly ghCommand = "gh",
     private readonly factsPollMs = FACTS_POLL_MS,
     retry: Partial<RetryPolicy> = {},
+    /** The checkout the board runs in, so a screenshot path resolves from a worktree. */
+    private readonly repoRoot = process.cwd(),
   ) {
     this.retry = { ...DEFAULT_RETRY, ...retry };
   }
@@ -279,6 +282,7 @@ export class RunManager {
           of: this.retry.maxAttempts,
         },
         this.db.listComments(ticket.id),
+        absoluteAttachments(this.repoRoot, ticket.attachments),
       ),
       profile: ticket.profile ?? "developer",
       label: attempt > 1 ? `Attempt ${attempt} of ${this.retry.maxAttempts}` : "Starting",

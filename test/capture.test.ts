@@ -4,10 +4,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Conversation, DraftCard, Plan, PlanningQuestion } from "../src/orchestrator/types.js";
 import { ZelioDb } from "../src/db/db.js";
-import { MAX_MESSAGE_CHARS } from "../src/limits.js";
+import { MAX_IMAGE_BYTES, MAX_MESSAGE_CHARS } from "../src/limits.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
-import { answerPayload, isTextEntry, picksPayload, SKIP_ANSWER } from "../src/web/lib/capture.js";
+import {
+  answerPayload,
+  isTextEntry,
+  pickImages,
+  picksPayload,
+  SKIP_ANSWER,
+} from "../src/web/lib/capture.js";
 import { createApi } from "../src/web/lib/api.js";
 import { CardSheet, NewTaskDialog, QuestionStep } from "../src/web/components/new-task.js";
 import { CardRow, PlanningQuestions } from "../src/web/components/plan-panel.js";
@@ -64,6 +70,7 @@ const wizard = (over: Partial<Parameters<typeof NewTaskDialog>[0]> = {}) =>
       onAnswer: async () => ({ id: "s1", plan: null }),
       onConfirm: async () => undefined,
       onDiscard: async () => undefined,
+      onUpload: async () => ".zelio/attachments/x.png",
       onClose: () => undefined,
       // Dictation is local and optional: the wizard renders without a server,
       // and the button is the only part of it that talks to one.
@@ -97,7 +104,12 @@ describe("the new-task wizard", () => {
     // The wizard is where the person stays, so step one is what they want, in
     // their own words. Nothing else is asked here: the planner writes the rest.
     expect(html.match(/<textarea/g) ?? []).toHaveLength(1);
-    expect(html).not.toContain("<input");
+    // The only input on the step is the hidden file picker behind the attach
+    // button; there is no title field to fill in.
+    const inputs = html.match(/<input[^>]*>/g) ?? [];
+    expect(inputs.every((input) => input.includes('type="file"') && input.includes("hidden"))).toBe(
+      true,
+    );
     expect(html).toContain('aria-label="Describe the task"');
     expect(html).toContain("New task");
   });
@@ -523,5 +535,39 @@ describe("the wizard's turn carries its session", () => {
     // The panel does not know or care which conversation it is in: the server
     // answers with the one that is on screen.
     for (const call of calls) expect(call.body).not.toHaveProperty("conversationId");
+  });
+});
+
+const image = (name: string, type = "image/png") =>
+  new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], name, { type });
+
+describe("screenshots on their way into a task", () => {
+  it("takes images and leaves everything else out", () => {
+    const picked = pickImages(
+      [image("a.png"), new File(["hello"], "notes.txt", { type: "text/plain" })],
+      4,
+    );
+    expect(picked.files.map((file) => file.name)).toEqual(["a.png"]);
+    expect(picked.error).toMatch(/only screenshots and images/);
+  });
+
+  it("fills the room it has and says why the rest did not fit", () => {
+    const picked = pickImages([image("a.png"), image("b.png"), image("c.png")], 2);
+    expect(picked.files.map((file) => file.name)).toEqual(["a.png", "b.png"]);
+    expect(picked.error).toMatch(/2 at a time/);
+  });
+
+  it("refuses a picture bigger than the upload route would", () => {
+    const huge = image("huge.png");
+    Object.defineProperty(huge, "size", { value: MAX_IMAGE_BYTES + 1 });
+    const picked = pickImages([huge], 4);
+    expect(picked.files).toEqual([]);
+    expect(picked.error).toMatch(/over 8 MB/);
+  });
+
+  it("has no room and says so when the strip is full", () => {
+    const picked = pickImages([image("a.png")], 0);
+    expect(picked.files).toEqual([]);
+    expect(picked.error).toMatch(/remove a screenshot/);
   });
 });

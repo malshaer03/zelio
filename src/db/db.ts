@@ -9,6 +9,7 @@ import type {
   ConversationKind,
   DraftCard,
 } from "../orchestrator/types.js";
+import { attachmentPaths } from "../attachments.js";
 import type { RepoIndex } from "../repo/index.js";
 import { PROFILES, type AgentProfile, type ProfilePatch } from "../run/profiles.js";
 import { parseThinkingLevel } from "../run/thinking.js";
@@ -31,6 +32,12 @@ import {
 export interface Ticket extends SpecFields {
   id: string;
   title: string;
+  /**
+   * Screenshots the person attached while describing the task, relative to the
+   * repo root. They are references for the run, not board records: the files
+   * live in `.zelio/attachments/` and a deleted ticket leaves them orphaned.
+   */
+  attachments: string[];
   state: State;
   profile: string | null;
   blocker_kind: "decision" | "needs_human" | null;
@@ -106,6 +113,7 @@ const MIGRATIONS: readonly string[] = [
     out_of_scope  TEXT NOT NULL DEFAULT '',
     acceptance    TEXT NOT NULL DEFAULT '',
     likely_files  TEXT NOT NULL DEFAULT '[]',
+    attachments   TEXT NOT NULL DEFAULT '[]',
     state         TEXT NOT NULL,
     profile       TEXT,
     blocker_kind  TEXT,
@@ -302,6 +310,7 @@ function toTicket(row: Row): Ticket {
     out_of_scope: String(row.out_of_scope),
     acceptance: String(row.acceptance),
     likely_files: JSON.parse(String(row.likely_files)) as string[],
+    attachments: parseAttachments(row.attachments),
     state: String(row.state) as State,
     profile: row.profile === null ? null : String(row.profile),
     blocker_kind: (row.blocker_kind ?? null) as Ticket["blocker_kind"],
@@ -311,6 +320,16 @@ function toTicket(row: Row): Ticket {
     updated_at: String(row.updated_at),
     confirmed_at: row.confirmed_at === null ? null : String(row.confirmed_at),
   };
+}
+
+/** A malformed or hostile column reads as "no screenshots", never as a crash. */
+function parseAttachments(value: unknown): string[] {
+  if (typeof value !== "string") return [];
+  try {
+    return attachmentPaths(JSON.parse(value)) ?? [];
+  } catch {
+    return [];
+  }
 }
 
 function toComment(row: Row): Comment {
@@ -402,6 +421,7 @@ export interface NewTicket {
   out_of_scope?: string;
   acceptance?: string;
   likely_files?: string[];
+  attachments?: string[];
   state?: State;
   profile?: string | null;
 }
@@ -431,6 +451,7 @@ export class ZelioDb {
 
     // Databases created before these columns existed still have to open. The
     // guard makes the ALTER idempotent: SQLite has no ADD COLUMN IF NOT EXISTS.
+    this.ensureColumn("tickets", "attachments", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("conversations", "summary", "TEXT");
     this.ensureColumn("conversations", "summary_from", "TEXT");
     this.ensureColumn("conversations", "kind", "TEXT NOT NULL DEFAULT 'panel'");
@@ -549,6 +570,7 @@ export class ZelioDb {
       out_of_scope: input.out_of_scope ?? "",
       acceptance: input.acceptance ?? "",
       likely_files: input.likely_files ?? [],
+      attachments: input.attachments ?? [],
       state,
       profile: input.profile ?? null,
       blocker_kind: null,
@@ -561,9 +583,9 @@ export class ZelioDb {
 
     this.db
       .prepare(
-        `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, state,
-           profile, blocker_kind, blocker_reason, blocker_unblock, created_at, updated_at, confirmed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, attachments,
+           state, profile, blocker_kind, blocker_reason, blocker_unblock, created_at, updated_at, confirmed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         ticket.id,
@@ -572,6 +594,7 @@ export class ZelioDb {
         ticket.out_of_scope,
         ticket.acceptance,
         JSON.stringify(ticket.likely_files),
+        JSON.stringify(ticket.attachments),
         ticket.state,
         ticket.profile,
         null,
