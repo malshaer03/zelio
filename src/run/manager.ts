@@ -20,8 +20,25 @@ export class RunAlreadyActiveError extends Error {
   }
 }
 
+/**
+ * A run is not always the ticket's original brief. A comment can ask the
+ * developer for a change or ask the reviewer to look, in the same worktree but
+ * with a different prompt and profile.
+ */
+export interface RunJob {
+  prompt: string;
+  profile: string;
+  systemPrompt?: string;
+  label?: string;
+  /** A comment run should not silently retry with the ticket's original brief. */
+  retry?: boolean;
+  /** A ticket retry rebuilds its prompt; a comment retry keeps the same ask. */
+  source?: "ticket" | "comment";
+}
+
 interface ActiveRun {
   run: AgentRun;
+  job: RunJob;
   status: RunStatus;
   statusToken: string;
   startHead: string | null;
@@ -162,18 +179,34 @@ export class RunManager {
     return adopted;
   }
 
-  start(ticket: Ticket, worktree: Worktree, attempt = 1): RunStatus {
+  start(ticket: Ticket, worktree: Worktree, attempt = 1, job?: RunJob): RunStatus {
     if (this.active.has(ticket.id)) throw new RunAlreadyActiveError(ticket.id);
+
+    const resolvedJob: RunJob = job ?? {
+      prompt: buildTicketPrompt(
+        ticket,
+        {
+          number: attempt,
+          of: this.retry.maxAttempts,
+        },
+        this.db.listComments(ticket.id),
+      ),
+      profile: ticket.profile ?? "developer",
+      label: attempt > 1 ? `Attempt ${attempt} of ${this.retry.maxAttempts}` : "Starting",
+      retry: true,
+      source: "ticket",
+    };
 
     const record = this.db.startAgentRun(ticket.id, attempt);
     const statusToken = randomBytes(24).toString("hex");
     const status: RunStatus = {
       ticketId: ticket.id,
       runId: record.id,
-      label: attempt > 1 ? `Attempt ${attempt} of ${this.retry.maxAttempts}` : "Starting",
+      label: resolvedJob.label ?? "Starting",
       tool: null,
       startedAt: Date.now(),
       phase: "running",
+      profile: resolvedJob.profile,
       attempt,
       attempts: this.retry.maxAttempts,
       tail: [],
@@ -189,14 +222,11 @@ export class RunManager {
         ZELIO_TICKET_TOKEN: statusToken,
       };
       if (this.agentPath) env.PATH = `${this.agentPath}:${process.env.PATH ?? ""}`;
-      run = this.runtime.spawn(
-        worktree.path,
-        buildTicketPrompt(ticket, {
-          number: attempt,
-          of: this.retry.maxAttempts,
-        }),
-        { env, thinking: profileFor(ticket.profile).thinking },
-      );
+      run = this.runtime.spawn(worktree.path, resolvedJob.prompt, {
+        env,
+        thinking: profileFor(resolvedJob.profile).thinking,
+        systemPrompt: resolvedJob.systemPrompt,
+      });
     } catch (cause) {
       const error = cause instanceof Error ? cause.message : "the agent could not start";
       this.finishRecord(record.id, "failed", null, null, null, error);
@@ -214,6 +244,7 @@ export class RunManager {
 
     const active: ActiveRun = {
       run,
+      job: resolvedJob,
       status,
       statusToken,
       startHead: worktreeHead(worktree.path),
@@ -466,9 +497,11 @@ export class RunManager {
     // left untouched: only the agent or a person moves it.
     const stalled = !cancelled && !failed && this.db.getTicket(ticketId)?.state === "in_progress";
     const attempt = active.status.attempt ?? 1;
+    const job = active.job;
     // Recorded before the decision, so the breaker counts the failure that just
-    // happened and not only the earlier ones.
-    const decision = stalled ? this.retryDecision(attempt) : "none";
+    // happened and not only the earlier ones. A comment run that opted out of
+    // retries never inherits the ticket's original brief.
+    const decision = stalled && job.retry !== false ? this.retryDecision(attempt) : "none";
     if (stalled) {
       error =
         decision === "hold"
@@ -484,7 +517,7 @@ export class RunManager {
     // blinks through "finished" and the allocator never sees a free slot and
     // hands it to another ticket. The next attempt owns the status line from
     // here; if it cannot start, the stall is published below.
-    if (decision === "retry" && (await this.retryNow(ticketId, worktree, attempt))) return;
+    if (decision === "retry" && (await this.retryNow(ticketId, worktree, attempt, job))) return;
 
     const label = cancelled
       ? "Run cancelled"
@@ -529,7 +562,12 @@ export class RunManager {
    * timeline, then start again in the same worktree. Work is never lost to a
    * retry, and the attempt is never invisible.
    */
-  private async retryNow(ticketId: string, worktree: Worktree, attempt: number): Promise<boolean> {
+  private async retryNow(
+    ticketId: string,
+    worktree: Worktree,
+    attempt: number,
+    job: RunJob,
+  ): Promise<boolean> {
     this.db.addComment({
       ticket_id: ticketId,
       type: "system",
@@ -545,7 +583,16 @@ export class RunManager {
     if (!ticket || ticket.state !== "in_progress" || this.active.has(ticketId)) return false;
 
     try {
-      this.start(ticket, worktree, attempt + 1);
+      if (job.source === "comment") {
+        // The comment is still the instruction; keep it instead of replacing
+        // it with the ticket's original brief.
+        this.start(ticket, worktree, attempt + 1, job);
+      } else {
+        // A normal ticket retry is a fresh attempt at the same ticket, so the
+        // prompt has to say that. Reusing the first prompt would hide the retry
+        // from the agent.
+        this.start(ticket, worktree, attempt + 1);
+      }
       return true;
     } catch {
       // The slot went somewhere else in the meantime; the stall badge stands.

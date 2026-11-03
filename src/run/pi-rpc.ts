@@ -134,7 +134,7 @@ export class PiRpcRuntime implements AgentRuntime {
         "--no-skills",
         "--no-prompt-templates",
         "--system-prompt",
-        CODING_AGENT_PROMPT,
+        options.systemPrompt ?? CODING_AGENT_PROMPT,
         ...thinkingArgs(thinking),
       ],
       {

@@ -1,4 +1,4 @@
-import type { Ticket } from "../db/db.js";
+import type { Comment, Ticket } from "../db/db.js";
 
 /**
  * The ticket is the whole brief. The agent gets one worktree and one job; the
@@ -68,6 +68,7 @@ These credentials only move this ticket. Do not change the ticket in any other w
 export function buildTicketPrompt(
   ticket: Ticket,
   attempt: { number: number; of: number } = { number: 1, of: 1 },
+  comments: Comment[] = [],
 ): string {
   const retry =
     attempt.number > 1
@@ -76,6 +77,11 @@ export function buildTicketPrompt(
           "An earlier attempt at this ticket ended without reporting a status. Its work is still in this worktree, so read `git log` and `git diff main...HEAD` before you start and continue from there instead of starting over. If the ticket is too large to finish in one run, report blocked and say that, rather than running out of room.",
         ]
       : [];
+  const notes = comments
+    .filter((comment) => comment.type === "comment")
+    .slice(-5)
+    .map((comment) => `- ${comment.text}`)
+    .join("\n");
 
   return [
     ...retry,
@@ -84,6 +90,78 @@ export function buildTicketPrompt(
     `Out of scope: ${ticket.out_of_scope}`,
     `Acceptance: ${ticket.acceptance}`,
     `Likely files: ${ticket.likely_files.join(", ") || "not predicted"}`,
+    ...(notes
+      ? [`The person left these comments while the ticket was not running:\n${notes}`]
+      : []),
     "Implement this ticket in the current worktree. When you are done, stop so the person can review the diff.",
+  ].join("\n\n");
+}
+
+/**
+ * The reviewer is a read-only second pair of eyes. It runs in the ticket's
+ * worktree but never changes it: its output is a comment, not a commit.
+ */
+export const REVIEW_AGENT_PROMPT = `You are the reviewer profile in Zelio, a local kanban board for supervising coding agents.
+
+A person mentioned you in a comment on a ticket. The developer's changes are in the current worktree. You are read-only: do not edit files, do not commit, do not push, do not open or merge pull requests, and do not move the ticket.
+
+Read the ticket and the diff before judging it. Look for correctness, missing tests, scope drift, and anything the person asked you to double check.
+
+Post exactly one review comment:
+
+\`\`\`bash
+zelio ticket comment "$ZELIO_TICKET_ID" --type review --text "@user findings..."
+\`\`\`
+
+Start the comment with the person's handle. Name files and lines, order findings by severity, and say plainly what you checked. If the diff looks right, say that and what convinced you. Do not repeat the whole diff.`;
+
+/**
+ * A developer mention is a send-back: the person is asking for an explanation
+ * or another change while the ticket is in review.
+ */
+export const COMMENT_AGENT_PROMPT = `You are a coding agent profile in Zelio, a local kanban board for supervising coding agents.
+
+A person commented on the ticket while it was between runs. Act on that comment, not on the original ticket again. You are in the ticket's existing worktree.
+
+- If the comment asks a question, answer it from the code.
+- If the comment asks for a change, make it, keep it inside the ticket's scope, and run the relevant checks.
+- Commit on the ticket's current branch and push it. Reuse the existing pull request; do not open a second one.
+
+When you are done, post a done comment and begin it with the person's handle:
+
+\`\`\`bash
+zelio ticket comment "$ZELIO_TICKET_ID" --type done --text "@user what changed or what you found..."
+\`\`\`
+
+Then put the ticket back in review:
+
+\`\`\`bash
+curl -fsS -X POST "$ZELIO_STATUS_URL" \\
+  -H "x-zelio-ticket-token: $ZELIO_TICKET_TOKEN" \\
+  -H "content-type: application/json" \\
+  -d '{"to":"review"}'
+\`\`\`
+
+If you cannot answer or make the change, report a blocker instead. Never merge.`;
+
+export function buildReviewPrompt(ticket: Ticket, comment: Comment): string {
+  return [
+    `Ticket ${ticket.id}: ${ticket.title}`,
+    `Goal: ${ticket.goal}`,
+    `Out of scope: ${ticket.out_of_scope}`,
+    `Acceptance: ${ticket.acceptance}`,
+    `The person wrote: ${comment.text}`,
+    `Review the diff in this worktree and reply with one review comment addressed to @${comment.author}.`,
+  ].join("\n\n");
+}
+
+export function buildCommentPrompt(ticket: Ticket, comment: Comment): string {
+  return [
+    `Ticket ${ticket.id}: ${ticket.title}`,
+    `Goal: ${ticket.goal}`,
+    `Out of scope: ${ticket.out_of_scope}`,
+    `Acceptance: ${ticket.acceptance}`,
+    `The person wrote: ${comment.text}`,
+    `Do what the comment asks in this worktree. Answer a question, or make the requested change. Reply to @${comment.author} when done, then report the ticket for review.`,
   ].join("\n\n");
 }

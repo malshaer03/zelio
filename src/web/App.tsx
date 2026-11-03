@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronsLeft } from "lucide-react";
 import type { ChatMessage, DraftCard, Plan, PlanAnswer } from "../orchestrator/types.js";
 
-import { createApi, readToken, type RepoStatus, type State } from "./lib/api";
+import { createApi, readToken, type AgentProfile, type RepoStatus, type State } from "./lib/api";
 import { isTextEntry } from "./lib/capture";
 import { cardsForColumn } from "./lib/move-motion";
 import { useBoard } from "./lib/use-board";
@@ -65,9 +65,26 @@ export function App() {
   const [planning, setPlanning] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);
   const [repo, setRepo] = useState<RepoStatus | null>(null);
+  const [profiles, setProfiles] = useState<AgentProfile[]>([]);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    if (!token) return;
+    let live = true;
+    api
+      .profiles()
+      .then((loaded) => {
+        if (live) setProfiles(loaded);
+      })
+      .catch(() => {
+        // The composer still accepts free text when the profile list fails.
+      });
+    return () => {
+      live = false;
+    };
+  }, [api, token]);
 
   // The conversation lives on the server, so a reload (or a closed lid) comes
   // back to the same transcript and the same draft plan.
@@ -440,6 +457,8 @@ export function App() {
           ticket={selectedTicket}
           comments={comments[selectedTicket.id] ?? []}
           run={runStatuses[selectedTicket.id]}
+          profiles={profiles}
+          onComment={(text) => api.comment(selectedTicket.id, text)}
           onClose={() => setSelectedTicketId(null)}
         />
       )}

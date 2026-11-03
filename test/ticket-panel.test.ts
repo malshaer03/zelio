@@ -113,4 +113,37 @@ describe("the ticket panel", () => {
   it("says there is no run rather than leaving an empty trace", () => {
     expect(panel({}, undefined, "activity")).toContain("No active run.");
   });
+
+  it("shows the reviewer looking without moving the card", () => {
+    const html = panel({ state: "review" }, run({ profile: "reviewer" }), "activity");
+    expect(html).toContain("The reviewer is taking a look.");
+  });
+
+  it("offers one comment field, not a toolbar", () => {
+    const html = renderToStaticMarkup(
+      createElement(TicketPanel, {
+        ticket: ticket(),
+        comments: [],
+        profiles: [
+          { name: "developer", thinking: "low", touchesRepo: true },
+          { name: "reviewer", thinking: "high", touchesRepo: false },
+        ],
+        onComment: async () => ({
+          id: "c1",
+          ticket_id: "T-1",
+          type: "comment" as const,
+          text: "",
+          author: "user",
+          blocker_kind: null,
+          created_at: new Date().toISOString(),
+        }),
+        onClose: () => undefined,
+        initialTab: "activity",
+      }),
+    );
+
+    expect(html).toContain("Write a comment");
+    expect(html).toContain("@ to mention an agent");
+    expect(html).toContain("Send");
+  });
 });

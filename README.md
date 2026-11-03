@@ -96,6 +96,12 @@ Instances spawn on demand rather than idling. Concurrency is capped, because spa
 
 The cap is a product decision, not a technical one: nobody can review ten diffs.
 
+## Comments
+
+A ticket's Activity tab has one comment field; typing `@` autocompletes the profiles. Mentioning `@reviewer` on a review ticket starts a read-only review in the worktree, keeps the card in Review, and posts the findings as a `review` comment addressed to `@user`. Mentioning `@developer` is a send-back: the card moves to In Progress, the agent works from the comment, replies, and reports back to Review when it is done.
+
+A comment with no mention is just recorded. On a ticket that has not started yet it is saved for the next run, so an instruction written early is not lost.
+
 ## Harnesses
 
 Zelio doesn't bundle a model. It drives the coding agent you already have and already pay for — [pi](https://github.com/earendil-works/pi), Claude Code, Gemini CLI, and other [ACP](https://agentclientprotocol.com) agents. You pick the harness, provider, and model; keys stay where they already are.

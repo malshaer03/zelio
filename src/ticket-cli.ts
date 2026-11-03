@@ -7,7 +7,7 @@
 type BlockerKind = "decision" | "needs_human";
 
 const USAGE = `Usage:
-  zelio ticket comment <ticket-id> --type <decision|blocker|done> --text "..."
+  zelio ticket comment <ticket-id> --type <decision|blocker|done|review> --text "..."
 
 Options:
   --blocker-kind <decision|needs_human>  required for blocker comments; defaults to decision`;
@@ -43,8 +43,8 @@ export async function ticketCommand(
   const text = option(rest, "--text");
   const requestedKind = option(rest, "--blocker-kind");
 
-  if (type !== "decision" && type !== "blocker" && type !== "done") {
-    console.error("--type must be decision, blocker or done");
+  if (type !== "decision" && type !== "blocker" && type !== "done" && type !== "review") {
+    console.error("--type must be decision, blocker, done or review");
     return 1;
   }
   if (!text?.trim()) {
@@ -78,20 +78,23 @@ export async function ticketCommand(
     return 1;
   }
 
-  const response = await fetch(`${board}/api/tickets/${encodeURIComponent(ticketId)}/comments`, {
-    method: "POST",
-    headers: {
-      "x-zelio-ticket-token": token,
-      "content-type": "application/json",
+  const response = await fetch(
+    `${board}/api/tickets/${encodeURIComponent(ticketId)}/agent-comments`,
+    {
+      method: "POST",
+      headers: {
+        "x-zelio-ticket-token": token,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        type,
+        text: text.trim(),
+        ...(type === "blocker"
+          ? { blocker_kind: (requestedKind as BlockerKind | undefined) ?? "decision" }
+          : {}),
+      }),
     },
-    body: JSON.stringify({
-      type,
-      text: text.trim(),
-      ...(type === "blocker"
-        ? { blocker_kind: (requestedKind as BlockerKind | undefined) ?? "decision" }
-        : {}),
-    }),
-  });
+  );
 
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as { error?: string };
