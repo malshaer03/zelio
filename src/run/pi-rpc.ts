@@ -114,12 +114,23 @@ export class PiRpcRuntime implements AgentRuntime {
     // A profile may name its own harness; an empty value means the server's
     // default (ZELIO_HARNESS, then `pi`).
     const command = options.command?.trim() || this.command;
+    // A session is how a run outlives the process that was running it: the
+    // board opens the same id again after a restart, so the agent keeps its
+    // conversation instead of being briefed a second time. `--no-session` is
+    // only the fallback for a caller that has nowhere to keep one.
+    const sessionArgs = options.sessionId
+      ? [
+          "--session-id",
+          options.sessionId,
+          ...(options.sessionDir ? ["--session-dir", options.sessionDir] : []),
+        ]
+      : ["--no-session"];
     const child = spawn(
       command,
       [
         "--mode",
         "rpc",
-        "--no-session",
+        ...sessionArgs,
         "--no-mcp",
         "--no-extensions",
         "--no-skills",

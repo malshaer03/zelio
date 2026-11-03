@@ -35,6 +35,13 @@ export interface AgentSpawnOptions {
   command?: string;
   /** Overrides the runtime's default system prompt for this run. */
   systemPrompt?: string;
+  /**
+   * The harness session to open. Passing the id a killed run used is what
+   * turns a restart into a continuation instead of a fresh briefing.
+   */
+  sessionId?: string;
+  /** Where the harness keeps session files, so they stay with the board. */
+  sessionDir?: string;
 }
 
 export interface AgentRuntime {
