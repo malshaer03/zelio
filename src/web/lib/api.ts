@@ -1,8 +1,9 @@
 import type { AgentProfile } from "../../run/profiles.js";
 import type { Conversation, DraftCard, PlanAnswer, TurnStatus } from "../../orchestrator/types.js";
 import type { RunStatus } from "../../run/types.js";
+import type { VoiceStatus } from "../../voice/whisper.js";
 
-export type { AgentProfile, RunStatus, TurnStatus };
+export type { AgentProfile, RunStatus, TurnStatus, VoiceStatus };
 
 export type State =
   | "proposed"
@@ -289,6 +290,49 @@ export function createApi(token: string) {
         );
       }
       return ((await response.json()) as { ticket: Ticket }).ticket;
+    },
+
+    /**
+     * Whether dictation can run. "Not installed" and "model not downloaded"
+     * read the same in a transcript but need different answers, so the board
+     * asks before it offers a microphone.
+     */
+    async voice(): Promise<VoiceStatus> {
+      const response = await fetch("/api/voice", { headers });
+      if (!response.ok) {
+        throw new BoardError(`voice status failed (${response.status})`, response.status);
+      }
+      return (await response.json()) as VoiceStatus;
+    },
+
+    /** The one-time model fetch. Idempotent: a second call returns the status. */
+    async prepareVoice(): Promise<VoiceStatus> {
+      const response = await fetch("/api/voice/prepare", { method: "POST", headers });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `voice setup failed (${response.status})`,
+          response.status,
+        );
+      }
+      return (await response.json()) as VoiceStatus;
+    },
+
+    /** A recorded WAV in, whatever whisper heard out. Empty is a real answer. */
+    async transcribe(wav: ArrayBuffer): Promise<string> {
+      const response = await fetch("/api/voice/transcribe", {
+        method: "POST",
+        headers: { ...headers, "content-type": "audio/wav" },
+        body: wav,
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not transcribe that (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { text: string }).text;
     },
 
     /** Whether the repo map is ready, and what it covers. */

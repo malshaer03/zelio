@@ -65,6 +65,27 @@ const wizard = (over: Partial<Parameters<typeof NewTaskDialog>[0]> = {}) =>
       onConfirm: async () => undefined,
       onDiscard: async () => undefined,
       onClose: () => undefined,
+      // Dictation is local and optional: the wizard renders without a server,
+      // and the button is the only part of it that talks to one.
+      dictation: {
+        status: async () => ({
+          ready: true,
+          bin: "whisper-cli",
+          server: "whisper-server",
+          model: "ggml-base.en.bin",
+          canPrepare: false,
+          reason: null,
+        }),
+        prepare: async () => ({
+          ready: true,
+          bin: "whisper-cli",
+          server: "whisper-server",
+          model: "ggml-base.en.bin",
+          canPrepare: false,
+          reason: null,
+        }),
+        transcribe: async () => "",
+      },
       ...over,
     }),
   );

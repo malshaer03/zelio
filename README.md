@@ -104,6 +104,32 @@ A ticket's Activity tab has one comment field; typing `@` autocompletes the prof
 
 A comment with no mention is just recorded. On a ticket that has not started yet it is saved for the next run, so an instruction written early is not lost.
 
+## Dictation
+
+The new-task box takes a microphone, and the words follow you as you speak —
+no service, no key, and the audio never leaves the machine. It is opt-in,
+because a speech model is larger than the rest of Zelio.
+
+The fast path is [Moonshine](https://github.com/usefulsensors/moonshine): a
+~30M-parameter model built for short utterances, so a phrase comes back in tens
+of milliseconds instead of a second. It is fetched on first use (~100 MB) and
+needs nothing else — no Homebrew, no key. Its trade is punctuation and repo
+jargon, so [whisper.cpp](https://github.com/ggml-org/whisper.cpp) remains the
+fallback, and the better choice if you want the cleanest text:
+
+```bash
+brew install whisper-cpp   # optional; Zelio fetches that model too (~150 MB)
+```
+
+`ZELIO_VOICE_ENGINE=whisper` forces whisper, `ZELIO_MOONSHINE_MODEL=base` uses
+Moonshine's larger model.
+
+Press **Dictate** below the description and talk: the words follow you as you
+speak, and settle when you pause. Press it again to stop. Words land in the
+field and never start the turn, so a misheard sentence is something you edit
+rather than something that runs. `docs/voice-notes.md` has the tradeoffs and
+the environment overrides.
+
 ## Harnesses
 
 Zelio doesn't bundle a model. It drives the coding agent you already have and already pay for — [pi](https://github.com/earendil-works/pi), Claude Code, Gemini CLI, and other [ACP](https://agentclientprotocol.com) agents. You pick the harness, provider, and model; keys stay where they already are.

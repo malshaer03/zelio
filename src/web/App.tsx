@@ -9,6 +9,7 @@ import { useBoard } from "./lib/use-board";
 import { useNotifications } from "./lib/use-notifications";
 import { usePage } from "./lib/use-page";
 import { usePanelOpen } from "./lib/use-panel-open";
+import type { Dictation } from "./lib/voice";
 import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
 import { NewTaskDialog, type TaskTurn } from "./components/new-task";
@@ -58,6 +59,14 @@ export function App() {
   const notifications = useNotifications(openTicket);
 
   const api = useMemo(() => createApi(token), [token]);
+  const dictation = useMemo<Dictation>(
+    () => ({
+      status: () => api.voice(),
+      prepare: () => api.prepareVoice(),
+      transcribe: (wav) => api.transcribe(wav),
+    }),
+    [api],
+  );
   const [page, navigate] = usePage();
   const [panelOpen, setPanelOpen] = usePanelOpen();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -448,6 +457,7 @@ export function App() {
           onConfirm={confirmTask}
           onDiscard={discardTask}
           onClose={() => setNewTaskOpen(false)}
+          dictation={dictation}
         />
       )}
 

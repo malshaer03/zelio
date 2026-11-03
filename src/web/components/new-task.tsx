@@ -12,7 +12,9 @@ import { MAX_MESSAGE_CHARS } from "../../limits.js";
 import { checkSpecGaps } from "../lib/api";
 import { isTextEntry, picksPayload, SKIP_ANSWER, type PlanPick } from "../lib/capture";
 import { cn } from "../lib/utils";
+import type { Dictation } from "../lib/voice";
 import { TurnLine, TurnSteps, useTurnSteps } from "./turn-line";
+import { VoiceButton } from "./voice-button";
 
 /**
  * Capture is a conversation, not a field.
@@ -69,6 +71,7 @@ export function NewTaskDialog({
   onConfirm,
   onDiscard,
   onClose,
+  dictation,
 }: {
   /** A turn is already in flight, so the wizard must not start a second one. */
   busy: boolean;
@@ -82,6 +85,8 @@ export function NewTaskDialog({
   onConfirm: (session: string, cards: DraftCard[]) => Promise<void>;
   onDiscard: (session: string, cards: DraftCard[]) => Promise<void>;
   onClose: () => void;
+  /** Local dictation. Words land in the field; they never start the turn. */
+  dictation: Dictation;
 }) {
   const [stage, setStage] = useState<WizardStage>("describe");
   const [text, setText] = useState("");
@@ -381,6 +386,13 @@ export function NewTaskDialog({
         <footer className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-2.5">
           {stage === "describe" && (
             <>
+              <VoiceButton
+                dictation={dictation}
+                disabled={stuck}
+                value={text}
+                onChange={setText}
+                onNote={setLocal}
+              />
               <Hint>
                 <CornerDownLeft className="size-3.5" />
                 Enter to start · Shift+Enter for a new line
