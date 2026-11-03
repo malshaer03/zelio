@@ -319,10 +319,13 @@ export function createApp({
   );
 
   // A restart empties the run map, so any ticket that was mid-run comes back
-  // claiming `in_progress` with nothing behind it. Adopt those before the first
-  // client connects: nobody is working on those cards, and the board has to say
-  // so rather than leave them looking busy.
-  runs.reconcileOrphans();
+  // claiming `in_progress` with nothing behind it. A run the restart killed is
+  // started again as the next attempt in its own worktree; anything else quiet
+  // is adopted, because nobody is working on those cards and the board has to
+  // say so rather than leave them looking busy. This runs before the first
+  // client connects, and the worktree may have to be recreated on disk, so it
+  // completes on its own rather than holding up the server.
+  void runs.reconcileOrphans((ticketId) => ensureWorktree(root, ticketId));
 
   // Observing a merge is not running anything: the card is in `review`, no
   // process is alive, and the only question is whether GitHub finished the
