@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
-import { OrchestratorError, parsePlan, validatePlan } from "../src/orchestrator/runtime.js";
+import {
+  OrchestratorError,
+  hasPlanBlock,
+  parsePlan,
+  validatePlan,
+} from "../src/orchestrator/runtime.js";
 import type { PlanningQuestion } from "../src/orchestrator/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
@@ -254,6 +259,66 @@ describe("reading the orchestrator's output", () => {
 
   it("still refuses a turn with nothing in it", () => {
     expect(() => parsePlan("   \n")).toThrow(OrchestratorError);
+  });
+
+  it("reads a block whose last comma was written for JavaScript", () => {
+    // The shape a real turn came back in: one comma after the last option's
+    // cost, before the closing brace. JSON.parse refuses the whole block, and
+    // the card the person could have edited was thrown away over punctuation.
+    const plan = parsePlan(`I read the dialog first.
+
+\`\`\`json
+{
+  "reply": "Drafted one card.",
+  "questions": [
+    {
+      "id": "q1",
+      "text": "While the planner is still thinking, what should a close attempt do?",
+      "options": [
+        {
+          "id": "q1o1",
+          "label": "Refuse it",
+          "cost": "one branch in the guard",
+          "recommended": true
+        },
+        {
+          "id": "q1o2",
+          "label": "Close anyway and keep the typed text",
+          "cost": "text lifted into App.tsx, plus a decision about the in-flight turn's result",
+        }
+      ]
+    }
+  ],
+  "cards": [${JSON.stringify(CARD)}],
+}
+\`\`\``);
+
+    expect(plan.reply).toBe("Drafted one card.");
+    expect(plan.cards).toHaveLength(1);
+    expect(plan.questions[0]!.options.map((option) => option.id)).toEqual(["q1o1", "q1o2"]);
+  });
+
+  it("repairs the punctuation without rewriting what a value says", () => {
+    const plan = parsePlan('```json\n{"reply":"one, } and { two","questions":[],"cards":[],}\n```');
+    expect(plan.reply).toBe("one, } and { two");
+  });
+
+  it("fails a turn whose block cannot be read, instead of reading it back as prose", () => {
+    // The old fallback turned this into a several-thousand-character "reply"
+    // and the dialog called it "not enough to go on".
+    const broken = 'Here you go.\n```json\n{"reply":"half","questions":[\n```';
+    expect(() => parsePlan(broken)).toThrow(OrchestratorError);
+    expect(() => parsePlan(broken)).toThrow(/plan block that could not be read/);
+  });
+
+  it("still answers in prose when the braces are prose", () => {
+    const said = "Use the `{a: 1}` form in the config — that I can draft.";
+    expect(parsePlan(said).reply).toBe(said);
+  });
+
+  it("treats a repairable block as the block, so a stopped turn is not wrapped twice", () => {
+    expect(hasPlanBlock('```json\n{"questions":[],"cards":[],}\n```')).toBe(true);
+    expect(hasPlanBlock("No block here, just words.")).toBe(false);
   });
 
   it("refuses a card the board could not run", () => {

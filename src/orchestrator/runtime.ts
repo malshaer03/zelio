@@ -852,30 +852,38 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
 }
 
 /**
+ * What the person is told when the model wrote the block and wrote it wrong.
+ * It is the turn's error, so it travels the way a timeout does: red line, the
+ * wording of the turn still in the box, one click to send it again.
+ */
+const UNREADABLE_PLAN =
+  "the planner wrote a plan block that could not be read, so nothing was drafted";
+
+/**
  * The model is told to end with one fenced json block; everything before it is
- * prose for the person. It does not always comply. A greeting gets answered in
- * words and the block is simply missing, so a turn without a plan is read as a
- * conversation turn with no cards — not as a failure. Refusing to show the
- * agent's own answer was the bug: it reported a broken agent for what was a
- * perfectly good reply.
+ * prose for the person. It does not always comply, and the two ways it misses
+ * are not the same miss.
+ *
+ * A greeting gets answered in words and the block is simply missing, so a turn
+ * with no block is read as a conversation turn with no cards — not as a
+ * failure. Refusing to show the agent's own answer was the bug: it reported a
+ * broken agent for what was a perfectly good reply.
+ *
+ * A block that is *there* and will not parse is the other case: the model meant
+ * to write the plan and wrote it wrong, and the turn has nothing to say to the
+ * person. Reading it back as prose put several thousand characters of
+ * narration and half-written JSON on screen as if the planner had said it —
+ * under "not enough to go on", which was true of the parser, not of the
+ * description. That is a failed turn, and it is reported as one.
  */
 export function parsePlan(text: string): Plan {
-  for (const candidate of jsonCandidates(text)) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(candidate);
-    } catch {
-      continue;
-    }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-
-    const body = parsed as Partial<Plan>;
-    return {
-      reply: typeof body.reply === "string" ? body.reply : "",
-      questions: normaliseQuestions(body.questions),
-      cards: Array.isArray(body.cards) ? body.cards.map(normaliseCard) : [],
-    };
+  const blocks = fencedBlocks(text);
+  for (const candidate of candidates(text)) {
+    const plan = readPlanBody(candidate);
+    if (plan) return plan;
   }
+
+  if (blocks.length > 0) throw new OrchestratorError("output", UNREADABLE_PLAN);
 
   const reply = text.trim();
   if (!reply) throw new OrchestratorError("output", "the orchestrator returned nothing");
@@ -888,34 +896,96 @@ export function parsePlan(text: string): Plan {
  * would take this", never "it looks like the model tried".
  */
 export function hasPlanBlock(text: string): boolean {
-  for (const candidate of jsonCandidates(text)) {
-    try {
-      const parsed: unknown = JSON.parse(candidate);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return true;
-    } catch {
-      // Not this one; the next candidate is the better guess.
-    }
-  }
-  return false;
+  return candidates(text).some((candidate) => readPlanBody(candidate) !== null);
+}
+
+/** Every place the plan could be, best guess first: the last fenced block wins. */
+function candidates(text: string): string[] {
+  const slice = braceSlice(text);
+  return [...fencedBlocks(text).toReversed(), ...(slice === null ? [] : [slice])];
 }
 
 /**
- * Every place the plan could be, best guess first. The last fenced block wins:
- * when the prompt shows an example, the real answer comes after it. Some models
- * drop the fence or upper-case the language tag, so the body is tried on its
- * merits and the whole message is the last resort.
+ * The fenced blocks that could be the plan, in the order they were written. The
+ * last one wins: when the prompt shows an example, the real answer comes after
+ * it. Some models drop the fence or upper-case the language tag, so the body is
+ * tried on its merits rather than by its tag.
  */
-function* jsonCandidates(text: string): Generator<string> {
-  const fenced: string[] = [];
+function fencedBlocks(text: string): string[] {
+  const blocks: string[] = [];
   for (const match of text.matchAll(/```[ \t]*([A-Za-z0-9_-]*)[ \t]*\r?\n([\s\S]*?)(?:```|$)/g)) {
     const body = (match[2] ?? "").trim();
-    if (body.startsWith("{")) fenced.push(body);
+    if (body.startsWith("{")) blocks.push(body);
   }
-  for (const body of fenced.toReversed()) yield body;
+  return blocks;
+}
 
+/**
+ * The whole message as one block, for a model that forgot the fence. Tried
+ * last, and never counted as an attempted block: prose that happens to contain
+ * braces is not a plan, so it must not fail a chat turn.
+ */
+function braceSlice(text: string): string | null {
   const open = text.indexOf("{");
   const close = text.lastIndexOf("}");
-  if (open !== -1 && close > open) yield text.slice(open, close + 1);
+  return open !== -1 && close > open ? text.slice(open, close + 1) : null;
+}
+
+/** One block, as a plan, or null when it is not one. */
+function readPlanBody(candidate: string): Plan | null {
+  const body = asObject(candidate) ?? asObject(stripTrailingCommas(candidate));
+  if (!body) return null;
+  return {
+    reply: typeof body.reply === "string" ? body.reply : "",
+    questions: normaliseQuestions(body.questions),
+    cards: Array.isArray(body.cards) ? body.cards.map(normaliseCard) : [],
+  };
+}
+
+function asObject(candidate: string): Record<string, unknown> | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(candidate);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  return parsed as Record<string, unknown>;
+}
+
+/**
+ * The one repair worth making. Models write their block the way JavaScript
+ * allows it, and a single comma before a closing brace costs the whole turn:
+ * `JSON.parse` refuses the block, and a card the person could have edited is
+ * thrown away over punctuation. Only a comma that sits outside a string and is
+ * followed by `}` or `]` is dropped, so no value is ever rewritten.
+ */
+function stripTrailingCommas(text: string): string {
+  let out = "";
+  let quoted = false;
+  let escaped = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]!;
+    if (quoted) {
+      out += char;
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') quoted = false;
+      continue;
+    }
+    if (char === '"') {
+      quoted = true;
+      out += char;
+      continue;
+    }
+    if (char === ",") {
+      let next = index + 1;
+      while (next < text.length && /\s/.test(text[next]!)) next += 1;
+      if (text[next] === "}" || text[next] === "]") continue;
+    }
+    out += char;
+  }
+  return out;
 }
 
 const asStrings = (value: unknown): string[] =>
