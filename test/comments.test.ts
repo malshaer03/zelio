@@ -66,10 +66,10 @@ function gitRepo(): string {
 }
 
 function recordingRuntime() {
-  const calls: { cwd: string; options?: AgentSpawnOptions }[] = [];
+  const calls: { cwd: string; prompt: string; options?: AgentSpawnOptions }[] = [];
   const runtime: AgentRuntime = {
-    spawn(cwd, _prompt, options) {
-      calls.push({ cwd, options });
+    spawn(cwd, prompt, options) {
+      calls.push({ cwd, prompt, options });
       return {
         aborted: false,
         abort() {},
@@ -156,15 +156,23 @@ describe("comments from the person", () => {
       await ensureWorktree(root, ticket.id);
       db.transition(ticket.id, "in_progress");
       db.transition(ticket.id, "review");
+      db.addComment({
+        ticket_id: ticket.id,
+        type: "system",
+        author: "github",
+        text: "Pull request opened: https://github.com/malshaer03/zelio/pull/70",
+      });
 
       const response = await request(app, `/api/tickets/${ticket.id}/comments`, token, {
-        text: "@reviewer please double check this PR",
+        text: "@reviewer please take a quick look and leave comments on the PR",
       });
 
       expect(response.status).toBe(201);
       expect(calls).toHaveLength(1);
       expect(calls[0]?.options?.thinking).toBe("high");
       expect(calls[0]?.options?.systemPrompt).toContain("reviewer profile");
+      expect(calls[0]?.options?.systemPrompt).toContain("on the pull request");
+      expect(calls[0]?.prompt).toContain("https://github.com/malshaer03/zelio/pull/70");
       expect(db.getTicket(ticket.id)?.state).toBe("review");
       expect(db.latestAgentRun(ticket.id)).not.toBeNull();
 

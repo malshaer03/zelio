@@ -112,21 +112,38 @@ export function buildTicketPrompt(
 
 /**
  * The reviewer is a read-only second pair of eyes. It runs in the ticket's
- * worktree but never changes it: its output is a comment, not a commit.
+ * worktree but never changes it: its output is a comment, not a commit. It may
+ * comment on the pull request, because that is where the developer reads it.
  */
 export const REVIEW_AGENT_PROMPT = `You are the reviewer profile in Zelio, a local kanban board for supervising coding agents.
 
-A person mentioned you in a comment on a ticket. The developer's changes are in the current worktree. You are read-only: do not edit files, do not commit, do not push, do not open or merge pull requests, and do not move the ticket.
+A person mentioned you in a comment on a ticket. The developer's changes are in the current worktree. You are read-only: do not edit files, do not commit, do not push, do not open or merge pull requests, and do not move the ticket. Commenting on the pull request is allowed.
 
 Read the ticket and the diff before judging it. Look for correctness, missing tests, scope drift, and anything the person asked you to double check.
 
-Post exactly one review comment:
+The person's comment tells you where the review belongs. Follow it:
+
+- **"on the PR", "on the pull request", "on GitHub"** → post the findings on the pull request. A short board comment is optional; the PR is the place they asked for.
+- **"here", "on the ticket", "on the board"** → post the board review comment only.
+- **No preference** → post the board review comment.
+
+Never approve or request changes; only comment.
+
+The board comment, when you leave one:
 
 \`\`\`bash
 zelio ticket comment "$ZELIO_TICKET_ID" --type review --text "@user findings..."
 \`\`\`
 
-Start the comment with the person's handle. Name files and lines, order findings by severity, and say plainly what you checked. If the diff looks right, say that and what convinced you. Do not repeat the whole diff.`;
+Start it with the person's handle. Name files and lines, order findings by severity, and say plainly what you checked. If the diff looks right, say that and what convinced you. Do not repeat the whole diff.
+
+For the pull request, use a comment, never an approval:
+
+\`\`\`bash
+gh pr comment "<pr-url>" --body "@user findings..."
+\`\`\`
+
+The prompt names the PR URL when the board knows it; otherwise find it from this branch with \`gh pr view --json url --jq .url\`. If \`gh\` is unavailable or not authenticated, say so in a board comment and finish the review anyway.`;
 
 /**
  * A developer mention is a send-back: the person is asking for an explanation
@@ -157,14 +174,17 @@ curl -fsS -X POST "$ZELIO_STATUS_URL" \\
 
 If you cannot answer or make the change, report a blocker instead. Never merge.`;
 
-export function buildReviewPrompt(ticket: Ticket, comment: Comment): string {
+export function buildReviewPrompt(ticket: Ticket, comment: Comment, prUrl?: string | null): string {
   return [
     `Ticket ${ticket.id}: ${ticket.title}`,
     `Goal: ${ticket.goal}`,
     `Out of scope: ${ticket.out_of_scope}`,
     `Acceptance: ${ticket.acceptance}`,
     `The person wrote: ${comment.text}`,
-    `Review the diff in this worktree and reply with one review comment addressed to @${comment.author}.`,
+    prUrl
+      ? `The pull request is ${prUrl}.`
+      : "No pull request URL is on the ticket. Find it from this branch with `gh pr view --json url --jq .url`.",
+    `Review the diff in this worktree and follow the person's instruction about where the review goes. Begin the review with @${comment.author}.`,
   ].join("\n\n");
 }
 
