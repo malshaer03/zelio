@@ -4,14 +4,12 @@ import { NotificationBell, type NotificationBellProps } from "./notification-bel
 
 export function TopBar({
   connected,
-  query,
-  onQueryChange,
+  onSearch,
   onNewTask,
   notifications,
 }: {
   connected: boolean;
-  query: string;
-  onQueryChange: (query: string) => void;
+  onSearch: () => void;
   onNewTask: () => void;
   notifications: Omit<NotificationBellProps, "connected">;
 }) {
@@ -57,20 +55,24 @@ export function TopBar({
       </div>
 
       <div className="ml-auto flex shrink-0 items-center gap-3">
-        <label className="relative hidden w-[220px] md:block xl:w-[260px]">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-faint"
-            strokeWidth={2}
-          />
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => onQueryChange(event.target.value)}
-            placeholder="Search tasks..."
-            aria-label="Search tasks"
-            className="h-10 w-full rounded-lg border border-line bg-[#f7f7f7] pr-3 pl-9 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-line-strong focus:bg-white"
-          />
-        </label>
+        {/*
+         * Search opens the ⌘K palette over the board. Keeping the shortcut in
+         * one place means the projects page answers it the same way instead of
+         * focusing its own field.
+         */}
+        <button
+          type="button"
+          onClick={onSearch}
+          title="Search tickets (⌘K)"
+          aria-label="Search tickets"
+          className="hidden h-10 items-center gap-2 rounded-lg border border-line bg-[#f7f7f7] px-3 text-[13px] text-ink-soft transition-colors hover:bg-[#f1f1f3] md:flex"
+        >
+          <Search className="size-4 text-ink-faint" strokeWidth={2} />
+          Search
+          <kbd className="rounded border border-line bg-white px-1.5 py-0.5 font-sans text-[10px] text-ink-faint">
+            ⌘K
+          </kbd>
+        </button>
 
         {/*
          * Capture, not filing. It opens one field and hands the line to the
