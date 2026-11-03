@@ -894,6 +894,17 @@ export function createApp({
     });
   });
 
+  /**
+   * A person's own way off the board. The card, its comments and its runs go
+   * in one step; the worktree and the `zelio/<id>` branch deliberately stay on
+   * disk, because the branch is the only record of what the work did.
+   */
+  app.delete("/api/tickets/:id", (c) => {
+    const ticket = db.deleteTicket(c.req.param("id"));
+    if (!ticket) return c.json({ error: "no such ticket" }, 404);
+    return c.json({ ticket });
+  });
+
   app.get("/api/tickets/:id/diff", (c) => {
     const ticket = db.getTicket(c.req.param("id"));
     if (!ticket) return c.json({ error: "no such ticket" }, 404);

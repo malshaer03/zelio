@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
-import type { AgentRuntime } from "../src/run/types.js";
+import type { AgentEvent, AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken, loadOrCreateToken } from "../src/server/auth.js";
 
@@ -25,6 +25,39 @@ function idleRuntime(): AgentRuntime {
       return { aborted: false, abort() {}, events: idleEvents() };
     },
   };
+}
+
+/**
+ * A run that holds its ticket token and waits, so a test can delete the ticket
+ * while the process is still live and then try the token it was given.
+ */
+function gatedRuntime() {
+  let release: (() => void) | undefined;
+  let aborted = false;
+  let env: Record<string, string> = {};
+
+  const runtime: AgentRuntime = {
+    spawn(_cwd, _prompt, options: AgentSpawnOptions = {}) {
+      env = options.env ?? {};
+      return {
+        get aborted() {
+          return aborted;
+        },
+        abort() {
+          aborted = true;
+          release?.();
+        },
+        events: (async function* (): AsyncGenerator<AgentEvent> {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          yield { type: "exit", code: null, stderr: "", timedOut: false };
+        })(),
+      };
+    },
+  };
+
+  return { runtime, env: () => env, ready: () => typeof release === "function" };
 }
 
 function setup(repoRoot?: string) {
@@ -125,6 +158,18 @@ function post(
       ...headers,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+/** A delete carries the token and origin, and no body of its own. */
+function remove(app: ReturnType<typeof createApp>, path: string, token?: string) {
+  return app.request(`http://${HOST}${path}`, {
+    method: "DELETE",
+    headers: {
+      host: HOST,
+      origin: ORIGIN,
+      ...(token ? { "x-zelio-token": token } : {}),
+    },
   });
 }
 
@@ -460,5 +505,95 @@ describe("starting a ticket", () => {
     expect(body.ticket.state).toBe("in_progress");
     expect(body.worktree.path).toBe(firstBody.worktree.path);
     expect(body.worktree.created).toBe(false);
+  });
+});
+
+describe("deleting a ticket", () => {
+  it("removes the card with its comments and answers 404 for it afterwards", async () => {
+    const { db, app, token } = setup();
+    const ticket = queued(db);
+    db.addComment({ ticket_id: ticket.id, type: "comment", author: "user", text: "thanks" });
+    expect(db.listComments(ticket.id)).toHaveLength(1);
+
+    const removed = await remove(app, `/api/tickets/${ticket.id}`, token);
+
+    expect(removed.status).toBe(200);
+    const detail = await call(app, `/api/tickets/${ticket.id}`, token);
+    expect(detail.status).toBe(404);
+    expect(db.listComments(ticket.id)).toEqual([]);
+
+    const board = await call(app, "/api/tickets", token);
+    const body = (await board.json()) as { tickets: { id: string }[] };
+    expect(body.tickets.some((row) => row.id === ticket.id)).toBe(false);
+  });
+
+  it("answers 404 for an id the board never had", async () => {
+    const { db, app, token } = setup();
+
+    const removed = await remove(app, "/api/tickets/T-does-not-exist", token);
+
+    expect(removed.status).toBe(404);
+    expect(db.listTickets()).toEqual([]);
+  });
+
+  it("leaves the worktree and the ticket branch on disk", async () => {
+    const repoRoot = gitRepo();
+    const { db, app, token } = setup(repoRoot);
+    const ticket = queued(db);
+    const started = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "in_progress",
+    });
+    expect(started.status).toBe(200);
+    await waitForRun(db, ticket.id);
+
+    const removed = await remove(app, `/api/tickets/${ticket.id}`, token);
+
+    expect(removed.status).toBe(200);
+    expect(db.getTicket(ticket.id)).toBeNull();
+    expect(existsSync(join(repoRoot, ".zelio", "worktrees", ticket.id))).toBe(true);
+    const branches = execFileSync(
+      "git",
+      ["-C", repoRoot, "branch", "--list", `zelio/${ticket.id}`],
+      {
+        encoding: "utf8",
+      },
+    );
+    expect(branches).toContain(`zelio/${ticket.id}`);
+  });
+
+  it("gives a deleted ticket's old run token nothing to claim", async () => {
+    const repoRoot = gitRepo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const gated = gatedRuntime();
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime: gated.runtime });
+
+    const ticket = queued(db);
+    const started = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "in_progress",
+    });
+    expect(started.status).toBe(200);
+    await vi.waitFor(
+      () => {
+        if (!gated.env().ZELIO_TICKET_TOKEN || !gated.ready()) {
+          throw new Error("the run never got its token");
+        }
+      },
+      { timeout: 15_000, interval: 10 },
+    );
+    const runToken = gated.env().ZELIO_TICKET_TOKEN ?? "";
+
+    expect((await remove(app, `/api/tickets/${ticket.id}`, token)).status).toBe(200);
+
+    const claimed = await post(
+      app,
+      `/api/tickets/${ticket.id}/status`,
+      undefined,
+      { to: "review" },
+      { "x-zelio-ticket-token": runToken },
+    );
+    expect(claimed.status).toBeGreaterThanOrEqual(400);
+    expect(claimed.status).toBeLessThan(500);
+    expect(db.getTicket(ticket.id)).toBeNull();
   });
 });
