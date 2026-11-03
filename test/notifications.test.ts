@@ -212,8 +212,7 @@ describe("the bell in the top bar", () => {
     const html = renderToStaticMarkup(
       createElement(TopBar, {
         connected: true,
-        query: "",
-        onQueryChange: () => undefined,
+        onSearch: () => undefined,
         onNewTask: () => undefined,
         notifications: { ...noopNotifications, unread: 2 },
       }),
@@ -228,8 +227,7 @@ describe("the bell in the top bar", () => {
     const html = renderToStaticMarkup(
       createElement(TopBar, {
         connected: true,
-        query: "",
-        onQueryChange: () => undefined,
+        onSearch: () => undefined,
         onNewTask: () => undefined,
         notifications: noopNotifications,
       }),

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Blocks,
   ChartNoAxesColumnIncreasing,
@@ -80,18 +80,6 @@ export function ProjectsPage({
   const [query, setQuery] = useState("");
   const [view, setView] = useState<"grid" | "list">("grid");
   const [starred, setStarred] = useState(false);
-  const search = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        search.current?.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
 
   const matched = project.toLowerCase().includes(query.trim().toLowerCase());
   const indexed = index ? `${index.file_count.toLocaleString()} files indexed` : "Not indexed yet";
@@ -109,17 +97,13 @@ export function ProjectsPage({
                 strokeWidth={2}
               />
               <input
-                ref={search}
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search projects..."
                 aria-label="Search projects"
-                className="h-10 w-full rounded-lg border border-line bg-white pr-14 pl-9 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-line-strong"
+                className="h-10 w-full rounded-lg border border-line bg-white pr-3 pl-9 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-line-strong"
               />
-              <kbd className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 rounded border border-line bg-[#f7f7f7] px-1.5 py-0.5 font-sans text-[10px] text-ink-faint">
-                ⌘K
-              </kbd>
             </label>
 
             <button
