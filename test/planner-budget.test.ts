@@ -1,0 +1,107 @@
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+import { ZelioDb } from "../src/db/db.js";
+import {
+  buildPrompt,
+  DEFAULT_TOOL_BUDGET,
+  hasPlanBlock,
+  renderBudget,
+  resolveToolBudget,
+} from "../src/orchestrator/runtime.js";
+import { createApp } from "../src/server/app.js";
+import { generateToken } from "../src/server/auth.js";
+
+const PORT = 7480;
+const HOST = `127.0.0.1:${PORT}`;
+const FIXTURE = fileURLToPath(new URL("./fixtures/tool-hungry-harness.mjs", import.meta.url));
+
+const intent = async (budget: number) => {
+  const db = new ZelioDb(":memory:");
+  const token = generateToken();
+  const app = createApp({ db, token, port: PORT, harness: FIXTURE, plannerToolBudget: budget });
+
+  const response = await app.request(`http://${HOST}/api/orchestrator/intent`, {
+    method: "POST",
+    headers: { host: HOST, "x-zelio-token": token, "content-type": "application/json" },
+    body: JSON.stringify({ text: "add title search to the board" }),
+  });
+  expect(response.status).toBe(200);
+
+  const body = (await response.json()) as {
+    conversation: { plan: { reply: string; cards: unknown[] } };
+  };
+  const [turn] = db.listPlannerTurns(1);
+  return { plan: body.conversation.plan, turn: turn! };
+};
+
+/**
+ * The budget is one number and two mechanisms: a prompt that spends it, and a
+ * process that cannot ignore it. Both are pinned here, because a ceiling that
+ * only exists in prose is a request.
+ */
+describe("the planner's tool budget", () => {
+  it("says the number in the prompt, and says nothing when it is off", () => {
+    expect(renderBudget(DEFAULT_TOOL_BUDGET)).toContain(`tool-calls="${DEFAULT_TOOL_BUDGET}"`);
+    expect(renderBudget(DEFAULT_TOOL_BUDGET)).toContain(
+      `You have ${DEFAULT_TOOL_BUDGET} tool calls`,
+    );
+    expect(renderBudget(0)).toBe("");
+  });
+
+  it("puts the budget at the end of the turn's prompt", () => {
+    const prompt = buildPrompt(
+      [{ role: "user", content: "digests" }],
+      "",
+      null,
+      [],
+      null,
+      "new-task",
+      7,
+    );
+    expect(prompt).toContain('<budget tool-calls="7">');
+    expect(prompt.indexOf("<budget")).toBeGreaterThan(prompt.indexOf("<new-task>"));
+  });
+
+  it("reads a configured budget, and refuses a typo instead of running unbounded", () => {
+    expect(resolveToolBudget(undefined, "ZELIO_PLANNER_BUDGET", 10)).toBe(10);
+    expect(resolveToolBudget("  ", "ZELIO_PLANNER_BUDGET", 10)).toBe(10);
+    expect(resolveToolBudget("12", "ZELIO_PLANNER_BUDGET", 10)).toBe(12);
+    expect(resolveToolBudget("0", "ZELIO_PLANNER_BUDGET", 10)).toBe(0);
+    expect(() => resolveToolBudget("ten", "ZELIO_PLANNER_BUDGET", 10)).toThrow(/whole number/);
+    expect(() => resolveToolBudget("-1", "ZELIO_PLANNER_BUDGET", 10)).toThrow(/whole number/);
+    expect(() => resolveToolBudget("2.5", "ZELIO_PLANNER_BUDGET", 10)).toThrow(/whole number/);
+  });
+
+  it("knows a usable block from prose that only looks like one", () => {
+    expect(hasPlanBlock('```json\n{"reply":"ok","questions":[],"cards":[]}\n```')).toBe(true);
+    expect(hasPlanBlock("I could not find anything.")).toBe(false);
+    expect(hasPlanBlock('```json\n{"cards": [}\n```')).toBe(false);
+    expect(hasPlanBlock("```json\n[1,2]\n```")).toBe(false);
+  });
+
+  it("steers at the limit and the turn still produces a card", async () => {
+    const { plan, turn } = await intent(4);
+
+    expect(plan.reply).toBe("steered");
+    expect(plan.cards).toHaveLength(1);
+    expect(turn.ok).toBe(true);
+    expect(turn.tool_budget).toBe(4);
+    expect(turn.capped).toBe("steer");
+    // The steer is written when the fourth call starts; a couple may be in
+    // flight on the pipe, but the turn cannot be the 40-call turn any more.
+    expect(turn.tool_calls).toBeLessThan(4 + 4);
+  });
+
+  it("stops a planner that ignores the steer, and wraps up in the same process", async () => {
+    const { plan, turn } = await intent(2);
+
+    // No block was written before the abort, so the wrap-up wrote it — from the
+    // conversation the process still had, without a second repo tour.
+    expect(plan.reply).toBe("wrapped-up");
+    expect(plan.cards).toHaveLength(1);
+    expect(turn.ok).toBe(true);
+    expect(turn.capped).toBe("hard");
+    expect(turn.tool_calls).toBeLessThan(2 + 4 + 2);
+  });
+});

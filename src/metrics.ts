@@ -16,6 +16,12 @@ export interface TurnSummary {
   /** Spawn → first record. Null when no turn in the set ever spoke. */
   p50FirstEventMs: number | null;
   avgToolCalls: number;
+  /**
+   * Turns that hit their tool budget — steered to write the block, or stopped
+   * for not doing it. A budget no turn ever reaches is a budget that is doing
+   * nothing; this is the number that says whether the ceiling is real.
+   */
+  capped: number;
   /** Time spent waiting on the repo map: the board's cost, not the model's. */
   avgIndexMs: number;
 }
@@ -51,6 +57,7 @@ export function summariseTurns(turns: PlannerTurn[]): TurnSummary {
     ),
     p50FirstEventMs: firsts.length === 0 ? null : percentile(firsts, 0.5),
     avgToolCalls: mean(turns.map((turn) => turn.tool_calls)),
+    capped: turns.filter((turn) => turn.capped !== null).length,
     avgIndexMs: mean(turns.map((turn) => turn.index_ms)),
   };
 }

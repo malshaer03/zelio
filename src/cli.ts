@@ -23,6 +23,8 @@ interface Options {
   demo: boolean;
   harness?: string;
   plannerThinking?: ThinkingLevel;
+  /** Tool calls a planning turn may make. Absent means the runtime's default. */
+  plannerBudget?: number;
 }
 
 function thinkingLevel(flag: string, value: string | undefined): ThinkingLevel {
@@ -32,6 +34,15 @@ function thinkingLevel(flag: string, value: string | undefined): ThinkingLevel {
     process.exit(1);
   }
   return level;
+}
+
+function toolBudget(flag: string, value: string | undefined): number {
+  const budget = Number(value);
+  if (!Number.isInteger(budget) || budget < 0) {
+    console.error(`${flag} must be a whole number of tool calls (0 turns it off)`);
+    process.exit(1);
+  }
+  return budget;
 }
 
 function parseArgs(argv: string[]): Options {
@@ -44,6 +55,7 @@ function parseArgs(argv: string[]): Options {
     else if (arg === "--root") options.root = resolve(argv[++i] ?? options.root);
     else if (arg === "--harness") options.harness = argv[++i];
     else if (arg === "--planner-thinking") options.plannerThinking = thinkingLevel(arg, argv[++i]);
+    else if (arg === "--planner-budget") options.plannerBudget = toolBudget(arg, argv[++i]);
     else if (arg === "--help" || arg === "-h") {
       console.log(usage());
       process.exit(0);
@@ -64,6 +76,7 @@ function usage(): string {
     "  --root <dir>   repo the board belongs to (default: cwd)",
     "  --harness <cmd>  agent command to run (default: ZELIO_HARNESS or pi)",
     "  --planner-thinking <level>  planner thinking (default: high)",
+    "  --planner-budget <n>  tool calls a planning turn may make (default: 10; 0 turns it off)",
     "  --demo         fill the board with sample tickets (dev only)",
     "  --no-open      don't try to open a browser",
     "",
@@ -191,6 +204,8 @@ async function metricsCommand(argv: string[]): Promise<number> {
     );
     line("tool calls (avg)", String(all.avgToolCalls));
     line("waiting on the map", `${all.avgIndexMs}ms`);
+    // A ceiling nothing ever reaches is a ceiling that is not doing anything.
+    if (all.capped > 0) line("turns at the budget", String(all.capped));
     if (all.failed > 0) line("turns that failed", String(all.failed));
 
     // The wizard's door is the one people complain about, so it gets its own line.
@@ -207,7 +222,7 @@ async function metricsCommand(argv: string[]): Promise<number> {
     for (const turn of turns.slice(0, 10)) {
       const when = new Date(turn.started_at).toISOString().slice(11, 19);
       const outcome = turn.ok ? `${turn.cards} card${turn.cards === 1 ? "" : "s"}` : "failed";
-      const tools = `${turn.tool_calls} tool${turn.tool_calls === 1 ? "" : "s"}`;
+      const tools = `${turn.tool_calls} tool${turn.tool_calls === 1 ? "" : "s"}${turn.capped ? ` (${turn.capped})` : ""}`;
       console.log(
         `  ${when}  ${turn.kind}/${turn.mode ?? "chat"}  ${(turn.duration_ms / 1000).toFixed(1).padStart(6)}s  ${tools.padEnd(9)} ${outcome}`,
       );
@@ -275,6 +290,7 @@ const app = createApp({
   repoRoot: options.root,
   harness: options.harness,
   plannerThinking: options.plannerThinking,
+  plannerToolBudget: options.plannerBudget,
   agentPath,
   // Warm the repo map while the person is still looking at the board, so the
   // first message does not pay for it.

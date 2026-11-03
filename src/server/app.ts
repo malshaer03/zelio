@@ -86,6 +86,8 @@ export interface AppOptions {
   harness?: string;
   /** Planner thinking level. Defaults to ZELIO_PLANNER_THINKING, then `high`. */
   plannerThinking?: ThinkingLevel;
+  /** Tool calls a planning turn may make. Defaults to ZELIO_PLANNER_BUDGET, then 10. */
+  plannerToolBudget?: number;
   /** How long the handoff summary gets before the fallback takes over. */
   summaryTimeoutMs?: number;
   /** Injected in tests so ticket runs do not spawn a subprocess. */
@@ -241,6 +243,7 @@ export function createApp({
   summarize,
   harness,
   plannerThinking,
+  plannerToolBudget,
   summaryTimeoutMs,
   runtime,
   runTimeoutMs,
@@ -482,6 +485,7 @@ export function createApp({
         mode,
         command: harness,
         thinking: plannerThinking,
+        budget: plannerToolBudget,
         onStatus,
         onStats,
       }));
@@ -879,6 +883,8 @@ export function createApp({
           harness_ms: stats.harnessMs,
           tool_calls: stats.toolCalls,
           tool_errors: stats.toolErrors,
+          tool_budget: stats.toolBudget,
+          capped: stats.capped,
           prompt_chars: stats.promptChars,
           output_chars: stats.outputChars,
           questions: outcome.questions ?? 0,
