@@ -884,6 +884,13 @@ export function createApp({
 
   app.get("/api/tickets", (c) => c.json({ tickets: db.listTickets() }));
 
+  /**
+   * What each card's latest run did, in one read. The board renders every
+   * column from this, so a card can say how long its last run took and what it
+   * cost without anyone opening its timeline first.
+   */
+  app.get("/api/runs/latest", (c) => c.json({ runs: db.latestAgentRuns() }));
+
   app.get("/api/tickets/:id", (c) => {
     const ticket = db.getTicket(c.req.param("id"));
     if (!ticket) return c.json({ error: "no such ticket" }, 404);

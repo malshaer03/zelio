@@ -382,6 +382,18 @@ export function createApi(token: string) {
     },
 
     /**
+     * Every card's latest stored run, keyed by ticket id. The board reads this
+     * once so a card can show its run's duration and cost unopened, and again
+     * when a run finishes so the numbers are the finished ones.
+     */
+    async latestRuns(): Promise<Record<string, AgentRunRecord | null>> {
+      const response = await fetch("/api/runs/latest", { headers });
+      if (!response.ok)
+        throw new BoardError(`could not load the runs (${response.status})`, response.status);
+      return ((await response.json()) as { runs: Record<string, AgentRunRecord | null> }).runs;
+    },
+
+    /**
      * What the board has measured. The token total is the only tile Insights
      * fills in today; the rest of the payload is unchanged.
      */
