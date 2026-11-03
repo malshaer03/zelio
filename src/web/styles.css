@@ -11,6 +11,8 @@
   --color-ink-faint: #9ca3af;
   --color-line: #ececec;
   --color-line-strong: #d9d9d9;
+  /* The fill behind a picked option: chosen has to read before the border. */
+  --color-picked: #f1f1f3;
 
   /* The board's one accent, used by New Task and anything that needs a verb. */
   --color-brand: #5046e4;
