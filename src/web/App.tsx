@@ -494,6 +494,7 @@ export function App() {
                     cards={cards}
                     incoming={incoming}
                     runStatuses={runStatuses}
+                    runRecords={runRecords}
                     comments={comments}
                     onSelect={openTicket}
                     onNewTask={() => setNewTaskOpen(true)}

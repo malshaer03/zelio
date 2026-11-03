@@ -75,6 +75,16 @@ export function useBoard(token: string) {
     [api],
   );
 
+  /**
+   * Every card's latest stored run, in one read. Without it a card could only
+   * say what its run cost after its timeline had been opened, which is exactly
+   * the click the chips exist to save.
+   */
+  const loadLatestRuns = useCallback(async () => {
+    const runs = await api.latestRuns();
+    setRunRecords((current) => ({ ...current, ...runs }));
+  }, [api]);
+
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
@@ -90,10 +100,13 @@ export function useBoard(token: string) {
         if (cause instanceof BoardError && cause.status === 401) setUnauthorized(true);
         else setError(cause instanceof Error ? cause.message : "board unavailable");
       });
+    // The run read is not part of the board: a card without its run still
+    // renders, so a failure here is a missing tooltip, not a broken board.
+    loadLatestRuns().catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [api, token]);
+  }, [api, token, loadLatestRuns]);
 
   useEffect(() => {
     if (!token) return;
@@ -158,11 +171,15 @@ export function useBoard(token: string) {
       const run = readRunStatus(message);
       if (!run) return;
       setRunStatuses((current) => ({ ...current, [run.ticketId]: run }));
+      // A finished run is the moment the stored row gains its duration and its
+      // tokens. Re-reading them here is what lets the card's chips say what the
+      // run cost without a click or a reload.
+      if (run.phase !== "running") loadLatestRuns().catch(() => undefined);
     };
     source.addEventListener("run_status", onRun as EventListener);
 
     return () => source.close();
-  }, [api, token, reducedMotion]);
+  }, [api, token, reducedMotion, loadLatestRuns]);
 
   /**
    * Shrinking and growing are separate CSS animations, so a timer hands the
