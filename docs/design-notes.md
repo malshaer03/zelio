@@ -285,17 +285,19 @@ The retry has to differ from the first attempt or it is just paying twice. Two t
 
 Nothing needs computing for this. `tool_execution_start` already carries the tool and its arguments, which is what `toolLabel` turns into "Reading src/db/db.ts", and `tool_execution_end` already carries `isError`. The data has existed since M3b; only the rendering was wrong.
 
-**One vocabulary for two agents.** The row, its icon and the shimmer are the planner panel's (`StatusIcon`, `toolLabel`, the `MIN_DWELL_MS` throttle), lifted into a shared component so the planner and the worker look like the same kind of thing. That lift has partly happened: `turn-line.tsx` now owns the line, the icons, the dwell throttle and the elapsed clock, and the panel and the new-task wizard both render it — the wizard with the steps so far folded under it, because a first turn on a real repo is long enough to want evidence.
+**One vocabulary for two agents.** The row, its icon and the shimmer are the planner panel's (`StatusIcon`, `toolLabel`, the `MIN_DWELL_MS` throttle), lifted into a shared component so the planner and the worker look like the same kind of thing. That lift is now whole: `turn-line.tsx` owns the live line and the collapsible `ActionList`, and `src/run/actions.ts` owns the shape and the rules both runtimes accumulate under. The planner's turn carries its trace on `TurnStatus.actions`; a worker's run carries the same rows on `RunStatus.actions`. One component renders the new-task wizard, the panel and the ticket's run, because "what did it do, and what broke" is one question whoever is asking.
 
-**Two things this is not.** It is not the model's reasoning: the harness emits prose and tool events, not a thinking stream, so what can be shown is the tools that ran, which is also the part a person can act on — "it has read four files and not run a test". And it is not yet §22's trace as a record: the wizard's list is bounded and dies with the turn, while the card's attempt-divided trace still has to be built on `agent_runs`.
+**Collapsible, not a tail.** The list is open by default and folds to a summary that names the newest call — the image's "Running commands · Wait through another failed beat". Each row splits the tool from its subject (`Bash · pnpm test`, `Read · src/db/db.ts`) and states its own condition (`Running`, a duration, `Failed`, `Cancelled`). Only a failed row has anything to expand: the tail of its output, clipped, sitting under the row that produced it. A row the process was still running when it died is closed as failed or cancelled rather than left spinning; the run's end is a fact about the call too.
+
+**Two things this is not.** It is not the model's reasoning: the harness emits prose and tool events, not a thinking stream, so what can be shown is the tools that ran, which is also the part a person can act on — "it has read four files and not run a test". And it is not yet §22's trace as a record: both traces are bounded to the last twelve rows and die with the process, while the card's attempt-divided history still has to be built on `agent_runs`.
 
 **The one silent stretch is the map build.** `ensureIndex` runs before the harness exists, so there is no event to report from; on a first run that was a minute of `Thinking` that looked like nothing at all. The turn now says `Indexing the repo` for exactly as long as a build is really running, including when it joins one already in flight. Three differences are deliberate:
 
-|           | Planner turn                      | Worker run                               |
-| --------- | --------------------------------- | ---------------------------------------- |
-| Lifetime  | vanishes when the turn ends       | **is the record**; persists on the card  |
-| Length    | one current step; history is chat | bounded: last ~12, "8 earlier" collapsed |
-| Structure | flat                              | **attempt dividers**, from §21           |
+|           | Planner turn                     | Worker run                               |
+| --------- | -------------------------------- | ---------------------------------------- |
+| Lifetime  | vanishes when the turn ends      | **is the record**; persists on the card  |
+| Length    | bounded: last 12, dies with turn | bounded: last 12, on the live status     |
+| Structure | flat                             | flat; **attempt dividers** still to come |
 
 The dwell throttle matters more here than in the panel: six fast reads would otherwise flash six labels in two seconds, which reads as chaos rather than progress.
 
@@ -303,9 +305,9 @@ The dwell throttle matters more here than in the panel: six fast reads would oth
 
 **Supersedes** the output drawer in §11. Output stops being a surface at all and becomes evidence attached to the step that failed, which is the only place it was ever load-bearing.
 
-**Not building.** Streaming assistant prose, auto-follow or scroll lock, log levels and colours, token counts, per-step actions, and any "Runs" tab — the trace is the run.
+**Not building.** Streaming assistant prose, auto-follow or scroll lock, log levels and colours, token counts, expanding a _successful_ step (there is nothing under it a person needs), and any "Runs" tab — the trace is the run.
 
-**Notes.** Order of work if this is built: swap the card and strip to the shared line first and drop the tail (an hour, most of the value), then accumulate steps in `RunManager` with their duration and error, and publish them, throttled, over the existing SSE.
+**Notes.** The trace rides the status event each runtime already publishes, so there is no second stream and no polling window: `RunManager` and the planner's `runHarness` both call the same `startAction` / `finishAction` helpers, and the web client parses one `readActions` shape. The card and strip use the same line as the planner; the tail is now fallback data, not a surface.
 
 **Open.** Does a failed step keep its output forever, or only until the diff lands and Review becomes the place to look?
 
@@ -326,7 +328,7 @@ The dwell throttle matters more here than in the panel: six fast reads would oth
 - **Closing abandons the session; Discard drops it.** Esc and the close button are the way out of a dialog and always mean the same thing: this session is over, and its draft stays in its own record where nothing will offer it again. Discard says so explicitly and clears the plan. Neither creates anything, and neither touches the board.
 - **Confirm is the only exit that produces a ticket**, and it runs what is on screen — the checkbox ceremony belongs to the drafts dialog, not to a wizard the person drove to the end.
 - **No field the planner could have written.** Title, goal, out-of-scope, acceptance and files all arrive filled in. Editing is correction, not authoring.
-- **The wait says what it is waiting for.** A dialog that sits on one fixed sentence for a minute reads as broken, and the honest fix is not a better sentence: the wizard shows the same live line as the panel — the tool that is actually running, the seconds the turn has taken — with the steps so far folded under it.
+- **The wait says what it is waiting for.** A dialog that sits on one fixed sentence for a minute reads as broken, and the honest fix is not a better sentence: the wizard shows the same live line as the panel — the tool that is actually running, the seconds the turn has taken — with the collapsible action trace under it, so the turn's evidence is one click away instead of a second screen.
 
 **Consequence, accepted.** The panel's `Drafts` counter no longer shows a wizard's cards. That is the cost of keeping the two surfaces apart, and it is the right side of the trade: a card the person is looking at in a dialog does not need a badge behind it, and a badge that counts drafts from a chat they never had is the cross-talk this section exists to delete.
 

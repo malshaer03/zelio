@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 
+import { actionDetail, finishAction, startAction, toolResultText } from "../run/actions.js";
 import { resolveThinkingLevel, thinkingArgs, type ThinkingLevel } from "../run/thinking.js";
+import type { AgentAction } from "../run/types.js";
 import { renderWorkflowBrief, type StageWorkflow } from "../run/workflow.js";
 import { NEW_TASK_PROMPT } from "./new-task-prompt.js";
 import { ORCHESTRATOR_PROMPT, SUMMARY_PROMPT } from "./prompt.js";
@@ -632,6 +634,8 @@ async function runHarness(options: HarnessOptions): Promise<string> {
   let text = "";
   let stderr = "";
   let timedOut = false;
+  /** The trace of this turn, bounded and carried on every status event. */
+  let actions: AgentAction[] = [];
 
   /** Zero means the turn is not bounded. */
   const budget = options.budget ?? 0;
@@ -675,8 +679,12 @@ async function runHarness(options: HarnessOptions): Promise<string> {
   });
 
   // The model is between tool calls or about to make one: that gap is the only
-  // honest meaning of "thinking", and it is where every turn starts.
-  options.onStatus?.({ label: "Thinking", tool: null });
+  // honest meaning of "thinking", and it is where every turn starts. The status
+  // carries the trace so the panel and the wizard can fold the same rows open.
+  const report = (label: string, tool: string | null): void => {
+    options.onStatus?.({ label, tool, actions });
+  };
+  report("Thinking", null);
 
   const done = new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -706,6 +714,7 @@ async function runHarness(options: HarnessOptions): Promise<string> {
           assistantMessageEvent?: { type?: string; delta?: string };
           toolName?: string;
           args?: unknown;
+          result?: unknown;
           isError?: boolean;
         };
         try {
@@ -728,10 +737,13 @@ async function runHarness(options: HarnessOptions): Promise<string> {
         if (record.type === "tool_execution_start" && record.toolName) {
           spoken();
           toolCalls += 1;
-          options.onStatus?.({
-            label: toolLabel(record.toolName, record.args),
+          const label = toolLabel(record.toolName, record.args);
+          actions = startAction(actions, {
             tool: record.toolName,
+            label,
+            detail: actionDetail(record.toolName, record.args),
           });
+          report(label, record.toolName);
 
           // Counted on the start of the call, not its end: the model finishes
           // this one and reads the steer at its next step, instead of being cut
@@ -739,20 +751,24 @@ async function runHarness(options: HarnessOptions): Promise<string> {
           if (budget > 0 && !steered && toolCalls >= budget) {
             steered = true;
             send({ id: "budget-steer", type: "steer", message: BUDGET_STEER });
-            options.onStatus?.({ label: "Budget spent — writing the card", tool: null });
+            report("Budget spent — writing the card", null);
           } else if (budget > 0 && !stopped && toolCalls > budget + BUDGET_OVERTUN) {
             // A steer is a request. Three calls past it means it was not read,
             // and the only guarantee left is the one the process cannot ignore.
             stopped = true;
             send({ id: "budget-stop", type: "abort" });
-            options.onStatus?.({ label: "Stopping the turn", tool: null });
+            report("Stopping the turn", null);
           }
         }
 
         // The tool is done and the model is thinking about what it found.
         if (record.type === "tool_execution_end") {
           if (record.isError) toolErrors += 1;
-          options.onStatus?.({ label: "Thinking", tool: null });
+          actions = finishAction(actions, {
+            isError: Boolean(record.isError),
+            output: record.isError ? toolResultText(record.result) : "",
+          });
+          report("Thinking", null);
         }
 
         // `agent_end` is not the end: retries and compaction can follow.
@@ -762,7 +778,7 @@ async function runHarness(options: HarnessOptions): Promise<string> {
           // turn that reads the same files again.
           if (stopped && !wrapped && !hasPlanBlock(text)) {
             wrapped = true;
-            options.onStatus?.({ label: "Writing the card", tool: null });
+            report("Writing the card", null);
             send({ id: "budget-wrapup", type: "prompt", message: BUDGET_WRAPUP });
           } else {
             child.stdin.end();

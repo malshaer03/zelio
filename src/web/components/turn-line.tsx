@@ -1,23 +1,34 @@
 import { useEffect, useRef, useState } from "react";
-import { Brain, FileText, Folder, Globe, Loader2, Search } from "lucide-react";
+import {
+  Brain,
+  ChevronDown,
+  CircleX,
+  FileText,
+  Folder,
+  Globe,
+  Loader2,
+  Pencil,
+  Search,
+  Terminal,
+  Wrench,
+} from "lucide-react";
 
 import type { TurnStatus } from "../../orchestrator/types.js";
+import type { AgentAction } from "../../run/types.js";
+import { cn } from "../lib/utils.js";
 
 /**
  * One vocabulary for every agent the person watches.
  *
  * The planner in the panel and the planner behind the new-task wizard are the
  * same process reporting the same events, so they render the same way: a label
- * built from the tool that is actually running, the elapsed time, and — where
- * there is room for it — the steps so far. Two shimmering lines with two
- * different ideas of "thinking" is how a product starts disagreeing with itself.
+ * built from the tool that is actually running, the elapsed time, and the trace
+ * of calls folded open underneath. A worker on a ticket renders that same trace,
+ * because "what did it do, and what broke" is one question whoever is asking.
  */
 
 /** How long one label stays on screen, however fast the next event arrives. */
 const MIN_DWELL_MS = 600;
-
-/** How many steps the collapsed trace keeps before it starts dropping the oldest. */
-const MAX_STEPS = 8;
 
 /**
  * A clock these lines can trust. "12s" is a claim about time, and a component
@@ -30,32 +41,6 @@ export function useNow(intervalMs: number): number {
     return () => window.clearInterval(timer);
   }, [intervalMs]);
   return now;
-}
-
-/**
- * Add a label to a trace, as a list rather than a side effect so the rule can be
- * read: consecutive duplicates collapse (six reads of the same file are one
- * step), and the trace is bounded, because a turn that ran for ten minutes
- * should not become ten minutes of text.
- */
-export function addStep(steps: string[], label: string, limit = MAX_STEPS): string[] {
-  if (!label || steps.at(-1) === label) return steps;
-  return [...steps, label].slice(-limit);
-}
-
-/** The labels one turn has shown, newest last. Empty between turns. */
-export function useTurnSteps(status: TurnStatus | null, limit = MAX_STEPS): string[] {
-  const [steps, setSteps] = useState<string[]>([]);
-
-  useEffect(() => {
-    if (!status) {
-      setSteps((current) => (current.length === 0 ? current : []));
-      return;
-    }
-    setSteps((current) => addStep(current, status.label ?? "", limit));
-  }, [status, limit]);
-
-  return steps;
 }
 
 /**
@@ -99,43 +84,128 @@ export function TurnLine({ status, indexing }: { status: TurnStatus | null; inde
 }
 
 /**
- * What the turn has done so far, folded away. This is not the model's reasoning
- * — the harness does not report it — it is the sequence of tools that ran, which
- * is the part a person can act on: "it has read four files and not run a test".
+ * The actions a turn or a run has taken, newest last. The fold is the product:
+ * the summary names the latest call, and opening it turns the same lines into a
+ * scrollable trace where a failed call carries the output that explains it.
+ *
+ * Not the model's reasoning — the harness reports prose and tool events, not a
+ * thinking stream — but the tools that ran, which is the part a person can act
+ * on: "it read four files and never ran a test".
  */
-export function TurnSteps({ steps }: { steps: string[] }) {
-  // One step is what the line above already says; the list is only worth a click
-  // once it can tell the person something the line cannot.
-  if (steps.length < 2) return null;
+export function ActionList({ actions }: { actions?: AgentAction[] }) {
+  // Open by default, and still collapsible: a trace nobody can see is a tail
+  // with extra steps. State rather than the `open` attribute, so a status event
+  // arriving every second does not reopen a fold the person just closed.
+  const [open, setOpen] = useState(true);
+  if (!actions || actions.length === 0) return null;
+
+  const latest = actions.at(-1)!;
+  const count = actions.length;
 
   return (
-    <details className="group mt-1 pl-5">
-      <summary className="cursor-pointer list-none text-[11.5px] text-ink-faint select-none hover:text-ink-soft">
-        <span className="group-open:hidden">{`${steps.length} steps so far`}</span>
-        <span className="hidden group-open:inline">Hide steps</span>
+    <details
+      className="group mt-1 pl-5"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      data-actions=""
+    >
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[11.5px] text-ink-faint select-none hover:text-ink-soft">
+        <ChevronDown className="size-3 shrink-0 transition-transform group-open:rotate-180" />
+        <span className="min-w-0 truncate">
+          {`${count} action${count === 1 ? "" : "s"} · ${latest.detail || latest.label}`}
+        </span>
       </summary>
-      <ol className="mt-1 space-y-0.5 border-l border-line pl-2">
-        {steps.map((step, index) => (
-          <li key={`${index}-${step}`} className="truncate text-[11px] text-ink-faint" title={step}>
-            {step}
-          </li>
+      <ol className="mt-1 max-h-56 space-y-0.5 overflow-y-auto border-l border-line pl-2">
+        {actions.map((action) => (
+          <ActionRow key={action.id} action={action} />
         ))}
       </ol>
     </details>
   );
 }
 
+function ActionRow({ action }: { action: AgentAction }) {
+  const detail = action.detail || action.label;
+  const state =
+    action.state === "running"
+      ? "Running"
+      : action.state === "failed"
+        ? "Failed"
+        : action.state === "cancelled"
+          ? "Cancelled"
+          : action.endedAt
+            ? `${Math.max(1, Math.round((action.endedAt - action.startedAt) / 1000))}s`
+            : null;
+
+  const row = (
+    <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-snug">
+      <ActionIcon action={action} />
+      <span className="shrink-0 text-ink-soft">{action.name}</span>
+      <span className="shrink-0 text-ink-faint">·</span>
+      <span
+        className={cn("truncate text-ink-faint", action.state === "running" && "shimmer-text")}
+        title={action.label}
+      >
+        {detail}
+      </span>
+      {state && (
+        <span
+          className={cn(
+            "ml-auto shrink-0 text-[10.5px] tabular-nums",
+            action.state === "failed" ? "text-red-700" : "text-ink-faint",
+          )}
+        >
+          {state}
+        </span>
+      )}
+      {action.output && (
+        <ChevronDown className="size-3 shrink-0 text-ink-faint transition-transform group-open/row:rotate-180" />
+      )}
+    </span>
+  );
+
+  if (!action.output) {
+    return (
+      <li className="min-w-0 py-0.5" data-action-state={action.state}>
+        {row}
+      </li>
+    );
+  }
+
+  return (
+    <li className="min-w-0" data-action-state={action.state}>
+      <details className="group/row">
+        <summary className="cursor-pointer list-none py-0.5">{row}</summary>
+        <pre className="mt-1 mb-1 ml-5 max-h-40 overflow-auto rounded border border-line bg-canvas px-2 py-1.5 font-mono text-[10.5px] leading-snug whitespace-pre-wrap text-ink-soft">
+          {action.output}
+        </pre>
+      </details>
+    </li>
+  );
+}
+
 /**
- * One icon per tool, from the tool's name. An unknown tool gets the loader glyph
- * rather than a guessed picture: the label is the fact, the icon is decoration.
+ * One icon per tool, from the tool's name. Failure and cancellation win over
+ * the tool, because those are the two states a person scans for. An unknown
+ * tool gets a wrench rather than a guessed picture: the label is the fact, the
+ * icon is decoration.
  */
-function StatusIcon({ tool }: { tool: string | null }) {
+function ActionIcon({ action }: { action: AgentAction }) {
+  const className = "size-3.5 shrink-0";
+  if (action.state === "running") return <Loader2 className={cn(className, "animate-spin")} />;
+  if (action.state === "failed") return <CircleX className={cn(className, "text-red-600")} />;
+  return <ToolIcon tool={action.tool} />;
+}
+
+function ToolIcon({ tool }: { tool: string | null }) {
   const className = "size-3.5 shrink-0";
   switch (tool) {
     case "index":
       return <Folder className={className} />;
     case null:
       return <Brain className={className} />;
+    case "bash":
+      return <Terminal className={className} />;
     case "read":
       return <FileText className={className} />;
     case "grep":
@@ -143,10 +213,19 @@ function StatusIcon({ tool }: { tool: string | null }) {
       return <Search className={className} />;
     case "ls":
       return <Folder className={className} />;
+    case "edit":
+    case "write":
+      return <Pencil className={className} />;
     case "web_search":
     case "web_fetch":
       return <Globe className={className} />;
     default:
-      return <Loader2 className={className} />;
+      return <Wrench className={className} />;
   }
+}
+
+/** The line's icon: the tool in flight, or a spinner where the name is unknown. */
+function StatusIcon({ tool }: { tool: string | null }) {
+  if (tool === null) return <Brain className="size-3.5 shrink-0" />;
+  return <ToolIcon tool={tool} />;
 }

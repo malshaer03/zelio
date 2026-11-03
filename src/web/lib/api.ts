@@ -1,11 +1,13 @@
 import type { AgentProfile } from "../../run/profiles.js";
 import type { DiffFile, DiffSummary } from "../../run/diff.js";
 import type { Conversation, DraftCard, PlanAnswer, TurnStatus } from "../../orchestrator/types.js";
-import type { RunStatus } from "../../run/types.js";
+import type { ActionState, AgentAction, RunStatus } from "../../run/types.js";
 import type { StageWorkflow, WorkflowRunSummary, WorkflowStage } from "../../run/workflow.js";
 import type { VoiceStatus } from "../../voice/whisper.js";
 
 export type {
+  ActionState,
+  AgentAction,
   AgentProfile,
   DiffFile,
   DiffSummary,
@@ -179,6 +181,46 @@ export function checkSpecGaps(ticket: SpecCandidate): string[] {
 }
 
 /**
+ * The trace a status event carries. A malformed row is dropped rather than
+ * failing the whole list: one guess about a tool is not a reason to hide the
+ * five calls the harness did report.
+ */
+export function readActions(value: unknown): AgentAction[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const actions: AgentAction[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const action = raw as Record<string, unknown>;
+    if (
+      typeof action.id !== "string" ||
+      typeof action.label !== "string" ||
+      typeof action.startedAt !== "number"
+    ) {
+      continue;
+    }
+    const state: ActionState =
+      action.state === "running" ||
+      action.state === "done" ||
+      action.state === "failed" ||
+      action.state === "cancelled"
+        ? action.state
+        : "done";
+    actions.push({
+      id: action.id,
+      tool: typeof action.tool === "string" ? action.tool : null,
+      name: typeof action.name === "string" ? action.name : "",
+      detail: typeof action.detail === "string" ? action.detail : "",
+      label: action.label,
+      state,
+      startedAt: action.startedAt,
+      endedAt: typeof action.endedAt === "number" ? action.endedAt : undefined,
+      output: typeof action.output === "string" ? action.output : undefined,
+    });
+  }
+  return actions;
+}
+
+/**
  * The live turn status, off the event stream. `null` means the turn is over,
  * and an unreadable frame is treated the same way: a status line that hangs
  * around after the run has finished is worse than no line at all.
@@ -192,6 +234,7 @@ export function readTurnStatus(message: MessageEvent<string>): TurnStatus | null
       label: status.label,
       tool: typeof status.tool === "string" ? status.tool : null,
       startedAt: typeof status.startedAt === "number" ? status.startedAt : undefined,
+      actions: readActions(status.actions),
     };
   } catch {
     return null;
@@ -253,6 +296,7 @@ export function readRunStatus(message: MessageEvent<string>): RunStatus | null {
       tail: Array.isArray(run.tail)
         ? run.tail.filter((line): line is string => typeof line === "string").slice(-3)
         : [],
+      actions: readActions(run.actions),
       error: typeof run.error === "string" ? run.error : null,
       workflow: readRunWorkflow(run.workflow),
     };
