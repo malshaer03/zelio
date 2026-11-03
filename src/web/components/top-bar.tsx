@@ -1,15 +1,19 @@
-import { Bell, CirclePlus, Search, Star } from "lucide-react";
+import { CirclePlus, Search, Star } from "lucide-react";
+
+import { NotificationBell, type NotificationBellProps } from "./notification-bell";
 
 export function TopBar({
   connected,
   query,
   onQueryChange,
   onNewTask,
+  notifications,
 }: {
   connected: boolean;
   query: string;
   onQueryChange: (query: string) => void;
   onNewTask: () => void;
+  notifications: Omit<NotificationBellProps, "connected">;
 }) {
   return (
     <header className="flex h-[72px] shrink-0 items-center gap-4 border-b border-line bg-surface px-6">
@@ -87,20 +91,7 @@ export function TopBar({
 
         <span className="hidden h-6 w-px bg-line sm:block" />
 
-        <button
-          type="button"
-          title={connected ? "Board is live" : "Reconnecting to the board"}
-          aria-label={connected ? "Board is live" : "Reconnecting to the board"}
-          className="relative grid size-9 place-items-center rounded-lg text-ink-soft transition-colors hover:bg-[#f4f4f4] hover:text-ink"
-        >
-          <Bell className="size-[18px]" strokeWidth={1.8} />
-          {!connected && (
-            <span
-              className="absolute top-2 right-2 size-1.5 rounded-full bg-amber-400"
-              aria-hidden
-            />
-          )}
-        </button>
+        <NotificationBell connected={connected} {...notifications} />
       </div>
     </header>
   );

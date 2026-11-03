@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronsLeft } from "lucide-react";
 import type { ChatMessage, DraftCard, Plan, PlanAnswer } from "../orchestrator/types.js";
 
 import { createApi, readToken, type RepoStatus, type State } from "./lib/api";
 import { isTextEntry } from "./lib/capture";
 import { useBoard } from "./lib/use-board";
+import { useNotifications } from "./lib/use-notifications";
 import { usePage } from "./lib/use-page";
 import { usePanelOpen } from "./lib/use-panel-open";
 import { Column } from "./components/column";
@@ -42,6 +43,18 @@ export function App() {
     loadComments,
   } = useBoard(token);
 
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+
+  const openTicket = useCallback(
+    (ticketId: string) => {
+      setSelectedTicketId(ticketId);
+      void loadComments(ticketId).catch(() => undefined);
+    },
+    [loadComments],
+  );
+
+  const notifications = useNotifications(openTicket);
+
   const api = useMemo(() => createApi(token), [token]);
   const [page, navigate] = usePage();
   const [panelOpen, setPanelOpen] = usePanelOpen();
@@ -50,7 +63,6 @@ export function App() {
   const [planning, setPlanning] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);
   const [repo, setRepo] = useState<RepoStatus | null>(null);
-  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -236,22 +248,53 @@ export function App() {
 
   const selectedTicket = tickets.find((ticket) => ticket.id === selectedTicketId) ?? null;
 
-  const openTicket = (ticketId: string) => {
-    setSelectedTicketId(ticketId);
-    void loadComments(ticketId).catch(() => undefined);
-  };
+  /**
+   * A move this tab asked for is not news to the person who asked. The event
+   * still arrives, so the map lets the detector spend it without a toast. A
+   * pending entry that does not match the event is stale and is dropped.
+   */
+  const selfMoves = useRef(new Map<string, State>());
+  const previousStates = useRef(new Map<string, State>());
+  const boardSeen = useRef(false);
+
+  /**
+   * The board's only notification source. It watches the ticket list rather
+   * than the raw stream so the same rule covers a person moving a card, an
+   * agent moving its own card, and the allocator starting a queued ticket.
+   */
+  useEffect(() => {
+    const previous = previousStates.current;
+    const next = new Map<string, State>();
+
+    for (const ticket of tickets) {
+      next.set(ticket.id, ticket.state);
+      const from = previous.get(ticket.id);
+      if (!boardSeen.current || !from || from === ticket.state) continue;
+
+      const pending = selfMoves.current.get(ticket.id);
+      if (pending !== undefined) {
+        selfMoves.current.delete(ticket.id);
+        if (pending === ticket.state) continue;
+      }
+
+      notifications.notifyMove(ticket, from);
+    }
+
+    previousStates.current = next;
+    boardSeen.current = true;
+  }, [tickets, notifications.notifyMove]);
 
   /**
    * The board's one write. It is not optimistic: the card moves when the server
    * says it moved, and a refusal lands here as a line rather than a revert.
    */
   const move = (ticketId: string, to: State) => {
+    selfMoves.current.set(ticketId, to);
     setMoveError(null);
-    void api
-      .transition(ticketId, to)
-      .catch((cause: unknown) =>
-        setMoveError(cause instanceof Error ? cause.message : "could not move that ticket"),
-      );
+    void api.transition(ticketId, to).catch((cause: unknown) => {
+      if (selfMoves.current.get(ticketId) === to) selfMoves.current.delete(ticketId);
+      setMoveError(cause instanceof Error ? cause.message : "could not move that ticket");
+    });
   };
 
   const byColumn = useMemo(() => {
@@ -287,6 +330,15 @@ export function App() {
               query={query}
               onQueryChange={setQuery}
               onNewTask={() => setNewTaskOpen(true)}
+              notifications={{
+                items: notifications.items,
+                unread: notifications.unread,
+                permission: notifications.permission,
+                onMarkAllRead: notifications.markAllRead,
+                onClear: notifications.clear,
+                onEnable: () => void notifications.enableWebNotifications(),
+                onSelect: openTicket,
+              }}
             />
 
             {(error || moveError) && (
