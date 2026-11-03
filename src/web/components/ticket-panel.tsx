@@ -1,23 +1,28 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
   Bot,
   CheckCircle2,
+  ChevronDown,
   Eye,
   FileCode2,
   FileText,
+  GitBranch,
+  GitPullRequest,
   MessageSquare,
+  PanelRightClose,
   X,
 } from "lucide-react";
 
-import type { AgentProfile, Comment, RunStatus, Ticket } from "../lib/api";
+import type { AgentProfile, Comment, DiffFile, DiffSummary, RunStatus, Ticket } from "../lib/api";
 import { cn } from "../lib/utils";
 import { CommentComposer } from "./comment-composer";
 import { columnForState } from "./columns";
 import { RunTrace } from "./run-activity";
 import { Badge } from "./ui/badge";
-import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "./ui/drawer";
 
 /** Keep PR and issue URLs clickable without turning comments into HTML. */
 function TextWithLinks({ text }: { text: string }) {
@@ -122,15 +127,6 @@ export function CommentPreview({
   );
 }
 
-function Info({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <p className="text-[10.5px] font-medium tracking-wide text-ink-faint uppercase">{label}</p>
-      <p className="mt-0.5 text-[12.5px] leading-relaxed text-ink-soft">{children}</p>
-    </div>
-  );
-}
-
 /** `- item`, `* item`, `1. item` and `1) item` all read as list lines. */
 const LIST_LINE = /^(\s*)(?:([-*+])|(\d+[.)]))\s+/;
 
@@ -163,34 +159,31 @@ export function FieldText({ text }: { text: string }) {
   );
 }
 
-/** One labelled spec field, spaced away from its neighbours. */
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+/** One quiet spec block. No boxes: the label is the separator. */
+function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div data-ticket-field={label} className="rounded-lg border border-line bg-surface px-3 py-2.5">
-      <p className="text-[10.5px] font-semibold tracking-wide text-ink-faint uppercase">{label}</p>
-      <div className="mt-1 text-[12.5px] leading-relaxed text-ink-soft">{children}</div>
-    </div>
+    <section data-ticket-field={label} className="border-b border-line/70 pb-3 last:border-0">
+      <p className="text-[10px] font-semibold tracking-[0.08em] text-ink-faint uppercase">
+        {label}
+      </p>
+      <div className="mt-1.5 text-[12.5px] leading-relaxed text-ink-soft">{children}</div>
+    </section>
   );
 }
 
-/** The ticket's own spec: status, any blocker, and each field as its own block. */
+/** The ticket's own spec, without the status/assignee chrome the overview carries. */
 export function TicketFields({ ticket }: { ticket: Ticket }) {
   const blocked =
     ticket.state === "blocked" && Boolean(ticket.blocker_reason || ticket.blocker_unblock);
 
   return (
-    <div className="space-y-2.5">
-      <div className="grid grid-cols-2 gap-3">
-        <Info label="Status">{ticket.state.replaceAll("_", " ")}</Info>
-        <Info label="Profile">{ticket.profile ?? "unassigned"}</Info>
-      </div>
-
+    <div className="space-y-4">
       {blocked && (
-        <div
+        <section
           data-ticket-field="Blocker"
           className="rounded-lg border border-red-200/80 bg-red-50/80 px-3 py-2.5 text-red-950"
         >
-          <p className="text-[10.5px] font-semibold tracking-wide text-red-700 uppercase">
+          <p className="text-[10px] font-semibold tracking-[0.08em] text-red-700 uppercase">
             {ticket.blocker_kind === "needs_human" ? "Needs you" : "Blocked"}
           </p>
           {ticket.blocker_reason && (
@@ -200,7 +193,7 @@ export function TicketFields({ ticket }: { ticket: Ticket }) {
           )}
           {ticket.blocker_unblock && (
             <div className="mt-2">
-              <p className="text-[10.5px] font-semibold tracking-wide text-red-700 uppercase">
+              <p className="text-[10px] font-semibold tracking-[0.08em] text-red-700 uppercase">
                 Unblock
               </p>
               <div className="mt-1 text-[12.5px] leading-relaxed">
@@ -208,7 +201,7 @@ export function TicketFields({ ticket }: { ticket: Ticket }) {
               </div>
             </div>
           )}
-        </div>
+        </section>
       )}
 
       <Field label="Goal">
@@ -237,83 +230,100 @@ export function TicketFields({ ticket }: { ticket: Ticket }) {
   );
 }
 
-export type TicketTab = "overview" | "activity" | "changes" | "specs";
+type RailTab = "comments" | "activity" | "spec";
+
+const CONVERSATION_TYPES = new Set<Comment["type"]>(["comment", "review"]);
+
+const isConversation = (comment: Comment) => CONVERSATION_TYPES.has(comment.type);
+
+function pullRequestUrl(comments: Comment[]): string | null {
+  for (const comment of comments.toReversed()) {
+    if (comment.type !== "system") continue;
+    const match = comment.text.match(/(?:Pull request opened:|PR:)\s*(https?:\/\/\S+)/);
+    if (match?.[1]) return match[1];
+  }
+  return null;
+}
 
 export interface TicketPanelProps {
   ticket: Ticket;
   comments: Comment[];
   run?: RunStatus;
+  /** Actual changes from the latest run that left one. */
+  diff?: DiffSummary | null;
   onClose: () => void;
   /** Agents a comment can mention; omitted in tests that do not render the composer. */
   profiles?: AgentProfile[];
   /** Posting a comment is a server round-trip, so the composer can show it. */
   onComment?: (text: string) => Promise<Comment>;
-  /** Tests and future deep links can land on a tab other than Overview. */
-  initialTab?: TicketTab;
+  /** Tests can choose the first rail tab. */
+  initialRail?: RailTab;
 }
 
 /**
- * The ticket as a shadcn drawer on the right edge. Vaul owns the overlay, the
- * focus trap, Escape and the slide; this wrapper only decides which edge and
- * how wide. The panel's content is kept separate so the board stays testable
- * without a portal.
+ * A near-full-screen ticket surface: the ticket is the page, the comments and
+ * events are a rail, and the diff takes over the main area when opened.
  */
-export function TicketDrawer({
-  ticket,
-  comments,
-  run,
-  profiles,
-  onComment,
-  onClose,
-}: TicketPanelProps) {
-  return (
-    <Drawer
-      open
-      direction="right"
-      // The drawer is for reading, not swiping. Without this, a horizontal drag
-      // on the text starts the close gesture before a selection can happen.
-      handleOnly
-      onOpenChange={(open) => {
-        if (!open) onClose();
+export function TicketDrawer(props: TicketPanelProps) {
+  useEffect(() => {
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") props.onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = previous;
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [props.onClose]);
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[rgb(16_18_25/0.38)] p-3 sm:p-6"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) props.onClose();
       }}
     >
-      <DrawerContent>
-        <DrawerTitle className="sr-only">Ticket {ticket.id}</DrawerTitle>
-        <DrawerDescription className="sr-only">
-          {ticket.title} — overview, activity, changes and specs
-        </DrawerDescription>
-        <TicketPanel
-          ticket={ticket}
-          comments={comments}
-          run={run}
-          profiles={profiles}
-          onComment={onComment}
-          onClose={onClose}
-        />
-      </DrawerContent>
-    </Drawer>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ticket-panel-title"
+        className="flex h-[92vh] min-h-0 w-[min(1400px,96vw)] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl"
+      >
+        <TicketPanel {...props} />
+      </div>
+    </div>,
+    document.body,
   );
 }
 
-/** The contents of the ticket drawer, with no portal around it. */
 export function TicketPanel({
   ticket,
   comments,
   run,
+  diff,
   profiles = [],
   onComment,
   onClose,
-  initialTab = "overview",
+  initialRail,
 }: TicketPanelProps) {
   const column = columnForState(ticket.state);
-  const [tab, setTab] = useState<TicketTab>(initialTab);
-  const files = ticket.likely_files;
-  const tabs: { id: TicketTab; label: string; count?: number }[] = [
-    { id: "overview", label: "Overview" },
-    { id: "activity", label: "Activity", count: comments.length },
-    { id: "changes", label: "Changes", count: files.length },
-    { id: "specs", label: "Specs" },
-  ];
+  const [rail, setRail] = useState<RailTab>(
+    initialRail ?? (ticket.state === "review" ? "comments" : "activity"),
+  );
+  const [railOpen, setRailOpen] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= 1024,
+  );
+  const [diffOpen, setDiffOpen] = useState(false);
+  const [diffPath, setDiffPath] = useState<string | null>(null);
+  const prUrl = pullRequestUrl(comments);
+
+  const openDiff = (path?: string) => {
+    if (!diff || diff.files.length === 0) return;
+    setDiffPath(path ?? diff.files[0]?.path ?? null);
+    setDiffOpen(true);
+  };
 
   return (
     <div
@@ -323,221 +333,715 @@ export function TicketPanel({
       aria-labelledby="ticket-panel-title"
       className="flex min-h-0 flex-1 flex-col bg-surface"
     >
-      <header className="flex shrink-0 items-start gap-3 px-5 pt-4 pb-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-[11.5px] text-ink-faint">{ticket.id}</span>
-            <Badge variant="soft" size="sm" className="uppercase tracking-wide">
-              {ticket.state.replaceAll("_", " ")}
-            </Badge>
-          </div>
-          <h2
-            id="ticket-panel-title"
-            className="mt-1 truncate text-[19px] leading-tight font-bold tracking-[-0.01em] text-ink"
-          >
-            {ticket.title}
-          </h2>
-        </div>
+      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-4">
         <button
           type="button"
           onClick={onClose}
-          className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
-          aria-label="Close ticket panel"
+          aria-label="Back to board"
+          className="grid size-8 shrink-0 place-items-center rounded-lg text-ink-faint hover:bg-[#f5f5f5] hover:text-ink"
         >
-          <X className="size-5" />
+          <ArrowLeft className="size-4" strokeWidth={1.8} />
         </button>
+        <span className="shrink-0 text-[12.5px] font-medium text-ink-faint">Board</span>
+        <span className="text-[12.5px] text-line-strong">/</span>
+        <span className="truncate font-mono text-[11.5px] text-ink-soft">{ticket.id}</span>
+        <Badge variant="soft" size="sm" className="shrink-0 uppercase tracking-wide">
+          {ticket.state.replaceAll("_", " ")}
+        </Badge>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          {prUrl && (
+            <a
+              href={prUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-[11.5px] font-medium text-ink-soft hover:bg-[#f5f5f5] hover:text-ink"
+            >
+              <GitPullRequest className="size-3.5" strokeWidth={1.8} />
+              PR
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close ticket panel"
+            className="grid size-8 place-items-center rounded-lg text-ink-faint hover:bg-[#f5f5f5] hover:text-ink"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
       </header>
 
-      <div
-        role="tablist"
-        aria-label="Ticket sections"
-        className="flex shrink-0 items-end gap-5 overflow-x-auto border-b border-line px-5"
-        onKeyDown={(event) => {
-          if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-          event.preventDefault();
-          const index = tabs.findIndex((item) => item.id === tab);
-          const step = event.key === "ArrowRight" ? 1 : -1;
-          setTab(tabs[(index + step + tabs.length) % tabs.length]!.id);
-        }}
-      >
-        {tabs.map((item) => {
-          const active = item.id === tab;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              tabIndex={active ? 0 : -1}
-              onClick={() => setTab(item.id)}
-              className={cn(
-                "relative flex shrink-0 items-center gap-1.5 pt-1 pb-2.5 text-[11px] font-semibold tracking-[0.08em] uppercase transition-colors",
-                active
-                  ? "text-[#5b3df5] after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-[#5b3df5]"
-                  : "text-ink-faint hover:text-ink-soft",
-              )}
-            >
-              {item.label}
-              {item.count !== undefined && item.count > 0 && (
-                <span
-                  className={cn(
-                    "rounded-full px-1.5 py-0.5 text-[10px] tabular-nums",
-                    active ? "bg-[#eeeaff] text-[#5b3df5]" : "bg-[#f1f1f3] text-ink-faint",
-                  )}
-                >
-                  {item.count}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+      <h1 id="ticket-panel-title" className="sr-only">
+        {ticket.title}
+      </h1>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {tab === "overview" && (
-          <OverviewTab ticket={ticket} comments={comments} run={run} files={files} />
-        )}
-        {tab === "activity" && (
-          <ActivityTab comments={comments} run={run} profiles={profiles} onComment={onComment} />
-        )}
-        {tab === "changes" && <ChangesTab files={files} />}
-        {tab === "specs" && (
-          <div className="px-5 py-5">
-            <TicketFields ticket={ticket} />
-          </div>
-        )}
+      <div className="flex min-h-0 flex-1">
+        <main className={cn("min-w-0 flex-1", diffOpen ? "overflow-hidden" : "overflow-y-auto")}>
+          {diffOpen && diff ? (
+            <DiffView diff={diff} initialPath={diffPath} onBack={() => setDiffOpen(false)} />
+          ) : (
+            <Overview
+              ticket={ticket}
+              comments={comments}
+              run={run}
+              diff={diff}
+              onOpenDiff={openDiff}
+            />
+          )}
+        </main>
+
+        <TicketRail
+          rail={rail}
+          onRail={setRail}
+          open={railOpen}
+          onOpenChange={setRailOpen}
+          comments={comments}
+          run={run}
+          profiles={profiles}
+          onComment={onComment}
+          ticket={ticket}
+        />
       </div>
     </div>
   );
 }
 
-function OverviewTab({
+function Overview({
   ticket,
   comments,
   run,
-  files,
+  diff,
+  onOpenDiff,
 }: {
   ticket: Ticket;
   comments: Comment[];
   run?: RunStatus;
-  files: string[];
+  diff?: DiffSummary | null;
+  onOpenDiff: () => void;
 }) {
-  const summary = comments.toReversed().find((comment) => comment.type === "done")?.text;
-  const timeline = run
-    ? `Started ${ago(new Date(run.startedAt).toISOString())}`
-    : `Updated ${ago(ticket.updated_at)}`;
+  const prUrl = pullRequestUrl(comments);
+  const predicted = ticket.likely_files.length;
 
   return (
-    <div className="space-y-5 px-5 py-5">
-      <dl className="grid grid-cols-2 gap-x-5 gap-y-5">
+    <div className="mx-auto w-full max-w-5xl px-8 py-8">
+      <h2 className="max-w-3xl text-[28px] leading-tight font-semibold tracking-[-0.025em] text-ink">
+        {ticket.title}
+      </h2>
+      {ticket.goal && (
+        <div className="mt-3 max-w-3xl text-[14px] leading-relaxed text-ink-soft">
+          <FieldText text={ticket.goal} />
+        </div>
+      )}
+
+      <dl className="mt-8 grid grid-cols-2 gap-x-10 gap-y-5 lg:grid-cols-3">
+        <Fact label="Status">
+          <Badge variant="soft" size="sm" className="uppercase tracking-wide">
+            {ticket.state.replaceAll("_", " ")}
+          </Badge>
+        </Fact>
         <Fact label="Assignee">
           <span className="flex items-center gap-2">
             <span className="size-4 rounded-full bg-[#6d4aff]" aria-hidden />
             {ticket.profile ?? "Unassigned"}
           </span>
         </Fact>
-        <Fact label="Timeline">{timeline}</Fact>
         <Fact label="Branch">
-          <span className="font-mono text-[12.5px] text-[#5b3df5]">zelio/{ticket.id}</span>
+          <span className="flex items-center gap-1.5 font-mono text-[12px] text-[#5b3df5]">
+            <GitBranch className="size-3.5" strokeWidth={1.8} />
+            zelio/{ticket.id}
+          </span>
         </Fact>
-        <Fact label="Files">{files.length} predicted</Fact>
+        <Fact label="Created">{shortDate(ticket.created_at)}</Fact>
+        <Fact label="Run">
+          {run ? run.phase : diff && diff.files.length > 0 ? "finished" : "not started"}
+        </Fact>
+        <Fact label="Files">
+          {diff && diff.files.length > 0
+            ? `${diff.files.length} changed`
+            : `${predicted} predicted`}
+        </Fact>
+        {prUrl && (
+          <Fact label="Pull request">
+            <a
+              href={prUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex max-w-[220px] items-center gap-1.5 truncate text-[12px] text-[#5b3df5] hover:underline"
+            >
+              <GitPullRequest className="size-3.5 shrink-0" strokeWidth={1.8} />
+              <span className="truncate">{prUrl.replace(/^https?:\/\//, "")}</span>
+            </a>
+          </Fact>
+        )}
       </dl>
 
-      <section>
-        <h3 className="flex items-center gap-1.5 text-[11px] font-bold tracking-[0.08em] text-ink uppercase">
-          <Bot className="size-4 text-ink-soft" />
-          Agent summary
-        </h3>
-        <div className="mt-2 rounded-xl bg-canvas px-4 py-3 text-[13px] leading-relaxed text-ink-soft">
-          {summary ? <FieldText text={summary} /> : "No agent summary recorded yet."}
-        </div>
-      </section>
-
-      <section>
-        <div className="flex items-center gap-1.5">
-          <FileCode2 className="size-4 text-ink-soft" />
-          <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">
-            File changes
-          </h3>
-          <span className="ml-auto text-[11px] text-ink-faint">predicted, not the diff</span>
-        </div>
-        <div className="mt-2 rounded-xl border border-line bg-surface p-3">
-          {files.length > 0 ? (
-            <ul className="space-y-1 font-mono text-[11.5px] text-ink-soft">
-              {files.map((file) => (
-                <li key={file} className="truncate" title={file}>
-                  {file}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-[12px] text-ink-faint">No files predicted.</p>
-          )}
-          <p className="mt-2 border-t border-line pt-2 text-[11.5px] text-ink-faint">
-            The diff attaches when this card reaches Review.
-          </p>
-        </div>
-      </section>
+      <ChangesCard diff={diff} predicted={ticket.likely_files} onOpenDiff={onOpenDiff} />
     </div>
   );
 }
 
-function ActivityTab({
+function ChangesCard({
+  diff,
+  predicted,
+  onOpenDiff,
+}: {
+  diff?: DiffSummary | null;
+  predicted: string[];
+  onOpenDiff: (path?: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [preview, setPreview] = useState<{ file: DiffFile; rect: DOMRect } | null>(null);
+  const hideTimer = useRef<number | null>(null);
+  const files = diff?.files ?? [];
+
+  const clearTimer = () => {
+    if (hideTimer.current !== null) {
+      window.clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+    }
+  };
+  const keep = () => clearTimer();
+  const closeSoon = () => {
+    clearTimer();
+    hideTimer.current = window.setTimeout(() => setPreview(null), 140);
+  };
+  const show = (file: DiffFile, element: HTMLElement) => {
+    clearTimer();
+    setPreview({ file, rect: element.getBoundingClientRect() });
+  };
+
+  useEffect(() => {
+    const close = () => setPreview(null);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      clearTimer();
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, []);
+
+  if (!diff || files.length === 0) {
+    return (
+      <section className="mt-8">
+        <div className="flex items-center gap-2">
+          <FileCode2 className="size-4 text-ink-soft" />
+          <h2 className="text-[12px] font-semibold tracking-[0.06em] text-ink uppercase">
+            Changes
+          </h2>
+        </div>
+        <div className="mt-3 rounded-xl border border-dashed border-line-strong bg-white/60 p-4">
+          <p className="text-[12.5px] text-ink-faint">
+            {predicted.length > 0
+              ? "The diff appears when a run settles."
+              : "No changes recorded yet."}
+          </p>
+          {predicted.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {predicted.map((file) => (
+                <span
+                  key={file}
+                  className="rounded-md bg-[#f5f5f5] px-2 py-1 font-mono text-[11px] text-ink-soft"
+                >
+                  {file}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
+
+  const shown = expanded ? files : files.slice(0, 4);
+
+  return (
+    <section className="mt-8">
+      <div className="flex items-center gap-2">
+        <FileCode2 className="size-4 text-ink-soft" />
+        <h2 className="text-[12px] font-semibold tracking-[0.06em] text-ink uppercase">Changes</h2>
+      </div>
+
+      <div className="mt-3 overflow-hidden rounded-xl border border-line bg-surface">
+        <div className="flex items-center gap-3 border-b border-line bg-[#fafafa] px-4 py-3">
+          <span className="grid size-8 place-items-center rounded-lg bg-[#eef0ff] text-[#5b3df5]">
+            <FileCode2 className="size-4" strokeWidth={1.8} />
+          </span>
+          <div>
+            <p className="text-[13px] font-semibold text-ink">
+              Edited {files.length} file{files.length === 1 ? "" : "s"}
+            </p>
+            <p className="mt-0.5 text-[11.5px] text-ink-faint">
+              <span className="text-emerald-700">+{diff.additions}</span>{" "}
+              <span className="text-red-600">−{diff.deletions}</span>
+            </p>
+          </div>
+        </div>
+
+        <ul className="divide-y divide-line">
+          {shown.map((file) => (
+            <li key={file.path}>
+              <button
+                type="button"
+                onClick={() => onOpenDiff(file.path)}
+                onMouseEnter={(event) => show(file, event.currentTarget)}
+                onMouseLeave={closeSoon}
+                onFocus={(event) => show(file, event.currentTarget)}
+                onBlur={closeSoon}
+                className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[#fafafa] focus-visible:bg-[#fafafa] focus-visible:outline-none"
+              >
+                <FileText className="size-3.5 shrink-0 text-ink-faint" strokeWidth={1.8} />
+                <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-soft">
+                  {file.path}
+                </span>
+                <span className="shrink-0 text-[11.5px] tabular-nums">
+                  <span className="text-emerald-700">+{file.additions}</span>{" "}
+                  <span className="text-red-600">−{file.deletions}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+
+        {files.length > 4 && (
+          <button
+            type="button"
+            onClick={() => setExpanded((current) => !current)}
+            className="flex w-full items-center gap-1.5 border-t border-line px-4 py-2.5 text-[12px] font-medium text-ink-soft hover:bg-[#fafafa] hover:text-ink"
+          >
+            {expanded ? "Show fewer" : `All ${files.length} files`}
+            <ChevronDown
+              className={cn("size-3.5 transition-transform", expanded && "rotate-180")}
+              strokeWidth={1.8}
+            />
+          </button>
+        )}
+      </div>
+
+      {preview && (
+        <DiffPopover
+          file={preview.file}
+          anchor={preview.rect}
+          onKeep={keep}
+          onClose={closeSoon}
+          onOpen={() => {
+            setPreview(null);
+            onOpenDiff(preview.file.path);
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+function DiffPopover({
+  file,
+  anchor,
+  onKeep,
+  onClose,
+  onOpen,
+}: {
+  file: DiffFile;
+  anchor: DOMRect;
+  onKeep: () => void;
+  onClose: () => void;
+  onOpen: () => void;
+}) {
+  const width = Math.min(620, window.innerWidth - 24);
+  const left = Math.max(12, Math.min(anchor.left, window.innerWidth - width - 12));
+  const height = Math.min(390, window.innerHeight - 24);
+  const top =
+    anchor.bottom + 8 + height > window.innerHeight
+      ? Math.max(12, anchor.top - height - 8)
+      : anchor.bottom + 8;
+
+  return createPortal(
+    <div
+      role="dialog"
+      aria-label={`Diff preview for ${file.path}`}
+      onMouseEnter={onKeep}
+      onMouseLeave={onClose}
+      onFocus={onKeep}
+      onBlur={onClose}
+      style={{ position: "fixed", left, top, width, maxHeight: height }}
+      className="z-[60] flex flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-2xl"
+    >
+      <div className="flex shrink-0 items-center gap-3 border-b border-line px-3 py-2">
+        <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink-soft">
+          {file.path}
+        </span>
+        <span className="text-[11px] tabular-nums">
+          <span className="text-emerald-700">+{file.additions}</span>{" "}
+          <span className="text-red-600">−{file.deletions}</span>
+        </span>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto bg-white">
+        <DiffPatch file={file} maxLines={80} />
+      </div>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="shrink-0 border-t border-line px-3 py-2 text-left text-[12px] font-medium text-[#5b3df5] hover:bg-[#fafafa]"
+      >
+        Open full diff
+      </button>
+    </div>,
+    document.body,
+  );
+}
+
+function DiffView({
+  diff,
+  initialPath,
+  onBack,
+}: {
+  diff: DiffSummary;
+  initialPath: string | null;
+  onBack: () => void;
+}) {
+  const [selected, setSelected] = useState(initialPath ?? diff.files[0]?.path ?? "");
+  const file = diff.files.find((item) => item.path === selected) ?? diff.files[0];
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
+        <button
+          type="button"
+          onClick={onBack}
+          className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px] font-medium text-ink-soft hover:bg-[#f5f5f5] hover:text-ink"
+        >
+          <ArrowLeft className="size-4" strokeWidth={1.8} />
+          Overview
+        </button>
+        <span className="text-line-strong">/</span>
+        <h2 className="text-[13px] font-semibold text-ink">Changes</h2>
+        <span className="ml-auto text-[11.5px] tabular-nums text-ink-faint">
+          <span className="text-emerald-700">+{diff.additions}</span>{" "}
+          <span className="text-red-600">−{diff.deletions}</span>
+        </span>
+      </div>
+
+      <div className="flex min-h-0 flex-1">
+        <nav className="w-[250px] shrink-0 overflow-y-auto border-r border-line py-2">
+          {diff.files.map((item) => (
+            <button
+              key={item.path}
+              type="button"
+              onClick={() => setSelected(item.path)}
+              className={cn(
+                "flex w-full items-start gap-2 px-3 py-2 text-left transition-colors",
+                item.path === file?.path ? "bg-[#f5f5f5]" : "hover:bg-[#fafafa]",
+              )}
+            >
+              <FileText className="mt-0.5 size-3.5 shrink-0 text-ink-faint" strokeWidth={1.8} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-mono text-[11.5px] text-ink-soft">
+                  {item.path}
+                </span>
+                <span className="mt-0.5 block text-[10.5px] tabular-nums text-ink-faint">
+                  <span className="text-emerald-700">+{item.additions}</span>{" "}
+                  <span className="text-red-600">−{item.deletions}</span>
+                </span>
+              </span>
+            </button>
+          ))}
+        </nav>
+
+        <div className="min-w-0 flex-1 overflow-auto bg-white">
+          {file ? (
+            <DiffPatch file={file} />
+          ) : (
+            <p className="p-6 text-[12.5px] text-ink-faint">No diff to show.</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface DiffRow {
+  kind: "add" | "del" | "context" | "hunk" | "meta";
+  old?: number;
+  new?: number;
+  sign?: string;
+  text: string;
+}
+
+function diffRows(patch: string): DiffRow[] {
+  const rows: DiffRow[] = [];
+  let oldLine = 0;
+  let newLine = 0;
+  let inHunk = false;
+
+  for (const line of patch.split("\n")) {
+    const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+    if (hunk) {
+      oldLine = Number(hunk[1]);
+      newLine = Number(hunk[2]);
+      inHunk = true;
+      rows.push({ kind: "hunk", text: line });
+      continue;
+    }
+    if (!inHunk) continue;
+
+    if (line.startsWith("+")) {
+      rows.push({ kind: "add", new: newLine, sign: "+", text: line.slice(1) });
+      newLine += 1;
+    } else if (line.startsWith("-")) {
+      rows.push({ kind: "del", old: oldLine, sign: "-", text: line.slice(1) });
+      oldLine += 1;
+    } else if (line.startsWith(" ")) {
+      rows.push({
+        kind: "context",
+        old: oldLine,
+        new: newLine,
+        sign: " ",
+        text: line.slice(1),
+      });
+      oldLine += 1;
+      newLine += 1;
+    } else if (line.startsWith("\\")) {
+      rows.push({ kind: "meta", text: line });
+    }
+  }
+
+  return rows;
+}
+
+function DiffPatch({ file, maxLines }: { file: DiffFile; maxLines?: number }) {
+  const all = useMemo(() => diffRows(file.patch), [file.patch]);
+  const rows = maxLines ? all.slice(0, maxLines) : all;
+
+  if (all.length === 0) {
+    return <p className="p-4 text-[12px] text-ink-faint">Binary or empty diff.</p>;
+  }
+
+  return (
+    <div className="min-w-max font-mono text-[11.5px] leading-[1.55]">
+      {rows.map((row, index) => {
+        if (row.kind === "hunk") {
+          return (
+            <div
+              key={index}
+              className="border-y border-line bg-[#f7f7f8] px-3 py-1 text-[10.5px] text-ink-faint"
+            >
+              {row.text}
+            </div>
+          );
+        }
+        if (row.kind === "meta") {
+          return (
+            <div key={index} className="px-3 py-0.5 text-[10.5px] text-ink-faint">
+              {row.text}
+            </div>
+          );
+        }
+        const add = row.kind === "add";
+        const del = row.kind === "del";
+        return (
+          <div
+            key={index}
+            className={cn(
+              "grid grid-cols-[44px_44px_1fr]",
+              add && "bg-emerald-50",
+              del && "bg-red-50",
+            )}
+          >
+            <span className="border-r border-line/60 pr-2 text-right text-ink-faint tabular-nums">
+              {row.old ?? ""}
+            </span>
+            <span className="border-r border-line/60 pr-2 text-right text-ink-faint tabular-nums">
+              {row.new ?? ""}
+            </span>
+            <span
+              className={cn(
+                "whitespace-pre px-3",
+                add && "text-emerald-900",
+                del && "text-red-900",
+                !add && !del && "text-ink-soft",
+              )}
+            >
+              {row.sign}
+              {row.text}
+            </span>
+          </div>
+        );
+      })}
+      {maxLines && all.length > maxLines && (
+        <div className="px-3 py-1 text-[10.5px] text-ink-faint">
+          Preview truncated to {maxLines} lines.
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TicketRail({
+  rail,
+  onRail,
+  open,
+  onOpenChange,
   comments,
   run,
-  profiles = [],
+  profiles,
+  onComment,
+  ticket,
+}: {
+  rail: RailTab;
+  onRail: (rail: RailTab) => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  comments: Comment[];
+  run?: RunStatus;
+  profiles: AgentProfile[];
+  onComment?: (text: string) => Promise<Comment>;
+  ticket: Ticket;
+}) {
+  const conversationCount = comments.filter(isConversation).length;
+  const activityCount = comments.length - conversationCount;
+  const title = rail === "comments" ? "Comments" : rail === "activity" ? "Activity" : "Spec";
+
+  const select = (next: RailTab) => {
+    if (open && next === rail) {
+      onOpenChange(false);
+      return;
+    }
+    onRail(next);
+    onOpenChange(true);
+  };
+
+  return (
+    <aside className="flex min-h-0 shrink-0 border-l border-line bg-[#fbfbfb]">
+      <div className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-line bg-surface py-3">
+        <RailButton
+          label="Comments"
+          count={conversationCount}
+          active={rail === "comments"}
+          onClick={() => select("comments")}
+        >
+          <MessageSquare className="size-[18px]" strokeWidth={1.8} />
+        </RailButton>
+        <RailButton
+          label="Activity"
+          count={activityCount}
+          active={rail === "activity"}
+          onClick={() => select("activity")}
+        >
+          <Activity className="size-[18px]" strokeWidth={1.8} />
+        </RailButton>
+        <RailButton label="Spec" active={rail === "spec"} onClick={() => select("spec")}>
+          <FileText className="size-[18px]" strokeWidth={1.8} />
+        </RailButton>
+      </div>
+
+      {open && (
+        <section className="flex w-[330px] min-w-0 flex-col">
+          <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4">
+            <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">{title}</h3>
+            {rail === "comments" && conversationCount > 0 && (
+              <span className="rounded-full bg-[#f1f1f1] px-1.5 py-0.5 text-[10px] text-ink-faint tabular-nums">
+                {conversationCount}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => onOpenChange(false)}
+              aria-label="Collapse ticket sidebar"
+              className="ml-auto grid size-7 place-items-center rounded-md text-ink-faint hover:bg-[#f1f1f1] hover:text-ink"
+            >
+              <PanelRightClose className="size-4" strokeWidth={1.8} />
+            </button>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {rail === "comments" && (
+              <CommentsRail
+                comments={comments}
+                run={run}
+                profiles={profiles}
+                onComment={onComment}
+              />
+            )}
+            {rail === "activity" && <ActivityRail comments={comments} run={run} />}
+            {rail === "spec" && (
+              <div className="px-4 py-4">
+                <TicketFields ticket={ticket} />
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+    </aside>
+  );
+}
+
+function RailButton({
+  label,
+  count,
+  active,
+  onClick,
+  children,
+}: {
+  label: string;
+  count?: number;
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={label}
+      aria-label={label}
+      aria-pressed={active}
+      className={cn(
+        "relative grid size-9 place-items-center rounded-lg transition-colors",
+        active ? "bg-[#f1f1f1] text-ink" : "text-ink-faint hover:bg-[#f7f7f7] hover:text-ink-soft",
+      )}
+    >
+      {children}
+      {count !== undefined && count > 0 && (
+        <span className="absolute top-1 right-1 size-1.5 rounded-full bg-[#5b3df5]" />
+      )}
+    </button>
+  );
+}
+
+function CommentsRail({
+  comments,
+  run,
+  profiles,
   onComment,
 }: {
   comments: Comment[];
   run?: RunStatus;
-  profiles?: AgentProfile[];
+  profiles: AgentProfile[];
   onComment?: (text: string) => Promise<Comment>;
 }) {
+  const messages = comments.filter(isConversation);
   const reviewing = run?.phase === "running" && run.profile === "reviewer";
-  return (
-    <div className="flex min-h-full flex-col px-5 py-5">
-      <div className="space-y-4">
-        <section>
-          <div className="flex items-center gap-1.5">
-            <Activity className="size-4 text-ink-soft" />
-            <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">Run</h3>
-            <span className="ml-auto text-[11px] text-ink-faint">{run ? run.phase : "no run"}</span>
-          </div>
-          {reviewing && (
-            <p className="mt-2 flex items-center gap-1.5 rounded-lg bg-[#f7f4ff] px-2.5 py-1.5 text-[12px] text-[#6747f3]">
-              <Eye className="size-3.5" strokeWidth={1.8} />
-              The reviewer is taking a look.
-            </p>
-          )}
-          {/* The run's trace, not its terminal tail. The key belongs to the run,
-              so a retry starts a fresh list instead of continuing the old one. */}
-          <div className="mt-2 rounded-xl border border-line bg-canvas p-3">
-            <RunTrace key={run?.runId || "no-run"} run={run} />
-          </div>
-        </section>
 
-        <section className="space-y-2">
-          <div className="flex items-center gap-1.5">
-            <MessageSquare className="size-4 text-ink-soft" />
-            <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">Comments</h3>
-            <span className="ml-auto text-[11px] text-ink-faint">
-              {comments.length} event{comments.length === 1 ? "" : "s"}
-            </span>
-          </div>
-          {comments.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-line px-3 py-6 text-center text-[12.5px] text-ink-faint">
-              Nothing recorded yet. Mention @developer or @reviewer to start with a comment.
-            </p>
-          ) : (
-            comments.map((comment) => (
-              <CommentPreview key={comment.id} comment={comment} compact={false} />
-            ))
-          )}
-        </section>
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4">
+        {reviewing && (
+          <p className="flex items-center gap-1.5 rounded-lg bg-[#f7f4ff] px-2.5 py-1.5 text-[12px] text-[#6747f3]">
+            <Eye className="size-3.5" strokeWidth={1.8} />
+            The reviewer is taking a look.
+          </p>
+        )}
+        {messages.length === 0 ? (
+          <p className="px-1 py-8 text-center text-[12.5px] leading-relaxed text-ink-faint">
+            No comments yet. Mention @developer or @reviewer to start with a comment.
+          </p>
+        ) : (
+          messages.map((comment) => <CommentMessage key={comment.id} comment={comment} />)
+        )}
       </div>
 
       {onComment && (
-        <div className="sticky bottom-0 z-10 -mx-5 mt-auto border-t border-line bg-surface px-5 pt-3 pb-4">
+        <div className="shrink-0 border-t border-line bg-[#fbfbfb] p-3">
           <CommentComposer profiles={profiles} onSubmit={onComment} />
         </div>
       )}
@@ -545,37 +1049,71 @@ function ActivityTab({
   );
 }
 
-function ChangesTab({ files }: { files: string[] }) {
+function CommentMessage({ comment }: { comment: Comment }) {
+  const user = comment.author === "user";
+  const review = comment.type === "review";
   return (
-    <div className="space-y-3 px-5 py-5">
-      <p className="text-[12.5px] leading-relaxed text-ink-soft">
-        The diff is not loaded into this drawer yet. These are the files the ticket predicted it
-        would touch.
-      </p>
-      {files.length > 0 ? (
-        <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
-          {files.map((file) => (
-            <li key={file} className="flex items-center gap-2 px-3 py-2.5">
-              <FileText className="size-3.5 shrink-0 text-ink-faint" />
-              <span className="truncate font-mono text-[12px] text-ink-soft" title={file}>
-                {file}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="rounded-lg border border-dashed border-line px-3 py-6 text-center text-[12.5px] text-ink-faint">
-          No files predicted for this ticket.
+    <div className="flex gap-2.5">
+      <span
+        className={cn(
+          "mt-0.5 grid size-6 shrink-0 place-items-center rounded-full text-[10px] font-semibold",
+          user
+            ? "bg-[#1e1e1e] text-white"
+            : review
+              ? "bg-[#f0ebff] text-[#6747f3]"
+              : "bg-[#f1f1f1] text-ink-soft",
+        )}
+        aria-hidden
+      >
+        {user ? "Y" : review ? <Eye className="size-3.5" /> : <Bot className="size-3.5" />}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-2">
+          <span className="text-[11.5px] font-semibold text-ink">
+            {user ? "You" : review ? "Reviewer" : "Agent"}
+          </span>
+          <span className="text-[10.5px] text-ink-faint">{relativeTime(comment.created_at)}</span>
+        </div>
+        <p className="mt-1 whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-ink-soft">
+          <TextWithLinks text={comment.text} />
         </p>
-      )}
+      </div>
     </div>
   );
 }
 
-function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+function ActivityRail({ comments, run }: { comments: Comment[]; run?: RunStatus }) {
+  const events = comments.filter((comment) => !isConversation(comment));
+  return (
+    <div className="space-y-4 px-4 py-4">
+      <section>
+        <div className="flex items-center gap-1.5">
+          <Activity className="size-3.5 text-ink-faint" />
+          <h4 className="text-[10px] font-bold tracking-[0.08em] text-ink-faint uppercase">Run</h4>
+          <span className="ml-auto text-[10.5px] text-ink-faint">{run ? run.phase : "no run"}</span>
+        </div>
+        <div className="mt-2 rounded-lg border border-line bg-white p-2.5">
+          <RunTrace key={run?.runId || "no-run"} run={run} />
+        </div>
+      </section>
+
+      <section className="space-y-2">
+        {events.length === 0 ? (
+          <p className="px-1 py-6 text-center text-[12px] text-ink-faint">No activity yet.</p>
+        ) : (
+          events.map((comment) => (
+            <CommentPreview key={comment.id} comment={comment} compact={false} />
+          ))
+        )}
+      </section>
+    </div>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div>
-      <dt className="text-[10.5px] font-bold tracking-[0.08em] text-ink-faint uppercase">
+      <dt className="text-[10px] font-semibold tracking-[0.08em] text-ink-faint uppercase">
         {label}
       </dt>
       <dd className="mt-1 text-[13px] text-ink">{children}</dd>
@@ -583,7 +1121,11 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-function ago(iso: string): string {
+function shortDate(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function relativeTime(iso: string): string {
   const seconds = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
   if (seconds < 60) return "just now";
   if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`;

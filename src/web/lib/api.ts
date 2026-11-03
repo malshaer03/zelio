@@ -1,9 +1,10 @@
 import type { AgentProfile } from "../../run/profiles.js";
+import type { DiffFile, DiffSummary } from "../../run/diff.js";
 import type { Conversation, DraftCard, PlanAnswer, TurnStatus } from "../../orchestrator/types.js";
 import type { RunStatus } from "../../run/types.js";
 import type { VoiceStatus } from "../../voice/whisper.js";
 
-export type { AgentProfile, RunStatus, TurnStatus, VoiceStatus };
+export type { AgentProfile, DiffFile, DiffSummary, RunStatus, TurnStatus, VoiceStatus };
 
 /** The editable half of a profile. Permissions are not a form field. */
 export interface ProfilePatch {
@@ -258,6 +259,14 @@ export function createApi(token: string) {
       if (!response.ok)
         throw new BoardError(`could not load ticket (${response.status})`, response.status);
       return (await response.json()) as { ticket: Ticket; comments: Comment[] };
+    },
+
+    /** The latest run diff, split into files with counts for the changes card. */
+    async ticketDiff(id: string): Promise<DiffSummary> {
+      const response = await fetch(`/api/tickets/${encodeURIComponent(id)}/diff`, { headers });
+      if (!response.ok)
+        throw new BoardError(`could not load the diff (${response.status})`, response.status);
+      return (await response.json()) as DiffSummary;
     },
 
     /** The agents a comment can mention, with what each run will use. */

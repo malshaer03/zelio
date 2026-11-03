@@ -107,7 +107,7 @@ export function CommentComposer({
           value={text}
           maxLength={4_000}
           aria-label="Write a comment"
-          placeholder="Write a comment… Use @developer or @reviewer"
+          placeholder="Write a comment…"
           onChange={(event) => {
             setText(event.target.value);
             detect(event.target.value, event.target.selectionStart ?? event.target.value.length);
@@ -147,7 +147,7 @@ export function CommentComposer({
           className="block max-h-40 min-h-[58px] w-full resize-none bg-transparent px-3 pt-2.5 text-[13px] leading-relaxed text-ink outline-none placeholder:text-ink-faint"
         />
         <div className="flex items-center gap-2 px-3 pb-2">
-          <span className="text-[11px] text-ink-faint">@ to mention an agent</span>
+          <span className="text-[11px] text-ink-faint">@developer or @reviewer to mention</span>
           <button
             type="submit"
             disabled={busy || !text.trim()}

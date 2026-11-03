@@ -138,3 +138,68 @@ export async function captureWorktree(
   ]);
   return { status, diff };
 }
+
+export interface DiffFile {
+  /** Path relative to the repo root. */
+  path: string;
+  additions: number;
+  deletions: number;
+  /** The unified patch for this one file, including its `diff --git` header. */
+  patch: string;
+}
+
+export interface DiffSummary {
+  files: DiffFile[];
+  additions: number;
+  deletions: number;
+}
+
+function unquotePath(value: string): string {
+  let path = value.split("\t")[0]?.trim() ?? "";
+  if (path.startsWith('"') && path.endsWith('"')) {
+    path = path.slice(1, -1).replace(/\\(.)/g, "$1");
+  }
+  if (path.startsWith("a/") || path.startsWith("b/")) path = path.slice(2);
+  return path;
+}
+
+function pathOf(chunk: string): string {
+  const plus = chunk.match(/^\+\+\+ (.+)$/m)?.[1];
+  const minus = chunk.match(/^--- (.+)$/m)?.[1];
+  for (const candidate of [plus, minus]) {
+    if (!candidate) continue;
+    const path = unquotePath(candidate);
+    if (path && path !== "/dev/null") return path;
+  }
+  const header = chunk.match(/^diff --git (.+) (.+)$/m);
+  return header ? unquotePath(header[2] ?? "") : "unknown";
+}
+
+/**
+ * The run record stores git's unified diff. The UI needs files and counts, not
+ * another git call, so the split happens here: one patch per file, with the
+ * `+`/`-` counts a human scans before opening it.
+ */
+export function parseUnifiedDiff(text: string | null | undefined): DiffSummary {
+  const source = (text ?? "").replace(/\r\n/g, "\n");
+  const chunks = source
+    .split(/^diff --git /m)
+    .slice(1)
+    .map((chunk) => `diff --git ${chunk}`);
+
+  const files: DiffFile[] = chunks.map((patch) => {
+    let additions = 0;
+    let deletions = 0;
+    for (const line of patch.split("\n")) {
+      if (line.startsWith("+") && !line.startsWith("+++")) additions += 1;
+      else if (line.startsWith("-") && !line.startsWith("---")) deletions += 1;
+    }
+    return { path: pathOf(patch), additions, deletions, patch: patch.trimEnd() };
+  });
+
+  return {
+    files,
+    additions: files.reduce((total, file) => total + file.additions, 0),
+    deletions: files.reduce((total, file) => total + file.deletions, 0),
+  };
+}

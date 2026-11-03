@@ -2,8 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { RunStatus, Ticket } from "../src/web/lib/api.js";
-import { TicketPanel, type TicketTab } from "../src/web/components/ticket-panel.js";
+import type { AgentProfile, Comment, DiffSummary, RunStatus, Ticket } from "../src/web/lib/api.js";
+import { TicketPanel } from "../src/web/components/ticket-panel.js";
 
 function ticket(patch: Partial<Ticket> = {}): Ticket {
   return {
@@ -37,72 +37,165 @@ function run(patch: Partial<RunStatus> = {}): RunStatus {
   };
 }
 
-const panel = (ticketPatch: Partial<Ticket> = {}, currentRun?: RunStatus, initialTab?: TicketTab) =>
-  renderToStaticMarkup(
+function comment(patch: Partial<Comment> = {}): Comment {
+  return {
+    id: "c1",
+    ticket_id: "T-1",
+    type: "comment",
+    text: "Looks good to me.",
+    author: "user",
+    blocker_kind: null,
+    created_at: new Date().toISOString(),
+    ...patch,
+  };
+}
+
+const profile = (name: string, thinking: AgentProfile["thinking"]): AgentProfile => ({
+  name,
+  model: "",
+  harness: "",
+  thinking,
+  touchesRepo: name !== "reviewer",
+  extraPrompt: "",
+});
+
+const diff: DiffSummary = {
+  files: [
+    {
+      path: "src/web/components/ticket-panel.tsx",
+      additions: 12,
+      deletions: 4,
+      patch: "@@ -1,2 +1,2 @@\n-old\n+new\n context",
+    },
+    {
+      path: "src/web/App.tsx",
+      additions: 2,
+      deletions: 0,
+      patch: "@@ -1 +1,3 @@\n+one\n+two\n context",
+    },
+  ],
+  additions: 14,
+  deletions: 4,
+};
+
+function panel({
+  ticketPatch = {},
+  comments = [],
+  currentRun,
+  rail = "comments",
+  changes,
+}: {
+  ticketPatch?: Partial<Ticket>;
+  comments?: Comment[];
+  currentRun?: RunStatus;
+  rail?: "comments" | "activity" | "spec";
+  changes?: DiffSummary | null;
+} = {}) {
+  return renderToStaticMarkup(
     createElement(TicketPanel, {
       ticket: ticket(ticketPatch),
-      comments: [],
+      comments,
       run: currentRun,
+      diff: changes,
       onClose: () => undefined,
-      initialTab,
+      initialRail: rail,
     }),
   );
+}
 
-describe("the ticket panel", () => {
-  it("docks beside the board instead of covering it", () => {
+describe("the ticket surface", () => {
+  it("is a page with a breadcrumb, not a narrow drawer", () => {
     const html = panel();
 
     expect(html).toContain("data-ticket-panel");
     expect(html).toContain('aria-labelledby="ticket-panel-title"');
-    expect(html).not.toContain('role="dialog"');
-    expect(html).not.toContain('aria-modal="true"');
-    expect(html).not.toContain("fixed inset-0");
-  });
-
-  it("gives the drawer the design's four tabs", () => {
-    const html = panel();
-
-    expect(html).toContain('role="tablist"');
-    for (const label of ["Overview", "Activity", "Changes", "Specs"]) {
-      expect(html).toContain(label);
-    }
-    expect(html).toContain('aria-selected="true"');
-    expect(html).toContain("Agent summary");
-    expect(html).toContain("File changes");
-  });
-
-  it("carries the ticket's state and spec in one place", () => {
-    const html = panel({ state: "blocked" }, undefined, "specs");
-
-    expect(html).toContain('data-state="blocked"');
     expect(html).toContain("Show a ticket beside the board");
-    expect(html).toContain('data-ticket-field="Goal"');
+    expect(html).toContain("Board");
+    expect(html).toContain("zelio/T-1");
+    expect(html).toContain("Changes");
+    expect(html).not.toContain('role="tablist"');
   });
 
-  it("shows the run as the planner's trace, not a terminal tail", () => {
-    const html = panel(
-      { state: "in_progress" },
-      run({ tail: ["$ pnpm test", "PASS"] }),
-      "activity",
-    );
+  it("keeps comments and activity in separate rail streams", () => {
+    const comments = [
+      comment({ text: "Looks good to me." }),
+      comment({
+        id: "c2",
+        type: "system",
+        author: "git",
+        text: "Committed 92762c6 feat: update the panel",
+      }),
+    ];
+
+    const conversation = panel({ comments, rail: "comments" });
+    expect(conversation).toContain("Looks good to me.");
+    expect(conversation).not.toContain("Committed 92762c6");
+    expect(conversation).toContain("Comments");
+
+    const activity = panel({ comments, rail: "activity" });
+    expect(activity).toContain("Committed 92762c6");
+    expect(activity).not.toContain("Looks good to me.");
+    expect(activity).toContain("Activity");
+  });
+
+  it("shows the spec in its own rail without the overview chrome", () => {
+    const html = panel({ rail: "spec" });
+
+    expect(html).toContain("Spec");
+    for (const label of ["Goal", "Out of scope", "Acceptance", "Likely files"]) {
+      expect(html).toContain(`data-ticket-field="${label}"`);
+    }
+    // The overview owns status and assignee; the spec rail does not repeat them.
+    expect(html).not.toContain('data-ticket-field="Status"');
+  });
+
+  it("shows the actual diff as an edited-files card", () => {
+    const html = panel({ changes: diff });
+
+    expect(html).toContain("Edited 2 files");
+    expect(html).toContain("+14");
+    expect(html).toContain("−4");
+    expect(html).toContain("src/web/components/ticket-panel.tsx");
+    expect(html).toContain("src/web/App.tsx");
+  });
+
+  it("falls back to the predicted files when there is no diff yet", () => {
+    const html = panel({ changes: null });
+    expect(html).toContain("The diff appears when a run settles.");
+    expect(html).toContain("src/web/App.tsx");
+  });
+
+  it("shows the reviewer looking without moving the card", () => {
+    const html = panel({
+      currentRun: run({ profile: "reviewer" }),
+      rail: "comments",
+    });
+    expect(html).toContain("The reviewer is taking a look.");
+  });
+
+  it("shows the run trace in activity, without the terminal tail", () => {
+    const html = panel({
+      ticketPatch: { state: "in_progress" },
+      currentRun: run({ tail: ["$ pnpm test", "PASS"] }),
+      rail: "activity",
+    });
 
     expect(html).toContain("Reading src/server/app.ts");
     expect(html).toContain("data-run-trace");
-    // The terminal was the old surface; output is evidence, not the thing itself.
     expect(html).not.toContain("$ pnpm test");
     expect(html).not.toContain("<pre");
   });
 
-  it("keeps a failed run's own words without dressing them up as live work", () => {
-    const html = panel(
-      { state: "in_progress" },
-      run({
+  it("keeps a failed run's own words", () => {
+    const html = panel({
+      ticketPatch: { state: "in_progress" },
+      currentRun: run({
         label: "No status reported",
         phase: "failed",
         error: "the agent finished without reporting a status",
       }),
-      "activity",
-    );
+      rail: "activity",
+    });
 
     expect(html).toContain("No status reported");
     expect(html).toContain("data-run-error");
@@ -111,53 +204,23 @@ describe("the ticket panel", () => {
   });
 
   it("says there is no run rather than leaving an empty trace", () => {
-    expect(panel({}, undefined, "activity")).toContain("No active run.");
+    expect(panel({ rail: "activity" })).toContain("No active run.");
   });
 
-  it("shows the reviewer looking without moving the card", () => {
-    const html = panel({ state: "review" }, run({ profile: "reviewer" }), "activity");
-    expect(html).toContain("The reviewer is taking a look.");
-  });
-
-  it("offers one comment field, not a toolbar", () => {
+  it("offers one comment field in the comments rail", () => {
     const html = renderToStaticMarkup(
       createElement(TicketPanel, {
         ticket: ticket(),
         comments: [],
-        profiles: [
-          {
-            name: "developer",
-            model: "",
-            harness: "",
-            thinking: "low",
-            touchesRepo: true,
-            extraPrompt: "",
-          },
-          {
-            name: "reviewer",
-            model: "",
-            harness: "",
-            thinking: "high",
-            touchesRepo: false,
-            extraPrompt: "",
-          },
-        ],
-        onComment: async () => ({
-          id: "c1",
-          ticket_id: "T-1",
-          type: "comment" as const,
-          text: "",
-          author: "user",
-          blocker_kind: null,
-          created_at: new Date().toISOString(),
-        }),
+        profiles: [profile("developer", "low"), profile("reviewer", "high")],
+        onComment: async () => comment({ text: "" }),
         onClose: () => undefined,
-        initialTab: "activity",
+        initialRail: "comments",
       }),
     );
 
     expect(html).toContain("Write a comment");
-    expect(html).toContain("@ to mention an agent");
+    expect(html).toContain("@developer or @reviewer to mention");
     expect(html).toContain("Send");
   });
 });

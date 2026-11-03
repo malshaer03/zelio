@@ -39,6 +39,7 @@ import {
   type RunJob,
 } from "../run/manager.js";
 import { MergeWatcher } from "../run/merge-watch.js";
+import { parseUnifiedDiff } from "../run/diff.js";
 import { hasMentionInstruction, mentionedProfiles } from "../run/mentions.js";
 import { PiRpcRuntime } from "../run/pi-rpc.js";
 import {
@@ -823,6 +824,13 @@ export function createApp({
       comments: db.listComments(ticket.id),
       run: db.latestAgentRun(ticket.id),
     });
+  });
+
+  app.get("/api/tickets/:id/diff", (c) => {
+    const ticket = db.getTicket(c.req.param("id"));
+    if (!ticket) return c.json({ error: "no such ticket" }, 404);
+    const run = db.latestAgentRunWithDiff(ticket.id);
+    return c.json(parseUnifiedDiff(run?.git_diff));
   });
 
   app.get("/api/events", auth, (c) =>

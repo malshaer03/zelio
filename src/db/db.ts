@@ -865,6 +865,20 @@ export class ZelioDb {
     return row ? toAgentRun(row) : null;
   }
 
+  /**
+   * The latest run that actually left a diff. A reviewer run or a failed spawn
+   * can be newer than the developer's run, but it has nothing to show; the
+   * changes card still belongs to the run that changed the branch.
+   */
+  latestAgentRunWithDiff(ticketId: string): AgentRunRecord | null {
+    const row = this.db
+      .prepare(
+        "SELECT * FROM agent_runs WHERE ticket_id = ? AND git_diff IS NOT NULL AND length(git_diff) > 0 ORDER BY started_at DESC, rowid DESC LIMIT 1",
+      )
+      .get(ticketId) as Row | undefined;
+    return row ? toAgentRun(row) : null;
+  }
+
   getRepoIndex(): RepoIndex | null {
     const row = this.db.prepare("SELECT json FROM repo_index WHERE id = 1").get() as
       | { json: string }
