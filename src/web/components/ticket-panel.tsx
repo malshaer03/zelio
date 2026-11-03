@@ -15,6 +15,8 @@ import {
   MessageSquare,
   NotebookPen,
   PanelRightClose,
+  Settings,
+  Trash2,
   X,
 } from "lucide-react";
 
@@ -240,7 +242,7 @@ export function TicketFields({ ticket }: { ticket: Ticket }) {
   );
 }
 
-type RailTab = "comments" | "activity" | "spec";
+type RailTab = "comments" | "activity" | "spec" | "settings";
 
 const CONVERSATION_TYPES = new Set<Comment["type"]>(["comment", "review"]);
 
@@ -270,6 +272,8 @@ export interface TicketPanelProps {
   profiles?: AgentProfile[];
   /** Posting a comment is a server round-trip, so the composer can show it. */
   onComment?: (text: string) => Promise<Comment>;
+  /** Deleting is the one destructive write this panel can make. */
+  onDelete?: () => Promise<void>;
   /** Tests can choose the first rail tab. */
   initialRail?: RailTab;
 }
@@ -321,6 +325,7 @@ export function TicketPanel({
   workflow,
   profiles = [],
   onComment,
+  onDelete,
   onClose,
   initialRail,
 }: TicketPanelProps) {
@@ -418,6 +423,7 @@ export function TicketPanel({
           runRecord={runRecord}
           profiles={profiles}
           onComment={onComment}
+          onDelete={onDelete}
           ticket={ticket}
         />
       </div>
@@ -997,6 +1003,7 @@ function TicketRail({
   runRecord,
   profiles,
   onComment,
+  onDelete,
   ticket,
 }: {
   rail: RailTab;
@@ -1008,11 +1015,19 @@ function TicketRail({
   runRecord?: AgentRunRecord | null;
   profiles: AgentProfile[];
   onComment?: (text: string) => Promise<Comment>;
+  onDelete?: () => Promise<void>;
   ticket: Ticket;
 }) {
   const conversationCount = comments.filter(isConversation).length;
   const activityCount = comments.length - conversationCount;
-  const title = rail === "comments" ? "Comments" : rail === "activity" ? "Activity" : "Spec";
+  const title =
+    rail === "comments"
+      ? "Comments"
+      : rail === "activity"
+        ? "Activity"
+        : rail === "spec"
+          ? "Spec"
+          : "Settings";
 
   const select = (next: RailTab) => {
     if (open && next === rail) {
@@ -1044,6 +1059,13 @@ function TicketRail({
         </RailButton>
         <RailButton label="Spec" active={rail === "spec"} onClick={() => select("spec")}>
           <FileText className="size-[18px]" strokeWidth={1.8} />
+        </RailButton>
+        <RailButton
+          label="Settings"
+          active={rail === "settings"}
+          onClick={() => select("settings")}
+        >
+          <Settings className="size-[18px]" strokeWidth={1.8} />
         </RailButton>
       </div>
 
@@ -1083,10 +1105,126 @@ function TicketRail({
                 <TicketFields ticket={ticket} />
               </div>
             )}
+            {rail === "settings" && (
+              <div className="px-4 py-4">
+                <DangerZone ticketId={ticket.id} onDelete={onDelete} />
+              </div>
+            )}
           </div>
         </section>
       )}
     </aside>
+  );
+}
+
+/**
+ * The one destructive action on a ticket. Deleting removes the card with its
+ * comments and its runs; the worktree and the `zelio/<id>` branch stay on disk,
+ * because the branch is the only record of what the work did. A failure is a
+ * line in here rather than a closed drawer: the ticket is still there, so the
+ * person can read why and try again.
+ */
+export function DangerZone({
+  ticketId,
+  onDelete,
+  initialConfirm = false,
+}: {
+  ticketId: string;
+  onDelete?: () => Promise<void>;
+  /** Tests can start in the confirm state. */
+  initialConfirm?: boolean;
+}) {
+  const [confirming, setConfirming] = useState(initialConfirm);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const confirm = async () => {
+    // One request per ticket: a second click while it is in flight is the same
+    // delete, not a second one.
+    if (deleting) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await onDelete?.();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "could not delete this ticket");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const cancel = () => {
+    setConfirming(false);
+    setError(null);
+  };
+
+  return (
+    <section data-ticket-danger-zone="" aria-label="Danger zone">
+      <h4 className="text-[10px] font-bold tracking-[0.08em] text-red-700 uppercase">
+        Danger zone
+      </h4>
+      <div className="mt-2 rounded-xl border border-red-200 bg-red-50/60 p-3">
+        <p className="text-[12px] leading-relaxed text-red-950">
+          {confirming ? (
+            <>
+              Delete <span className="font-mono">{ticketId}</span> with its comments and runs?
+            </>
+          ) : (
+            <>
+              Deleting removes the card with its comments and runs. The worktree and the{" "}
+              <span className="font-mono">zelio/{ticketId}</span> branch stay on disk.
+            </>
+          )}
+        </p>
+
+        {confirming ? (
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void confirm()}
+              disabled={deleting}
+              data-delete-confirm=""
+              className="flex items-center gap-1.5 rounded-lg bg-red-600 px-2.5 py-1.5 text-[11.5px] font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+            >
+              <Trash2 className="size-3.5" strokeWidth={1.8} />
+              {deleting ? "Deleting…" : `Delete ${ticketId}`}
+            </button>
+            <button
+              type="button"
+              onClick={cancel}
+              disabled={deleting}
+              data-delete-cancel=""
+              className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11.5px] font-medium text-ink-soft hover:bg-[#f5f5f5] hover:text-ink disabled:opacity-60"
+            >
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setConfirming(true);
+              setError(null);
+            }}
+            data-delete-ticket=""
+            className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-red-300 bg-surface px-2.5 py-1.5 text-[11.5px] font-semibold text-red-700 hover:bg-red-50"
+          >
+            <Trash2 className="size-3.5" strokeWidth={1.8} />
+            Delete ticket
+          </button>
+        )}
+
+        {error && (
+          <p
+            role="alert"
+            data-delete-error=""
+            className="mt-2 text-[11.5px] leading-snug text-red-800"
+          >
+            {error}
+          </p>
+        )}
+      </div>
+    </section>
   );
 }
 
