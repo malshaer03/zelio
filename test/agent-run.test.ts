@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ZelioDb, type Ticket } from "../src/db/db.js";
 import { PiRpcRuntime, runToolLabel } from "../src/run/pi-rpc.js";
 import { CODING_AGENT_PROMPT, REVIEW_AGENT_PROMPT } from "../src/run/prompt.js";
+import { ensureWorktree } from "../src/run/worktree.js";
 import type { AgentEvent, AgentRuntime, AgentSpawnOptions, RunStatus } from "../src/run/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
@@ -685,30 +686,223 @@ describe("retrying a stall", () => {
 });
 
 describe("a restart", () => {
-  it("adopts a ticket that was running when the server stopped", () => {
+  it("resumes the run the restart killed as attempt 2 in the same worktree", async () => {
     const repoRoot = repo();
     const db = new ZelioDb(":memory:");
     const token = generateToken();
     const ticket = queued(db);
-    // The state a restart leaves behind: the card says it is running, and the
-    // process that was doing the work died with the server.
+    // The state a restart leaves behind: the card says it is running, the record
+    // still says `running`, and the process that was doing the work is gone.
     db.transition(ticket.id, "in_progress");
-    db.startAgentRun(ticket.id);
+    const killed = db.startAgentRun(ticket.id);
+    const first = await ensureWorktree(repoRoot, ticket.id);
 
+    const worktrees: string[] = [];
+    const prompts: string[] = [];
+    let release: (() => void) | undefined;
+    const runtime: AgentRuntime = {
+      spawn(cwd, prompt) {
+        worktrees.push(cwd);
+        prompts.push(prompt);
+        return {
+          aborted: false,
+          abort() {
+            release?.();
+          },
+          events: gatedEvents(
+            {
+              type: "tool_start",
+              tool: "edit",
+              args: { path: "README.md" },
+              label: "Editing README.md",
+            },
+            { type: "exit", code: 143, stderr: "", timedOut: false },
+            (resolve) => {
+              release = resolve;
+            },
+          ),
+        };
+      },
+    };
+
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      runtime,
+      indexOnStart: false,
+      mergePollMs: 0,
+    });
+
+    await waitFor(() => worktrees.length === 1, "the resumed run to spawn");
+    // Same checkout as attempt 1: the interrupted work is the input to the
+    // next attempt, not something a fresh worktree would throw away.
+    expect(worktrees[0]).toBe(first.path);
+    expect(prompts[0]).toContain("Add email digests");
+    expect(prompts[0]).toContain("This is a retry");
+
+    const resumed = db.latestAgentRun(ticket.id);
+    expect(resumed?.attempt).toBe(2);
+    expect(resumed?.state).toBe("running");
+    // A restart is not a decision to move the card.
+    expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+    // The dead record is closed instead of claiming to run beside attempt 2.
+    expect(db.getAgentRun(killed.id)?.state).toBe("stalled");
+    expect(db.getAgentRun(killed.id)?.error).toContain("restarted");
+
+    const comments = db.listComments(ticket.id);
+    expect(
+      comments.some(
+        (comment) => comment.type === "system" && comment.text.includes("server restart"),
+      ),
+    ).toBe(true);
+    // The board does not claim the ticket finished: the run was interrupted.
+    expect(
+      comments.some(
+        (comment) => comment.type === "done" || comment.text.toLowerCase().includes("finished"),
+      ),
+    ).toBe(false);
+
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "cancelled" });
+    const ending = await waitForRun(db, ticket.id);
+    expect(ending.state).toBe("cancelled");
+  });
+
+  it("does not resume a ticket whose attempts are spent", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    db.transition(ticket.id, "in_progress");
+    const first = db.startAgentRun(ticket.id, 1);
+    db.finishAgentRun(first.id, {
+      state: "stalled",
+      exit_code: 0,
+      git_status: null,
+      git_diff: null,
+      error: "the agent finished without reporting a status",
+    });
+    db.startAgentRun(ticket.id, 2);
+
+    let spawns = 0;
+    const runtime: AgentRuntime = {
+      spawn() {
+        spawns += 1;
+        throw new Error("the exhausted ticket must not start a third attempt");
+      },
+    };
     createApp({
       db,
       token,
       port: PORT,
       repoRoot,
+      runtime,
+      retryPolicy: { maxAttempts: 2 },
       indexOnStart: false,
       mergePollMs: 0,
     });
 
-    const record = db.latestAgentRun(ticket.id);
-    expect(record?.state).toBe("stalled");
-    expect(record?.error).toContain("restarted");
-    // Adopted, not moved: the worktree is still there and only a person decides
-    // whether the work is reviewable or should be thrown away.
+    await waitFor(() => db.getTicket(ticket.id)?.state === "blocked", "the ticket to be escalated");
+    // Nothing is running on the ticket, so runningCount() stays 0.
+    expect(spawns).toBe(0);
+    expect(db.latestAgentRun(ticket.id)?.attempt).toBe(2);
+    const blocked = db.getTicket(ticket.id);
+    expect(blocked?.blocker_kind).toBe("decision");
+    expect(db.listComments(ticket.id).some((comment) => comment.type === "blocker")).toBe(true);
+  });
+
+  it("does not resume a run that already failed or was cancelled", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+
+    const failed = queued(db);
+    db.transition(failed.id, "in_progress");
+    const failedRun = db.startAgentRun(failed.id);
+    db.finishAgentRun(failedRun.id, {
+      state: "failed",
+      exit_code: null,
+      git_status: null,
+      git_diff: null,
+      error: "the harness could not start: spawn pi ENOENT",
+    });
+
+    const cancelled = queued(db);
+    db.transition(cancelled.id, "in_progress");
+    const cancelledRun = db.startAgentRun(cancelled.id);
+    db.finishAgentRun(cancelledRun.id, {
+      state: "cancelled",
+      exit_code: null,
+      git_status: null,
+      git_diff: null,
+      error: null,
+    });
+
+    let spawns = 0;
+    const runtime: AgentRuntime = {
+      spawn() {
+        spawns += 1;
+        throw new Error("an ended run must not resume on its own");
+      },
+    };
+    createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      runtime,
+      indexOnStart: false,
+      mergePollMs: 0,
+    });
+
+    // Give the reconcile pass, which is asynchronous, room to finish.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(spawns).toBe(0);
+    expect(db.latestAgentRun(failed.id)?.state).toBe("failed");
+    expect(db.latestAgentRun(cancelled.id)?.state).toBe("cancelled");
+    expect(db.getTicket(failed.id)?.state).toBe("in_progress");
+    expect(db.getTicket(cancelled.id)?.state).toBe("in_progress");
+  });
+
+  it("stays in progress with a comment when the worktree cannot be prepared", async () => {
+    // A root that is not a git repository: the resume has nowhere to work.
+    const repoRoot = tempDir("zelio-run-broken-");
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    db.transition(ticket.id, "in_progress");
+    db.startAgentRun(ticket.id);
+
+    let spawns = 0;
+    const runtime: AgentRuntime = {
+      spawn() {
+        spawns += 1;
+        throw new Error("no worktree means no run");
+      },
+    };
+    createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      runtime,
+      indexOnStart: false,
+      mergePollMs: 0,
+    });
+
+    await waitFor(
+      () =>
+        db
+          .listComments(ticket.id)
+          .some(
+            (comment) => comment.type === "system" && comment.text.includes("could not be resumed"),
+          ),
+      "the resume failure comment",
+    );
+    expect(spawns).toBe(0);
+    // No attempt 2 exists, so nothing claims the ticket is being worked on.
+    expect(db.latestAgentRun(ticket.id)?.attempt).toBe(1);
     expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
   });
 

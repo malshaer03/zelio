@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
-import type { Ticket, ZelioDb } from "../db/db.js";
+import type { AgentRunRecord, Ticket, ZelioDb } from "../db/db.js";
 import {
   captureRunFacts,
   captureWorktree,
@@ -136,11 +136,16 @@ export class RunManager {
 
   /**
    * A restart empties the in-memory run map, so a ticket that was mid-run comes
-   * back claiming `in_progress` with no process behind it. Adopt those tickets:
-   * the process is gone, so the only honest thing left to say is that it never
-   * reported. The ticket itself is not moved — a stall is the person's call.
+   * back claiming `in_progress` with no process behind it. A run the restart
+   * killed is put back to work as the next attempt in the same worktree: a
+   * restart is not a decision to stop, and the work already on the branch is
+   * the input to the next attempt. Every other quiet ending is adopted: the
+   * process is gone, so the only honest thing left to say is that it never
+   * reported, and the ticket itself is not moved — a stall is the person's call.
    */
-  reconcileOrphans(): RunStatus[] {
+  async reconcileOrphans(
+    worktreeFor?: (ticketId: string) => Promise<Worktree>,
+  ): Promise<RunStatus[]> {
     const adopted: RunStatus[] = [];
     const restarted =
       "the server restarted while this ticket was running; the run never reported a status";
@@ -150,6 +155,17 @@ export class RunManager {
       if (ticket.state !== "in_progress" || this.active.has(ticket.id)) continue;
 
       const latest = this.db.latestAgentRun(ticket.id);
+      if (latest?.state === "running" && worktreeFor) {
+        // Ticket order is the board's order, and one resume per ticket is the
+        // point: starting them in parallel would race the worktree creation.
+        // oxlint-disable-next-line no-await-in-loop
+        const resumed = await this.resumeInterrupted(ticket, latest, worktreeFor);
+        if (resumed) {
+          adopted.push(resumed);
+          continue;
+        }
+      }
+
       // A failure already has a record that explains itself, so only the two
       // quiet endings are rewritten: a run the restart killed, and a run that
       // ended without reporting.
@@ -177,6 +193,55 @@ export class RunManager {
     }
 
     return adopted;
+  }
+
+  /**
+   * The run the restart killed still says `running`, so it is closed as a stall
+   * before anything else: history never shows two live runs for one ticket. The
+   * ticket then gets the next attempt in the same worktree, because the work
+   * already there is what attempt 2 continues. Attempts are not extended by a
+   * restart, and a worktree that cannot be prepared leaves the ticket where it
+   * is with a comment saying why.
+   */
+  private async resumeInterrupted(
+    ticket: Ticket,
+    latest: AgentRunRecord,
+    worktreeFor: (ticketId: string) => Promise<Worktree>,
+  ): Promise<RunStatus | null> {
+    const restarted =
+      "the server restarted while this ticket was running; the run never reported a status";
+    this.db.markRunStalled(latest.id, restarted);
+
+    if (latest.attempt >= this.retry.maxAttempts) {
+      // The budget is spent. A restart cannot authorize an attempt the policy
+      // does not allow, so the card asks the person instead.
+      this.escalate(ticket.id, latest.attempt);
+      return null;
+    }
+
+    let worktree: Worktree;
+    try {
+      worktree = await worktreeFor(ticket.id);
+    } catch (cause) {
+      this.db.addComment({
+        ticket_id: ticket.id,
+        type: "system",
+        author: "zelio",
+        text: `The server restarted while attempt ${latest.attempt} of ${this.retry.maxAttempts} was running, but the ticket could not be resumed: ${
+          cause instanceof Error ? cause.message : "the worktree could not be prepared"
+        }. Nothing is running on it, so start it again once the worktree can be prepared.`,
+      });
+      return null;
+    }
+
+    const current = this.db.getTicket(ticket.id);
+    if (!current || current.state !== "in_progress" || this.active.has(ticket.id)) return null;
+
+    const started = await this.retryNow(ticket.id, worktree, latest.attempt, undefined, {
+      comment: `Attempt ${latest.attempt} of ${this.retry.maxAttempts} was interrupted by a server restart. Retrying in the same worktree.`,
+      wip: `wip: attempt ${latest.attempt} was interrupted by a restart`,
+    });
+    return started ? (this.statuses.get(ticket.id) ?? null) : null;
   }
 
   start(ticket: Ticket, worktree: Worktree, attempt = 1, job?: RunJob): RunStatus {
@@ -582,16 +647,20 @@ export class RunManager {
     ticketId: string,
     worktree: Worktree,
     attempt: number,
-    job: RunJob,
+    job: RunJob | undefined,
+    notice: { comment: string; wip: string } = {
+      comment: `Attempt ${attempt} of ${this.retry.maxAttempts} ended without reporting a status. Retrying in the same worktree.`,
+      wip: `wip: attempt ${attempt} ended without reporting`,
+    },
   ): Promise<boolean> {
     this.db.addComment({
       ticket_id: ticketId,
       type: "system",
       author: "zelio",
-      text: `Attempt ${attempt} of ${this.retry.maxAttempts} ended without reporting a status. Retrying in the same worktree.`,
+      text: notice.comment,
     });
 
-    await commitAttempt(worktree.path, `wip: attempt ${attempt} ended without reporting`);
+    await commitAttempt(worktree.path, notice.wip);
 
     // The person may have moved or cancelled the card while the attempt was
     // settling. A retry never overrules them.
@@ -599,7 +668,7 @@ export class RunManager {
     if (!ticket || ticket.state !== "in_progress" || this.active.has(ticketId)) return false;
 
     try {
-      if (job.source === "comment") {
+      if (job?.source === "comment") {
         // The comment is still the instruction; keep it instead of replacing
         // it with the ticket's original brief.
         this.start(ticket, worktree, attempt + 1, job);
