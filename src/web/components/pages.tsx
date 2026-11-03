@@ -14,7 +14,7 @@ import {
   Terminal,
 } from "lucide-react";
 
-import type { AgentProfile, RepoStatus, createApi } from "../lib/api";
+import type { AgentProfile, RepoStatus, Skill, createApi } from "../lib/api";
 import { THINKING_LEVELS } from "../../run/thinking.js";
 import { cn } from "../lib/utils";
 
@@ -434,10 +434,12 @@ export function ProfilePage() {
 function AgentCard({
   api,
   profile,
+  skills,
   onSaved,
 }: {
   api: ReturnType<typeof createApi>;
   profile: AgentProfile;
+  skills: Skill[];
   onSaved: (profile: AgentProfile) => void;
 }) {
   const [draft, setDraft] = useState({
@@ -445,6 +447,7 @@ function AgentCard({
     harness: profile.harness,
     thinking: profile.thinking,
     extraPrompt: profile.extraPrompt,
+    skills: profile.skills,
   });
   const [models, setModels] = useState<string[]>([]);
   const [modelError, setModelError] = useState<string | null>(null);
@@ -490,6 +493,7 @@ function AgentCard({
         harness: saved.harness,
         thinking: saved.thinking,
         extraPrompt: saved.extraPrompt,
+        skills: saved.skills,
       });
       onSaved(saved);
       setStatus("Saved");
@@ -563,6 +567,14 @@ function AgentCard({
             : `${models.length} model${models.length === 1 ? "" : "s"} from the harness. The field stays free text.`}
       </p>
 
+      <p className="mt-2 text-[11.5px] leading-snug text-ink-faint">
+        {profile.skills.length > 0
+          ? `Attached: ${profile.skills
+              .map((id) => skills.find((skill) => skill.id === id)?.name ?? id)
+              .join(", ")}`
+          : "No skills attached"}
+      </p>
+
       <div className="mt-3">
         <label className="block sm:max-w-[220px]">
           <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
@@ -599,6 +611,48 @@ function AgentCard({
         />
       </label>
 
+      <div className="mt-3 min-w-0">
+        <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
+          Attached skills
+        </span>
+        {skills.length === 0 ? (
+          <p className="mt-1 text-[11.5px] text-ink-faint">
+            The library is empty. Add a skill below, then attach it here.
+          </p>
+        ) : (
+          <div className="mt-1 grid gap-1.5 rounded-lg border border-line bg-[#fafafa] p-2.5">
+            {skills.map((skill) => {
+              const attached = draft.skills.includes(skill.id);
+              return (
+                <label
+                  key={skill.id}
+                  className="flex min-w-0 items-start gap-2 text-[12px] text-ink-soft"
+                >
+                  <input
+                    type="checkbox"
+                    checked={attached}
+                    onChange={() =>
+                      setDraft({
+                        ...draft,
+                        skills: attached
+                          ? draft.skills.filter((id) => id !== skill.id)
+                          : [...draft.skills, skill.id],
+                      })
+                    }
+                    aria-label={`${profile.name} attach ${skill.name}`}
+                    className="mt-0.5"
+                  />
+                  <span className="min-w-0 truncate">{skill.name || "Untitled skill"}</span>
+                </label>
+              );
+            })}
+          </div>
+        )}
+        <p className="mt-1 text-[11px] leading-snug text-ink-faint">
+          Saved skills are appended after the extra prompt, in library order.
+        </p>
+      </div>
+
       <div className="mt-3 flex items-center justify-end">
         <button
           type="button"
@@ -613,27 +667,213 @@ function AgentCard({
   );
 }
 
+function SkillCard({
+  api,
+  skill,
+  onSaved,
+  onDeleted,
+}: {
+  api: ReturnType<typeof createApi>;
+  skill: Skill;
+  onSaved: (skill: Skill) => void;
+  onDeleted: (id: string) => void;
+}) {
+  const [draft, setDraft] = useState({ name: skill.name, text: skill.text });
+  const [status, setStatus] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const save = async () => {
+    setSaving(true);
+    setStatus(null);
+    try {
+      const saved = await api.updateSkill(skill.id, draft);
+      setDraft({ name: saved.name, text: saved.text });
+      onSaved(saved);
+      setStatus("Saved");
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : "Could not save this skill");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async () => {
+    setDeleting(true);
+    setStatus(null);
+    try {
+      await api.deleteSkill(skill.id);
+      onDeleted(skill.id);
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : "Could not delete this skill");
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <article className="rounded-2xl border border-line bg-surface p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <input
+          value={draft.name}
+          onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+          aria-label={`${skill.name} skill name`}
+          className="min-w-0 flex-1 rounded-lg border border-line bg-white px-3 py-2 text-[13px] font-semibold text-ink outline-none focus:border-line-strong"
+        />
+        {status && (
+          <span
+            className={cn(
+              "text-[11.5px] font-medium",
+              status === "Saved" ? "text-emerald-600" : "text-red-600",
+            )}
+          >
+            {status}
+          </span>
+        )}
+      </div>
+      <textarea
+        value={draft.text}
+        onChange={(event) => setDraft({ ...draft, text: event.target.value })}
+        rows={4}
+        aria-label={`${skill.name} skill text`}
+        className="mt-2 max-h-[280px] min-h-[96px] w-full resize-y overflow-y-auto rounded-lg border border-line bg-white px-3 py-2 text-[12.5px] leading-relaxed text-ink outline-none focus:border-line-strong"
+      />
+      <div className="mt-2 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => void remove()}
+          disabled={deleting || saving}
+          className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-[12px] font-medium text-red-700 disabled:opacity-50"
+        >
+          {deleting ? "Deleting…" : "Delete skill"}
+        </button>
+        <button
+          type="button"
+          onClick={() => void save()}
+          disabled={saving || deleting}
+          className="rounded-lg bg-ink px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
+        >
+          {saving ? "Saving…" : "Save skill"}
+        </button>
+      </div>
+    </article>
+  );
+}
+
+function SkillsLibrary({
+  api,
+  skills,
+  onCreated,
+  onSaved,
+  onDeleted,
+}: {
+  api: ReturnType<typeof createApi>;
+  skills: Skill[];
+  onCreated: (skill: Skill) => void;
+  onSaved: (skill: Skill) => void;
+  onDeleted: (id: string) => void;
+}) {
+  const [name, setName] = useState("");
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+
+  const create = async () => {
+    setCreating(true);
+    setError(null);
+    try {
+      const skill = await api.createSkill({ name, text });
+      onCreated(skill);
+      setName("");
+      setText("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not create the skill");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <section className="mt-8" aria-label="Skills library">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-[14px] font-semibold text-ink">Skills library</h2>
+          <p className="mt-1 text-[12.5px] text-ink-soft">
+            Write a block of instructions once, then attach it to any profile.
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-3 rounded-2xl border border-line bg-[#fafafa] p-4">
+        <div className="grid gap-2 sm:grid-cols-[minmax(0,220px)_minmax(0,1fr)_auto]">
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Skill name"
+            aria-label="New skill name"
+            className="rounded-lg border border-line bg-white px-3 py-2 text-[12.5px] text-ink outline-none focus:border-line-strong"
+          />
+          <input
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder="Instructions every attached run receives"
+            aria-label="New skill text"
+            className="rounded-lg border border-line bg-white px-3 py-2 text-[12.5px] text-ink outline-none focus:border-line-strong"
+          />
+          <button
+            type="button"
+            onClick={() => void create()}
+            disabled={creating}
+            className="rounded-lg bg-ink px-3 py-2 text-[12.5px] font-semibold whitespace-nowrap text-white disabled:opacity-50"
+          >
+            {creating ? "Adding…" : "Add skill"}
+          </button>
+        </div>
+        {error && <p className="mt-2 text-[11.5px] text-red-600">{error}</p>}
+      </div>
+
+      {skills.length === 0 ? (
+        <p className="mt-3 text-[12.5px] text-ink-faint">
+          No skills yet. The library stays here so the first one has a home.
+        </p>
+      ) : (
+        <div className="mt-3 space-y-3">
+          {skills.map((skill) => (
+            <SkillCard
+              key={skill.id}
+              api={api}
+              skill={skill}
+              onSaved={onSaved}
+              onDeleted={onDeleted}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function AgentsPage({ api }: { api: ReturnType<typeof createApi> }) {
   const [profiles, setProfiles] = useState<AgentProfile[]>([]);
+  const [skills, setSkills] = useState<Skill[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [resetting, setResetting] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let live = true;
-    api
-      .profiles()
-      .then((loadedProfiles) => {
+    Promise.all([api.profiles(), api.skills()])
+      .then(([loadedProfiles, loadedSkills]) => {
         if (!live) return;
         setProfiles(loadedProfiles);
+        setSkills(loadedSkills);
         setLoaded(true);
       })
       .catch((cause: unknown) => {
         if (!live) return;
         setError(
           cause instanceof Error
-            ? `Could not load the profiles: ${cause.message}`
-            : "Could not load the profiles",
+            ? `Could not load the agents: ${cause.message}`
+            : "Could not load the agents",
         );
         setLoaded(true);
       });
@@ -646,6 +886,20 @@ export function AgentsPage({ api }: { api: ReturnType<typeof createApi> }) {
     setProfiles((current) =>
       current.map((profile) => (profile.name === saved.name ? saved : profile)),
     );
+
+  const addSkill = (skill: Skill) => setSkills((current) => [...current, skill]);
+  const replaceSkill = (saved: Skill) =>
+    setSkills((current) => current.map((skill) => (skill.id === saved.id ? saved : skill)));
+  const removeSkill = (id: string) => {
+    setSkills((current) => current.filter((skill) => skill.id !== id));
+    // The server detached the skill everywhere, so the cards need the fresh ids.
+    api
+      .profiles()
+      .then(setProfiles)
+      .catch((cause: unknown) =>
+        setError(cause instanceof Error ? cause.message : "Could not refresh the profiles"),
+      );
+  };
 
   const reset = async () => {
     setResetting(true);
@@ -689,6 +943,14 @@ export function AgentsPage({ api }: { api: ReturnType<typeof createApi> }) {
         <p className="mt-6 text-[12.5px] text-ink-faint">Loading agents…</p>
       ) : (
         <>
+          <SkillsLibrary
+            api={api}
+            skills={skills}
+            onCreated={addSkill}
+            onSaved={replaceSkill}
+            onDeleted={removeSkill}
+          />
+
           {profiles.length === 0 && !error && (
             <p className="mt-6 text-[12.5px] text-ink-soft">
               No agent profiles. Reset to seed to bring back the four defaults.
@@ -696,7 +958,13 @@ export function AgentsPage({ api }: { api: ReturnType<typeof createApi> }) {
           )}
           <div className="mt-4 grid items-start gap-4 sm:grid-cols-2">
             {profiles.map((profile) => (
-              <AgentCard key={profile.name} api={api} profile={profile} onSaved={replace} />
+              <AgentCard
+                key={profile.name}
+                api={api}
+                profile={profile}
+                skills={skills}
+                onSaved={replace}
+              />
             ))}
           </div>
         </>

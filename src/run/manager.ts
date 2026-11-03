@@ -204,10 +204,16 @@ export class RunManager {
     // predates the table.
     const profile = this.db.getProfile(resolvedJob.profile) ?? profileFor(resolvedJob.profile);
     const basePrompt = resolvedJob.systemPrompt ?? CODING_AGENT_PROMPT;
-    // Empty extra prompt must leave the prompt untouched, including "undefined"
-    // so the runtime applies its own default exactly as before.
-    const systemPrompt = profile.extraPrompt.trim()
-      ? withExtraInstructions(basePrompt, profile.extraPrompt)
+    // Skills queue behind the profile's own extra prompt, in attachment order.
+    // With neither, leave the prompt untouched (including "undefined") so the
+    // runtime applies its own default exactly as before.
+    const skillTexts = this.db
+      .listSkillsForProfile(profile.name)
+      .map((skill) => skill.text.trim())
+      .filter(Boolean);
+    const extraText = [profile.extraPrompt.trim(), ...skillTexts].filter(Boolean).join("\n\n");
+    const systemPrompt = extraText
+      ? withExtraInstructions(basePrompt, extraText)
       : resolvedJob.systemPrompt;
     const status: RunStatus = {
       ticketId: ticket.id,

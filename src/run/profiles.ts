@@ -22,6 +22,8 @@ export interface AgentProfile {
   touchesRepo: boolean;
   /** Appended after the base prompt. Empty leaves the base prompt untouched. */
   extraPrompt: string;
+  /** Ids of skills whose text is appended after the extra prompt. */
+  skills: string[];
 }
 
 const DEVELOPER: AgentProfile = {
@@ -31,6 +33,7 @@ const DEVELOPER: AgentProfile = {
   thinking: "low",
   touchesRepo: true,
   extraPrompt: "",
+  skills: [],
 };
 
 /** The four rows a fresh board starts with. */
@@ -43,6 +46,7 @@ export const PROFILES = {
     thinking: "high",
     touchesRepo: false,
     extraPrompt: "",
+    skills: [],
   },
   tester: {
     name: "tester",
@@ -51,6 +55,7 @@ export const PROFILES = {
     thinking: "low",
     touchesRepo: true,
     extraPrompt: "",
+    skills: [],
   },
   assistant: {
     name: "assistant",
@@ -59,6 +64,7 @@ export const PROFILES = {
     thinking: "low",
     touchesRepo: false,
     extraPrompt: "",
+    skills: [],
   },
 } satisfies Record<string, AgentProfile>;
 
@@ -66,7 +72,7 @@ export const PROFILE_NAMES = Object.keys(PROFILES);
 
 /** The editable half of a profile. Permissions stay out of reach on purpose. */
 export type ProfilePatch = Partial<
-  Pick<AgentProfile, "model" | "harness" | "thinking" | "extraPrompt">
+  Pick<AgentProfile, "model" | "harness" | "thinking" | "extraPrompt" | "skills">
 >;
 
 export function profileFor(name: string | null | undefined): AgentProfile {

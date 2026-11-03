@@ -57,6 +57,7 @@ const profile = (name: string, thinking: AgentProfile["thinking"]): AgentProfile
   thinking,
   touchesRepo: name !== "reviewer",
   extraPrompt: "",
+  skills: [],
 });
 
 const diff: DiffSummary = {

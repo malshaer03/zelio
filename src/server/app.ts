@@ -718,6 +718,37 @@ export function createApp({
 
   app.use("/api/*", auth);
 
+  app.get("/api/skills", (c) => c.json({ skills: db.listSkills() }));
+
+  /** A reusable block of instructions. Profile permissions are never in a skill. */
+  app.post("/api/skills", async (c) => {
+    const body = await c.req
+      .json<Record<string, unknown>>()
+      .catch(() => ({}) as Record<string, unknown>);
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    if (!name || !text) return c.json({ error: "name and text are required" }, 400);
+    return c.json({ skill: db.createSkill({ name, text }) }, 201);
+  });
+
+  app.put("/api/skills/:id", async (c) => {
+    const id = c.req.param("id");
+    if (!db.getSkill(id)) return c.json({ error: "no such skill" }, 404);
+    const body = await c.req
+      .json<Record<string, unknown>>()
+      .catch(() => ({}) as Record<string, unknown>);
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    if (!name || !text) return c.json({ error: "name and text are required" }, 400);
+    return c.json({ skill: db.updateSkill(id, { name, text }) });
+  });
+
+  app.delete("/api/skills/:id", (c) => {
+    const id = c.req.param("id");
+    if (!db.deleteSkill(id)) return c.json({ error: "no such skill" }, 404);
+    return c.json({ ok: true });
+  });
+
   app.get("/api/profiles", (c) => c.json({ profiles: db.listProfiles() }));
 
   /**
@@ -747,6 +778,15 @@ export function createApp({
         return c.json({ error: `thinking must be one of ${THINKING_LEVELS.join(", ")}` }, 400);
       }
       patch.thinking = level;
+    }
+    if (body.skills !== undefined) {
+      if (!Array.isArray(body.skills) || body.skills.some((id) => typeof id !== "string")) {
+        return c.json({ error: "skills must be a list of skill ids" }, 400);
+      }
+      const ids = [...new Set(body.skills.map((id) => (id as string).trim()).filter(Boolean))];
+      const missing = ids.find((id) => !db.getSkill(id));
+      if (missing) return c.json({ error: `no such skill: ${missing}` }, 400);
+      patch.skills = ids;
     }
 
     return c.json({ profile: db.updateProfile(name, patch) });

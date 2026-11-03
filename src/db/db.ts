@@ -46,6 +46,15 @@ export interface Comment {
   created_at: string;
 }
 
+/** A named, reusable block of instructions in the skills library. */
+export interface Skill {
+  id: string;
+  name: string;
+  text: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface AgentRunRecord {
   id: string;
   ticket_id: string;
@@ -213,6 +222,29 @@ const MIGRATIONS: readonly string[] = [
     position     INTEGER NOT NULL DEFAULT 0
   );
   `,
+  `
+  -- A skill is a named block of reusable instructions. It belongs to the
+  -- library, not to one profile: several profiles can attach the same row, and
+  -- a skill survives a profile reset. The join table is the only attachment
+  -- state, so deleting a skill detaches it everywhere.
+  CREATE TABLE IF NOT EXISTS skills (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS agent_profile_skills (
+    profile  TEXT NOT NULL REFERENCES agent_profiles(name) ON DELETE CASCADE,
+    skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (profile, skill_id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_agent_profile_skills
+    ON agent_profile_skills(profile, position);
+  `,
 ];
 
 /** One planner turn, as it is stored. */
@@ -246,7 +278,7 @@ export interface PlannerTurn {
 
 type Row = Record<string, unknown>;
 
-function toProfile(row: Row): AgentProfile {
+function toProfile(row: Row, skills: string[] = []): AgentProfile {
   return {
     name: String(row.name),
     model: String(row.model ?? ""),
@@ -254,6 +286,17 @@ function toProfile(row: Row): AgentProfile {
     thinking: parseThinkingLevel(String(row.thinking)) ?? "low",
     touchesRepo: Number(row.touches_repo) === 1,
     extraPrompt: String(row.extra_prompt ?? ""),
+    skills,
+  };
+}
+
+function toSkill(row: Row): Skill {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    text: String(row.text),
+    created_at: String(row.created_at),
+    updated_at: String(row.updated_at),
   };
 }
 
@@ -414,14 +457,14 @@ export class ZelioDb {
     const rows = this.db
       .prepare("SELECT * FROM agent_profiles ORDER BY position ASC, name ASC")
       .all() as Row[];
-    return rows.map(toProfile);
+    return rows.map((row) => toProfile(row, this.listProfileSkillIds(String(row.name))));
   }
 
   getProfile(name: string): AgentProfile | null {
     const row = this.db.prepare("SELECT * FROM agent_profiles WHERE name = ?").get(name) as
       | Row
       | undefined;
-    return row ? toProfile(row) : null;
+    return row ? toProfile(row, this.listProfileSkillIds(name)) : null;
   }
 
   /** Edits the half a person owns; the permissions stay as seeded. */
@@ -435,14 +478,107 @@ export class ZelioDb {
          WHERE name = ?`,
       )
       .run(next.model, next.harness, next.thinking, next.extraPrompt, name);
+    if (patch.skills !== undefined) this.setProfileSkills(name, patch.skills);
     return this.getProfile(name);
   }
 
-  /** The Agents page's "Reset to seed": every row back to the four defaults. */
+  /** The Agents page's "Reset to seed": profiles forget their attachments. */
   resetProfiles(): AgentProfile[] {
+    this.db.exec("DELETE FROM agent_profile_skills");
     this.db.exec("DELETE FROM agent_profiles");
     this.seedProfiles();
     return this.listProfiles();
+  }
+
+  /** The library, oldest first so a new skill appears at the end of the list. */
+  listSkills(): Skill[] {
+    const rows = this.db
+      .prepare("SELECT * FROM skills ORDER BY created_at ASC, rowid ASC")
+      .all() as Row[];
+    return rows.map(toSkill);
+  }
+
+  getSkill(id: string): Skill | null {
+    const row = this.db.prepare("SELECT * FROM skills WHERE id = ?").get(id) as Row | undefined;
+    return row ? toSkill(row) : null;
+  }
+
+  createSkill(input: { name: string; text: string }): Skill {
+    const now = new Date().toISOString();
+    const skill: Skill = {
+      id: `S-${randomUUID().slice(0, 8)}`,
+      name: input.name,
+      text: input.text,
+      created_at: now,
+      updated_at: now,
+    };
+    this.db
+      .prepare(
+        `INSERT INTO skills (id, name, text, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(skill.id, skill.name, skill.text, skill.created_at, skill.updated_at);
+    return skill;
+  }
+
+  updateSkill(id: string, input: { name: string; text: string }): Skill | null {
+    if (!this.getSkill(id)) return null;
+    this.db
+      .prepare("UPDATE skills SET name = ?, text = ?, updated_at = ? WHERE id = ?")
+      .run(input.name, input.text, new Date().toISOString(), id);
+    return this.getSkill(id);
+  }
+
+  /** Deleting a skill detaches it from every profile in the same statement pair. */
+  deleteSkill(id: string): boolean {
+    this.db.exec("BEGIN");
+    try {
+      this.db.prepare("DELETE FROM agent_profile_skills WHERE skill_id = ?").run(id);
+      const result = this.db.prepare("DELETE FROM skills WHERE id = ?").run(id);
+      this.db.exec("COMMIT");
+      return Number(result.changes) > 0;
+    } catch (cause) {
+      this.db.exec("ROLLBACK");
+      throw cause;
+    }
+  }
+
+  listProfileSkillIds(profile: string): string[] {
+    const rows = this.db
+      .prepare(
+        "SELECT skill_id FROM agent_profile_skills WHERE profile = ? ORDER BY position ASC, rowid ASC",
+      )
+      .all(profile) as Row[];
+    return rows.map((row) => String(row.skill_id));
+  }
+
+  /** Attached skills in attachment order, for prompt assembly. */
+  listSkillsForProfile(profile: string): Skill[] {
+    const rows = this.db
+      .prepare(
+        `SELECT skills.* FROM agent_profile_skills
+           JOIN skills ON skills.id = agent_profile_skills.skill_id
+          WHERE agent_profile_skills.profile = ?
+          ORDER BY agent_profile_skills.position ASC, agent_profile_skills.rowid ASC`,
+      )
+      .all(profile) as Row[];
+    return rows.map(toSkill);
+  }
+
+  setProfileSkills(profile: string, ids: string[]): void {
+    const unique = [...new Set(ids)];
+    this.db.exec("BEGIN");
+    try {
+      this.db.prepare("DELETE FROM agent_profile_skills WHERE profile = ?").run(profile);
+      const insert = this.db.prepare(
+        "INSERT INTO agent_profile_skills (profile, skill_id, position) VALUES (?, ?, ?)",
+      );
+      unique.forEach((id, position) => insert.run(profile, id, position));
+      this.db.exec("COMMIT");
+    } catch (cause) {
+      this.db.exec("ROLLBACK");
+      throw cause;
+    }
   }
 
   createTicket(input: NewTicket): Ticket {

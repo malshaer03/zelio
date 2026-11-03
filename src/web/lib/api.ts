@@ -1,10 +1,11 @@
 import type { AgentProfile } from "../../run/profiles.js";
+import type { Skill } from "../../db/db.js";
 import type { DiffFile, DiffSummary } from "../../run/diff.js";
 import type { Conversation, DraftCard, PlanAnswer, TurnStatus } from "../../orchestrator/types.js";
 import type { RunStatus } from "../../run/types.js";
 import type { VoiceStatus } from "../../voice/whisper.js";
 
-export type { AgentProfile, DiffFile, DiffSummary, RunStatus, TurnStatus, VoiceStatus };
+export type { AgentProfile, DiffFile, DiffSummary, RunStatus, Skill, TurnStatus, VoiceStatus };
 
 /** The editable half of a profile. Permissions are not a form field. */
 export interface ProfilePatch {
@@ -12,6 +13,13 @@ export interface ProfilePatch {
   harness?: string;
   thinking?: AgentProfile["thinking"];
   extraPrompt?: string;
+  skills?: string[];
+}
+
+/** What a skill editor sends: a name and its instruction text. */
+export interface SkillPatch {
+  name: string;
+  text: string;
 }
 
 /** What a harness listed, or why it could not. */
@@ -275,6 +283,56 @@ export function createApi(token: string) {
       if (!response.ok)
         throw new BoardError(`could not load profiles (${response.status})`, response.status);
       return ((await response.json()) as { profiles: AgentProfile[] }).profiles;
+    },
+
+    /** The reusable instruction library, oldest first. */
+    async skills(): Promise<Skill[]> {
+      const response = await fetch("/api/skills", { headers });
+      if (!response.ok)
+        throw new BoardError(`could not load skills (${response.status})`, response.status);
+      return ((await response.json()) as { skills: Skill[] }).skills;
+    },
+
+    async createSkill(patch: SkillPatch): Promise<Skill> {
+      const response = await fetch("/api/skills", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not create the skill (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { skill: Skill }).skill;
+    },
+
+    async updateSkill(id: string, patch: SkillPatch): Promise<Skill> {
+      const response = await fetch(`/api/skills/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not save the skill (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { skill: Skill }).skill;
+    },
+
+    async deleteSkill(id: string): Promise<void> {
+      const response = await fetch(`/api/skills/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers,
+      });
+      if (!response.ok) {
+        throw new BoardError(`could not delete the skill (${response.status})`, response.status);
+      }
     },
 
     async updateProfile(name: string, patch: ProfilePatch): Promise<AgentProfile> {
