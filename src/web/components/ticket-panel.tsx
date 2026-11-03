@@ -573,6 +573,9 @@ function Overview({
   );
 }
 
+/** Long enough to cross the gap between a file row and its preview. */
+const PREVIEW_HIDE_GRACE_MS = 400;
+
 function ChangesCard({
   diff,
   predicted,
@@ -597,7 +600,7 @@ function ChangesCard({
   const keep = () => clearTimer();
   const closeSoon = () => {
     clearTimer();
-    hideTimer.current = window.setTimeout(() => setPreview(null), 140);
+    hideTimer.current = window.setTimeout(() => setPreview(null), PREVIEW_HIDE_GRACE_MS);
   };
   const show = (file: DiffFile, element: HTMLElement) => {
     clearTimer();
