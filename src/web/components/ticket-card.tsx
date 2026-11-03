@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CalendarDays, CircleUserRound, Flag, Tag } from "lucide-react";
+import { CalendarDays, CircleUserRound, Eye, Flag, Tag } from "lucide-react";
 
 import { checkSpecGaps, type Comment, type RunStatus, type State, type Ticket } from "../lib/api";
 import { cn } from "../lib/utils";
@@ -95,6 +95,13 @@ export function TicketCard({
           <Tag className="size-[18px]" strokeWidth={1.8} />
         </MetaChip>
       </div>
+
+      {ticket.state === "review" && run?.phase === "running" && (
+        <p className="mt-3 flex items-center gap-1.5 text-[11.5px] text-ink-faint">
+          <Eye className="size-3.5" strokeWidth={1.8} />
+          {run.profile === "reviewer" ? "The reviewer is taking a look" : run.label}
+        </p>
+      )}
 
       {ticket.state === "in_progress" && run && (
         <div className="mt-3">

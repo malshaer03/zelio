@@ -217,7 +217,7 @@ describe("the agent comment CLI", () => {
       globalThis.fetch = originalFetch;
     }
 
-    const wrongToken = await app.request(`http://${HOST}/api/tickets/${ticket.id}/comments`, {
+    const wrongToken = await app.request(`http://${HOST}/api/tickets/${ticket.id}/agent-comments`, {
       method: "POST",
       headers: {
         host: HOST,

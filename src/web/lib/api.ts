@@ -1,7 +1,8 @@
+import type { AgentProfile } from "../../run/profiles.js";
 import type { Conversation, DraftCard, PlanAnswer, TurnStatus } from "../../orchestrator/types.js";
 import type { RunStatus } from "../../run/types.js";
 
-export type { RunStatus, TurnStatus };
+export type { AgentProfile, RunStatus, TurnStatus };
 
 export type State =
   | "proposed"
@@ -33,7 +34,7 @@ export interface Ticket {
 export interface Comment {
   id: string;
   ticket_id: string;
-  type: "decision" | "blocker" | "done" | "system";
+  type: "comment" | "review" | "decision" | "blocker" | "done" | "system";
   text: string;
   author: string;
   blocker_kind: "decision" | "needs_human" | null;
@@ -169,6 +170,7 @@ export function readRunStatus(message: MessageEvent<string>): RunStatus | null {
       startedAt: typeof run.startedAt === "number" ? run.startedAt : Date.now(),
       endedAt: typeof run.endedAt === "number" ? run.endedAt : undefined,
       phase,
+      profile: typeof run.profile === "string" ? run.profile : undefined,
       attempt: typeof run.attempt === "number" ? run.attempt : undefined,
       attempts: typeof run.attempts === "number" ? run.attempts : undefined,
       tail: Array.isArray(run.tail)
@@ -196,7 +198,11 @@ export function readComment(message: MessageEvent<string>): Comment | null {
       return null;
     }
     const type =
-      comment.type === "blocker" || comment.type === "done" || comment.type === "system"
+      comment.type === "comment" ||
+      comment.type === "review" ||
+      comment.type === "blocker" ||
+      comment.type === "done" ||
+      comment.type === "system"
         ? comment.type
         : "decision";
     return {
@@ -236,6 +242,28 @@ export function createApi(token: string) {
       if (!response.ok)
         throw new BoardError(`could not load ticket (${response.status})`, response.status);
       return (await response.json()) as { ticket: Ticket; comments: Comment[] };
+    },
+
+    /** The agents a comment can mention. */
+    async profiles(): Promise<AgentProfile[]> {
+      const response = await fetch("/api/profiles", { headers });
+      if (!response.ok)
+        throw new BoardError(`could not load profiles (${response.status})`, response.status);
+      return ((await response.json()) as { profiles: AgentProfile[] }).profiles;
+    },
+
+    /** A person's message. Mentions are resolved by the server and may start an agent. */
+    async comment(id: string, text: string): Promise<Comment> {
+      const response = await fetch(`/api/tickets/${encodeURIComponent(id)}/comments`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(body.error ?? `comment failed (${response.status})`, response.status);
+      }
+      return ((await response.json()) as { comment: Comment }).comment;
     },
 
     events(): EventSource {

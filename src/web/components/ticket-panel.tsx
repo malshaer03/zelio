@@ -4,14 +4,16 @@ import {
   AlertTriangle,
   Bot,
   CheckCircle2,
+  Eye,
   FileCode2,
   FileText,
   MessageSquare,
   X,
 } from "lucide-react";
 
-import type { Comment, RunStatus, Ticket } from "../lib/api";
+import type { AgentProfile, Comment, RunStatus, Ticket } from "../lib/api";
 import { cn } from "../lib/utils";
+import { CommentComposer } from "./comment-composer";
 import { columnForState } from "./columns";
 import { RunTrace } from "./run-activity";
 import { Badge } from "./ui/badge";
@@ -42,6 +44,18 @@ function TextWithLinks({ text }: { text: string }) {
 }
 
 const META = {
+  comment: {
+    label: "Comment",
+    Icon: MessageSquare,
+    className: "border-line bg-surface text-ink",
+    icon: "text-ink-faint",
+  },
+  review: {
+    label: "Review",
+    Icon: Eye,
+    className: "border-[#ddd3ff] bg-[#f7f4ff] text-ink",
+    icon: "text-[#6747f3]",
+  },
   decision: {
     label: "Decision",
     Icon: MessageSquare,
@@ -92,7 +106,9 @@ export function CommentPreview({
             Needs you
           </span>
         )}
-        <span className="ml-auto text-[10.5px] opacity-60">{comment.author}</span>
+        <span className="ml-auto text-[10.5px] opacity-60">
+          {comment.author === "user" ? "you" : comment.author}
+        </span>
       </div>
       <p
         className={cn(
@@ -228,6 +244,10 @@ export interface TicketPanelProps {
   comments: Comment[];
   run?: RunStatus;
   onClose: () => void;
+  /** Agents a comment can mention; omitted in tests that do not render the composer. */
+  profiles?: AgentProfile[];
+  /** Posting a comment is a server round-trip, so the composer can show it. */
+  onComment?: (text: string) => Promise<Comment>;
   /** Tests and future deep links can land on a tab other than Overview. */
   initialTab?: TicketTab;
 }
@@ -238,7 +258,14 @@ export interface TicketPanelProps {
  * how wide. The panel's content is kept separate so the board stays testable
  * without a portal.
  */
-export function TicketDrawer({ ticket, comments, run, onClose }: TicketPanelProps) {
+export function TicketDrawer({
+  ticket,
+  comments,
+  run,
+  profiles,
+  onComment,
+  onClose,
+}: TicketPanelProps) {
   return (
     <Drawer
       open
@@ -255,7 +282,14 @@ export function TicketDrawer({ ticket, comments, run, onClose }: TicketPanelProp
         <DrawerDescription className="sr-only">
           {ticket.title} — overview, activity, changes and specs
         </DrawerDescription>
-        <TicketPanel ticket={ticket} comments={comments} run={run} onClose={onClose} />
+        <TicketPanel
+          ticket={ticket}
+          comments={comments}
+          run={run}
+          profiles={profiles}
+          onComment={onComment}
+          onClose={onClose}
+        />
       </DrawerContent>
     </Drawer>
   );
@@ -266,6 +300,8 @@ export function TicketPanel({
   ticket,
   comments,
   run,
+  profiles = [],
+  onComment,
   onClose,
   initialTab = "overview",
 }: TicketPanelProps) {
@@ -274,7 +310,7 @@ export function TicketPanel({
   const files = ticket.likely_files;
   const tabs: { id: TicketTab; label: string; count?: number }[] = [
     { id: "overview", label: "Overview" },
-    { id: "activity", label: "Activity" },
+    { id: "activity", label: "Activity", count: comments.length },
     { id: "changes", label: "Changes", count: files.length },
     { id: "specs", label: "Specs" },
   ];
@@ -361,7 +397,9 @@ export function TicketPanel({
         {tab === "overview" && (
           <OverviewTab ticket={ticket} comments={comments} run={run} files={files} />
         )}
-        {tab === "activity" && <ActivityTab comments={comments} run={run} />}
+        {tab === "activity" && (
+          <ActivityTab comments={comments} run={run} profiles={profiles} onComment={onComment} />
+        )}
         {tab === "changes" && <ChangesTab files={files} />}
         {tab === "specs" && (
           <div className="px-5 py-5">
@@ -444,40 +482,65 @@ function OverviewTab({
   );
 }
 
-function ActivityTab({ comments, run }: { comments: Comment[]; run?: RunStatus }) {
+function ActivityTab({
+  comments,
+  run,
+  profiles = [],
+  onComment,
+}: {
+  comments: Comment[];
+  run?: RunStatus;
+  profiles?: AgentProfile[];
+  onComment?: (text: string) => Promise<Comment>;
+}) {
+  const reviewing = run?.phase === "running" && run.profile === "reviewer";
   return (
-    <div className="space-y-4 px-5 py-5">
-      <section>
-        <div className="flex items-center gap-1.5">
-          <Activity className="size-4 text-ink-soft" />
-          <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">Run</h3>
-          <span className="ml-auto text-[11px] text-ink-faint">{run ? run.phase : "no run"}</span>
-        </div>
-        {/* The run's trace, not its terminal tail. The key belongs to the run,
-            so a retry starts a fresh list instead of continuing the old one. */}
-        <div className="mt-2 rounded-xl border border-line bg-canvas p-3">
-          <RunTrace key={run?.runId || "no-run"} run={run} />
-        </div>
-      </section>
+    <div className="flex min-h-full flex-col px-5 py-5">
+      <div className="space-y-4">
+        <section>
+          <div className="flex items-center gap-1.5">
+            <Activity className="size-4 text-ink-soft" />
+            <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">Run</h3>
+            <span className="ml-auto text-[11px] text-ink-faint">{run ? run.phase : "no run"}</span>
+          </div>
+          {reviewing && (
+            <p className="mt-2 flex items-center gap-1.5 rounded-lg bg-[#f7f4ff] px-2.5 py-1.5 text-[12px] text-[#6747f3]">
+              <Eye className="size-3.5" strokeWidth={1.8} />
+              The reviewer is taking a look.
+            </p>
+          )}
+          {/* The run's trace, not its terminal tail. The key belongs to the run,
+              so a retry starts a fresh list instead of continuing the old one. */}
+          <div className="mt-2 rounded-xl border border-line bg-canvas p-3">
+            <RunTrace key={run?.runId || "no-run"} run={run} />
+          </div>
+        </section>
 
-      <section className="space-y-2">
-        <div className="flex items-center gap-1.5">
-          <MessageSquare className="size-4 text-ink-soft" />
-          <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">Timeline</h3>
-          <span className="ml-auto text-[11px] text-ink-faint">
-            {comments.length} event{comments.length === 1 ? "" : "s"}
-          </span>
+        <section className="space-y-2">
+          <div className="flex items-center gap-1.5">
+            <MessageSquare className="size-4 text-ink-soft" />
+            <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">Comments</h3>
+            <span className="ml-auto text-[11px] text-ink-faint">
+              {comments.length} event{comments.length === 1 ? "" : "s"}
+            </span>
+          </div>
+          {comments.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-line px-3 py-6 text-center text-[12.5px] text-ink-faint">
+              Nothing recorded yet. Mention @developer or @reviewer to start with a comment.
+            </p>
+          ) : (
+            comments.map((comment) => (
+              <CommentPreview key={comment.id} comment={comment} compact={false} />
+            ))
+          )}
+        </section>
+      </div>
+
+      {onComment && (
+        <div className="sticky bottom-0 z-10 -mx-5 mt-auto border-t border-line bg-surface px-5 pt-3 pb-4">
+          <CommentComposer profiles={profiles} onSubmit={onComment} />
         </div>
-        {comments.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-line px-3 py-6 text-center text-[12.5px] text-ink-faint">
-            Nothing recorded yet. Decisions, blockers and finished work will appear here.
-          </p>
-        ) : (
-          comments.map((comment) => (
-            <CommentPreview key={comment.id} comment={comment} compact={false} />
-          ))
-        )}
-      </section>
+      )}
     </div>
   );
 }

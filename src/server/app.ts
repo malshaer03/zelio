@@ -4,7 +4,7 @@ import { streamSSE } from "hono/streaming";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { BoardEvent, NewTicket, ZelioDb } from "../db/db.js";
+import type { BoardEvent, Comment, NewTicket, Ticket, ZelioDb } from "../db/db.js";
 import { MAX_MESSAGE_CHARS } from "../limits.js";
 import { summariseTurns } from "../metrics.js";
 import { TransitionError, canTransition, describeRefusal, type State } from "../db/lifecycle.js";
@@ -32,9 +32,22 @@ import type {
   TurnStatus,
 } from "../orchestrator/types.js";
 import { buildIndex, readHead, readRepoName, renderBrief, type RepoIndex } from "../repo/index.js";
-import { RunAlreadyActiveError, RunManager, type RetryPolicy } from "../run/manager.js";
+import {
+  RunAlreadyActiveError,
+  RunManager,
+  type RetryPolicy,
+  type RunJob,
+} from "../run/manager.js";
 import { MergeWatcher } from "../run/merge-watch.js";
+import { hasMentionInstruction, mentionedProfiles } from "../run/mentions.js";
 import { PiRpcRuntime } from "../run/pi-rpc.js";
+import {
+  buildCommentPrompt,
+  buildReviewPrompt,
+  COMMENT_AGENT_PROMPT,
+  REVIEW_AGENT_PROMPT,
+} from "../run/prompt.js";
+import { PROFILES, profileFor } from "../run/profiles.js";
 import type { ThinkingLevel } from "../run/thinking.js";
 import type { AgentRuntime, RunStatus } from "../run/types.js";
 import { WorktreeError, ensureWorktree, type Worktree } from "../run/worktree.js";
@@ -333,6 +346,97 @@ export function createApp({
   }
 
   /**
+   * A person mentioning an agent is a request for a second pass in the same
+   * worktree. A reviewer stays in Review and only writes a comment; a developer
+   * or tester is a send-back, so the card moves to In Progress while it works.
+   */
+  async function startMentionRun(ticket: Ticket, comment: Comment): Promise<void> {
+    const [name] = mentionedProfiles(comment.text);
+    if (!name) return;
+    const profile = profileFor(name);
+    const note = (text: string) =>
+      db.addComment({ ticket_id: ticket.id, type: "system", author: "zelio", text });
+
+    if (!hasMentionInstruction(comment.text)) {
+      note(
+        `@${name} was mentioned, but there is no question or instruction to act on. Add one to start a run.`,
+      );
+      return;
+    }
+
+    if (runs.isRunning(ticket.id)) {
+      note(`@${name} is already working on this ticket; the mention is saved as a comment.`);
+      return;
+    }
+    if (runs.runningCount() >= maxConcurrentRuns) {
+      note(`All agent slots are busy; @${name} has not started yet.`);
+      return;
+    }
+    if (profile.name === "reviewer" && ticket.state !== "review") {
+      note(`@${name} reviews only tickets in Review; this ticket is ${ticket.state}.`);
+      return;
+    }
+    if (ticket.state !== "review" && ticket.state !== "blocked" && ticket.state !== "in_progress") {
+      note(
+        `Mention runs start from Review, Blocked, or In Progress; this ticket is ${ticket.state}. The comment is saved for its next run.`,
+      );
+      return;
+    }
+
+    let worktree: Worktree;
+    try {
+      worktree = await ensureWorktree(root, ticket.id);
+    } catch (cause) {
+      note(
+        `@${name} could not start: ${
+          cause instanceof Error ? cause.message : "the worktree could not be prepared"
+        }`,
+      );
+      return;
+    }
+
+    const reviewer = profile.name === "reviewer";
+    const job: RunJob = {
+      prompt: reviewer ? buildReviewPrompt(ticket, comment) : buildCommentPrompt(ticket, comment),
+      profile: profile.name,
+      systemPrompt: reviewer ? REVIEW_AGENT_PROMPT : COMMENT_AGENT_PROMPT,
+      label: reviewer ? "Reviewing the diff" : "Working on your comment",
+      retry: !reviewer,
+      source: "comment",
+    };
+
+    let status: RunStatus;
+    try {
+      status = runs.start(ticket, worktree, 1, job);
+    } catch (cause) {
+      note(
+        `@${name} could not start: ${cause instanceof Error ? cause.message : "the run was refused"}`,
+      );
+      return;
+    }
+    if (status.phase !== "running") {
+      note(`@${name} could not start: ${status.error ?? "the run failed"}`);
+      return;
+    }
+
+    // A review comment is a read: the card stays in Review while the reviewer
+    // looks. A developer mention is a send-back, so the card becomes truthful
+    // as soon as the run exists.
+    if (!reviewer && ticket.state !== "in_progress") {
+      try {
+        db.transition(ticket.id, "in_progress");
+      } catch (cause) {
+        runs.cancel(ticket.id);
+        note(
+          `@${name} started but the ticket could not move: ${
+            cause instanceof Error ? cause.message : "the transition was refused"
+          }`,
+        );
+      }
+    }
+  }
+
+  /**
    * One allocator, so two confirms arriving together cannot both see a free
    * slot and start three agents. A request that lands mid-pass asks for one
    * more pass instead of running beside it.
@@ -540,7 +644,7 @@ export function createApp({
    * Typed events from the agent working the ticket. Same per-run token as the
    * status endpoint, so a process can only write to its own card.
    */
-  app.post("/api/tickets/:id/comments", async (c) => {
+  app.post("/api/tickets/:id/agent-comments", async (c) => {
     const id = c.req.param("id");
     const ticketToken = c.req.header("x-zelio-ticket-token") ?? "";
     if (!runs.verifyStatusToken(id, ticketToken)) {
@@ -552,8 +656,8 @@ export function createApp({
       .catch(() => ({}) as { type?: unknown; text?: unknown; blocker_kind?: unknown });
     const type = body.type;
     const text = typeof body.text === "string" ? body.text.trim() : "";
-    if (type !== "decision" && type !== "blocker" && type !== "done") {
-      return c.json({ error: "type must be decision, blocker or done" }, 400);
+    if (type !== "decision" && type !== "blocker" && type !== "done" && type !== "review") {
+      return c.json({ error: "type must be decision, blocker, done or review" }, 400);
     }
     if (!text) return c.json({ error: "text is required" }, 400);
 
@@ -576,6 +680,35 @@ export function createApp({
   });
 
   app.use("/api/*", auth);
+
+  app.get("/api/profiles", (c) => c.json({ profiles: Object.values(PROFILES) }));
+
+  /**
+   * A person's comment. Mentions are resolved here, not in the browser, so a
+   * comment is still a durable instruction even if the tab closes before the
+   * agent starts.
+   */
+  app.post("/api/tickets/:id/comments", async (c) => {
+    const id = c.req.param("id");
+    const ticket = db.getTicket(id);
+    if (!ticket) return c.json({ error: "no such ticket" }, 404);
+
+    const body = await c.req.json<{ text?: unknown }>().catch(() => ({}) as { text?: unknown });
+    const text = asText(body.text);
+    if (!text) return c.json({ error: "text is required" }, 400);
+    if (text.length > MAX_MESSAGE_CHARS) {
+      return c.json({ error: `text is limited to ${MAX_MESSAGE_CHARS} characters` }, 400);
+    }
+
+    const comment = db.addComment({
+      ticket_id: id,
+      type: "comment",
+      author: "user",
+      text,
+    });
+    await startMentionRun(ticket, comment);
+    return c.json({ comment }, 201);
+  });
 
   /**
    * What recent planner turns cost. This is a diagnostic surface, not a board

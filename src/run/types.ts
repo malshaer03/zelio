@@ -23,6 +23,8 @@ export interface AgentSpawnOptions {
   env?: Record<string, string>;
   /** The profile's thinking level, when the runtime supports one. */
   thinking?: ThinkingLevel;
+  /** Overrides the runtime's default system prompt for this run. */
+  systemPrompt?: string;
 }
 
 export interface AgentRuntime {
@@ -50,6 +52,8 @@ export interface RunStatus {
   /** When the process ended, in ms. Absent while it is still running. */
   endedAt?: number;
   phase: RunPhase;
+  /** Which profile the run belongs to, so the UI can say who is looking. */
+  profile?: string;
   /** Which attempt this is, and how many the board will allow. */
   attempt?: number;
   attempts?: number;

@@ -35,7 +35,8 @@ export interface Ticket extends SpecFields {
 export interface Comment {
   id: string;
   ticket_id: string;
-  type: "decision" | "blocker" | "done" | "system";
+  /** A human message, or a typed event the board acts on. */
+  type: "comment" | "review" | "decision" | "blocker" | "done" | "system";
   text: string;
   author: string;
   /** Only blockers carry a kind; the rest are null. */

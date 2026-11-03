@@ -1,0 +1,185 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+import { ZelioDb } from "../src/db/db.js";
+import type { AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
+import { ensureWorktree } from "../src/run/worktree.js";
+import { createApp } from "../src/server/app.js";
+import { generateToken } from "../src/server/auth.js";
+
+const PORT = 7480;
+const HOST = `127.0.0.1:${PORT}`;
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+
+function setup() {
+  const db = new ZelioDb(":memory:");
+  const token = generateToken();
+  const app = createApp({ db, token, port: PORT });
+  return { db, token, app };
+}
+
+function seed(db: ZelioDb) {
+  const ticket = db.createTicket({
+    title: "Explain the change",
+    goal: "Make the payment retry path clear",
+    out_of_scope: "Changing the retry count",
+    acceptance: "The retry path has a comment explaining the backoff",
+    likely_files: ["src/payments/retry.ts"],
+  });
+  db.confirmTicket(ticket.id);
+  return ticket;
+}
+
+function request(app: ReturnType<typeof createApp>, path: string, token: string, body?: unknown) {
+  return app.request(`http://${HOST}${path}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: {
+      host: HOST,
+      origin: ORIGIN,
+      "x-zelio-token": token,
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "zelio",
+  GIT_AUTHOR_EMAIL: "zelio@example.invalid",
+  GIT_COMMITTER_NAME: "zelio",
+  GIT_COMMITTER_EMAIL: "zelio@example.invalid",
+};
+
+function gitRepo(): string {
+  const dir = mkdtempSync(join(tmpdir(), "zelio-comments-repo-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", dir, ...args], { env: GIT_ENV, encoding: "utf8" });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(dir, "README.md"), "a repo\n");
+  git("add", ".");
+  git("commit", "-qm", "init");
+  return dir;
+}
+
+function recordingRuntime() {
+  const calls: { cwd: string; options?: AgentSpawnOptions }[] = [];
+  const runtime: AgentRuntime = {
+    spawn(cwd, _prompt, options) {
+      calls.push({ cwd, options });
+      return {
+        aborted: false,
+        abort() {},
+        events: (async function* () {
+          yield { type: "exit" as const, code: 0, stderr: "", timedOut: false };
+        })(),
+      };
+    },
+  };
+  return { calls, runtime };
+}
+
+describe("comments from the person", () => {
+  it("lists the profiles a comment can mention", async () => {
+    const { app, token } = setup();
+    const response = await request(app, "/api/profiles", token);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { profiles: { name: string; thinking: string }[] };
+    expect(body.profiles.map((profile) => profile.name)).toEqual([
+      "developer",
+      "reviewer",
+      "tester",
+      "assistant",
+    ]);
+    expect(body.profiles.find((profile) => profile.name === "reviewer")?.thinking).toBe("high");
+  });
+
+  it("stores a user comment and keeps its text", async () => {
+    const { app, db, token } = setup();
+    const ticket = seed(db);
+    const response = await request(app, `/api/tickets/${ticket.id}/comments`, token, {
+      text: "This looks right, thanks.",
+    });
+    expect(response.status).toBe(201);
+    const body = (await response.json()) as { comment: { type: string; author: string } };
+    expect(body.comment.type).toBe("comment");
+    expect(body.comment.author).toBe("user");
+    expect(db.listComments(ticket.id).map((comment) => comment.text)).toContain(
+      "This looks right, thanks.",
+    );
+  });
+
+  it("explains that a mention cannot start from Todo", async () => {
+    const { app, db, token } = setup();
+    const ticket = seed(db);
+    const response = await request(app, `/api/tickets/${ticket.id}/comments`, token, {
+      text: "@developer please explain the retry",
+    });
+    expect(response.status).toBe(201);
+    const comments = db.listComments(ticket.id);
+    expect(comments).toHaveLength(2);
+    expect(comments[1]?.type).toBe("system");
+    expect(comments[1]?.text).toContain("Mention runs start from Review");
+  });
+
+  it("refuses a comment without the board token", async () => {
+    const { app, db } = setup();
+    const ticket = seed(db);
+    const response = await app.request(`http://${HOST}/api/tickets/${ticket.id}/comments`, {
+      method: "POST",
+      headers: { host: HOST, origin: ORIGIN, "content-type": "application/json" },
+      body: JSON.stringify({ text: "hello" }),
+    });
+    expect(response.status).toBe(401);
+  });
+
+  it("starts a reviewer on a review ticket without moving the card", async () => {
+    const root = gitRepo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const { calls, runtime } = recordingRuntime();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot: root,
+      runtime,
+      mergePollMs: 0,
+    });
+
+    try {
+      const ticket = seed(db);
+      db.transition(ticket.id, "queued", { profile: "developer" });
+      await ensureWorktree(root, ticket.id);
+      db.transition(ticket.id, "in_progress");
+      db.transition(ticket.id, "review");
+
+      const response = await request(app, `/api/tickets/${ticket.id}/comments`, token, {
+        text: "@reviewer please double check this PR",
+      });
+
+      expect(response.status).toBe(201);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.options?.thinking).toBe("high");
+      expect(calls[0]?.options?.systemPrompt).toContain("reviewer profile");
+      expect(db.getTicket(ticket.id)?.state).toBe("review");
+      expect(db.latestAgentRun(ticket.id)).not.toBeNull();
+
+      const bare = await request(app, `/api/tickets/${ticket.id}/comments`, token, {
+        text: "@developer",
+      });
+      expect(bare.status).toBe(201);
+      expect(calls).toHaveLength(1);
+      expect(db.getTicket(ticket.id)?.state).toBe("review");
+      expect(db.listComments(ticket.id).at(-1)?.text).toContain(
+        "no question or instruction to act on",
+      );
+    } finally {
+      db.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
