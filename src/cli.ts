@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
+import { createBoardPresence } from "./cloud/board.js";
 import { loginCommand, logoutCommand, whoamiCommand } from "./cloud/command.js";
 import { ZelioDb } from "./db/db.js";
 import { summariseTurns } from "./metrics.js";
@@ -325,13 +326,20 @@ const app = createApp({
 
 const url = `http://127.0.0.1:${options.port}/?t=${token}`;
 
+// Register this repo and check in once a minute. It starts only once the
+// local board is listening, and without awaiting anything: the board has to
+// open whether or not the cloud, the network or a login is there.
+const presence = createBoardPresence({ root: options.root, zelioDir });
+
 serve({ fetch: app.fetch, port: options.port, hostname: "127.0.0.1" }, () => {
   console.log(`\n  Zelio board: ${url}`);
   console.log(`  Board is local to this machine. Close it with Ctrl+C.\n`);
+  presence.start();
   if (options.open) openBrowser(url);
 });
 
 const shutdown = () => {
+  presence.stop();
   db.close();
   process.exit(0);
 };
