@@ -501,8 +501,8 @@ function AgentCard({
   };
 
   return (
-    <article className="rounded-2xl border border-line bg-surface p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <article className="flex min-w-0 flex-col rounded-2xl border border-line bg-surface p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex items-center gap-2">
           <h2 className="text-[14px] font-semibold text-ink">{profile.name}</h2>
           <span className="rounded-full bg-[#f5f5f5] px-2 py-0.5 text-[10px] font-semibold text-ink-soft">
@@ -521,8 +521,8 @@ function AgentCard({
         )}
       </div>
 
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        <label className="block">
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <label className="block min-w-0">
           <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
             Harness
           </span>
@@ -535,7 +535,7 @@ function AgentCard({
           />
         </label>
 
-        <label className="block">
+        <label className="block min-w-0">
           <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
             Model
           </span>
@@ -563,7 +563,7 @@ function AgentCard({
             : `${models.length} model${models.length === 1 ? "" : "s"} from the harness. The field stays free text.`}
       </p>
 
-      <div className="mt-4">
+      <div className="mt-3">
         <label className="block sm:max-w-[220px]">
           <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
             Thinking
@@ -585,7 +585,7 @@ function AgentCard({
         </label>
       </div>
 
-      <label className="mt-4 block">
+      <label className="mt-3 block min-w-0">
         <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
           Extra prompt
         </span>
@@ -595,7 +595,7 @@ function AgentCard({
           rows={4}
           placeholder="Appended after the base prompt, never instead of it."
           aria-label={`${profile.name} extra prompt`}
-          className="mt-1 w-full resize-y rounded-lg border border-line bg-white px-3 py-2 text-[12.5px] leading-relaxed text-ink outline-none focus:border-line-strong"
+          className="mt-1 max-h-[240px] min-h-[96px] w-full resize-y overflow-y-auto rounded-lg border border-line bg-white px-3 py-2 text-[12.5px] leading-relaxed text-ink outline-none focus:border-line-strong"
         />
       </label>
 
@@ -630,7 +630,11 @@ export function AgentsPage({ api }: { api: ReturnType<typeof createApi> }) {
       })
       .catch((cause: unknown) => {
         if (!live) return;
-        setError(cause instanceof Error ? cause.message : "Could not load the profiles");
+        setError(
+          cause instanceof Error
+            ? `Could not load the profiles: ${cause.message}`
+            : "Could not load the profiles",
+        );
         setLoaded(true);
       });
     return () => {
@@ -684,11 +688,18 @@ export function AgentsPage({ api }: { api: ReturnType<typeof createApi> }) {
       {!loaded ? (
         <p className="mt-6 text-[12.5px] text-ink-faint">Loading agents…</p>
       ) : (
-        <div className="mt-4 grid gap-4">
-          {profiles.map((profile) => (
-            <AgentCard key={profile.name} api={api} profile={profile} onSaved={replace} />
-          ))}
-        </div>
+        <>
+          {profiles.length === 0 && !error && (
+            <p className="mt-6 text-[12.5px] text-ink-soft">
+              No agent profiles. Reset to seed to bring back the four defaults.
+            </p>
+          )}
+          <div className="mt-4 grid items-start gap-4 sm:grid-cols-2">
+            {profiles.map((profile) => (
+              <AgentCard key={profile.name} api={api} profile={profile} onSaved={replace} />
+            ))}
+          </div>
+        </>
       )}
     </PageShell>
   );
