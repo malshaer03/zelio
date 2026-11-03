@@ -184,6 +184,8 @@ const MIGRATIONS: readonly string[] = [
     harness_ms      INTEGER NOT NULL DEFAULT 0,
     tool_calls      INTEGER NOT NULL DEFAULT 0,
     tool_errors     INTEGER NOT NULL DEFAULT 0,
+    tool_budget     INTEGER NOT NULL DEFAULT 0,
+    capped          TEXT,
     prompt_chars    INTEGER NOT NULL DEFAULT 0,
     output_chars    INTEGER NOT NULL DEFAULT 0,
     questions       INTEGER NOT NULL DEFAULT 0,
@@ -214,6 +216,10 @@ export interface PlannerTurn {
   harness_ms: number;
   tool_calls: number;
   tool_errors: number;
+  /** The tool-call ceiling the turn ran under. Zero when it had none. */
+  tool_budget: number;
+  /** `steer` when it was told to wrap up, `hard` when it had to be stopped. */
+  capped: string | null;
   prompt_chars: number;
   output_chars: number;
   questions: number;
@@ -313,6 +319,8 @@ export class ZelioDb {
     this.ensureColumn("orchestrator_messages", "kind", "TEXT NOT NULL DEFAULT 'message'");
     this.ensureColumn("comments", "blocker_kind", "TEXT");
     this.ensureColumn("agent_runs", "attempt", "INTEGER NOT NULL DEFAULT 1");
+    this.ensureColumn("planner_turns", "tool_budget", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("planner_turns", "capped", "TEXT");
   }
 
   private ensureColumn(table: string, column: string, definition: string): void {
@@ -795,9 +803,9 @@ export class ZelioDb {
     this.db
       .prepare(
         `INSERT INTO planner_turns (id, conversation_id, kind, mode, ok, error, duration_ms,
-           index_ms, first_event_ms, harness_ms, tool_calls, tool_errors, prompt_chars,
-           output_chars, questions, cards, started_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           index_ms, first_event_ms, harness_ms, tool_calls, tool_errors, tool_budget, capped,
+           prompt_chars, output_chars, questions, cards, started_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -812,6 +820,8 @@ export class ZelioDb {
         row.harness_ms,
         row.tool_calls,
         row.tool_errors,
+        row.tool_budget,
+        row.capped,
         row.prompt_chars,
         row.output_chars,
         row.questions,
@@ -839,6 +849,8 @@ export class ZelioDb {
       harness_ms: Number(row.harness_ms),
       tool_calls: Number(row.tool_calls),
       tool_errors: Number(row.tool_errors),
+      tool_budget: Number(row.tool_budget ?? 0),
+      capped: row.capped === null || row.capped === undefined ? null : String(row.capped),
       prompt_chars: Number(row.prompt_chars),
       output_chars: Number(row.output_chars),
       questions: Number(row.questions),

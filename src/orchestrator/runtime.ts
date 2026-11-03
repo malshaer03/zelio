@@ -58,7 +58,18 @@ export interface TurnStats {
   toolErrors: number;
   promptChars: number;
   outputChars: number;
+  /** The ceiling this turn ran under. Zero means it had none. */
+  toolBudget: number;
+  /** How the budget ended the turn, or null when it did not have to. */
+  capped: BudgetStop | null;
 }
+
+/**
+ * `steer` is the model being told to write the block; `hard` is the process
+ * being stopped because it kept calling tools anyway. The first is the budget
+ * working; the second is the budget failing safely.
+ */
+export type BudgetStop = "steer" | "hard";
 
 /** Nothing ran: a turn served by an injected planner in a test. */
 export const EMPTY_TURN_STATS: TurnStats = {
@@ -68,6 +79,8 @@ export const EMPTY_TURN_STATS: TurnStats = {
   toolErrors: 0,
   promptChars: 0,
   outputChars: 0,
+  toolBudget: 0,
+  capped: null,
 };
 
 export interface RunOptions {
@@ -95,6 +108,13 @@ export interface RunOptions {
   timeoutMs?: number;
   /** The planner's thinking level. Defaults to high; the spec is the product. */
   thinking?: ThinkingLevel;
+  /**
+   * How many tool calls this turn may make before it has to write the block.
+   * Defaults to ZELIO_PLANNER_BUDGET or `DEFAULT_TOOL_BUDGET`; zero is no
+   * budget. The wall clock is rounds × the model, so this is the only lever
+   * that bounds the turn without changing the model.
+   */
+  budget?: number;
   /**
    * Called as the harness reports what the planner is doing. The panel prints
    * these lines, so they come from tool events and never from a phase name.
@@ -132,6 +152,65 @@ const TOOLS = "read,grep,find,ls,web_search,web_fetch";
 /** The compiled extension beside this file; a source run (tests) has no dist. */
 const EXTENSION = new URL("./web.js", import.meta.url);
 export const MAX_CARDS = 7;
+
+/**
+ * How many tool calls a planning turn gets by default.
+ *
+ * Ten, because the measured number was 17 and 32 at 2-3s per round, and nothing
+ * in the turn told the planner it was spending anything. Six or seven reads plus
+ * a couple of searches is what a card actually cites; the rest was the planner
+ * looking around. Short enough that the turn has a ceiling instead of a timeout.
+ */
+export const DEFAULT_TOOL_BUDGET = 10;
+
+/** Extra tool calls a stopped turn may make before the process is killed. */
+const BUDGET_OVERTUN = 3;
+
+/**
+ * A configured budget wins; a bad value is a startup error rather than a silent
+ * fallback, because a typo would otherwise leave the planner unbounded. Zero is
+ * not a typo: it turns the budget off.
+ */
+export function resolveToolBudget(
+  value: string | undefined,
+  source: string,
+  fallback: number,
+): number {
+  if (!value?.trim()) return fallback;
+  const budget = Number(value.trim());
+  if (!Number.isInteger(budget) || budget < 0) {
+    throw new Error(
+      `${source} must be a whole number of tool calls (0 turns it off), got "${value}"`,
+    );
+  }
+  return budget;
+}
+
+/**
+ * The budget, said in the prompt as well as enforced in the loop.
+ *
+ * A limit the model cannot see is a trap: it spends its last round opening a
+ * file it does not need and then has no turn left to write the card. The number
+ * up front is what makes it spend the first rounds on evidence instead.
+ */
+export function renderBudget(budget: number): string {
+  if (budget <= 0) return "";
+  return `<budget tool-calls="${budget}">
+You have ${budget} tool calls this turn. Spend them on what a card will have to cite — the file it names, the route, the table — not on a tour: the index above already carries the file list, the scripts and the README.
+
+At ${budget} the turn stops. Write the block from what you have read, and put every file you did not open in \`assumed\` as "field: what you assumed". Arriving at the budget with honest flags is this door working; arriving with no card is it failing.
+</budget>`;
+}
+
+/** Sent mid-turn, so the model reads it as the next thing the person said. */
+export const BUDGET_STEER = `You have used all of this turn's tool calls. Do not call another tool. Write the json block now, from what you have already read, and put every file you did not open in \`assumed\` as "field: what you assumed". If likely_files is a guess, say so there.`;
+
+/**
+ * The second prompt when a stopped turn still has no block. The process keeps
+ * the whole conversation — every tool result it already paid for — so this is
+ * one model call, not a second tour of the repo.
+ */
+export const BUDGET_WRAPUP = `The turn hit its tool budget and was stopped before it wrote the block. Write the json block now, from the conversation above. Do not call a tool. Every field you did not verify goes in \`assumed\`.`;
 
 /** Long paths and queries are clipped: a status line is one line, not a paragraph. */
 const clip = (value: string, max: number): string => {
@@ -192,6 +271,7 @@ export function buildPrompt(
   board: BoardTicket[] = [],
   handoff: Handoff | string | null = null,
   mode?: PlanMode,
+  budget = 0,
 ): string {
   // Notes are records for the panel (a handoff divider), not things either
   // person said. They are stored in the transcript but not replayed as speech.
@@ -224,6 +304,8 @@ export function buildPrompt(
   }
   const directive = renderMode(mode);
   if (directive) parts.push(directive);
+  const limit = renderBudget(budget);
+  if (limit) parts.push(limit);
   return parts.join("\n\n");
 }
 
@@ -497,6 +579,8 @@ interface HarnessOptions {
   systemPrompt: string;
   prompt: string;
   id: string;
+  /** Zero means the turn is not bounded. */
+  budget?: number;
   onStatus?: (status: TurnStatus) => void;
   onStats?: (stats: TurnStats) => void;
 }
@@ -512,14 +596,6 @@ async function runHarness(options: HarnessOptions): Promise<string> {
     // alive yet"; the synthetic `Thinking` below is ours, not the harness's.
     if (firstEventMs === null) firstEventMs = Date.now() - spawnedAt;
   };
-  const stats = (): TurnStats => ({
-    firstEventMs,
-    harnessMs: Date.now() - spawnedAt,
-    toolCalls,
-    toolErrors,
-    promptChars: options.systemPrompt.length + options.prompt.length,
-    outputChars: text.length,
-  });
 
   const child = spawn(
     options.command,
@@ -546,6 +622,47 @@ async function runHarness(options: HarnessOptions): Promise<string> {
   let text = "";
   let stderr = "";
   let timedOut = false;
+
+  /** Zero means the turn is not bounded. */
+  const budget = options.budget ?? 0;
+  let steered = false;
+  let stopped = false;
+  let wrapped = false;
+
+  /**
+   * A turn can be steered and then stopped, so the stop is what gets recorded:
+   * `hard` is the only value that means the budget did not land.
+   */
+  const capped = (): BudgetStop | null => (stopped ? "hard" : steered ? "steer" : null);
+
+  /**
+   * One command to the live process. It stays open after `agent_settled`, which
+   * is the point: the conversation still holds every tool result, so a wrap-up
+   * costs one model call and no reads.
+   */
+  const send = (record: Record<string, unknown>): void => {
+    if (child.killed) return;
+    try {
+      child.stdin.write(`${JSON.stringify(record)}\n`);
+    } catch {
+      // The process is already gone; `exit` is where that is handled.
+    }
+  };
+
+  // A harness that dies between commands would otherwise throw EPIPE out of a
+  // write and become an unhandled error instead of the turn it belongs to.
+  child.stdin.on("error", () => {});
+
+  const stats = (): TurnStats => ({
+    firstEventMs,
+    harnessMs: Date.now() - spawnedAt,
+    toolCalls,
+    toolErrors,
+    promptChars: options.systemPrompt.length + options.prompt.length,
+    outputChars: text.length,
+    toolBudget: budget,
+    capped: capped(),
+  });
 
   // The model is between tool calls or about to make one: that gap is the only
   // honest meaning of "thinking", and it is where every turn starts.
@@ -605,6 +722,21 @@ async function runHarness(options: HarnessOptions): Promise<string> {
             label: toolLabel(record.toolName, record.args),
             tool: record.toolName,
           });
+
+          // Counted on the start of the call, not its end: the model finishes
+          // this one and reads the steer at its next step, instead of being cut
+          // off in the middle of a read.
+          if (budget > 0 && !steered && toolCalls >= budget) {
+            steered = true;
+            send({ id: "budget-steer", type: "steer", message: BUDGET_STEER });
+            options.onStatus?.({ label: "Budget spent — writing the card", tool: null });
+          } else if (budget > 0 && !stopped && toolCalls > budget + BUDGET_OVERTUN) {
+            // A steer is a request. Three calls past it means it was not read,
+            // and the only guarantee left is the one the process cannot ignore.
+            stopped = true;
+            send({ id: "budget-stop", type: "abort" });
+            options.onStatus?.({ label: "Stopping the turn", tool: null });
+          }
         }
 
         // The tool is done and the model is thinking about what it found.
@@ -614,7 +746,18 @@ async function runHarness(options: HarnessOptions): Promise<string> {
         }
 
         // `agent_end` is not the end: retries and compaction can follow.
-        if (record.type === "agent_settled") child.stdin.end();
+        if (record.type === "agent_settled") {
+          // A stopped turn may have no block yet, and the process still holds
+          // the whole conversation: one no-tool prompt is cheaper than a new
+          // turn that reads the same files again.
+          if (stopped && !wrapped && !hasPlanBlock(text)) {
+            wrapped = true;
+            options.onStatus?.({ label: "Writing the card", tool: null });
+            send({ id: "budget-wrapup", type: "prompt", message: BUDGET_WRAPUP });
+          } else {
+            child.stdin.end();
+          }
+        }
       }
     });
 
@@ -670,6 +813,14 @@ export async function summarizeConversation(options: SummaryOptions): Promise<st
 }
 
 export async function runOrchestrator(options: RunOptions): Promise<Plan> {
+  const budget =
+    options.budget ??
+    resolveToolBudget(
+      process.env.ZELIO_PLANNER_BUDGET,
+      "ZELIO_PLANNER_BUDGET",
+      DEFAULT_TOOL_BUDGET,
+    );
+
   const text = await runHarness({
     repoRoot: options.repoRoot,
     command: options.command ?? process.env.ZELIO_HARNESS ?? "pi",
@@ -688,7 +839,9 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
       options.board ?? [],
       options.handoff ?? null,
       options.mode,
+      budget,
     ),
+    budget,
     id: "plan-1",
     onStatus: options.onStatus,
     onStats: options.onStats,
@@ -727,6 +880,23 @@ export function parsePlan(text: string): Plan {
   const reply = text.trim();
   if (!reply) throw new OrchestratorError("output", "the orchestrator returned nothing");
   return { reply, questions: [], cards: [] };
+}
+
+/**
+ * Whether the text already carries a block the parser will accept. Used to
+ * decide if a stopped turn still needs its wrap-up, so the test is "the parser
+ * would take this", never "it looks like the model tried".
+ */
+export function hasPlanBlock(text: string): boolean {
+  for (const candidate of jsonCandidates(text)) {
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return true;
+    } catch {
+      // Not this one; the next candidate is the better guess.
+    }
+  }
+  return false;
 }
 
 /**

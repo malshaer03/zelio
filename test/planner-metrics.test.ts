@@ -34,6 +34,8 @@ const turn = (over: Partial<PlannerTurn> = {}): PlannerTurn => ({
   harness_ms: 9_000,
   tool_calls: 4,
   tool_errors: 0,
+  tool_budget: 10,
+  capped: null,
   prompt_chars: 4_000,
   output_chars: 1_000,
   questions: 0,
@@ -180,6 +182,7 @@ describe("the numbers themselves", () => {
       p90Ms: 0,
       p50FirstEventMs: null,
       avgToolCalls: 0,
+      capped: 0,
       avgIndexMs: 0,
     });
     expect(percentile([], 0.5)).toBe(0);

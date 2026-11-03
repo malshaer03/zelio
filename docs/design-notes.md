@@ -368,6 +368,28 @@ The dwell throttle matters more here than in the panel: six fast reads would oth
 
 **Open.** Does the chat survive its own success? And does the dialog want a different model from the chat, now that they are separate units — the panel may want the strong one, the dialog may want the fast one.
 
+## 26. The planner gets a tool budget
+
+**Decision.** A planning turn may make ten tool calls. The number is in the prompt — `<budget tool-calls="10">`, rendered next to the door's directive — and it is enforced by the process: at the limit the harness is sent a `steer` telling it to write the block from what it has, and a turn that keeps calling tools past that is stopped with `abort` and then given one no-tool prompt to write the card. `--planner-budget`, `ZELIO_PLANNER_BUDGET` and `plannerToolBudget` override it; zero turns it off. Every turn records the ceiling and whether it was hit, and `zelio metrics` prints the count.
+
+**Why.** This is the answer to §24's "why did that take 1.8 minutes", and it is not a model problem. A turn cost `rounds × the model`: the wizard's first turns measured 17 and 32 tool calls at 2.0–2.6s each, which is 44.7s and 65.3s, while the repo map it was waiting on cost 150–600ms. Nothing in the turn told the planner it was spending anything, so it read until it felt finished. The fix is the cheapest sentence in this document: say the number, and stop the process at it.
+
+**Why a budget and not a toggle.** A "plan mode" switch would ask the person to price a decision before they can see it. 45s against "instant" is legible; a card whose `assumed` lines quietly absorbed everything the planner skipped is not. It would also split `planner_turns` into two distributions and make the p50 measure neither. The knob that changes the wait is depth per turn, and depth has a right answer per repo — one number, overridable — not per task. The two doors are how the product already offers a deliberate mode: the panel is where you plan, the wizard is where you capture.
+
+**Why steering, and not a shorter timeout.** The timeout is the broken promise, not the mechanism: a turn killed by `timeoutMs` throws away everything it read. `steer` is a real user turn in the live session, delivered after the tool in flight and before the next model step, so the model keeps every result and spends one call writing the card. It is also the only route that does not need a second spawn. That is what makes the budget a ceiling rather than a gamble — and the fixture in `test/fixtures/tool-hungry-harness.mjs` exists to keep both halves honest.
+
+**What a budget changes about the card.** The contract already says every guess belongs in `assumed`, so the honest failure mode of a bounded turn is a flagged card, not a missing one. Both the prompt and the steer say that in the same words: arriving at the limit with honest flags is the door working. If the measured effect is instead thinner `likely_files`, the next change is the pre-read — a HEAD-stamped brief of the files the description names, so the ten calls buy evidence instead of orientation.
+
+**Notes.**
+
+- **The ceiling is on tool calls, not seconds.** Rounds are what the turn actually spends, and a tool count is the one number that does not move when the provider is slow. The 240s timeout stays as the backstop for a model that is slow inside a single call.
+- **Three calls of overrun before the abort.** A steer is a request; three ignored calls is a model that did not read it, and the guarantee has to come from somewhere the process cannot ignore.
+- **The wrap-up is a second prompt, not a second turn.** After `agent_settled` the process still holds the conversation, so the wrap-up costs one model call and no reads. A fresh `runOrchestrator` would pay for the same files again to learn the same thing.
+- **One number for both doors.** The panel measured 0–6 calls, so ten does not touch it; if it starts getting steered, the panel wants its own number and that is a measurement, not an argument.
+- **The prompt edit is load-bearing.** A limit the model cannot see is a trap: it spends the last round on a file it does not need and has no turn left to write the card. Saying the number is what makes it spend the first rounds on evidence.
+
+**Open.** Does ten survive a cold start on a large repo, or does the first turn after a week away need its own allowance? And once the pre-read lands, how many of the ten are actually evidence rather than orientation?
+
 ## Open questions, collected
 
 1. Does the review inbox replace the board as the landing view?
@@ -381,5 +403,5 @@ The dwell throttle matters more here than in the panel: six fast reads would oth
 9. Does a retry count toward the three-round-trips rule, or is "stalled twice" its own signal?
 10. Does a failed step's output outlive the run, or is the diff enough once the card reaches Review?
 11. Does the new-task wizard confirm every card on screen, or per-card when a turn produces more than one?
-12. Does the planner's tool-call budget live in the profile, or is it one number for the product?
+12. Does one budget hold for both doors once the panel's turns get longer, or does the panel want its own number?
 13. If the new-task dialog is the product, does the orchestrator panel become optional, or does it become the place tickets are edited after the fact?
