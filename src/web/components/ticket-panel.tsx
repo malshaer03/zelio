@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
   Activity,
@@ -492,6 +492,7 @@ function ChangesCard({
   const [expanded, setExpanded] = useState(false);
   const [preview, setPreview] = useState<{ file: DiffFile; rect: DOMRect } | null>(null);
   const hideTimer = useRef<number | null>(null);
+  const popover = useRef<HTMLDivElement | null>(null);
   const files = diff?.files ?? [];
 
   const clearTimer = () => {
@@ -511,12 +512,20 @@ function ChangesCard({
   };
 
   useEffect(() => {
+    // A scroll anywhere in the panel moves the row the preview is pinned to, so
+    // the preview closes. Scrolling inside the preview's own patch pane is the
+    // point of the preview, so that one keeps it open on the same file.
+    const closeOnScroll = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && popover.current?.contains(target)) return;
+      setPreview(null);
+    };
     const close = () => setPreview(null);
-    window.addEventListener("scroll", close, true);
+    window.addEventListener("scroll", closeOnScroll, true);
     window.addEventListener("resize", close);
     return () => {
       clearTimer();
-      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("scroll", closeOnScroll, true);
       window.removeEventListener("resize", close);
     };
   }, []);
@@ -620,6 +629,7 @@ function ChangesCard({
 
       {preview && (
         <DiffPopover
+          container={popover}
           file={preview.file}
           anchor={preview.rect}
           onKeep={keep}
@@ -635,12 +645,14 @@ function ChangesCard({
 }
 
 function DiffPopover({
+  container,
   file,
   anchor,
   onKeep,
   onClose,
   onOpen,
 }: {
+  container: RefObject<HTMLDivElement | null>;
   file: DiffFile;
   anchor: DOMRect;
   onKeep: () => void;
@@ -657,6 +669,7 @@ function DiffPopover({
 
   return createPortal(
     <div
+      ref={container}
       role="dialog"
       aria-label={`Diff preview for ${file.path}`}
       onMouseEnter={onKeep}
@@ -675,7 +688,9 @@ function DiffPopover({
           <span className="text-red-600">−{file.deletions}</span>
         </span>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto bg-white">
+      {/* The pane scrolls on its own; the wheel must not chain to the panel,
+          which would close the preview mid-read. */}
+      <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-white">
         <DiffPatch file={file} maxLines={80} />
       </div>
       <button
