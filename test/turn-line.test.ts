@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import type { TurnStatus } from "../src/orchestrator/types.js";
-import { addStep, TurnLine, TurnSteps } from "../src/web/components/turn-line.js";
+import type { AgentAction } from "../src/run/types.js";
+import { ActionList, TurnLine } from "../src/web/components/turn-line.js";
 
 const status = (over: Partial<TurnStatus> = {}): TurnStatus => ({
   label: "Reading src/server/app.ts",
@@ -12,23 +13,15 @@ const status = (over: Partial<TurnStatus> = {}): TurnStatus => ({
   ...over,
 });
 
-describe("the trace a turn leaves", () => {
-  it("collapses a repeated label into one step", () => {
-    // Six reads of the same file is one thing the turn did.
-    const steps = addStep(addStep(["Reading a.ts"], "Reading a.ts"), "Reading a.ts");
-    expect(steps).toEqual(["Reading a.ts"]);
-  });
-
-  it("keeps the order and forgets the oldest instead of growing forever", () => {
-    let steps: string[] = [];
-    for (const label of ["one", "two", "three", "four"]) steps = addStep(steps, label, 3);
-
-    expect(steps).toEqual(["two", "three", "four"]);
-  });
-
-  it("ignores an empty label rather than recording a blank step", () => {
-    expect(addStep(["Reading a.ts"], "")).toEqual(["Reading a.ts"]);
-  });
+const action = (over: Partial<AgentAction> = {}): AgentAction => ({
+  id: "action-1",
+  tool: "bash",
+  name: "Bash",
+  detail: "pnpm test",
+  label: "Running pnpm test",
+  state: "running",
+  startedAt: Date.now() - 8000,
+  ...over,
 });
 
 const line = (over: Partial<TurnStatus> | null = {}) =>
@@ -57,23 +50,57 @@ describe("the line itself", () => {
   });
 });
 
-const fold = (labels: string[]) =>
-  renderToStaticMarkup(createElement(TurnSteps, { steps: labels }));
+const trace = (actions?: AgentAction[]) =>
+  renderToStaticMarkup(createElement(ActionList, { actions }));
 
-describe("the folded steps", () => {
-  it("stays out of the way until it can say something new", () => {
-    expect(fold([])).toBe("");
-    expect(fold(["Reading a.ts"])).toBe("");
+describe("the action trace", () => {
+  it("stays out of the way until there is an action to show", () => {
+    expect(trace()).toBe("");
+    expect(trace([])).toBe("");
   });
 
-  it("lists them once there is more than the line above shows", () => {
-    const html = fold(["Thinking", "Reading a.ts", "Searching the repo for “digest”"]);
+  it("names the latest action in the fold and opens on the rows", () => {
+    const html = trace([
+      action({
+        id: "a1",
+        tool: "read",
+        name: "Read",
+        detail: "src/run/manager.ts",
+        label: "Reading src/run/manager.ts",
+        state: "done",
+        endedAt: Date.now() - 5000,
+      }),
+      action({ id: "a2" }),
+    ]);
 
-    expect(html).toContain("3 steps so far");
-    expect(html).toContain("Reading a.ts");
-    expect(html).toContain("Searching the repo for “digest”");
-    // Folded by default: the live line is the answer, the list is the audit.
-    expect(html).toContain("<details");
-    expect(html).not.toContain("<details open");
+    // Collapsed, the summary is the image's one line: what it is doing now.
+    expect(html).toContain("2 actions");
+    expect(html).toContain("pnpm test");
+    expect(html).toMatch(/<details[^>]*\bopen/);
+    // Open, each call is a row with its own tool, subject and state.
+    expect(html).toContain("Read");
+    expect(html).toContain("src/run/manager.ts");
+    expect(html).toContain("Bash");
+    expect(html).toContain("Running");
+    expect(html).toMatch(/\d+s/);
+  });
+
+  it("keeps the output that explains a failed call, and only that", () => {
+    const html = trace([
+      action({
+        id: "a1",
+        tool: "bash",
+        label: "Running pnpm test",
+        state: "failed",
+        endedAt: Date.now() - 1000,
+        output: "FAIL src/run/manager.test.ts\nExpected 2, received 1",
+      }),
+      action({ id: "a2", tool: "read", name: "Read", detail: "src/db/db.ts", state: "done" }),
+    ]);
+
+    expect(html).toContain("Failed");
+    expect(html).toContain("FAIL src/run/manager.test.ts");
+    // Only the failed row carries an output block; the good read does not.
+    expect(html.match(/<pre/g)?.length).toBe(1);
   });
 });

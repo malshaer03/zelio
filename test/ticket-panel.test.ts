@@ -1,6 +1,8 @@
-import { createElement } from "react";
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   AgentProfile,
@@ -20,6 +22,7 @@ function ticket(patch: Partial<Ticket> = {}): Ticket {
     out_of_scope: "Editing the spec from this panel.",
     acceptance: "The ticket renders in the right-hand panel.",
     likely_files: ["src/web/App.tsx"],
+    attachments: [],
     state: "review",
     profile: "developer",
     blocker_kind: null,
@@ -278,5 +281,148 @@ describe("the ticket surface", () => {
     expect(html).toContain("Write a comment");
     expect(html).toContain("@developer or @reviewer to mention");
     expect(html).toContain("Send");
+  });
+});
+
+const preview = () =>
+  document.querySelector<HTMLElement>('[role="dialog"][aria-label^="Diff preview for"]');
+
+const rowFor = (path: string) => {
+  const row = [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
+    button.textContent?.includes(path),
+  );
+  if (!row) throw new Error(`no file row for ${path}`);
+  return row;
+};
+
+// React derives onMouseEnter/onMouseLeave from mouseover/mouseout plus the
+// relatedTarget, so one event is enough to cross from one node to the other.
+const move = (type: "mouseover" | "mouseout", target: Element, related: Element | null) => {
+  act(() => {
+    target.dispatchEvent(
+      new MouseEvent(type, { bubbles: true, cancelable: true, relatedTarget: related }),
+    );
+  });
+};
+const enter = (target: Element, related: Element | null = null) =>
+  move("mouseover", target, related);
+const leave = (target: Element, related: Element | null = null) =>
+  move("mouseout", target, related);
+
+const tick = (ms: number) => {
+  act(() => {
+    vi.advanceTimersByTime(ms);
+  });
+};
+
+describe("the Changes card diff preview", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root.render(
+        createElement(TicketPanel, {
+          ticket: ticket(),
+          comments: [],
+          diff,
+          onClose: () => undefined,
+        }),
+      );
+    });
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+  });
+
+  it("opens on hover and hides only after the grace period", () => {
+    const row = rowFor("src/web/App.tsx");
+
+    enter(row);
+    expect(preview()?.getAttribute("aria-label")).toBe("Diff preview for src/web/App.tsx");
+
+    leave(row);
+    tick(250);
+    expect(preview()).not.toBeNull();
+
+    tick(200);
+    expect(preview()).toBeNull();
+  });
+
+  it("stays open when the pointer moves from the row into the preview", () => {
+    const row = rowFor("src/web/App.tsx");
+
+    enter(row);
+    const popover = preview();
+    expect(popover).not.toBeNull();
+
+    leave(row, popover);
+    tick(600);
+    expect(preview()).not.toBeNull();
+
+    leave(popover!);
+    tick(250);
+    expect(preview()).not.toBeNull();
+    tick(200);
+    expect(preview()).toBeNull();
+  });
+
+  it("cancels a pending hide when the pointer re-enters the row", () => {
+    const row = rowFor("src/web/App.tsx");
+
+    enter(row);
+    leave(row);
+    tick(200);
+    enter(row);
+    tick(600);
+
+    expect(preview()).not.toBeNull();
+  });
+
+  it("closes at once on panel scroll or resize but not on scroll inside the preview", () => {
+    const row = rowFor("src/web/App.tsx");
+
+    enter(row);
+    const popover = preview()!;
+    act(() => {
+      popover
+        .querySelector(".overflow-auto")!
+        .dispatchEvent(new Event("scroll", { bubbles: true }));
+    });
+    expect(preview()).not.toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+    });
+    expect(preview()).toBeNull();
+
+    enter(row);
+    expect(preview()).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(preview()).toBeNull();
+  });
+
+  it("clears a pending hide timer on unmount", () => {
+    const row = rowFor("src/web/App.tsx");
+
+    enter(row);
+    leave(row);
+    expect(vi.getTimerCount()).toBe(1);
+
+    act(() => root.unmount());
+    expect(vi.getTimerCount()).toBe(0);
+
+    // afterEach unmounts again, so give it a live root.
+    root = createRoot(container);
   });
 });

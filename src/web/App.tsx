@@ -36,6 +36,7 @@ import {
   WorkflowsPage,
 } from "./components/pages";
 import { PlanPanel } from "./components/plan-panel";
+import { SearchPalette } from "./components/search-palette";
 import { Sidebar } from "./components/sidebar";
 import { TicketDrawer } from "./components/ticket-panel";
 import { TokenGate } from "./components/token-gate";
@@ -94,8 +95,8 @@ export function App() {
   const [profiles, setProfiles] = useState<AgentProfile[]>([]);
   const [ticketDiff, setTicketDiff] = useState<DiffSummary | null>(null);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
   /** Standing instructions, keyed by stage. An empty object means board defaults. */
   const [workflows, setWorkflows] = useState<Partial<Record<WorkflowStage, StageWorkflow>>>({});
   const [workflowStage, setWorkflowStage] = useState<WorkflowStage | null>(null);
@@ -282,8 +283,8 @@ export function App() {
    * the panel. Drafting a ticket is not a conversation with the orchestrator,
    * and the chat the person left has to look untouched when they come back.
    */
-  const startTask = async (text: string): Promise<TaskTurn> => {
-    const conversation = await api.newTask(text);
+  const startTask = async (text: string, attachments: string[]): Promise<TaskTurn> => {
+    const conversation = await api.newTask(text, attachments);
     return { id: conversation.id, plan: conversation.plan };
   };
 
@@ -291,19 +292,20 @@ export function App() {
     session: string,
     text: string,
     answers: PlanAnswer[],
+    attachments: string[],
   ): Promise<TaskTurn> => {
-    const conversation = await api.send(text, answers, session);
+    const conversation = await api.send(text, answers, session, attachments);
     return { id: conversation.id, plan: conversation.plan };
   };
 
   /** Confirming is permission to run, exactly as it is in the drafts dialog. */
-  const confirmTask = async (session: string, cards: DraftCard[]) => {
+  const confirmTask = async (session: string, cards: DraftCard[], attachments: string[]) => {
     let created = 0;
     for (const card of cards) {
       // Sequential on purpose: creation order is the order the cards appear,
       // and each confirm is a separate write to the same database.
       // oxlint-disable-next-line no-await-in-loop
-      const ticket = await api.createTicket(card);
+      const ticket = await api.createTicket(card, attachments);
       // oxlint-disable-next-line no-await-in-loop
       await api.confirmTicket(ticket.id);
       created += 1;
@@ -320,6 +322,20 @@ export function App() {
     if (cards.length === 0) return;
     await api.savePlan([], session);
   };
+
+  // ⌘K reaches the palette from every page, including while a text field has
+  // focus: it is a shortcut, not a character, and the projects field no longer
+  // claims it.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      setSearchOpen(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // `n` is capture without reaching for the mouse, and it stays out of the way
   // whenever a keystroke already belongs to something else.
@@ -422,29 +438,16 @@ export function App() {
     });
   };
 
-  const byColumn = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    const visible = needle
-      ? tickets.filter(
-          (ticket) =>
-            ticket.title.toLowerCase().includes(needle) ||
-            ticket.id.toLowerCase().includes(needle) ||
-            ticket.goal.toLowerCase().includes(needle),
-        )
-      : tickets;
-
-    // A search can hide the ticket that is moving; in that case let it jump
-    // silently instead of drawing a ghost that isn't in the results.
-    const visibleIds = new Set(visible.map((ticket) => ticket.id));
-    const visibleMoves = moves.filter((motion) => visibleIds.has(motion.ticket.id));
-
-    return COLUMNS.map((column) => ({
-      column,
-      cards: cardsForColumn(column.id, visible, visibleMoves),
-      incoming: visibleMoves.filter((motion) => motion.phase === "out" && motion.to === column.id)
-        .length,
-    }));
-  }, [tickets, moves, query]);
+  const byColumn = useMemo(
+    () =>
+      COLUMNS.map((column) => ({
+        column,
+        cards: cardsForColumn(column.id, tickets, moves),
+        incoming: moves.filter((motion) => motion.phase === "out" && motion.to === column.id)
+          .length,
+      })),
+    [tickets, moves],
+  );
 
   if (!token || unauthorized) {
     return <TokenGate expired={unauthorized} onToken={setToken} />;
@@ -459,8 +462,7 @@ export function App() {
           <>
             <TopBar
               connected={connected}
-              query={query}
-              onQueryChange={setQuery}
+              onSearch={() => setSearchOpen(true)}
               onNewTask={() => setNewTaskOpen(true)}
               notifications={{
                 items: notifications.items,
@@ -568,6 +570,8 @@ export function App() {
           onStart={startTask}
           onAnswer={answerTask}
           onConfirm={confirmTask}
+          onUpload={async (file) => (await api.uploadImage(file)).path}
+          onForget={(paths) => api.deleteImages(paths)}
           onDiscard={discardTask}
           onClose={() => setNewTaskOpen(false)}
           dictation={dictation}
@@ -582,6 +586,10 @@ export function App() {
           onSave={(next) => saveWorkflow(workflowStage, next)}
           onClose={() => setWorkflowStage(null)}
         />
+      )}
+
+      {searchOpen && (
+        <SearchPalette tickets={tickets} onOpen={openTicket} onClose={() => setSearchOpen(false)} />
       )}
 
       {selectedTicket && (

@@ -684,11 +684,74 @@ describe("starting a ticket", () => {
     expect(buffered).toContain("event: run_status");
     expect(buffered).toContain(ticket.id);
     expect(buffered).toContain("Running pnpm test");
+    // The trace rides the same event: one row for the call, named and running.
+    expect(buffered).toContain('"actions":[');
+    expect(buffered).toContain('"name":"Bash"');
+    expect(buffered).toContain('"detail":"pnpm test"');
+    expect(buffered).toContain('"state":"running"');
     // The tail is output, not a second copy of the label.
     expect(buffered).toContain("PASS src/top-bar.test.tsx");
     expect(buffered).toContain("…");
     expect(buffered).not.toContain("x".repeat(500));
     expect(buffered).not.toContain("▸");
+  });
+
+  it("keeps a failed tool's output under its row on the final status", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+
+    const runtime: AgentRuntime = {
+      spawn() {
+        return {
+          aborted: false,
+          abort() {},
+          events: (async function* () {
+            yield {
+              type: "tool_start" as const,
+              tool: "bash",
+              args: { command: "pnpm test" },
+              label: "Running pnpm test",
+            };
+            yield {
+              type: "tool_output" as const,
+              tool: "bash",
+              text: "FAIL src/app.test.ts\nExpected 2, received 1\n",
+            };
+            yield { type: "tool_end" as const, tool: "bash", isError: true };
+            yield { type: "settled" as const };
+            yield { type: "exit" as const, code: 0, stderr: "", timedOut: false };
+          })(),
+        };
+      },
+    };
+
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+    await waitForRun(db, ticket.id);
+
+    // The final status replay is the run's last evidence, so a window opened
+    // after the process ended still sees which call failed and why.
+    const stream = await app.request(`http://${HOST}/api/events?t=${encodeURIComponent(token)}`, {
+      headers: { host: HOST, origin: ORIGIN },
+    });
+    const reader = stream.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffered = "";
+    const deadline = Date.now() + 5000;
+    while (!buffered.includes("FAIL src/app.test.ts") && Date.now() < deadline) {
+      // oxlint-disable-next-line no-await-in-loop
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffered += decoder.decode(value, { stream: true });
+    }
+    await reader.cancel();
+
+    expect(buffered).toContain('"name":"Bash"');
+    expect(buffered).toContain('"detail":"pnpm test"');
+    expect(buffered).toContain('"state":"failed"');
+    expect(buffered).toContain("FAIL src/app.test.ts");
   });
 
   it("cancels the process but keeps the worktree", async () => {
@@ -1170,6 +1233,50 @@ describe("run activity on the board", () => {
     expect(readRunStatus(event)?.tail).toEqual(["PASS src/app.test.ts", "3 passed"]);
   });
 
+  it("reads the action trace off the event stream, failed output included", () => {
+    const event = new MessageEvent("run_status", {
+      data: JSON.stringify({
+        run: {
+          ticketId: "T-123",
+          runId: "run-1",
+          label: "Thinking",
+          tool: null,
+          startedAt: Date.now(),
+          phase: "running",
+          actions: [
+            {
+              id: "action-1",
+              tool: "bash",
+              name: "Bash",
+              detail: "pnpm test",
+              label: "Running pnpm test",
+              state: "failed",
+              startedAt: 1_000,
+              endedAt: 9_000,
+              output: "FAIL src/app.test.ts",
+            },
+            // A malformed row is dropped; the trace still keeps the real one.
+            { id: 7, label: null },
+          ],
+        },
+      }),
+    });
+
+    expect(readRunStatus(event)?.actions).toEqual([
+      {
+        id: "action-1",
+        tool: "bash",
+        name: "Bash",
+        detail: "pnpm test",
+        label: "Running pnpm test",
+        state: "failed",
+        startedAt: 1_000,
+        endedAt: 9_000,
+        output: "FAIL src/app.test.ts",
+      },
+    ]);
+  });
+
   it("reads the run's end time from the event stream", () => {
     const event = new MessageEvent("run_status", {
       data: JSON.stringify({
@@ -1304,6 +1411,7 @@ describe("run activity on the board", () => {
             out_of_scope: "Per-user frequency",
             acceptance: "3 comments produce 1 digest",
             likely_files: ["src/digest/"],
+            attachments: [],
             state: "in_progress",
             profile: "developer",
             blocker_kind: null,

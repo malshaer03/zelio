@@ -8,7 +8,9 @@ import {
   hasPlanBlock,
   renderBudget,
   resolveToolBudget,
+  runOrchestrator,
 } from "../src/orchestrator/runtime.js";
+import type { TurnStatus } from "../src/orchestrator/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
 
@@ -91,6 +93,30 @@ describe("the planner's tool budget", () => {
     // The steer is written when the fourth call starts; a couple may be in
     // flight on the pipe, but the turn cannot be the 40-call turn any more.
     expect(turn.tool_calls).toBeLessThan(4 + 4);
+  });
+
+  it("reports the tools it ran as a trace the panel can fold open", async () => {
+    const statuses: TurnStatus[] = [];
+    await runOrchestrator({
+      repoRoot: process.cwd(),
+      messages: [{ role: "user", content: "add title search to the board" }],
+      command: FIXTURE,
+      budget: 4,
+      onStatus: (status) => statuses.push(status),
+    });
+
+    const trace = statuses.at(-1)?.actions ?? [];
+    expect(trace.length).toBeGreaterThan(0);
+    expect(trace.at(-1)).toMatchObject({
+      tool: "read",
+      name: "Read",
+      state: "done",
+    });
+    expect(trace.at(-1)?.detail).toMatch(/^src\/file-\d+\.ts$/);
+    // The live row is visible while it runs, not only once it has finished.
+    expect(statuses.some((status) => status.actions?.some((row) => row.state === "running"))).toBe(
+      true,
+    );
   });
 
   it("stops a planner that ignores the steer, and wraps up in the same process", async () => {

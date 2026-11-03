@@ -1,11 +1,13 @@
 import type { AgentProfile } from "../../run/profiles.js";
 import type { DiffFile, DiffSummary } from "../../run/diff.js";
 import type { Conversation, DraftCard, PlanAnswer, TurnStatus } from "../../orchestrator/types.js";
-import type { RunStatus } from "../../run/types.js";
+import type { ActionState, AgentAction, RunStatus } from "../../run/types.js";
 import type { StageWorkflow, WorkflowRunSummary, WorkflowStage } from "../../run/workflow.js";
 import type { VoiceStatus } from "../../voice/whisper.js";
 
 export type {
+  ActionState,
+  AgentAction,
   AgentProfile,
   DiffFile,
   DiffSummary,
@@ -48,6 +50,8 @@ export interface Ticket {
   out_of_scope: string;
   acceptance: string;
   likely_files: string[];
+  /** Screenshot paths relative to the repo root; the run gets them in its brief. */
+  attachments: string[];
   state: State;
   profile: string | null;
   blocker_kind: "decision" | "needs_human" | null;
@@ -92,6 +96,13 @@ export interface TokenTotals {
   input: number;
   output: number;
   total: number;
+}
+
+/** What an upload returns: enough to show the file and name it later. */
+export interface UploadedAttachment {
+  path: string;
+  mimeType: string;
+  bytes: number;
 }
 
 export interface RepoStatus {
@@ -179,6 +190,46 @@ export function checkSpecGaps(ticket: SpecCandidate): string[] {
 }
 
 /**
+ * The trace a status event carries. A malformed row is dropped rather than
+ * failing the whole list: one guess about a tool is not a reason to hide the
+ * five calls the harness did report.
+ */
+export function readActions(value: unknown): AgentAction[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const actions: AgentAction[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const action = raw as Record<string, unknown>;
+    if (
+      typeof action.id !== "string" ||
+      typeof action.label !== "string" ||
+      typeof action.startedAt !== "number"
+    ) {
+      continue;
+    }
+    const state: ActionState =
+      action.state === "running" ||
+      action.state === "done" ||
+      action.state === "failed" ||
+      action.state === "cancelled"
+        ? action.state
+        : "done";
+    actions.push({
+      id: action.id,
+      tool: typeof action.tool === "string" ? action.tool : null,
+      name: typeof action.name === "string" ? action.name : "",
+      detail: typeof action.detail === "string" ? action.detail : "",
+      label: action.label,
+      state,
+      startedAt: action.startedAt,
+      endedAt: typeof action.endedAt === "number" ? action.endedAt : undefined,
+      output: typeof action.output === "string" ? action.output : undefined,
+    });
+  }
+  return actions;
+}
+
+/**
  * The live turn status, off the event stream. `null` means the turn is over,
  * and an unreadable frame is treated the same way: a status line that hangs
  * around after the run has finished is worse than no line at all.
@@ -192,6 +243,7 @@ export function readTurnStatus(message: MessageEvent<string>): TurnStatus | null
       label: status.label,
       tool: typeof status.tool === "string" ? status.tool : null,
       startedAt: typeof status.startedAt === "number" ? status.startedAt : undefined,
+      actions: readActions(status.actions),
     };
   } catch {
     return null;
@@ -268,6 +320,7 @@ export function readRunStatus(message: MessageEvent<string>): RunStatus | null {
       tail: Array.isArray(run.tail)
         ? run.tail.filter((line): line is string => typeof line === "string").slice(-3)
         : [],
+      actions: readActions(run.actions),
       error: typeof run.error === "string" ? run.error : null,
       tokens: readRunTokens(run.tokens),
       workflow: readRunWorkflow(run.workflow),
@@ -543,15 +596,50 @@ export function createApi(token: string) {
     },
 
     /**
+     * A screenshot on its way into a task. The file itself goes up as a raw
+     * body; the server sniffs the bytes and answers with the path to send back
+     * with the turn and, eventually, with the ticket.
+     */
+    async uploadImage(file: File): Promise<UploadedAttachment> {
+      const type = file.type || "image/png";
+      const response = await fetch("/api/attachments", {
+        method: "POST",
+        headers: { ...headers, "content-type": type },
+        body: file,
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not attach that image (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { attachment: UploadedAttachment }).attachment;
+    },
+
+    /** Drops screenshots from a plan the person discarded. Best effort. */
+    async deleteImages(paths: string[]): Promise<void> {
+      if (paths.length === 0) return;
+      await fetch("/api/attachments", {
+        method: "DELETE",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ paths }),
+      });
+    },
+
+    /**
      * A description in, the whole conversation back. Capture is a door into the
      * planner, so the card it returns still has to pass the spec gate before
      * anything runs.
      */
-    async newTask(text: string): Promise<Conversation> {
+    async newTask(text: string, attachments: string[] = []): Promise<Conversation> {
       const response = await fetch("/api/orchestrator/intent", {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ text: text.trim() }),
+        body: JSON.stringify({
+          text: text.trim(),
+          ...(attachments.length > 0 ? { attachments } : {}),
+        }),
       });
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
@@ -569,6 +657,7 @@ export function createApi(token: string) {
       text: string,
       answers?: PlanAnswer[],
       conversationId?: string,
+      attachments: string[] = [],
     ): Promise<Conversation> {
       const response = await fetch("/api/orchestrator/messages", {
         method: "POST",
@@ -579,6 +668,9 @@ export function createApi(token: string) {
           // Omitted by the panel, which means "the chat on screen". A wizard
           // sends its own session id so the turn lands there instead.
           ...(conversationId ? { conversationId } : {}),
+          // Sent again on every wizard turn: the planner is a fresh process each
+          // time, and the screenshots are still the reference.
+          ...(attachments.length > 0 ? { attachments } : {}),
         }),
       });
       if (!response.ok) {
@@ -629,11 +721,14 @@ export function createApi(token: string) {
       return ((await response.json()) as { conversation: Conversation }).conversation;
     },
 
-    async createTicket(card: SpecCandidate & { title: string }): Promise<Ticket> {
+    async createTicket(
+      card: SpecCandidate & { title: string },
+      attachments: string[] = [],
+    ): Promise<Ticket> {
       const response = await fetch("/api/tickets", {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify(card),
+        body: JSON.stringify({ ...card, ...(attachments.length > 0 ? { attachments } : {}) }),
       });
       if (!response.ok)
         throw new BoardError(`could not create ticket (${response.status})`, response.status);

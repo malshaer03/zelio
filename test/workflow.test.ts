@@ -411,6 +411,7 @@ function reviewTicket(): PanelTicket {
     out_of_scope: "Per-user frequency",
     acceptance: "3 comments produce 1 digest with 3 rows",
     likely_files: ["src/digest/"],
+    attachments: [],
     state: "review",
     profile: "developer",
     blocker_kind: null,

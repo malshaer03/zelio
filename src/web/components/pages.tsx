@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Blocks,
   ChartNoAxesColumnIncreasing,
@@ -9,18 +9,35 @@ import {
   LayoutGrid,
   List,
   NotebookPen,
+  Pencil,
   Plus,
   Search,
   ShieldCheck,
   Smartphone,
   Star,
   Terminal,
+  Trash2,
 } from "lucide-react";
 
 import { hasWorkflow, WORKFLOW_STAGES, type StageWorkflow } from "../../run/workflow.js";
 import type { AgentProfile, RepoStatus, createApi } from "../lib/api";
 import { THINKING_LEVELS } from "../../run/thinking.js";
 import { cn } from "../lib/utils";
+
+/** The level's id is what saves; the label and dot are only the closed state. */
+function thinkingLabel(level: string): string {
+  return level.charAt(0).toUpperCase() + level.slice(1);
+}
+
+const THINKING_DOT: Record<string, string> = {
+  off: "bg-[#9ca3af]",
+  minimal: "bg-[#38bdf8]",
+  low: "bg-[#22c55e]",
+  medium: "bg-[#eab308]",
+  high: "bg-[#ef4444]",
+  xhigh: "bg-[#f97316]",
+  max: "bg-[#a855f7]",
+};
 
 function PageShell({
   eyebrow,
@@ -63,18 +80,6 @@ export function ProjectsPage({
   const [query, setQuery] = useState("");
   const [view, setView] = useState<"grid" | "list">("grid");
   const [starred, setStarred] = useState(false);
-  const search = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        search.current?.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
 
   const matched = project.toLowerCase().includes(query.trim().toLowerCase());
   const indexed = index ? `${index.file_count.toLocaleString()} files indexed` : "Not indexed yet";
@@ -92,17 +97,13 @@ export function ProjectsPage({
                 strokeWidth={2}
               />
               <input
-                ref={search}
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search projects..."
                 aria-label="Search projects"
-                className="h-10 w-full rounded-lg border border-line bg-white pr-14 pl-9 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-line-strong"
+                className="h-10 w-full rounded-lg border border-line bg-white pr-3 pl-9 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-line-strong"
               />
-              <kbd className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 rounded border border-line bg-[#f7f7f7] px-1.5 py-0.5 font-sans text-[10px] text-ink-faint">
-                ⌘K
-              </kbd>
             </label>
 
             <button
@@ -658,6 +659,7 @@ function AgentCard({
   const [discovering, setDiscovering] = useState(false);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
+  const harnessRef = useRef<HTMLInputElement>(null);
   const listId = `agent-models-${profile.name}`;
 
   // Discovery is a hint, so a pause in typing is enough. A failed lookup leaves
@@ -707,38 +709,53 @@ function AgentCard({
     }
   };
 
+  const modelHint = discovering
+    ? "Asking the harness for its models…"
+    : modelError
+      ? "Type a model id instead; saving still works."
+      : `${models.length} model${models.length === 1 ? "" : "s"} from the harness. The field stays free text.`;
+
   return (
-    <article className="flex min-w-0 flex-col rounded-2xl border border-line bg-surface p-4">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <h2 className="text-[14px] font-semibold text-ink">{profile.name}</h2>
-          <span className="rounded-full bg-[#f5f5f5] px-2 py-0.5 text-[10px] font-semibold text-ink-soft">
-            {profile.touchesRepo ? "Writes to the repo" : "Read-only"}
-          </span>
-        </div>
-        {status && (
-          <span
-            className={cn(
-              "text-[11.5px] font-medium",
-              status === "Saved" ? "text-emerald-600" : "text-red-600",
-            )}
+    <article className="flex min-w-0 flex-col rounded-2xl border border-line bg-surface p-5">
+      <div className="flex items-center gap-3">
+        <h2 className="text-[19px] font-bold tracking-[-0.01em] text-ink">{profile.name}</h2>
+        <span className="rounded-full bg-[#f1f1f3] px-2.5 py-1 text-[10px] font-semibold tracking-[0.06em] text-ink-soft uppercase">
+          {profile.touchesRepo ? "Writes to the repo" : "Read-only"}
+        </span>
+        <div className="ml-auto flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => harnessRef.current?.focus()}
+            aria-label={`Edit ${profile.name} harness`}
+            title="Edit the harness"
+            className="inline-flex size-7 items-center justify-center rounded-md text-ink-faint transition-colors hover:bg-[#f5f5f5] hover:text-ink"
           >
-            {status}
-          </span>
-        )}
+            <Pencil className="size-4" aria-hidden />
+          </button>
+          <button
+            type="button"
+            disabled
+            aria-label={`Delete ${profile.name}`}
+            title="Deleting a profile is not wired up yet"
+            className="inline-flex size-7 cursor-not-allowed items-center justify-center rounded-md text-ink-faint opacity-45"
+          >
+            <Trash2 className="size-4" aria-hidden />
+          </button>
+        </div>
       </div>
 
-      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+      <div className="mt-5 grid gap-4 sm:grid-cols-2">
         <label className="block min-w-0">
           <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
             Harness
           </span>
           <input
+            ref={harnessRef}
             value={draft.harness}
             onChange={(event) => setDraft({ ...draft, harness: event.target.value })}
             placeholder="ZELIO_HARNESS or pi"
             aria-label={`${profile.name} harness`}
-            className="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 font-mono text-[12px] text-ink outline-none focus:border-line-strong"
+            className="mt-1.5 w-full rounded-lg border border-line bg-white px-3 py-2 font-mono text-[12.5px] text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
           />
         </label>
 
@@ -752,66 +769,83 @@ function AgentCard({
             list={listId}
             placeholder="harness default"
             aria-label={`${profile.name} model`}
-            className="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 font-mono text-[12px] text-ink outline-none focus:border-line-strong"
+            className="mt-1.5 w-full rounded-lg border border-line bg-white px-3 py-2 font-mono text-[12.5px] text-ink outline-none placeholder:italic placeholder:text-ink-faint focus:border-line-strong"
           />
           <datalist id={listId}>
             {models.map((model) => (
               <option key={model} value={model} />
             ))}
           </datalist>
+          <p className="mt-1.5 truncate text-[11px] leading-snug text-ink-faint" title={modelHint}>
+            {modelHint}
+          </p>
         </label>
       </div>
 
-      <p className="mt-2 text-[11.5px] leading-snug text-ink-faint">
-        {discovering
-          ? "Asking the harness for its models…"
-          : modelError
-            ? `Model list unavailable: ${modelError}. Type a model id instead; saving still works.`
-            : `${models.length} model${models.length === 1 ? "" : "s"} from the harness. The field stays free text.`}
-      </p>
-
-      <div className="mt-3">
-        <label className="block sm:max-w-[220px]">
-          <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
-            Thinking
-          </span>
+      <label className="mt-4 block min-w-0">
+        <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
+          Thinking level
+        </span>
+        <span className="relative mt-1.5 block">
+          <span
+            aria-hidden
+            className={cn(
+              "pointer-events-none absolute top-1/2 left-3 size-2 -translate-y-1/2 rounded-full",
+              THINKING_DOT[draft.thinking] ?? "bg-[#9ca3af]",
+            )}
+          />
           <select
             value={draft.thinking}
             onChange={(event) =>
               setDraft({ ...draft, thinking: event.target.value as AgentProfile["thinking"] })
             }
             aria-label={`${profile.name} thinking`}
-            className="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 text-[12.5px] text-ink outline-none focus:border-line-strong"
+            className="w-full appearance-none rounded-lg border border-line bg-white py-2 pr-9 pl-8 text-[12.5px] text-ink outline-none focus:border-line-strong"
           >
             {THINKING_LEVELS.map((level) => (
               <option key={level} value={level}>
-                {level}
+                {thinkingLabel(level)}
               </option>
             ))}
           </select>
-        </label>
-      </div>
+          <ChevronDown
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 right-3 size-3.5 -translate-y-1/2 text-ink-faint"
+          />
+        </span>
+      </label>
 
-      <label className="mt-3 block min-w-0">
+      <label className="mt-4 block min-w-0">
         <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
           Extra prompt
         </span>
         <textarea
           value={draft.extraPrompt}
           onChange={(event) => setDraft({ ...draft, extraPrompt: event.target.value })}
-          rows={4}
+          rows={3}
           placeholder="Appended after the base prompt, never instead of it."
           aria-label={`${profile.name} extra prompt`}
-          className="mt-1 max-h-[240px] min-h-[96px] w-full resize-y overflow-y-auto rounded-lg border border-line bg-white px-3 py-2 text-[12.5px] leading-relaxed text-ink outline-none focus:border-line-strong"
+          className="mt-1.5 max-h-[240px] min-h-[92px] w-full resize-y overflow-y-auto rounded-lg border border-line bg-white px-3 py-2 text-[12.5px] leading-relaxed text-ink outline-none placeholder:italic placeholder:text-ink-faint focus:border-line-strong"
         />
       </label>
 
-      <div className="mt-3 flex items-center justify-end">
+      <div className="mt-auto flex items-center justify-end gap-3 pt-4">
+        {status && (
+          <span
+            role="status"
+            className={cn(
+              "text-[12px] font-medium",
+              status === "Saved" ? "text-emerald-600" : "text-red-600",
+            )}
+          >
+            {status}
+          </span>
+        )}
         <button
           type="button"
           onClick={() => void save()}
           disabled={saving}
-          className="rounded-lg bg-ink px-3 py-1.5 text-[12.5px] font-semibold text-white disabled:opacity-50"
+          className="rounded-lg bg-ink px-4 py-2 text-[13px] font-semibold text-white disabled:opacity-50"
         >
           {saving ? "Saving…" : `Save ${profile.name}`}
         </button>

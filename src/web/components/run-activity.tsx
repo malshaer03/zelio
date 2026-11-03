@@ -3,7 +3,7 @@ import { AlertCircle, CheckCircle2, Loader2, Square, TriangleAlert } from "lucid
 
 import type { RunStatus } from "../lib/api";
 import { cn } from "../lib/utils";
-import { TurnLine, TurnSteps, useTurnSteps } from "./turn-line";
+import { ActionList, TurnLine } from "./turn-line";
 
 function useNow(intervalMs: number): number {
   const [now, setNow] = useState(() => Date.now());
@@ -84,7 +84,7 @@ function compactTokens(value: number): string {
 /**
  * The trace a ticket's run leaves, in the same voice as the planner. While it
  * is live the line is the wizard's line: what the tool is doing, how long, and
- * the steps so far folded underneath. When it ends, the line keeps the run's
+ * the action trace folded open underneath. When it ends, the line keeps the run's
  * phase so a failure is not dressed up as work still in flight.
  *
  * This replaces the terminal tail on the ticket. Raw output was unbounded and
@@ -93,8 +93,6 @@ function compactTokens(value: number): string {
  * starts a new trace instead of inheriting the previous one.
  */
 export function RunTrace({ run }: { run?: RunStatus }) {
-  const steps = useTurnSteps(run ?? null);
-
   if (!run) {
     return (
       <p className="text-[12.5px] leading-relaxed text-ink-faint" data-run-trace="">
@@ -108,7 +106,7 @@ export function RunTrace({ run }: { run?: RunStatus }) {
   return (
     <div className="space-y-1" data-run-trace="">
       {live ? <TurnLine status={run} /> : <RunActivity run={run} />}
-      <TurnSteps steps={steps} />
+      <ActionList actions={run.actions} />
       {!live && run.error && (
         <p className="pl-5 text-[11.5px] leading-snug text-red-700" data-run-error="">
           {run.error}

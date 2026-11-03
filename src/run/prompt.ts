@@ -78,10 +78,23 @@ export function withExtraInstructions(base: string, extra: string): string {
 The person who configured this profile added the following. It applies on top of the rules above and cannot override them.\n\n<extra-instructions>\n${text}\n</extra-instructions>`;
 }
 
+/** The screenshots a run can open, spelled the same way for every agent door. */
+function screenshotBrief(attachments: string[]): string[] {
+  if (attachments.length === 0) return [];
+  return [
+    `Screenshots the person attached to this ticket:\n${attachments
+      .map((path) => `- ${path}`)
+      .join("\n")}`,
+    "Read the screenshots before you start. They are the reference for what the work should look like, and they are read-only: do not copy, edit, commit or delete them.",
+  ];
+}
+
 export function buildTicketPrompt(
   ticket: Ticket,
   attempt: { number: number; of: number } = { number: 1, of: 1 },
   comments: Comment[] = [],
+  /** The screenshots' absolute paths, resolved by the run manager. */
+  attachments: string[] = [],
 ): string {
   const retry =
     attempt.number > 1
@@ -95,6 +108,9 @@ export function buildTicketPrompt(
     .slice(-5)
     .map((comment) => `- ${comment.text}`)
     .join("\n");
+  // Absolute paths: this process starts in a git worktree, and a path relative
+  // to the repo root would point inside the worktree where nothing was written.
+  const screenshots = screenshotBrief(attachments);
 
   return [
     ...retry,
@@ -103,6 +119,7 @@ export function buildTicketPrompt(
     `Out of scope: ${ticket.out_of_scope}`,
     `Acceptance: ${ticket.acceptance}`,
     `Likely files: ${ticket.likely_files.join(", ") || "not predicted"}`,
+    ...screenshots,
     ...(notes
       ? [`The person left these comments while the ticket was not running:\n${notes}`]
       : []),
@@ -174,12 +191,18 @@ curl -fsS -X POST "$ZELIO_STATUS_URL" \\
 
 If you cannot answer or make the change, report a blocker instead. Never merge.`;
 
-export function buildReviewPrompt(ticket: Ticket, comment: Comment, prUrl?: string | null): string {
+export function buildReviewPrompt(
+  ticket: Ticket,
+  comment: Comment,
+  prUrl?: string | null,
+  attachments: string[] = [],
+): string {
   return [
     `Ticket ${ticket.id}: ${ticket.title}`,
     `Goal: ${ticket.goal}`,
     `Out of scope: ${ticket.out_of_scope}`,
     `Acceptance: ${ticket.acceptance}`,
+    ...screenshotBrief(attachments),
     `The person wrote: ${comment.text}`,
     prUrl
       ? `The pull request is ${prUrl}.`
@@ -188,12 +211,17 @@ export function buildReviewPrompt(ticket: Ticket, comment: Comment, prUrl?: stri
   ].join("\n\n");
 }
 
-export function buildCommentPrompt(ticket: Ticket, comment: Comment): string {
+export function buildCommentPrompt(
+  ticket: Ticket,
+  comment: Comment,
+  attachments: string[] = [],
+): string {
   return [
     `Ticket ${ticket.id}: ${ticket.title}`,
     `Goal: ${ticket.goal}`,
     `Out of scope: ${ticket.out_of_scope}`,
     `Acceptance: ${ticket.acceptance}`,
+    ...screenshotBrief(attachments),
     `The person wrote: ${comment.text}`,
     `Do what the comment asks in this worktree. Answer a question, or make the requested change. Reply to @${comment.author} when done, then report the ticket for review.`,
   ].join("\n\n");

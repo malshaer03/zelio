@@ -13,6 +13,7 @@ function ticket(patch: Partial<Ticket> = {}): Ticket {
     out_of_scope: "Anything this ticket doesn't name.",
     acceptance: "Clicking Sign in lands on the dashboard",
     likely_files: ["src/auth/google.ts"],
+    attachments: [],
     state: "blocked",
     profile: "developer",
     blocker_kind: "needs_human",

@@ -1,4 +1,43 @@
 import type { PlanAnswer, PlanningQuestion } from "../../orchestrator/types.js";
+import { MAX_IMAGE_BYTES } from "../../limits.js";
+
+/** What the picker and the drop handler accept; the server sniffs the bytes too. */
+export const IMAGE_ACCEPT = "image/png,image/jpeg,image/webp,image/gif";
+
+export interface ImagePick {
+  files: File[];
+  /** The first thing that was refused, said once rather than per file. */
+  error: string | null;
+}
+
+/**
+ * The screenshot half of a paste, a drop or a picker. The board takes images
+ * only, room is however many slots the strip has left, and the cap is the same
+ * number the upload route enforces so the picker cannot promise what it refuses.
+ */
+export function pickImages(files: readonly File[], room: number): ImagePick {
+  const accepted: File[] = [];
+  let error: string | null = null;
+
+  for (const file of files) {
+    if (!IMAGE_ACCEPT.split(",").includes(file.type)) {
+      error ??= "only screenshots and images can be attached";
+      continue;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      const limit = Math.round(MAX_IMAGE_BYTES / (1024 * 1024));
+      error ??= `that image is over ${limit} MB`;
+      continue;
+    }
+    if (accepted.length >= room) {
+      error ??= room === 0 ? "remove a screenshot to add another" : `up to ${room} at a time`;
+      continue;
+    }
+    accepted.push(file);
+  }
+
+  return { files: accepted, error };
+}
 
 /** What the panel sends when the person has no preference: one honest sentence. */
 export const SKIP_ANSWER = "no preference — use your judgement";

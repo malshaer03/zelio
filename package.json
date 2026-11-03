@@ -43,6 +43,7 @@
     "@vitejs/plugin-react": "^6.1.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "happy-dom": "^21.0.4",
     "lefthook": "^2.2.2",
     "lucide-react": "^1.65.0",
     "oxfmt": "^0.75.0",

@@ -1,6 +1,14 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
+import { absoluteAttachments } from "../attachments.js";
 import type { AgentRunRecord, Ticket, ZelioDb } from "../db/db.js";
+import {
+  actionDetail,
+  closeActions,
+  finishAction,
+  MAX_ACTION_OUTPUT,
+  startAction,
+} from "./actions.js";
 import {
   captureRunFacts,
   captureWorktree,
@@ -10,7 +18,7 @@ import {
 } from "./diff.js";
 import { buildTicketPrompt, CODING_AGENT_PROMPT, withExtraInstructions } from "./prompt.js";
 import { profileFor } from "./profiles.js";
-import type { AgentRun, AgentRuntime, RunStatus } from "./types.js";
+import type { AgentAction, AgentRun, AgentRuntime, RunStatus } from "./types.js";
 import {
   buildRunSystemPrompt,
   emptyWorkflow,
@@ -58,6 +66,10 @@ interface ActiveRun {
   output: string[];
   partial: string;
   outputTimer?: NodeJS.Timeout;
+  /** The bounded trace of tool calls, already shaped for the board. */
+  actions: AgentAction[];
+  /** The tail of the call that is running, kept only to explain a failure. */
+  actionOutput: string;
   /** Null until the harness reports usage; zeros are a real report. */
   tokens: { input: number; output: number } | null;
   /** Set while the current total is waiting to be published. */
@@ -137,6 +149,8 @@ export class RunManager {
     private readonly factsPollMs = FACTS_POLL_MS,
     retry: Partial<RetryPolicy> = {},
     private readonly tokenPublishMs = TOKEN_PUBLISH_MS,
+    /** The checkout the board runs in, so a screenshot path resolves from a worktree. */
+    private readonly repoRoot = process.cwd(),
   ) {
     this.retry = { ...DEFAULT_RETRY, ...retry };
   }
@@ -278,6 +292,7 @@ export class RunManager {
           of: this.retry.maxAttempts,
         },
         this.db.listComments(ticket.id),
+        absoluteAttachments(this.repoRoot, ticket.attachments),
       ),
       profile: ticket.profile ?? "developer",
       label: attempt > 1 ? `Attempt ${attempt} of ${this.retry.maxAttempts}` : "Starting",
@@ -324,6 +339,7 @@ export class RunManager {
       attempt,
       attempts: this.retry.maxAttempts,
       tail: [],
+      actions: [],
       ...(snapshot ? { workflow: workflowSummary(stage, workflow) } : {}),
     };
 
@@ -371,6 +387,8 @@ export class RunManager {
       emittedPrUrl: null,
       output: [],
       partial: "",
+      actions: [],
+      actionOutput: "",
       tokens: null,
     };
     this.active.set(ticket.id, active);
@@ -571,11 +589,33 @@ export class RunManager {
         if (event.type === "tool_start") {
           // The label already says what is starting, so the tail stays output:
           // the assistant's prose and whatever the command prints.
-          this.update(ticketId, active, { label: event.label, tool: event.tool });
+          active.actions = startAction(active.actions, {
+            tool: event.tool,
+            label: event.label,
+            detail: actionDetail(event.tool, event.args),
+          });
+          active.actionOutput = "";
+          this.update(ticketId, active, {
+            label: event.label,
+            tool: event.tool,
+            actions: active.actions,
+          });
         } else if (event.type === "tool_output") {
+          // Only the failed row keeps this; the cap is the memory the run pays
+          // for evidence it may never need.
+          active.actionOutput = (active.actionOutput + event.text).slice(-MAX_ACTION_OUTPUT);
           this.appendText(ticketId, active, event.text);
         } else if (event.type === "tool_end") {
-          this.update(ticketId, active, { label: "Thinking", tool: null });
+          active.actions = finishAction(active.actions, {
+            isError: event.isError,
+            output: active.actionOutput,
+          });
+          active.actionOutput = "";
+          this.update(ticketId, active, {
+            label: "Thinking",
+            tool: null,
+            actions: active.actions,
+          });
         } else if (event.type === "text") {
           this.appendText(ticketId, active, event.text);
         } else if (event.type === "usage") {
@@ -687,6 +727,14 @@ export class RunManager {
       tool: null,
       endedAt: Date.now(),
       phase: cancelled ? "cancelled" : failed ? "failed" : stalled ? "stalled" : "done",
+      // A call that was still live when the process ended did not finish; the
+      // row says how the run ended instead of staying a spinner forever.
+      actions: closeActions(
+        active.actions,
+        cancelled ? "cancelled" : failed || stalled ? "failed" : "done",
+        Date.now(),
+        error ?? undefined,
+      ),
       error,
       tokens: active.tokens ?? undefined,
     };
