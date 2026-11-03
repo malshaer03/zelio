@@ -5,11 +5,20 @@ import type { ChatMessage, DraftCard, Plan, PlanAnswer } from "../orchestrator/t
 import { createApi, readToken, type RepoStatus, type State } from "./lib/api";
 import { isTextEntry } from "./lib/capture";
 import { useBoard } from "./lib/use-board";
+import { usePage } from "./lib/use-page";
 import { usePanelOpen } from "./lib/use-panel-open";
 import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
 import { NewTaskDialog, type TaskTurn } from "./components/new-task";
+import {
+  IntegrationsPage,
+  InsightsPage,
+  ProfilePage,
+  SettingsPage,
+  ProjectsPage,
+} from "./components/pages";
 import { PlanPanel } from "./components/plan-panel";
+import { Sidebar } from "./components/sidebar";
 import { TicketDrawer } from "./components/ticket-panel";
 import { TokenGate } from "./components/token-gate";
 import { TopBar } from "./components/top-bar";
@@ -34,6 +43,7 @@ export function App() {
   } = useBoard(token);
 
   const api = useMemo(() => createApi(token), [token]);
+  const [page, navigate] = usePage();
   const [panelOpen, setPanelOpen] = usePanelOpen();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -266,74 +276,87 @@ export function App() {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <TopBar
-        connected={connected}
-        repo="zelio"
-        query={query}
-        onQueryChange={setQuery}
-        onNewTask={() => setNewTaskOpen(true)}
-      />
+    <div className="flex h-full min-h-0">
+      <Sidebar page={page} onNavigate={navigate} connected={connected} />
 
-      {(error || moveError) && (
-        <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-[13px] text-red-800">
-          {error ? `${error} — is the \`zelio\` process still running?` : moveError}
-        </div>
-      )}
-
-      {/*
-       * The orchestrator is a sibling of the board, not an overlay: opening it
-       * narrows the columns and lets them scroll sideways, so nothing is ever
-       * hidden behind the panel while you are reading a ticket.
-       */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <main className="flex min-h-0 min-w-0 flex-1 items-start gap-5 overflow-auto p-6">
-          {byColumn.map(({ column, tickets: columnTickets }) => (
-            <Column
-              key={column.id}
-              column={column}
-              tickets={columnTickets}
-              runStatuses={runStatuses}
-              comments={comments}
-              onSelect={openTicket}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {page === "board" && (
+          <>
+            <TopBar
+              connected={connected}
+              query={query}
+              onQueryChange={setQuery}
               onNewTask={() => setNewTaskOpen(true)}
-              onMove={move}
             />
-          ))}
-        </main>
 
-        {SHOW_ORCHESTRATOR &&
-          (panelOpen ? (
-            <PlanPanel
-              messages={messages}
-              plan={plan}
-              busy={planning || turnStatus !== null}
-              error={planError}
-              repo={repo}
-              status={turnStatus}
-              onSend={send}
-              onConfirm={confirm}
-              onSavePlan={savePlan}
-              onReset={reset}
-              onMinimize={() => setPanelOpen(false)}
-            />
-          ) : (
-            // Folded away, not gone. The rail is the way back, so hiding the
-            // panel never costs a trip to the top bar.
-            <button
-              type="button"
-              onClick={() => setPanelOpen(true)}
-              className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
-              aria-label="Open orchestrator"
-              aria-expanded={false}
-              title="Open orchestrator"
-            >
-              <ChevronsLeft className="size-4" />
-              <span className="rotate-180 text-[11.5px] font-medium tracking-wide [writing-mode:vertical-rl]">
-                Orchestrator
-              </span>
-            </button>
-          ))}
+            {(error || moveError) && (
+              <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-[13px] text-red-800">
+                {error ? `${error} — is the \`zelio\` process still running?` : moveError}
+              </div>
+            )}
+
+            {/*
+             * The orchestrator is a sibling of the board, not an overlay: opening it
+             * narrows the columns and lets them scroll sideways, so nothing is ever
+             * hidden behind the panel while you are reading a ticket.
+             */}
+            <div className="flex min-h-0 flex-1 overflow-hidden">
+              <main className="flex min-h-0 min-w-0 flex-1 items-start gap-5 overflow-auto p-6">
+                {byColumn.map(({ column, tickets: columnTickets }) => (
+                  <Column
+                    key={column.id}
+                    column={column}
+                    tickets={columnTickets}
+                    runStatuses={runStatuses}
+                    comments={comments}
+                    onSelect={openTicket}
+                    onNewTask={() => setNewTaskOpen(true)}
+                    onMove={move}
+                  />
+                ))}
+              </main>
+
+              {SHOW_ORCHESTRATOR &&
+                (panelOpen ? (
+                  <PlanPanel
+                    messages={messages}
+                    plan={plan}
+                    busy={planning || turnStatus !== null}
+                    error={planError}
+                    repo={repo}
+                    status={turnStatus}
+                    onSend={send}
+                    onConfirm={confirm}
+                    onSavePlan={savePlan}
+                    onReset={reset}
+                    onMinimize={() => setPanelOpen(false)}
+                  />
+                ) : (
+                  // Folded away, not gone. The rail is the way back, so hiding the
+                  // panel never costs a trip to the top bar.
+                  <button
+                    type="button"
+                    onClick={() => setPanelOpen(true)}
+                    className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+                    aria-label="Open orchestrator"
+                    aria-expanded={false}
+                    title="Open orchestrator"
+                  >
+                    <ChevronsLeft className="size-4" />
+                    <span className="rotate-180 text-[11.5px] font-medium tracking-wide [writing-mode:vertical-rl]">
+                      Orchestrator
+                    </span>
+                  </button>
+                ))}
+            </div>
+          </>
+        )}
+
+        {page === "projects" && <ProjectsPage repo={repo} onOpenBoard={() => navigate("board")} />}
+        {page === "insights" && <InsightsPage />}
+        {page === "integrations" && <IntegrationsPage />}
+        {page === "profile" && <ProfilePage />}
+        {page === "settings" && <SettingsPage />}
       </div>
 
       {newTaskOpen && (

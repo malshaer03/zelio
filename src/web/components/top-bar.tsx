@@ -2,13 +2,11 @@ import { Bell, CirclePlus, Search, Star } from "lucide-react";
 
 export function TopBar({
   connected,
-  repo,
   query,
   onQueryChange,
   onNewTask,
 }: {
   connected: boolean;
-  repo: string;
   query: string;
   onQueryChange: (query: string) => void;
   onNewTask: () => void;
@@ -16,27 +14,23 @@ export function TopBar({
   return (
     <header className="flex h-[72px] shrink-0 items-center gap-4 border-b border-line bg-surface px-6">
       <div className="flex min-w-0 shrink-0 items-center gap-2.5">
-        <span className="text-[15px] font-medium text-ink-faint">{repo}</span>
-        <span className="text-[15px] text-line-strong">/</span>
-        <span className="truncate text-[16px] font-bold tracking-[-0.01em] text-ink">
+        <span className="truncate text-[18px] font-bold tracking-[-0.02em] text-ink">
           Main Board
         </span>
         <button
           type="button"
           title="Star this board"
           aria-label="Star this board"
-          className="ml-0.5 grid size-7 shrink-0 place-items-center rounded-md text-ink-faint/80 transition-colors hover:bg-[#f4f6f8] hover:text-ink-soft"
+          className="grid size-7 shrink-0 place-items-center rounded-md text-ink-faint/80 transition-colors hover:bg-[#f4f4f4] hover:text-ink-soft"
         >
           <Star className="size-4" strokeWidth={1.8} />
         </button>
       </div>
 
-      <span className="hidden h-6 w-px shrink-0 bg-line md:block" />
-
       <div
         role="tablist"
         aria-label="Board view"
-        className="hidden shrink-0 items-center rounded-lg bg-[#f1f5f9] p-1 md:flex"
+        className="hidden shrink-0 items-center rounded-lg bg-[#f1f1f1] p-1 sm:flex"
       >
         <button
           type="button"
@@ -58,10 +52,10 @@ export function TopBar({
         </button>
       </div>
 
-      <div className="ml-auto flex min-w-0 items-center gap-3">
-        <label className="relative hidden w-[220px] lg:block xl:w-[280px]">
+      <div className="ml-auto flex shrink-0 items-center gap-3">
+        <label className="relative hidden w-[220px] md:block xl:w-[260px]">
           <Search
-            className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-ink-faint"
+            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-faint"
             strokeWidth={2}
           />
           <input
@@ -70,7 +64,7 @@ export function TopBar({
             onChange={(event) => onQueryChange(event.target.value)}
             placeholder="Search tasks..."
             aria-label="Search tasks"
-            className="h-10 w-full rounded-lg border border-transparent bg-[#f4f6f8] pr-3 pl-10 text-[13.5px] text-ink outline-none transition-colors placeholder:text-ink-faint/90 focus:border-line-strong focus:bg-white"
+            className="h-10 w-full rounded-lg border border-line bg-[#f7f7f7] pr-3 pl-9 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-line-strong focus:bg-white"
           />
         </label>
 
@@ -97,7 +91,7 @@ export function TopBar({
           type="button"
           title={connected ? "Board is live" : "Reconnecting to the board"}
           aria-label={connected ? "Board is live" : "Reconnecting to the board"}
-          className="relative grid size-9 place-items-center rounded-lg text-ink-soft transition-colors hover:bg-[#f4f6f8] hover:text-ink"
+          className="relative grid size-9 place-items-center rounded-lg text-ink-soft transition-colors hover:bg-[#f4f4f4] hover:text-ink"
         >
           <Bell className="size-[18px]" strokeWidth={1.8} />
           {!connected && (
