@@ -125,8 +125,22 @@ describe("the ticket panel", () => {
         ticket: ticket(),
         comments: [],
         profiles: [
-          { name: "developer", thinking: "low", touchesRepo: true },
-          { name: "reviewer", thinking: "high", touchesRepo: false },
+          {
+            name: "developer",
+            model: "",
+            harness: "",
+            thinking: "low",
+            touchesRepo: true,
+            extraPrompt: "",
+          },
+          {
+            name: "reviewer",
+            model: "",
+            harness: "",
+            thinking: "high",
+            touchesRepo: false,
+            extraPrompt: "",
+          },
         ],
         onComment: async () => ({
           id: "c1",

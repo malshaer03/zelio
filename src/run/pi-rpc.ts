@@ -123,8 +123,11 @@ export class PiRpcRuntime implements AgentRuntime {
 
   spawn(cwd: string, prompt: string, options: AgentSpawnOptions = {}): AgentRun {
     const thinking = options.thinking ?? this.fallbackThinking;
+    // A profile may name its own harness; an empty value means the server's
+    // default (ZELIO_HARNESS, then `pi`).
+    const command = options.command?.trim() || this.command;
     const child = spawn(
-      this.command,
+      command,
       [
         "--mode",
         "rpc",
@@ -135,6 +138,7 @@ export class PiRpcRuntime implements AgentRuntime {
         "--no-prompt-templates",
         "--system-prompt",
         options.systemPrompt ?? CODING_AGENT_PROMPT,
+        ...(options.model?.trim() ? ["--model", options.model.trim()] : []),
         ...thinkingArgs(thinking),
       ],
       {
@@ -265,8 +269,11 @@ export class PiRpcRuntime implements AgentRuntime {
       finish({
         type: "exit",
         code: null,
-        stderr: `${this.command}: ${error.message}`,
+        stderr: `${command}: ${error.message}`,
         timedOut,
+        // A command that cannot be found ends before it ever speaks; the run
+        // manager has to record a failure, not a silent clean exit.
+        spawnError: true,
       });
     });
 

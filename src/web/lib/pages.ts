@@ -1,10 +1,18 @@
-export type Page = "projects" | "board" | "insights" | "integrations" | "profile" | "settings";
+export type Page =
+  | "projects"
+  | "board"
+  | "insights"
+  | "integrations"
+  | "agents"
+  | "profile"
+  | "settings";
 
 export const PAGES: readonly Page[] = [
   "projects",
   "board",
   "insights",
   "integrations",
+  "agents",
   "profile",
   "settings",
 ];

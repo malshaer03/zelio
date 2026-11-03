@@ -5,6 +5,21 @@ import type { VoiceStatus } from "../../voice/whisper.js";
 
 export type { AgentProfile, RunStatus, TurnStatus, VoiceStatus };
 
+/** The editable half of a profile. Permissions are not a form field. */
+export interface ProfilePatch {
+  model?: string;
+  harness?: string;
+  thinking?: AgentProfile["thinking"];
+  extraPrompt?: string;
+}
+
+/** What a harness listed, or why it could not. */
+export interface AgentModelList {
+  harness: string;
+  models: string[];
+  error: string | null;
+}
+
 export type State =
   | "proposed"
   | "todo"
@@ -245,12 +260,50 @@ export function createApi(token: string) {
       return (await response.json()) as { ticket: Ticket; comments: Comment[] };
     },
 
-    /** The agents a comment can mention. */
+    /** The agents a comment can mention, with what each run will use. */
     async profiles(): Promise<AgentProfile[]> {
       const response = await fetch("/api/profiles", { headers });
       if (!response.ok)
         throw new BoardError(`could not load profiles (${response.status})`, response.status);
       return ((await response.json()) as { profiles: AgentProfile[] }).profiles;
+    },
+
+    async updateProfile(name: string, patch: ProfilePatch): Promise<AgentProfile> {
+      const response = await fetch(`/api/profiles/${encodeURIComponent(name)}`, {
+        method: "PUT",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not save ${name} (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { profile: AgentProfile }).profile;
+    },
+
+    /** Puts every profile back to the four seeded rows. */
+    async resetProfiles(): Promise<AgentProfile[]> {
+      const response = await fetch("/api/profiles/reset", { method: "POST", headers });
+      if (!response.ok) {
+        throw new BoardError(`could not reset profiles (${response.status})`, response.status);
+      }
+      return ((await response.json()) as { profiles: AgentProfile[] }).profiles;
+    },
+
+    /**
+     * Model ids a harness printed. A failure is data, not an exception: the page
+     * still has to offer the free-text model field.
+     */
+    async agentModels(harness: string): Promise<AgentModelList> {
+      const query = harness.trim() ? `?harness=${encodeURIComponent(harness.trim())}` : "";
+      const response = await fetch(`/api/agent-models${query}`, { headers });
+      if (!response.ok) {
+        return { harness, models: [], error: `model discovery failed (${response.status})` };
+      }
+      return (await response.json()) as AgentModelList;
     },
 
     /** A person's message. Mentions are resolved by the server and may start an agent. */

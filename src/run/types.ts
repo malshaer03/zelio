@@ -8,7 +8,7 @@ export type AgentEvent =
   | { type: "tool_output"; tool: string; text: string }
   | { type: "tool_end"; tool: string; isError: boolean }
   | { type: "settled" }
-  | { type: "exit"; code: number | null; stderr: string; timedOut: boolean };
+  | { type: "exit"; code: number | null; stderr: string; timedOut: boolean; spawnError?: boolean };
 
 export interface AgentRun {
   readonly events: AsyncIterable<AgentEvent>;
@@ -23,6 +23,10 @@ export interface AgentSpawnOptions {
   env?: Record<string, string>;
   /** The profile's thinking level, when the runtime supports one. */
   thinking?: ThinkingLevel;
+  /** The profile's model id, when it names one. */
+  model?: string;
+  /** The profile's harness command, overriding the runtime's default. */
+  command?: string;
   /** Overrides the runtime's default system prompt for this run. */
   systemPrompt?: string;
 }
