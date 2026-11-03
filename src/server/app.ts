@@ -51,6 +51,7 @@ import { PROFILES, profileFor } from "../run/profiles.js";
 import type { ThinkingLevel } from "../run/thinking.js";
 import type { AgentRuntime, RunStatus } from "../run/types.js";
 import { WorktreeError, ensureWorktree, type Worktree } from "../run/worktree.js";
+import { MAX_AUDIO_BYTES, VoiceError, createVoice, type Voice } from "../voice/index.js";
 import { createAuth } from "./auth.js";
 
 export interface SummaryRequest {
@@ -113,6 +114,8 @@ export interface AppOptions {
   index?: () => Promise<RepoIndex>;
   /** Warm the index as soon as the server starts. The CLI asks for it. */
   indexOnStart?: boolean;
+  /** Injected in tests so dictation never spawns whisper or fetches a model. */
+  voice?: Voice;
 }
 
 const BOARD_COLUMNS: readonly State[] = ["todo", "in_progress", "blocked", "review", "done"];
@@ -123,6 +126,13 @@ const asText = (value: unknown) => (typeof value === "string" ? value.trim() : "
 /** A card count from the client: anything but a non-negative integer is zero. */
 const asCount = (value: unknown) =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;
+
+/** A RIFF/WAVE container, which is the only thing whisper-cli is given here. */
+function isWav(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 44) return false;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return view.getUint32(0, false) === 0x52494646 && view.getUint32(8, false) === 0x57415645;
+}
 
 /**
  * Which conversation a write was addressed to. Absent means the panel's own
@@ -255,9 +265,11 @@ export function createApp({
   mergePollMs,
   index: indexOverride,
   indexOnStart,
+  voice: voiceOverride,
 }: AppOptions) {
   const app = new Hono();
   const auth = createAuth({ token, port });
+  const voice = voiceOverride ?? createVoice();
   const root = repoRoot ?? process.cwd();
   const maxConcurrentRuns = maxRunning ?? 2;
 
@@ -595,6 +607,10 @@ export function createApp({
     if (error instanceof RunAlreadyActiveError) {
       return c.json({ error: error.message }, 409);
     }
+    if (error instanceof VoiceError) {
+      const status = error.kind === "unavailable" ? 503 : error.kind === "timeout" ? 504 : 502;
+      return c.json({ error: error.message, kind: error.kind }, status);
+    }
     return c.json({ error: error.message }, 500);
   });
 
@@ -830,6 +846,49 @@ export function createApp({
   app.post("/api/repo/reindex", async (c) => {
     await ensureIndex(true);
     return c.json(await repoStatus());
+  });
+
+  /**
+   * What dictation can do right now. The board asks when the dialog opens,
+   * because "the model is not downloaded" and "whisper.cpp is not installed"
+   * are different sentences and only one of them has a button.
+   */
+  app.get("/api/voice", async (c) => c.json(await voice.status()));
+
+  /**
+   * The one-time model fetch, on its own route. It is the only part of
+   * dictation that touches the network, and 142 MB is not something a
+   * transcription request should do while somebody waits with a sentence
+   * already in their head.
+   */
+  app.post("/api/voice/prepare", async (c) => c.json(await voice.prepare()));
+
+  /**
+   * A recorded WAV in, the words out. The audio is written to a temp file and
+   * deleted in a `finally`, so nothing said into the microphone outlives the
+   * request that carried it.
+   */
+  app.post("/api/voice/transcribe", async (c) => {
+    if (!(c.req.header("content-type") ?? "").toLowerCase().startsWith("audio/")) {
+      return c.json({ error: "send audio/wav" }, 415);
+    }
+
+    // Checked before the body is read: a 200 MB upload should cost the sender
+    // bandwidth, not this process's memory.
+    const declared = Number(c.req.header("content-length"));
+    if (Number.isFinite(declared) && declared > MAX_AUDIO_BYTES) {
+      return c.json({ error: "that recording is too long" }, 413);
+    }
+
+    const body = new Uint8Array(await c.req.arrayBuffer());
+    if (body.byteLength > MAX_AUDIO_BYTES) {
+      return c.json({ error: "that recording is too long" }, 413);
+    }
+    if (!isWav(body)) {
+      return c.json({ error: "only WAV is accepted; the board sends 16 kHz mono" }, 415);
+    }
+
+    return c.json({ text: await voice.transcribe(body) });
   });
 
   /**
