@@ -50,6 +50,8 @@ interface ActiveRun {
   output: string[];
   partial: string;
   outputTimer?: NodeJS.Timeout;
+  /** Null until the harness reports usage; zeros are a real report. */
+  tokens: { input: number; output: number } | null;
 }
 
 const FACTS_POLL_MS = 3_000;
@@ -266,6 +268,7 @@ export class RunManager {
       emittedPrUrl: null,
       output: [],
       partial: "",
+      tokens: null,
     };
     this.active.set(ticket.id, active);
     this.statuses.set(ticket.id, status);
@@ -419,6 +422,7 @@ export class RunManager {
     gitStatus: string | null,
     gitDiff: string | null,
     error: string | null,
+    tokens: { input: number; output: number } | null = null,
   ): void {
     this.db.finishAgentRun(runId, {
       state,
@@ -426,6 +430,8 @@ export class RunManager {
       git_status: gitStatus,
       git_diff: gitDiff,
       error,
+      input_tokens: tokens?.input ?? null,
+      output_tokens: tokens?.output ?? null,
     });
   }
 
@@ -457,6 +463,13 @@ export class RunManager {
           this.update(ticketId, active, { label: "Thinking", tool: null });
         } else if (event.type === "text") {
           this.appendText(ticketId, active, event.text);
+        } else if (event.type === "usage") {
+          // The harness may report usage more than once per run; the run is the
+          // sum of what it said, never a guess from the transcript.
+          active.tokens = {
+            input: (active.tokens?.input ?? 0) + event.input,
+            output: (active.tokens?.output ?? 0) + event.output,
+          };
         } else if (event.type === "exit") {
           exitCode = event.code;
           stderr = event.stderr;
@@ -526,7 +539,7 @@ export class RunManager {
     }
 
     const state = cancelled ? "cancelled" : failed ? "failed" : stalled ? "stalled" : "completed";
-    this.finishRecord(runId, state, exitCode, gitStatus, gitDiff, error);
+    this.finishRecord(runId, state, exitCode, gitStatus, gitDiff, error, active.tokens);
     this.active.delete(ticketId);
 
     // A retry starts before the finishing status is published, so the card never

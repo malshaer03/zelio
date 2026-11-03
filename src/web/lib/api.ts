@@ -58,6 +58,32 @@ export interface Comment {
   created_at: string;
 }
 
+/**
+ * A stored run, as the ticket detail reads it. The live status stream says what
+ * a process is doing now; this says what it did, including what it cost.
+ */
+export interface AgentRunRecord {
+  id: string;
+  ticket_id: string;
+  attempt: number;
+  state: "running" | "completed" | "failed" | "cancelled" | "stalled";
+  started_at: string;
+  ended_at: string | null;
+  exit_code: number | null;
+  git_status: string | null;
+  git_diff: string | null;
+  error: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+}
+
+/** The Insights tile's one real number, plus the run counts it is made of. */
+export interface TokenTotals {
+  input: number;
+  output: number;
+  total: number;
+}
+
 export interface RepoStatus {
   /** The git repo the CLI is running in, for display. */
   name: string;
@@ -253,12 +279,30 @@ export function createApi(token: string) {
       return body.tickets;
     },
 
-    /** One ticket with its timeline, for the card the person opened. */
-    async ticket(id: string): Promise<{ ticket: Ticket; comments: Comment[] }> {
+    /** One ticket with its timeline and its latest stored run. */
+    async ticket(
+      id: string,
+    ): Promise<{ ticket: Ticket; comments: Comment[]; run: AgentRunRecord | null }> {
       const response = await fetch(`/api/tickets/${encodeURIComponent(id)}`, { headers });
       if (!response.ok)
         throw new BoardError(`could not load ticket (${response.status})`, response.status);
-      return (await response.json()) as { ticket: Ticket; comments: Comment[] };
+      return (await response.json()) as {
+        ticket: Ticket;
+        comments: Comment[];
+        run: AgentRunRecord | null;
+      };
+    },
+
+    /**
+     * What the board has measured. The token total is the only tile Insights
+     * fills in today; the rest of the payload is unchanged.
+     */
+    async metrics(): Promise<{ tokens: TokenTotals }> {
+      const response = await fetch("/api/metrics", { headers });
+      if (!response.ok) {
+        throw new BoardError(`could not load insights (${response.status})`, response.status);
+      }
+      return (await response.json()) as { tokens: TokenTotals };
     },
 
     /** The latest run diff, split into files with counts for the changes card. */

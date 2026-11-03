@@ -17,7 +17,15 @@ import {
   X,
 } from "lucide-react";
 
-import type { AgentProfile, Comment, DiffFile, DiffSummary, RunStatus, Ticket } from "../lib/api";
+import type {
+  AgentProfile,
+  AgentRunRecord,
+  Comment,
+  DiffFile,
+  DiffSummary,
+  RunStatus,
+  Ticket,
+} from "../lib/api";
 import { cn } from "../lib/utils";
 import { CommentComposer } from "./comment-composer";
 import { columnForState } from "./columns";
@@ -249,6 +257,8 @@ export interface TicketPanelProps {
   ticket: Ticket;
   comments: Comment[];
   run?: RunStatus;
+  /** The latest stored run, which is where its tokens live after it ends. */
+  runRecord?: AgentRunRecord | null;
   /** Actual changes from the latest run that left one. */
   diff?: DiffSummary | null;
   onClose: () => void;
@@ -302,6 +312,7 @@ export function TicketPanel({
   ticket,
   comments,
   run,
+  runRecord,
   diff,
   profiles = [],
   onComment,
@@ -384,6 +395,7 @@ export function TicketPanel({
               ticket={ticket}
               comments={comments}
               run={run}
+              runRecord={runRecord}
               diff={diff}
               onOpenDiff={openDiff}
             />
@@ -397,6 +409,7 @@ export function TicketPanel({
           onOpenChange={setRailOpen}
           comments={comments}
           run={run}
+          runRecord={runRecord}
           profiles={profiles}
           onComment={onComment}
           ticket={ticket}
@@ -410,12 +423,14 @@ function Overview({
   ticket,
   comments,
   run,
+  runRecord,
   diff,
   onOpenDiff,
 }: {
   ticket: Ticket;
   comments: Comment[];
   run?: RunStatus;
+  runRecord?: AgentRunRecord | null;
   diff?: DiffSummary | null;
   onOpenDiff: () => void;
 }) {
@@ -453,7 +468,19 @@ function Overview({
         </Fact>
         <Fact label="Created">{shortDate(ticket.created_at)}</Fact>
         <Fact label="Run">
-          {run ? run.phase : diff && diff.files.length > 0 ? "finished" : "not started"}
+          {run
+            ? run.phase
+            : runRecord
+              ? runRecord.state
+              : diff && diff.files.length > 0
+                ? "finished"
+                : "not started"}
+        </Fact>
+        <Fact label="Tokens">
+          <span data-ticket-tokens="">
+            {formatTokens(runRecord?.input_tokens)} in · {formatTokens(runRecord?.output_tokens)}{" "}
+            out
+          </span>
         </Fact>
         <Fact label="Files">
           {diff && diff.files.length > 0
@@ -898,6 +925,7 @@ function TicketRail({
   onOpenChange,
   comments,
   run,
+  runRecord,
   profiles,
   onComment,
   ticket,
@@ -908,6 +936,7 @@ function TicketRail({
   onOpenChange: (open: boolean) => void;
   comments: Comment[];
   run?: RunStatus;
+  runRecord?: AgentRunRecord | null;
   profiles: AgentProfile[];
   onComment?: (text: string) => Promise<Comment>;
   ticket: Ticket;
@@ -977,7 +1006,9 @@ function TicketRail({
                 onComment={onComment}
               />
             )}
-            {rail === "activity" && <ActivityRail comments={comments} run={run} />}
+            {rail === "activity" && (
+              <ActivityRail comments={comments} run={run} runRecord={runRecord} />
+            )}
             {rail === "spec" && (
               <div className="px-4 py-4">
                 <TicketFields ticket={ticket} />
@@ -1097,7 +1128,15 @@ function CommentMessage({ comment }: { comment: Comment }) {
   );
 }
 
-function ActivityRail({ comments, run }: { comments: Comment[]; run?: RunStatus }) {
+function ActivityRail({
+  comments,
+  run,
+  runRecord,
+}: {
+  comments: Comment[];
+  run?: RunStatus;
+  runRecord?: AgentRunRecord | null;
+}) {
   const events = comments.filter((comment) => !isConversation(comment));
   return (
     <div className="space-y-4 px-4 py-4">
@@ -1109,6 +1148,10 @@ function ActivityRail({ comments, run }: { comments: Comment[]; run?: RunStatus 
         </div>
         <div className="mt-2 rounded-lg border border-line bg-white p-2.5">
           <RunTrace key={run?.runId || "no-run"} run={run} />
+          <p className="mt-1.5 text-[11px] text-ink-faint tabular-nums" data-run-tokens="">
+            Tokens · {formatTokens(runRecord?.input_tokens)} in ·{" "}
+            {formatTokens(runRecord?.output_tokens)} out
+          </p>
         </div>
       </section>
 
@@ -1134,6 +1177,11 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
       <dd className="mt-1 text-[13px] text-ink">{children}</dd>
     </div>
   );
+}
+
+/** A missing count is shown as a dash, never as zero. */
+function formatTokens(value: number | null | undefined): string {
+  return typeof value === "number" ? value.toLocaleString() : "—";
 }
 
 function shortDate(iso: string): string {

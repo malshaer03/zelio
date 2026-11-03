@@ -277,7 +277,45 @@ export function ProjectsPage({
   );
 }
 
-export function InsightsPage() {
+export function InsightsPage({ api }: { api: ReturnType<typeof createApi> }) {
+  /**
+   * The token tile is the one number this page measures today. A failed read
+   * leaves it at "—" with the reason beside it: a board that is unreachable
+   * must not look like a board that spent nothing.
+   */
+  const [tokens, setTokens] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    api
+      .metrics()
+      .then((metrics) => {
+        if (!live) return;
+        setTokens(metrics.tokens.total);
+        setError(null);
+      })
+      .catch((cause: unknown) => {
+        if (!live) return;
+        setTokens(null);
+        setError(cause instanceof Error ? cause.message : "could not load insights");
+      });
+    return () => {
+      live = false;
+    };
+  }, [api]);
+
+  const tiles: [string, string, string][] = [
+    ["Planner p50", "Median turn", "—"],
+    ["Planner p90", "Slow turn", "—"],
+    ["Runs", "Recent tickets", "—"],
+    [
+      "Tokens",
+      "Input and output, summed over runs",
+      tokens === null ? "—" : tokens.toLocaleString(),
+    ],
+  ];
+
   return (
     <PageShell
       eyebrow="Insights"
@@ -285,21 +323,28 @@ export function InsightsPage() {
       description="Planner latency, run outcomes, failures, and retries — measured from this board, not estimated."
     >
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {[
-          ["Planner p50", "Median turn"],
-          ["Planner p90", "Slow turn"],
-          ["Runs", "Recent tickets"],
-          ["Failures", "Retries included"],
-        ].map(([label, hint]) => (
+        {tiles.map(([label, hint, value]) => (
           <div key={label} className="rounded-2xl border border-line bg-surface p-4">
             <p className="text-[11px] font-medium text-ink-faint">{label}</p>
-            <p className="mt-2 text-[24px] font-semibold tracking-[-0.02em] text-ink tabular-nums">
-              —
+            <p
+              className="mt-2 text-[24px] font-semibold tracking-[-0.02em] text-ink tabular-nums"
+              data-insight-tile={label.toLowerCase().replaceAll(" ", "-")}
+            >
+              {value}
             </p>
             <p className="mt-1 text-[11.5px] text-ink-faint">{hint}</p>
           </div>
         ))}
       </div>
+
+      {error && (
+        <p
+          className="mt-3 rounded-lg border border-red-200/80 bg-red-50/70 px-3 py-2 text-[12px] text-red-800"
+          data-insights-error=""
+        >
+          {error}
+        </p>
+      )}
 
       <div className="mt-6 flex min-h-[280px] flex-col items-center justify-center rounded-2xl border border-dashed border-line-strong bg-white/50 p-8 text-center">
         <span className="grid size-11 place-items-center rounded-xl bg-surface text-ink-faint shadow-sm">

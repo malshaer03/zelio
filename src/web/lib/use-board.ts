@@ -6,6 +6,7 @@ import {
   readComment,
   readRunStatus,
   readTurnStatus,
+  type AgentRunRecord,
   type BoardEvent,
   type Comment,
   type RunStatus,
@@ -45,6 +46,8 @@ export function useBoard(token: string) {
   const [runStatuses, setRunStatuses] = useState<Record<string, RunStatus>>({});
   /** Typed comments, keyed by ticket id. Seeded when a timeline is opened. */
   const [comments, setComments] = useState<Record<string, Comment[]>>({});
+  /** The latest stored run per ticket, so the panel can show what it cost. */
+  const [runRecords, setRunRecords] = useState<Record<string, AgentRunRecord | null>>({});
 
   // Memoised: a new client per render would retrigger both effects below on
   // every render, reopening the event stream in a loop.
@@ -67,6 +70,7 @@ export function useBoard(token: string) {
         ...current,
         [ticketId]: mergeComments(current[ticketId], detail.comments),
       }));
+      setRunRecords((current) => ({ ...current, [ticketId]: detail.run }));
     },
     [api],
   );
@@ -120,6 +124,12 @@ export function useBoard(token: string) {
         return next;
       });
       setRunStatuses((current) => {
+        if (!(ticketId in current)) return current;
+        const next = { ...current };
+        delete next[ticketId];
+        return next;
+      });
+      setRunRecords((current) => {
         if (!(ticketId in current)) return current;
         const next = { ...current };
         delete next[ticketId];
@@ -206,6 +216,7 @@ export function useBoard(token: string) {
     turnStatus,
     runStatuses,
     comments,
+    runRecords,
     loadComments,
   };
 }
