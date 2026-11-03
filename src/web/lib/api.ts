@@ -491,6 +491,25 @@ export function createApi(token: string) {
       return ((await response.json()) as { comment: Comment }).comment;
     },
 
+    /**
+     * Deletes the ticket with its comments and runs. Its worktree and its
+     * `zelio/<id>` branch stay on disk, so the answer is the card that left.
+     */
+    async deleteTicket(id: string): Promise<Ticket> {
+      const response = await fetch(`/api/tickets/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers,
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not delete the ticket (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { ticket: Ticket }).ticket;
+    },
+
     events(): EventSource {
       return new EventSource(`/api/events?t=${encodeURIComponent(token)}`);
     },

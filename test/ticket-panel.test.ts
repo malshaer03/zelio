@@ -10,7 +10,7 @@ import type {
   RunStatus,
   Ticket,
 } from "../src/web/lib/api.js";
-import { TicketPanel } from "../src/web/components/ticket-panel.js";
+import { TicketPanel, DangerZone } from "../src/web/components/ticket-panel.js";
 
 function ticket(patch: Partial<Ticket> = {}): Ticket {
   return {
@@ -116,7 +116,7 @@ function panel({
   comments?: Comment[];
   currentRun?: RunStatus;
   storedRun?: AgentRunRecord | null;
-  rail?: "comments" | "activity" | "spec";
+  rail?: "comments" | "activity" | "spec" | "settings";
   changes?: DiffSummary | null;
 } = {}) {
   return renderToStaticMarkup(
@@ -176,6 +176,40 @@ describe("the ticket surface", () => {
     }
     // The overview owns status and assignee; the spec rail does not repeat them.
     expect(html).not.toContain('data-ticket-field="Status"');
+  });
+
+  it("puts a fourth rail tab after the spec, headed Settings", () => {
+    const html = panel({ rail: "settings" });
+
+    const spec = html.indexOf('aria-label="Spec"');
+    const settings = html.indexOf('aria-label="Settings"');
+    expect(spec).toBeGreaterThan(-1);
+    expect(settings).toBeGreaterThan(spec);
+    expect(html).toContain("Settings");
+    expect(html).toContain("data-ticket-danger-zone");
+  });
+
+  it("keeps the danger zone to one delete button until it is confirmed", () => {
+    const html = panel({ rail: "settings" });
+    const zone = html.slice(html.indexOf("data-ticket-danger-zone"));
+
+    expect(zone).toContain("Danger zone");
+    expect(zone).toContain("Delete ticket");
+    // One button and no other setting: the danger zone holds nothing else.
+    expect(zone.match(/<button/g) ?? []).toHaveLength(1);
+    expect(zone).not.toContain("Cancel");
+  });
+
+  it("names the ticket in the confirm state and offers a way back", () => {
+    const html = renderToStaticMarkup(
+      createElement(DangerZone, { ticketId: "T-19f1e9fc", initialConfirm: true }),
+    );
+
+    expect(html).toContain("Delete");
+    expect(html).toContain("T-19f1e9fc");
+    expect(html).toContain("data-delete-confirm");
+    expect(html).toContain("Cancel");
+    expect(html).not.toContain("Delete ticket");
   });
 
   it("shows the actual diff as an edited-files card", () => {
