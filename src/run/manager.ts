@@ -1,4 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 
 import { absoluteAttachments } from "../attachments.js";
 import type { AgentRunRecord, Ticket, ZelioDb } from "../db/db.js";
@@ -16,7 +18,12 @@ import {
   worktreeHead,
   type RunFacts,
 } from "./diff.js";
-import { buildTicketPrompt, CODING_AGENT_PROMPT, withExtraInstructions } from "./prompt.js";
+import {
+  buildTicketPrompt,
+  CODING_AGENT_PROMPT,
+  RESUME_PROMPT,
+  withExtraInstructions,
+} from "./prompt.js";
 import { profileFor } from "./profiles.js";
 import type { AgentAction, AgentRun, AgentRuntime, RunStatus } from "./types.js";
 import {
@@ -50,6 +57,14 @@ export interface RunJob {
   retry?: boolean;
   /** A ticket retry rebuilds its prompt; a comment retry keeps the same ask. */
   source?: "ticket" | "comment";
+  /**
+   * The harness session to reopen. Present only on a resume: the job then
+   * continues a conversation instead of starting one, and its prompt is the
+   * continuation, not the ticket brief.
+   */
+  sessionId?: string;
+  /** How many times this attempt has already been resumed, carried forward. */
+  resumes?: number;
 }
 
 interface ActiveRun {
@@ -87,6 +102,14 @@ const outputLine = (value: string): string => {
 
 const tail = (value: string): string =>
   value.trim().split("\n").filter(Boolean).slice(-3).join(" ").slice(0, 500);
+
+/**
+ * How many times one attempt may be resumed before the board stops trying.
+ * A resume is cheap and loses nothing, but a machine that sleeps every few
+ * minutes would otherwise keep the same run alive forever: after this many, the
+ * ticket falls back to the ordinary attempt budget and then to the person.
+ */
+export const MAX_RESUMES = 3;
 
 /**
  * How many times one ticket may be tried, and when the board stops trying.
@@ -143,6 +166,11 @@ export class RunManager {
     private readonly repoRoot = process.cwd(),
   ) {
     this.retry = { ...DEFAULT_RETRY, ...retry };
+  }
+
+  /** Where the harness keeps session files: with the board's own state. */
+  private get sessionDir(): string {
+    return join(this.repoRoot, ".zelio", "sessions");
   }
 
   isRunning(ticketId: string): boolean {
@@ -224,11 +252,16 @@ export class RunManager {
 
   /**
    * The run the restart killed still says `running`, so it is closed as a stall
-   * before anything else: history never shows two live runs for one ticket. The
-   * ticket then gets the next attempt in the same worktree, because the work
-   * already there is what attempt 2 continues. Attempts are not extended by a
-   * restart, and a worktree that cannot be prepared leaves the ticket where it
-   * is with a comment saying why.
+   * before anything else: history never shows two live runs for one ticket.
+   *
+   * What happens next depends on whether the run left a session. With one, the
+   * same attempt is resumed: the agent keeps its conversation, so a restart
+   * costs the interruption and not the work, and the card does not spend an
+   * attempt on a lid closing. Without one - a row from before sessions, or an
+   * attempt that has used its resumes - the ticket falls back to the next cold
+   * attempt in the same worktree, which is what every restart used to do.
+   * Attempts are never extended by a restart, and a worktree that cannot be
+   * prepared leaves the ticket where it is with a comment saying why.
    */
   private async resumeInterrupted(
     ticket: Ticket,
@@ -239,9 +272,14 @@ export class RunManager {
       "the server restarted while this ticket was running; the run never reported a status";
     this.db.markRunStalled(latest.id, restarted);
 
-    if (latest.attempt >= this.retry.maxAttempts) {
-      // The budget is spent. A restart cannot authorize an attempt the policy
-      // does not allow, so the card asks the person instead.
+    const resumes = latest.resume_count;
+    const resumable = Boolean(latest.session_id) && resumes < MAX_RESUMES;
+
+    if (!resumable && latest.attempt >= this.retry.maxAttempts) {
+      // The budget is spent and this run has nothing left to resume. A restart
+      // cannot authorize an attempt the policy does not allow, so the card asks
+      // the person instead. Checked before the worktree: a card that is only
+      // going to be escalated must not pay for a checkout first.
       this.escalate(ticket.id, latest.attempt);
       return null;
     }
@@ -263,6 +301,29 @@ export class RunManager {
 
     const current = this.db.getTicket(ticket.id);
     if (!current || current.state !== "in_progress" || this.active.has(ticket.id)) return null;
+
+    if (resumable) {
+      this.db.addComment({
+        ticket_id: ticket.id,
+        type: "system",
+        author: "zelio",
+        text: `Attempt ${latest.attempt} of ${this.retry.maxAttempts} was interrupted by a server restart. Resuming it from its last turn.`,
+      });
+      try {
+        this.start(ticket, worktree, latest.attempt, {
+          prompt: RESUME_PROMPT,
+          profile: latest.profile ?? ticket.profile ?? "developer",
+          label: "Resumed",
+          retry: true,
+          sessionId: latest.session_id ?? undefined,
+          resumes: resumes + 1,
+        });
+        return this.statuses.get(ticket.id) ?? null;
+      } catch {
+        // The slot went somewhere else in the meantime; the stall badge stands.
+        return null;
+      }
+    }
 
     const started = await this.retryNow(ticket.id, worktree, latest.attempt, undefined, {
       comment: `Attempt ${latest.attempt} of ${this.retry.maxAttempts} was interrupted by a server restart. Retrying in the same worktree.`,
@@ -304,7 +365,14 @@ export class RunManager {
       : emptyWorkflow();
     const snapshot = hasWorkflow(workflow) ? { stage, workflow } : null;
 
-    const record = this.db.startAgentRun(ticket.id, attempt, snapshot);
+    // The row carries the conversation, not just the attempt: a resume is given
+    // the id it already had, and a fresh run seeds one so the next restart has
+    // something to reopen.
+    const record = this.db.startAgentRun(ticket.id, attempt, snapshot, {
+      id: resolvedJob.sessionId ?? null,
+      resumeCount: resolvedJob.resumes ?? 0,
+      profile: resolvedJob.profile,
+    });
     const statusToken = randomBytes(24).toString("hex");
     const basePrompt = resolvedJob.systemPrompt ?? CODING_AGENT_PROMPT;
     // Empty extra prompt must leave the prompt untouched, including "undefined"
@@ -343,12 +411,21 @@ export class RunManager {
         ZELIO_TICKET_TOKEN: statusToken,
       };
       if (this.agentPath) env.PATH = `${this.agentPath}:${process.env.PATH ?? ""}`;
+      // A harness may create its own session directory; making it first costs
+      // one syscall and removes the chance that every run fails on a missing
+      // parent under `.zelio`.
+      const sessionDir = this.sessionDir;
+      mkdirSync(sessionDir, { recursive: true });
       run = this.runtime.spawn(worktree.path, resolvedJob.prompt, {
         env,
         thinking: profile.thinking,
         model: profile.model.trim() || undefined,
         command: profile.harness.trim() || undefined,
         systemPrompt,
+        // The session lives beside the board's database, never in the person's
+        // home directory: a board is one repo, and its conversations go with it.
+        sessionId: record.session_id ?? record.id,
+        sessionDir,
       });
     } catch (cause) {
       const error = cause instanceof Error ? cause.message : "the agent could not start";

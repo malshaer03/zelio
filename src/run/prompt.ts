@@ -89,6 +89,16 @@ function screenshotBrief(attachments: string[]): string[] {
   ];
 }
 
+/**
+ * The prompt a resumed run gets instead of the ticket brief. Its conversation
+ * already holds the brief, the reading and the plan, so repeating them would
+ * ask for exactly the restart this is meant to avoid. It is short on purpose:
+ * the one thing the agent cannot see is that its last turn was cut off.
+ */
+export const RESUME_PROMPT = `Your earlier turn on this ticket was cut off: the process running you was interrupted, because the board restarted or the machine slept. Nothing about the job changed. It is the same ticket, the same worktree and the same branch, and your earlier conversation is loaded.
+
+Continue from the step you were on. Do not re-read the repository from the top, and do not repeat a command whose result you already have: the work in the tree is yours, and a check you had not finished is the only one worth running again. Then finish the ticket the usual way: commit, push, open or update the pull request, leave the done comment, and report the status.`;
+
 export function buildTicketPrompt(
   ticket: Ticket,
   attempt: { number: number; of: number } = { number: 1, of: 1 },
