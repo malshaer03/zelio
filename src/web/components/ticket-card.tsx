@@ -19,7 +19,7 @@ function MetaChip({
     <span
       title={title}
       className={cn(
-        "grid size-8 place-items-center rounded-lg border border-[#ededed] bg-white text-[#8a8a8a]",
+        "grid size-8 place-items-center rounded-lg border border-line bg-field text-ink-faint",
         tone === "danger" && "border-red-200 text-red-500",
         tone === "accent" && "accent-text",
       )}
@@ -113,7 +113,7 @@ export function TicketCard({
                 onMove("review");
               }}
               title="Nothing is running on this card. The worktree and its diff are still here."
-              className="mt-2 rounded-md border border-line-strong/70 bg-white px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-[#f5f5f5] hover:text-ink"
+              className="mt-2 rounded-md border border-line-strong/70 bg-field px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-subtle hover:text-ink"
             >
               Move to review
             </button>

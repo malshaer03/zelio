@@ -21,7 +21,7 @@ export function TopBar({
           type="button"
           title="Star this board"
           aria-label="Star this board"
-          className="grid size-7 shrink-0 place-items-center rounded-md text-ink-faint/80 transition-colors hover:bg-[#f4f4f4] hover:text-ink-soft"
+          className="grid size-7 shrink-0 place-items-center rounded-md text-ink-faint/80 transition-colors hover:bg-subtle hover:text-ink-soft"
         >
           <Star className="size-4" strokeWidth={1.8} />
         </button>
@@ -30,13 +30,13 @@ export function TopBar({
       <div
         role="tablist"
         aria-label="Board view"
-        className="hidden shrink-0 items-center rounded-lg bg-[#f1f1f1] p-1 sm:flex"
+        className="hidden shrink-0 items-center rounded-lg bg-subtle p-1 sm:flex"
       >
         <button
           type="button"
           role="tab"
           aria-selected="true"
-          className="rounded-md bg-white px-3.5 py-1.5 text-[13px] font-semibold text-ink shadow-sm"
+          className="rounded-md bg-field px-3.5 py-1.5 text-[13px] font-semibold text-ink shadow-sm"
         >
           Board
         </button>
@@ -64,7 +64,7 @@ export function TopBar({
             onChange={(event) => onQueryChange(event.target.value)}
             placeholder="Search tasks..."
             aria-label="Search tasks"
-            className="h-10 w-full rounded-lg border border-line bg-[#f7f7f7] pr-3 pl-9 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-line-strong focus:bg-white"
+            className="h-10 w-full rounded-lg border border-line bg-subtle pr-3 pl-9 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-line-strong focus:bg-field"
           />
         </label>
 
@@ -91,7 +91,7 @@ export function TopBar({
           type="button"
           title={connected ? "Board is live" : "Reconnecting to the board"}
           aria-label={connected ? "Board is live" : "Reconnecting to the board"}
-          className="relative grid size-9 place-items-center rounded-lg text-ink-soft transition-colors hover:bg-[#f4f4f4] hover:text-ink"
+          className="relative grid size-9 place-items-center rounded-lg text-ink-soft transition-colors hover:bg-subtle hover:text-ink"
         >
           <Bell className="size-[18px]" strokeWidth={1.8} />
           {!connected && (

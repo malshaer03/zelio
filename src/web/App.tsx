@@ -7,6 +7,7 @@ import { isTextEntry } from "./lib/capture";
 import { useBoard } from "./lib/use-board";
 import { usePage } from "./lib/use-page";
 import { usePanelOpen } from "./lib/use-panel-open";
+import { useTheme } from "./lib/use-theme";
 import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
 import { NewTaskDialog, type TaskTurn } from "./components/new-task";
@@ -44,6 +45,7 @@ export function App() {
 
   const api = useMemo(() => createApi(token), [token]);
   const [page, navigate] = usePage();
+  const { theme, setTheme } = useTheme();
   const [panelOpen, setPanelOpen] = usePanelOpen();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -337,7 +339,7 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => setPanelOpen(true)}
-                    className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+                    className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-subtle hover:text-ink"
                     aria-label="Open orchestrator"
                     aria-expanded={false}
                     title="Open orchestrator"
@@ -356,7 +358,7 @@ export function App() {
         {page === "insights" && <InsightsPage />}
         {page === "integrations" && <IntegrationsPage />}
         {page === "profile" && <ProfilePage />}
-        {page === "settings" && <SettingsPage />}
+        {page === "settings" && <SettingsPage theme={theme} onThemeChange={setTheme} />}
       </div>
 
       {newTaskOpen && (

@@ -6,6 +6,11 @@
 
   --color-canvas: #ffffff;
   --color-surface: #ffffff;
+  /* Inputs and small raised pieces; stays one step away from the panel. */
+  --color-field: #ffffff;
+  /* The quieter counterparts of a card: inset strips and hover washes. */
+  --color-inset: #fafafa;
+  --color-subtle: #f1f1f3;
   --color-ink: #1e1e1e;
   --color-ink-soft: #6b7280;
   --color-ink-faint: #9ca3af;
@@ -15,6 +20,17 @@
   /* The board's one accent, used by New Task and anything that needs a verb. */
   --color-brand: #5046e4;
   --color-brand-hover: #453bd0;
+  --color-brand-soft: #f5f0ff;
+  --color-brand-ink: #6747f3;
+
+  /*
+   * Primary actions are an ink-coloured fill in light mode. Keeping them on
+   * their own token means the fill can invert in dark mode without turning
+   * body text and buttons into the same colour.
+   */
+  --color-action: #1e1e1e;
+  --color-action-hover: #2a2c34;
+  --color-action-ink: #ffffff;
 
   --radius-card: 12px;
 }
@@ -31,8 +47,75 @@
     @apply bg-canvas text-ink font-sans antialiased;
   }
 
+  /*
+   * The theme is an attribute on <html>, written by the inline bootstrap in
+   * index.html before the first paint and kept in sync by use-theme.ts. The
+   * palette below is the only place that decides what dark means; components
+   * ask for semantic colours (surface, field, ink, line) and inherit it.
+   */
+  html[data-theme="dark"] {
+    color-scheme: dark;
+
+    --color-canvas: #0f1115;
+    --color-surface: #171a21;
+    --color-field: #1d212a;
+    --color-inset: #12151b;
+    --color-subtle: #232833;
+    --color-ink: #e7e9ef;
+    --color-ink-soft: #aab1c0;
+    --color-ink-faint: #7f8798;
+    --color-line: #2a303b;
+    --color-line-strong: #3b4352;
+
+    --color-brand: #7c72ff;
+    --color-brand-hover: #9189ff;
+    --color-brand-soft: #242040;
+    --color-brand-ink: #b7aeff;
+
+    --color-action: #e7e9ef;
+    --color-action-hover: #ffffff;
+    --color-action-ink: #14161c;
+
+    /*
+     * Status surfaces use Tailwind's palette directly, and a light red-50 card
+     * in a dark drawer is exactly the flash this feature is meant to remove.
+     * Re-point the shades the app uses at dark equivalents; the saturated
+     * accents (emerald-500 dots, amber-400 stars) are left alone.
+     */
+    --color-red-50: #2a171a;
+    --color-red-200: #5a2a31;
+    --color-red-500: #f87171;
+    --color-red-700: #fca5a5;
+    --color-red-800: #fecaca;
+    --color-red-900: #fecaca;
+    --color-red-950: #fee2e2;
+
+    --color-amber-50: #2a2113;
+    --color-amber-200: #5c4520;
+    --color-amber-300: #7a5a27;
+    --color-amber-700: #fcd34d;
+    --color-amber-800: #fde68a;
+    --color-amber-900: #fef3c7;
+
+    --color-blue-50: #16202e;
+    --color-blue-200: #24415f;
+    --color-blue-700: #93c5fd;
+    --color-blue-950: #dbeafe;
+
+    --color-emerald-50: #12251d;
+    --color-emerald-200: #1f4a37;
+    --color-emerald-700: #6ee7b7;
+    --color-emerald-950: #d1fae5;
+  }
+
   ::selection {
     background: #dfe7ff;
+    color: #111827;
+  }
+
+  html[data-theme="dark"] ::selection {
+    background: #3b3470;
+    color: #f1f2f6;
   }
 }
 
@@ -84,6 +167,56 @@
   --tint-line: #d8f0e4;
   --pill-bg: #2b9767;
   --pill-ink: #ffffff;
+}
+
+/*
+ * Column tints are part of the theme too. The light values above stay exactly
+ * as they are; dark gets its own quiet fills so a purple, red or amber column
+ * still reads as that column without glowing against the canvas.
+ */
+[data-theme="dark"] [data-column] {
+  --accent: #aeb4c2;
+  --column-bg: #181b22;
+  --tint: #1c1f28;
+  --tint-line: #2b303b;
+  --pill-bg: #2b303b;
+  --pill-ink: #e7e9ef;
+}
+
+[data-theme="dark"] [data-column="in_progress"] {
+  --accent: #b7aeff;
+  --column-bg: #171526;
+  --tint: #1c1930;
+  --tint-line: #2d2850;
+  --pill-bg: #7c72ff;
+  --pill-ink: #0f1115;
+}
+
+[data-theme="dark"] [data-column="blocked"] {
+  --accent: #fca5a5;
+  --column-bg: #241619;
+  --tint: #2a171a;
+  --tint-line: #4a242a;
+  --pill-bg: #ef4444;
+  --pill-ink: #0f1115;
+}
+
+[data-theme="dark"] [data-column="review"] {
+  --accent: #fde68a;
+  --column-bg: #241f14;
+  --tint: #2a2113;
+  --tint-line: #4d3b1c;
+  --pill-bg: #f59e0b;
+  --pill-ink: #0f1115;
+}
+
+[data-theme="dark"] [data-column="done"] {
+  --accent: #6ee7b7;
+  --column-bg: #14221c;
+  --tint: #12251d;
+  --tint-line: #1f4a37;
+  --pill-bg: #10b981;
+  --pill-ink: #0f1115;
 }
 
 @utility accent-text {

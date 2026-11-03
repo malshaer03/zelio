@@ -34,8 +34,8 @@ export function TokenGate({
         <h1 className="text-[18px] font-semibold text-ink">Paste your board URL</h1>
         <p className="text-[14px] leading-relaxed text-ink-soft">
           {expired ? "That token was rejected." : "This tab has no token yet."} Run{" "}
-          <code className="rounded bg-[#f1f1f3] px-1 py-0.5 text-[13px]">zelio</code> in your repo
-          and paste the URL it prints — the whole URL works, not just the token.
+          <code className="rounded bg-subtle px-1 py-0.5 text-[13px]">zelio</code> in your repo and
+          paste the URL it prints — the whole URL works, not just the token.
         </p>
 
         <input
@@ -46,14 +46,14 @@ export function TokenGate({
             setInvalid(false);
           }}
           placeholder="http://127.0.0.1:7400/?t=…"
-          className="w-full rounded-md border border-line bg-white px-3 py-2 text-[14px] text-ink outline-none focus:border-ink-faint"
+          className="w-full rounded-md border border-line bg-field px-3 py-2 text-[14px] text-ink outline-none focus:border-ink-faint"
         />
 
         {invalid && <p className="text-[13px] text-red-700">Nothing to use in that.</p>}
 
         <button
           type="submit"
-          className="w-full rounded-md bg-ink px-3 py-2 text-[14px] font-medium text-white"
+          className="w-full rounded-md bg-action px-3 py-2 text-[14px] font-medium text-action-ink"
         >
           Open board
         </button>

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import type { RepoStatus } from "../lib/api";
+import type { Theme } from "../lib/use-theme";
 import { cn } from "../lib/utils";
 
 function PageShell({
@@ -93,9 +94,9 @@ export function ProjectsPage({
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search projects..."
                 aria-label="Search projects"
-                className="h-10 w-full rounded-lg border border-line bg-white pr-14 pl-9 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-line-strong"
+                className="h-10 w-full rounded-lg border border-line bg-field pr-14 pl-9 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-line-strong"
               />
-              <kbd className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 rounded border border-line bg-[#f7f7f7] px-1.5 py-0.5 font-sans text-[10px] text-ink-faint">
+              <kbd className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 rounded border border-line bg-subtle px-1.5 py-0.5 font-sans text-[10px] text-ink-faint">
                 ⌘K
               </kbd>
             </label>
@@ -123,14 +124,14 @@ export function ProjectsPage({
             <ChevronDown className="size-3.5" strokeWidth={1.8} />
           </div>
 
-          <div className="flex items-center gap-0.5 rounded-lg border border-line bg-white p-0.5">
+          <div className="flex items-center gap-0.5 rounded-lg border border-line bg-field p-0.5">
             <button
               type="button"
               aria-label="Grid view"
               aria-pressed={view === "grid"}
               onClick={() => setView("grid")}
               className={`grid size-8 place-items-center rounded-md transition-colors ${
-                view === "grid" ? "bg-[#f1f1f1] text-ink" : "text-ink-faint hover:text-ink"
+                view === "grid" ? "bg-subtle text-ink" : "text-ink-faint hover:text-ink"
               }`}
             >
               <LayoutGrid className="size-4" strokeWidth={1.8} />
@@ -141,7 +142,7 @@ export function ProjectsPage({
               aria-pressed={view === "list"}
               onClick={() => setView("list")}
               className={`grid size-8 place-items-center rounded-md transition-colors ${
-                view === "list" ? "bg-[#f1f1f1] text-ink" : "text-ink-faint hover:text-ink"
+                view === "list" ? "bg-subtle text-ink" : "text-ink-faint hover:text-ink"
               }`}
             >
               <List className="size-4" strokeWidth={1.8} />
@@ -150,7 +151,7 @@ export function ProjectsPage({
         </div>
 
         {!matched ? (
-          <div className="mt-8 flex min-h-[220px] flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-white/50 p-8 text-center">
+          <div className="mt-8 flex min-h-[220px] flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-inset p-8 text-center">
             <Search className="size-5 text-ink-faint" strokeWidth={1.8} />
             <p className="mt-3 text-[13.5px] font-medium text-ink">
               No projects match “{query.trim()}”
@@ -191,7 +192,7 @@ export function ProjectsPage({
                   aria-pressed={starred}
                   aria-label={starred ? "Unstar project" : "Star project"}
                   title={starred ? "Unstar project" : "Star project"}
-                  className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-ink-faint transition-colors hover:bg-[#f5f5f5] hover:text-ink-soft"
+                  className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-ink-faint transition-colors hover:bg-subtle hover:text-ink-soft"
                 >
                   <Star
                     className={`size-4 ${starred ? "fill-amber-400 text-amber-500" : ""}`}
@@ -201,14 +202,15 @@ export function ProjectsPage({
               </div>
 
               <div
-                className="mt-4 flex h-[190px] items-center justify-center rounded-lg border border-line bg-[#fafafa]"
+                className="mt-4 flex h-[190px] items-center justify-center rounded-lg border border-line bg-inset"
                 aria-hidden
                 style={{
-                  backgroundImage: "radial-gradient(circle, #dcdcdc 1px, transparent 1.1px)",
+                  backgroundImage:
+                    "radial-gradient(circle, var(--color-line-strong) 1px, transparent 1.1px)",
                   backgroundSize: "14px 14px",
                 }}
               >
-                <span className="grid size-12 place-items-center rounded-xl border border-line bg-white text-ink shadow-sm">
+                <span className="grid size-12 place-items-center rounded-xl border border-line bg-field text-ink shadow-sm">
                   <FolderGit2 className="size-5" strokeWidth={1.8} />
                 </span>
               </div>
@@ -229,7 +231,7 @@ export function ProjectsPage({
               </div>
             </article>
 
-            <div className="flex min-h-[280px] flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-white/50 p-6 text-center">
+            <div className="flex min-h-[280px] flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-inset p-6 text-center">
               <span className="grid size-10 place-items-center rounded-xl bg-surface text-ink-faint shadow-sm">
                 <Plus className="size-5" strokeWidth={1.8} />
               </span>
@@ -244,9 +246,9 @@ export function ProjectsPage({
             <button
               type="button"
               onClick={onOpenBoard}
-              className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[#fafafa]"
+              className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-subtle"
             >
-              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-[#f5f0ff] text-[#6747f3]">
+              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand-ink">
                 <FolderGit2 className="size-4" strokeWidth={1.8} />
               </span>
               <span className="min-w-0 flex-1">
@@ -300,7 +302,7 @@ export function InsightsPage() {
         ))}
       </div>
 
-      <div className="mt-6 flex min-h-[280px] flex-col items-center justify-center rounded-2xl border border-dashed border-line-strong bg-white/50 p-8 text-center">
+      <div className="mt-6 flex min-h-[280px] flex-col items-center justify-center rounded-2xl border border-dashed border-line-strong bg-inset p-8 text-center">
         <span className="grid size-11 place-items-center rounded-xl bg-surface text-ink-faint shadow-sm">
           <ChartNoAxesColumnIncreasing className="size-5" strokeWidth={1.8} />
         </span>
@@ -352,13 +354,13 @@ export function IntegrationsPage() {
           return (
             <article key={item.name} className="rounded-2xl border border-line bg-surface p-5">
               <div className="flex items-start gap-3">
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#f5f5f5] text-ink-soft">
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-subtle text-ink-soft">
                   <Icon className="size-5" strokeWidth={1.8} />
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-[14px] font-semibold text-ink">{item.name}</h2>
-                    <span className="rounded-full bg-[#f5f5f5] px-2 py-0.5 text-[10px] font-semibold text-ink-soft">
+                    <span className="rounded-full bg-subtle px-2 py-0.5 text-[10px] font-semibold text-ink-soft">
                       {item.status}
                     </span>
                   </div>
@@ -384,7 +386,7 @@ export function ProfilePage() {
       <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
         <div className="rounded-2xl border border-line bg-surface p-6">
           <div className="flex items-center gap-4">
-            <span className="grid size-14 place-items-center rounded-2xl bg-[#f5f0ff] text-[22px] font-bold text-[#6747f3]">
+            <span className="grid size-14 place-items-center rounded-2xl bg-brand-soft text-[22px] font-bold text-brand-ink">
               Z
             </span>
             <div>
@@ -400,7 +402,7 @@ export function ProfilePage() {
             <ReadOnlyField label="Board" value="Main Board" />
           </div>
 
-          <p className="mt-6 rounded-lg bg-[#fafafa] px-3 py-2.5 text-[12px] leading-relaxed text-ink-faint">
+          <p className="mt-6 rounded-lg bg-inset px-3 py-2.5 text-[12px] leading-relaxed text-ink-faint">
             Editing is not wired to a profile store yet. This page is the shell for it.
           </p>
         </div>
@@ -425,15 +427,39 @@ export function ProfilePage() {
   );
 }
 
-export function SettingsPage() {
+export interface SettingsPageProps {
+  /** Supplied by App so the whole board shares one live theme. */
+  theme?: Theme;
+  onThemeChange?: (theme: Theme) => void;
+}
+
+export function SettingsPage({
+  theme = "light",
+  onThemeChange = () => undefined,
+}: SettingsPageProps) {
   return (
     <PageShell
       eyebrow="Settings"
       title="Board settings"
-      description="Notifications, run limits, and the one destructive action that needs a terminal."
+      description="The theme, notifications, run limits, and the one destructive action that needs a terminal."
     >
-      <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[12.5px] text-amber-800">
-        These controls are a preview. Changes are local to this page and are not persisted yet.
+      <section
+        data-theme={theme}
+        className="rounded-2xl border border-line bg-surface p-5"
+        aria-labelledby="appearance-title"
+      >
+        <h2 id="appearance-title" className="text-[14px] font-semibold text-ink">
+          Appearance
+        </h2>
+        <p className="mt-1 text-[12.5px] text-ink-soft">
+          Light or dark, across the board, the ticket drawer, and every panel.
+        </p>
+        <ThemeSwitch theme={theme} onChange={onThemeChange} />
+      </section>
+
+      <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[12.5px] text-amber-800">
+        The notification and agent-run controls below are a preview. Changes there are local to this
+        page and are not persisted yet.
       </div>
 
       <div className="mt-4 space-y-4">
@@ -486,7 +512,7 @@ export function SettingsPage() {
               type="button"
               disabled
               title="Use `zelio reset` in the terminal"
-              className="cursor-not-allowed rounded-lg border border-red-200 bg-white px-3 py-1.5 text-[12.5px] font-medium text-red-700 opacity-60"
+              className="cursor-not-allowed rounded-lg border border-red-200 bg-field px-3 py-1.5 text-[12.5px] font-medium text-red-700 opacity-60"
             >
               Reset board
             </button>
@@ -506,8 +532,65 @@ function ReadOnlyField({ label, value }: { label: string; value: string }) {
       <input
         readOnly
         value={value}
-        className="mt-1 w-full rounded-lg border border-line bg-[#fafafa] px-3 py-2 text-[12.5px] text-ink outline-none"
+        className="mt-1 w-full rounded-lg border border-line bg-inset px-3 py-2 text-[12.5px] text-ink outline-none"
       />
+    </label>
+  );
+}
+
+/**
+ * The theme setting is a real persisted choice, so it is a real checkbox: Tab
+ * reaches it, Space toggles it natively, and Enter does the same through the
+ * key handler. The label is the words "Dark theme", not a tooltip.
+ */
+export function ThemeSwitch({
+  theme,
+  onChange,
+}: {
+  theme: Theme;
+  onChange: (theme: Theme) => void;
+}) {
+  const dark = theme === "dark";
+  const toggle = () => onChange(dark ? "light" : "dark");
+
+  return (
+    <label className="mt-4 flex cursor-pointer items-center justify-between gap-4">
+      <span className="min-w-0">
+        <span className="block text-[12.5px] font-medium text-ink">Dark theme</span>
+        <span className="mt-0.5 block text-[11.5px] leading-snug text-ink-faint">
+          Remembered after reloads and restarts.
+        </span>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        aria-label="Dark theme"
+        aria-checked={dark}
+        checked={dark}
+        onChange={(event) => onChange(event.target.checked ? "dark" : "light")}
+        onKeyDown={(event) => {
+          // Native checkboxes toggle on Space; Enter is expected just as often.
+          if (event.key !== "Enter") return;
+          event.preventDefault();
+          toggle();
+        }}
+        className="peer sr-only"
+      />
+      <span
+        aria-hidden
+        className={cn(
+          "relative h-6 w-10 shrink-0 rounded-full transition-colors",
+          "peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-brand",
+          dark ? "bg-brand" : "bg-line-strong",
+        )}
+      >
+        <span
+          className={cn(
+            "absolute top-0.5 left-0.5 size-5 rounded-full bg-canvas shadow-sm transition-transform",
+            dark && "translate-x-4",
+          )}
+        />
+      </span>
     </label>
   );
 }
@@ -536,12 +619,12 @@ function ToggleRow({
         onClick={() => setOn((current) => !current)}
         className={cn(
           "relative h-6 w-10 shrink-0 rounded-full transition-colors",
-          on ? "bg-ink" : "bg-[#d9d9d9]",
+          on ? "bg-action" : "bg-line-strong",
         )}
       >
         <span
           className={cn(
-            "absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow-sm transition-transform",
+            "absolute top-0.5 left-0.5 size-5 rounded-full bg-field shadow-sm transition-transform",
             on && "translate-x-4",
           )}
         />

@@ -184,7 +184,7 @@ export function PlanPanel({
       aria-label="Orchestrator"
     >
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
-        <span className="grid size-6 place-items-center rounded-md bg-[#f1f1f3]">
+        <span className="grid size-6 place-items-center rounded-md bg-subtle">
           <Sparkles className="size-3.5 text-ink-soft" />
         </span>
         <h2 className="text-[13.5px] font-semibold text-ink">Orchestrator</h2>
@@ -193,7 +193,7 @@ export function PlanPanel({
           type="button"
           onClick={onReset}
           disabled={messages.length === 0}
-          className="ml-auto flex items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] text-ink-soft hover:bg-[#f1f1f3] disabled:opacity-40"
+          className="ml-auto flex items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] text-ink-soft hover:bg-subtle disabled:opacity-40"
         >
           <MessageSquarePlus className="size-3.5" />
           New chat
@@ -206,7 +206,7 @@ export function PlanPanel({
         <button
           type="button"
           onClick={onMinimize}
-          className="rounded-md p-1 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+          className="rounded-md p-1 text-ink-faint hover:bg-subtle hover:text-ink"
           aria-label="Minimize orchestrator"
           title="Minimize"
         >
@@ -253,7 +253,7 @@ export function PlanPanel({
       )}
 
       <footer className="shrink-0 border-t border-line p-2.5">
-        <div className="rounded-2xl border border-line bg-white p-2 transition-colors focus-within:border-ink-faint">
+        <div className="rounded-2xl border border-line bg-field p-2 transition-colors focus-within:border-ink-faint">
           <textarea
             ref={input}
             value={draft}
@@ -271,7 +271,7 @@ export function PlanPanel({
             className="w-full resize-none bg-transparent px-1 py-1 text-[13.5px] text-ink outline-none placeholder:text-ink-faint"
           />
           <div className="flex items-center gap-2 px-1 pt-1">
-            <span className="shrink-0 whitespace-nowrap rounded-full bg-[#f1f1f3] px-1.5 py-0.5 text-[11px] font-medium text-ink-soft">
+            <span className="shrink-0 whitespace-nowrap rounded-full bg-subtle px-1.5 py-0.5 text-[11px] font-medium text-ink-soft">
               {repo?.name ?? "repo"}
             </span>
             <span className="min-w-0 truncate text-[11.5px] text-ink-faint">
@@ -290,7 +290,7 @@ export function PlanPanel({
                 onClick={send}
                 disabled={busy || !draft.trim()}
                 aria-label="Send"
-                className="grid size-7 place-items-center rounded-full bg-ink text-white disabled:opacity-30"
+                className="grid size-7 place-items-center rounded-full bg-action text-action-ink disabled:opacity-30"
               >
                 {busy ? (
                   <Loader2 className="size-3.5 animate-spin" />
@@ -411,7 +411,7 @@ export function DraftReview({
           <button
             type="button"
             onClick={onClose}
-            className="ml-auto grid size-7 place-items-center rounded-md text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+            className="ml-auto grid size-7 place-items-center rounded-md text-ink-faint hover:bg-subtle hover:text-ink"
             aria-label="Close review"
           >
             <X className="size-4" />
@@ -447,7 +447,7 @@ export function DraftReview({
             type="button"
             disabled={saving || checked.size === 0}
             onClick={() => void onConfirm()}
-            className="ml-auto rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-white disabled:opacity-40"
+            className="ml-auto rounded-md bg-action px-3 py-1.5 text-[13px] font-medium text-action-ink disabled:opacity-40"
           >
             {saving ? "Creating…" : `Confirm ${checked.size || ""}`.trim()}
           </button>
@@ -461,7 +461,7 @@ export function DraftReview({
 function EmptyState({ onStart }: { onStart: () => void }) {
   return (
     <div className="flex h-full flex-col items-center justify-center px-8 text-center">
-      <span className="grid size-14 place-items-center rounded-full bg-[#f1f1f3]">
+      <span className="grid size-14 place-items-center rounded-full bg-subtle">
         <Sparkles className="size-6 text-ink-soft" />
       </span>
       <h3 className="mt-4 text-[16px] font-semibold text-ink">Hand me a goal</h3>
@@ -471,7 +471,7 @@ function EmptyState({ onStart }: { onStart: () => void }) {
       <button
         type="button"
         onClick={onStart}
-        className="mt-4 rounded-full border border-line px-3.5 py-1.5 text-[13px] font-medium text-ink hover:bg-[#f1f1f3]"
+        className="mt-4 rounded-full border border-line px-3.5 py-1.5 text-[13px] font-medium text-ink hover:bg-subtle"
       >
         Describe what to build
       </button>
@@ -570,14 +570,14 @@ export function PlanningQuestions({
                   aria-pressed={picked}
                   onClick={() => setChosen((current) => ({ ...current, [question.id]: option.id }))}
                   className={cn(
-                    "block w-full rounded-md border bg-white px-2 py-1.5 text-left transition-colors",
+                    "block w-full rounded-md border bg-field px-2 py-1.5 text-left transition-colors",
                     picked ? "border-ink-faint" : "border-line hover:border-ink-faint",
                   )}
                 >
                   <span className="flex items-center gap-1.5 text-[12.5px] text-ink">
                     {option.label}
                     {option.recommended && (
-                      <span className="rounded bg-[#f1f1f3] px-1 py-0.5 text-[10px] font-medium text-ink-soft">
+                      <span className="rounded bg-subtle px-1 py-0.5 text-[10px] font-medium text-ink-soft">
                         Recommended
                       </span>
                     )}
@@ -597,14 +597,14 @@ export function PlanningQuestions({
           type="button"
           disabled={!enough}
           onClick={() => onAnswer(payload.text, payload.answers)}
-          className="rounded-md bg-ink px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-30"
+          className="rounded-md bg-action px-2.5 py-1 text-[12px] font-medium text-action-ink disabled:opacity-30"
         >
           Send answers
         </button>
         <button
           type="button"
           onClick={onSkip}
-          className="rounded-md px-2 py-1 text-[12px] text-ink-soft hover:bg-[#f1f1f3]"
+          className="rounded-md px-2 py-1 text-[12px] text-ink-soft hover:bg-subtle"
         >
           {SKIP_ANSWER}
         </button>
@@ -631,7 +631,7 @@ export function DraftsButton({
     <button
       type="button"
       onClick={onOpen}
-      className="relative flex items-center gap-1 rounded-full border border-line px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-[#f1f1f3] hover:text-ink"
+      className="relative flex items-center gap-1 rounded-full border border-line px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-subtle hover:text-ink"
       aria-label={`Review ${count} draft${count === 1 ? "" : "s"}`}
       title="Review drafts"
       data-unseen={unseen ? "true" : undefined}
@@ -646,7 +646,10 @@ export function DraftsButton({
             className="drafts-pulse pointer-events-none absolute inset-0 rounded-full"
             aria-hidden
           />
-          <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-ink" aria-hidden />
+          <span
+            className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-action"
+            aria-hidden
+          />
         </>
       )}
     </button>
@@ -679,7 +682,7 @@ export function Turn({ message }: { message: ChatMessage }) {
   if (message.role === "user") {
     return (
       <div className="flex justify-end">
-        <p className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-[#f1f1f3] px-3 py-2 text-[13px] leading-relaxed text-ink">
+        <p className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-subtle px-3 py-2 text-[13px] leading-relaxed text-ink">
           {message.content}
         </p>
       </div>
@@ -734,7 +737,7 @@ export function CardRow({
           checked={checked}
           disabled={blocked}
           onChange={onToggle}
-          className="mt-1.5 size-3.5 accent-black"
+          className="mt-1.5 size-3.5 accent-brand"
         />
         <div className="min-w-0 flex-1 space-y-1.5">
           <Field value={card.title} onChange={(title) => onChange({ title })} size="title" />
@@ -779,7 +782,7 @@ export function CardRow({
            * needs no second look, an assumption is the reason to look at all.
            */}
           {card.decided.length > 0 && (
-            <div className="rounded border border-line bg-white px-2 py-1.5">
+            <div className="rounded border border-line bg-field px-2 py-1.5">
               <p className="text-[11.5px] font-medium text-ink-soft">You chose</p>
               <ul className="mt-0.5 space-y-0.5 text-[12px] leading-snug text-ink-soft">
                 {card.decided.map((entry, index) => (
@@ -803,7 +806,7 @@ export function CardRow({
         <button
           type="button"
           onClick={onRemove}
-          className="grid size-6 shrink-0 place-items-center rounded-md text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+          className="grid size-6 shrink-0 place-items-center rounded-md text-ink-faint hover:bg-subtle hover:text-ink"
           aria-label={`Drop ${card.title}`}
           title="Drop this card"
         >
@@ -828,7 +831,7 @@ function Field({
   size?: "title";
 }) {
   const shared =
-    "w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-ink outline-none hover:border-line focus:border-ink-faint focus:bg-white";
+    "w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-ink outline-none hover:border-line focus:border-ink-faint focus:bg-field";
 
   return (
     <label className="block">

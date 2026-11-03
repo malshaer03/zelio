@@ -264,7 +264,7 @@ export function NewTaskDialog({
         className="flex max-h-[78vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-xl"
       >
         <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4">
-          <span className="grid size-6 place-items-center rounded-md bg-[#f1f1f3]">
+          <span className="grid size-6 place-items-center rounded-md bg-subtle">
             <Sparkles className="size-3.5 text-ink-soft" />
           </span>
           <h2 className="text-[13.5px] font-semibold text-ink">{heading(stage, cards.length)}</h2>
@@ -276,7 +276,7 @@ export function NewTaskDialog({
           <button
             type="button"
             onClick={onClose}
-            className="ml-auto grid size-7 place-items-center rounded-md text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+            className="ml-auto grid size-7 place-items-center rounded-md text-ink-faint hover:bg-subtle hover:text-ink"
             aria-label="Close new task"
           >
             <X className="size-4" />
@@ -389,7 +389,7 @@ export function NewTaskDialog({
                 type="button"
                 disabled={stuck || !text.trim()}
                 onClick={() => void start()}
-                className="ml-auto rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-white disabled:opacity-30"
+                className="ml-auto rounded-md bg-action px-3 py-1.5 text-[13px] font-medium text-action-ink disabled:opacity-30"
               >
                 Start
               </button>
@@ -402,7 +402,7 @@ export function NewTaskDialog({
                 type="button"
                 disabled={at === 0 || stuck}
                 onClick={() => setAt((current) => Math.max(0, current - 1))}
-                className="flex items-center gap-1 rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-[#f1f1f3] disabled:opacity-30"
+                className="flex items-center gap-1 rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-subtle disabled:opacity-30"
               >
                 <ArrowLeft className="size-3.5" />
                 Back
@@ -413,7 +413,7 @@ export function NewTaskDialog({
                 type="button"
                 disabled={stuck}
                 onClick={() => void answer(true)}
-                className="rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-[#f1f1f3] disabled:opacity-30"
+                className="rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-subtle disabled:opacity-30"
                 title="Send the rest of the answers and let the planner choose"
               >
                 Not sure
@@ -422,7 +422,7 @@ export function NewTaskDialog({
                 type="button"
                 disabled={stuck}
                 onClick={next}
-                className="ml-auto flex items-center gap-1 rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-white disabled:opacity-30"
+                className="ml-auto flex items-center gap-1 rounded-md bg-action px-3 py-1.5 text-[13px] font-medium text-action-ink disabled:opacity-30"
               >
                 {last ? "Continue" : "Next"}
                 <ArrowRight className="size-3.5" />
@@ -441,7 +441,7 @@ export function NewTaskDialog({
                 type="button"
                 disabled={stuck}
                 onClick={() => void discard()}
-                className="ml-auto flex items-center gap-1 rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-[#f1f1f3] disabled:opacity-30"
+                className="ml-auto flex items-center gap-1 rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-subtle disabled:opacity-30"
               >
                 <Trash2 className="size-3.5" />
                 Discard
@@ -450,7 +450,7 @@ export function NewTaskDialog({
                 type="button"
                 disabled={stuck || cards.length === 0 || missing.length > 0}
                 onClick={() => void confirm()}
-                className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-white disabled:opacity-30"
+                className="rounded-md bg-action px-3 py-1.5 text-[13px] font-medium text-action-ink disabled:opacity-30"
               >
                 {working ? "Creating…" : "Confirm"}
               </button>
@@ -464,7 +464,7 @@ export function NewTaskDialog({
                 type="button"
                 disabled={stuck}
                 onClick={() => setStage("describe")}
-                className="ml-auto rounded-md border border-line px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-[#f1f1f3] disabled:opacity-30"
+                className="ml-auto rounded-md border border-line px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-subtle disabled:opacity-30"
               >
                 Rewrite it
               </button>
@@ -534,7 +534,7 @@ export function QuestionStep({
               aria-pressed={picked}
               onClick={() => onPick(option.id)}
               className={cn(
-                "flex w-full items-start gap-2 rounded-md border bg-white px-2.5 py-1.5 text-left transition-colors",
+                "flex w-full items-start gap-2 rounded-md border bg-field px-2.5 py-1.5 text-left transition-colors",
                 picked ? "border-ink-faint" : "border-line hover:border-ink-faint",
               )}
             >
@@ -546,7 +546,7 @@ export function QuestionStep({
                 <span className="flex items-center gap-1.5 text-[13px] text-ink">
                   {option.label}
                   {option.recommended && (
-                    <span className="rounded bg-[#f1f1f3] px-1 py-0.5 text-[10px] font-medium text-ink-soft">
+                    <span className="rounded bg-subtle px-1 py-0.5 text-[10px] font-medium text-ink-soft">
                       Recommended
                     </span>
                   )}
@@ -573,7 +573,7 @@ export function QuestionStep({
             onNext();
           }}
           className={cn(
-            "mt-0.5 w-full rounded-md border bg-white px-2.5 py-1.5 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint",
+            "mt-0.5 w-full rounded-md border bg-field px-2.5 py-1.5 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint",
             typed ? "border-ink-faint" : "border-line focus:border-ink-faint",
           )}
         />
@@ -691,7 +691,7 @@ function Field({
   onChange: (value: string) => void;
 }) {
   const className =
-    "w-full resize-none rounded-md border border-line bg-white px-2 py-1.5 text-[12.5px] leading-snug text-ink outline-none focus:border-ink-faint";
+    "w-full resize-none rounded-md border border-line bg-field px-2 py-1.5 text-[12.5px] leading-snug text-ink outline-none focus:border-ink-faint";
 
   return (
     <label className="block space-y-0.5">

@@ -4,6 +4,26 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Zelio</title>
+    <!--
+      Paint the stored theme before React (and, in dev, before the stylesheet)
+      can show a light frame. The key and values match src/web/lib/use-theme.ts.
+      Storage can throw in a privacy-restricted browser; light is the fallback.
+    -->
+    <script>
+      (() => {
+        try {
+          const stored = window.localStorage.getItem("zelio.theme");
+          if (stored === "dark") {
+            document.documentElement.dataset.theme = "dark";
+            document.documentElement.style.backgroundColor = "#0f1115";
+          } else if (stored === "light") {
+            document.documentElement.dataset.theme = "light";
+          }
+        } catch {
+          // A browser that blocks localStorage still gets the light default.
+        }
+      })();
+    </script>
   </head>
   <body class="h-full">
     <div id="root" class="h-full"></div>

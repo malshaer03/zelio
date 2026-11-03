@@ -37,7 +37,7 @@ export function Sidebar({
           type="button"
           onClick={() => onNavigate("board")}
           aria-label="Zelio home"
-          className="grid size-10 place-items-center rounded-xl text-ink transition-colors hover:bg-[#f5f5f5]"
+          className="grid size-10 place-items-center rounded-xl text-ink transition-colors hover:bg-subtle"
         >
           <Box className="size-7" strokeWidth={2.2} />
         </button>
@@ -59,17 +59,17 @@ export function Sidebar({
           onClick={() => onNavigate("profile")}
           aria-label="Profile"
           aria-current={page === "profile" ? "page" : undefined}
-          className="group relative mt-auto grid size-9 place-items-center rounded-full bg-[#e9e3ff] text-[12px] font-bold text-[#6747f3]"
+          className="group relative mt-auto grid size-9 place-items-center rounded-full bg-brand-soft text-[12px] font-bold text-brand-ink"
         >
           Z
           <span
             className={cn(
-              "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-white",
+              "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-surface",
               connected ? "bg-emerald-500" : "bg-amber-400",
             )}
             title={connected ? "Board is live" : "Reconnecting to the board"}
           />
-          <span className="pointer-events-none absolute top-1/2 left-[calc(100%+12px)] z-50 hidden -translate-y-1/2 rounded-lg bg-ink px-2.5 py-1.5 text-[11.5px] font-medium whitespace-nowrap text-white shadow-lg group-hover:block">
+          <span className="pointer-events-none absolute top-1/2 left-[calc(100%+12px)] z-50 hidden -translate-y-1/2 rounded-lg bg-action px-2.5 py-1.5 text-[11.5px] font-medium whitespace-nowrap text-action-ink shadow-lg group-hover:block">
             Profile
           </span>
         </button>
@@ -97,11 +97,11 @@ function RailButton({
       aria-current={active ? "page" : undefined}
       className={cn(
         "group relative grid size-10 place-items-center rounded-xl transition-colors",
-        active ? "bg-[#f1f1f1] text-ink" : "text-ink-faint hover:bg-[#f7f7f7] hover:text-ink-soft",
+        active ? "bg-subtle text-ink" : "text-ink-faint hover:bg-subtle hover:text-ink-soft",
       )}
     >
       <Icon className="size-[19px]" strokeWidth={1.8} />
-      <span className="pointer-events-none absolute top-1/2 left-[calc(100%+12px)] z-50 hidden -translate-y-1/2 rounded-lg bg-ink px-2.5 py-1.5 text-[11.5px] font-medium whitespace-nowrap text-white shadow-lg group-hover:block">
+      <span className="pointer-events-none absolute top-1/2 left-[calc(100%+12px)] z-50 hidden -translate-y-1/2 rounded-lg bg-action px-2.5 py-1.5 text-[11.5px] font-medium whitespace-nowrap text-action-ink shadow-lg group-hover:block">
         {label}
       </span>
     </button>

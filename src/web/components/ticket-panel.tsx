@@ -305,7 +305,7 @@ export function TicketPanel({
         <button
           type="button"
           onClick={onClose}
-          className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+          className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full text-ink-faint hover:bg-subtle hover:text-ink"
           aria-label="Close ticket panel"
         >
           <X className="size-5" />
@@ -337,7 +337,7 @@ export function TicketPanel({
               className={cn(
                 "relative flex shrink-0 items-center gap-1.5 pt-1 pb-2.5 text-[11px] font-semibold tracking-[0.08em] uppercase transition-colors",
                 active
-                  ? "text-[#5b3df5] after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-[#5b3df5]"
+                  ? "text-brand-ink after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-brand-ink"
                   : "text-ink-faint hover:text-ink-soft",
               )}
             >
@@ -346,7 +346,7 @@ export function TicketPanel({
                 <span
                   className={cn(
                     "rounded-full px-1.5 py-0.5 text-[10px] tabular-nums",
-                    active ? "bg-[#eeeaff] text-[#5b3df5]" : "bg-[#f1f1f3] text-ink-faint",
+                    active ? "bg-brand-soft text-brand-ink" : "bg-subtle text-ink-faint",
                   )}
                 >
                   {item.count}
@@ -394,13 +394,13 @@ function OverviewTab({
       <dl className="grid grid-cols-2 gap-x-5 gap-y-5">
         <Fact label="Assignee">
           <span className="flex items-center gap-2">
-            <span className="size-4 rounded-full bg-[#6d4aff]" aria-hidden />
+            <span className="size-4 rounded-full bg-brand" aria-hidden />
             {ticket.profile ?? "Unassigned"}
           </span>
         </Fact>
         <Fact label="Timeline">{timeline}</Fact>
         <Fact label="Branch">
-          <span className="font-mono text-[12.5px] text-[#5b3df5]">zelio/{ticket.id}</span>
+          <span className="font-mono text-[12.5px] text-brand-ink">zelio/{ticket.id}</span>
         </Fact>
         <Fact label="Files">{files.length} predicted</Fact>
       </dl>
