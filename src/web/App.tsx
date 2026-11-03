@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronsLeft } from "lucide-react";
 import type { ChatMessage, DraftCard, Plan, PlanAnswer } from "../orchestrator/types.js";
+import {
+  emptyWorkflow,
+  hasWorkflow,
+  type StageWorkflow,
+  type WorkflowStage,
+} from "../run/workflow.js";
 
 import {
   createApi,
@@ -27,12 +33,14 @@ import {
   ProfilePage,
   SettingsPage,
   ProjectsPage,
+  WorkflowsPage,
 } from "./components/pages";
 import { PlanPanel } from "./components/plan-panel";
 import { Sidebar } from "./components/sidebar";
 import { TicketDrawer } from "./components/ticket-panel";
 import { TokenGate } from "./components/token-gate";
 import { TopBar } from "./components/top-bar";
+import { WorkflowEditor } from "./components/workflow-editor";
 
 /**
  * Temporarily off while the board design is being tested. The panel and its
@@ -88,6 +96,9 @@ export function App() {
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  /** Standing instructions, keyed by stage. An empty object means board defaults. */
+  const [workflows, setWorkflows] = useState<Partial<Record<WorkflowStage, StageWorkflow>>>({});
+  const [workflowStage, setWorkflowStage] = useState<WorkflowStage | null>(null);
 
   useEffect(() => {
     if (!token) return;
@@ -166,6 +177,40 @@ export function App() {
       live = false;
     };
   }, [api, token]);
+
+  // Standing instructions are config: one read at startup, then kept in step by
+  // the save below. There is no event stream for them and no reason for one.
+  useEffect(() => {
+    if (!token) return;
+    let live = true;
+    api
+      .workflows()
+      .then((loaded) => {
+        if (live) setWorkflows(loaded ?? {});
+      })
+      .catch(() => {
+        // An empty map is the board default; saving surfaces the real error.
+      });
+    return () => {
+      live = false;
+    };
+  }, [api, token]);
+
+  const stageWorkflow = (stage: WorkflowStage): StageWorkflow =>
+    workflows[stage] ?? emptyWorkflow();
+
+  /**
+   * Config, not board state: the server returns what it stored, and the column
+   * marker changes only after that answer. A failed save leaves the old value.
+   */
+  const saveWorkflow = async (
+    stage: WorkflowStage,
+    next: StageWorkflow,
+  ): Promise<StageWorkflow> => {
+    const saved = await api.saveWorkflow(stage, next);
+    setWorkflows((current) => ({ ...current, [stage]: saved }));
+    return saved;
+  };
 
   // The repo map is built at startup, and rebuilt when a turn finds the commit
   // moved. Poll while either is possible: a rebuild during a message is exactly
@@ -452,6 +497,14 @@ export function App() {
                     onSelect={openTicket}
                     onNewTask={() => setNewTaskOpen(true)}
                     onMove={move}
+                    workflow={
+                      column.id === "in_progress" ? stageWorkflow("in_progress") : undefined
+                    }
+                    onEditWorkflow={
+                      column.id === "in_progress"
+                        ? () => setWorkflowStage("in_progress")
+                        : undefined
+                    }
                   />
                 ))}
               </main>
@@ -493,6 +546,12 @@ export function App() {
         )}
 
         {page === "projects" && <ProjectsPage repo={repo} onOpenBoard={() => navigate("board")} />}
+        {page === "workflows" && (
+          <WorkflowsPage
+            workflow={stageWorkflow("in_progress")}
+            onEdit={() => setWorkflowStage("in_progress")}
+          />
+        )}
         {page === "insights" && <InsightsPage api={api} />}
         {page === "integrations" && <IntegrationsPage />}
         {page === "agents" && <AgentsPage api={api} />}
@@ -505,6 +564,7 @@ export function App() {
           busy={planning || turnStatus !== null}
           status={turnStatus}
           indexing={Boolean(repo?.indexing)}
+          workflow={stageWorkflow("in_progress")}
           onStart={startTask}
           onAnswer={answerTask}
           onConfirm={confirmTask}
@@ -514,12 +574,23 @@ export function App() {
         />
       )}
 
+      {workflowStage && (
+        <WorkflowEditor
+          stage={workflowStage}
+          workflow={stageWorkflow(workflowStage)}
+          saved={hasWorkflow(stageWorkflow(workflowStage))}
+          onSave={(next) => saveWorkflow(workflowStage, next)}
+          onClose={() => setWorkflowStage(null)}
+        />
+      )}
+
       {selectedTicket && (
         <TicketDrawer
           key={selectedTicket.id}
           ticket={selectedTicket}
           comments={comments[selectedTicket.id] ?? []}
           run={runStatuses[selectedTicket.id]}
+          workflow={stageWorkflow("in_progress")}
           runRecord={runRecords[selectedTicket.id]}
           diff={ticketDiff}
           profiles={profiles}

@@ -11,6 +11,14 @@ import {
 import { buildTicketPrompt, CODING_AGENT_PROMPT, withExtraInstructions } from "./prompt.js";
 import { profileFor } from "./profiles.js";
 import type { AgentRun, AgentRuntime, RunStatus } from "./types.js";
+import {
+  buildRunSystemPrompt,
+  emptyWorkflow,
+  hasWorkflow,
+  workflowSummary,
+  type StageWorkflow,
+  type WorkflowStage,
+} from "./workflow.js";
 import type { Worktree } from "./worktree.js";
 
 export class RunAlreadyActiveError extends Error {
@@ -189,6 +197,9 @@ export class RunManager {
         attempts: this.retry.maxAttempts,
         tail: [],
         error: failed ? (latest?.error ?? error) : (record?.error ?? error),
+        ...(latest?.workflow && latest.workflow_stage
+          ? { workflow: workflowSummary(latest.workflow_stage, latest.workflow) }
+          : {}),
       };
       this.statuses.set(ticket.id, status);
       adopted.push(status);
@@ -264,18 +275,34 @@ export class RunManager {
       source: "ticket",
     };
 
-    const record = this.db.startAgentRun(ticket.id, attempt);
-    const statusToken = randomBytes(24).toString("hex");
     // A stored row wins, so an edit on the Agents page is what the next run
     // actually uses. The static profile is only the fallback for a name that
     // predates the table.
     const profile = this.db.getProfile(resolvedJob.profile) ?? profileFor(resolvedJob.profile);
+
+    // The workflow belongs to the stage, not to the ticket. Every writer run in
+    // In Progress gets it: a first start, a retry, an unblock, a send-back, and
+    // a mention. A reviewer is read-only and keeps its own prompt.
+    const stage: WorkflowStage = "in_progress";
+    const workflow: StageWorkflow = profile.touchesRepo
+      ? this.db.getStageWorkflow(stage)
+      : emptyWorkflow();
+    const snapshot = hasWorkflow(workflow) ? { stage, workflow } : null;
+
+    const record = this.db.startAgentRun(ticket.id, attempt, snapshot);
+    const statusToken = randomBytes(24).toString("hex");
     const basePrompt = resolvedJob.systemPrompt ?? CODING_AGENT_PROMPT;
     // Empty extra prompt must leave the prompt untouched, including "undefined"
     // so the runtime applies its own default exactly as before.
-    const systemPrompt = profile.extraPrompt.trim()
+    const profilePrompt = profile.extraPrompt.trim()
       ? withExtraInstructions(basePrompt, profile.extraPrompt)
       : resolvedJob.systemPrompt;
+    // The workflow section goes last: it closes by restating the board rules no
+    // standing instruction may override, so it has to be the final thing the run
+    // reads. With nothing configured it is a no-op and the prompt is untouched.
+    const systemPrompt = hasWorkflow(workflow)
+      ? buildRunSystemPrompt(profilePrompt ?? CODING_AGENT_PROMPT, stage, workflow)
+      : profilePrompt;
     const status: RunStatus = {
       ticketId: ticket.id,
       runId: record.id,
@@ -287,6 +314,7 @@ export class RunManager {
       attempt,
       attempts: this.retry.maxAttempts,
       tail: [],
+      ...(snapshot ? { workflow: workflowSummary(stage, workflow) } : {}),
     };
 
     let run: AgentRun;

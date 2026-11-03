@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 
 import { resolveThinkingLevel, thinkingArgs, type ThinkingLevel } from "../run/thinking.js";
+import { renderWorkflowBrief, type StageWorkflow } from "../run/workflow.js";
 import { NEW_TASK_PROMPT } from "./new-task-prompt.js";
 import { ORCHESTRATOR_PROMPT, SUMMARY_PROMPT } from "./prompt.js";
 import type {
@@ -115,6 +116,12 @@ export interface RunOptions {
    * that bounds the turn without changing the model.
    */
   budget?: number;
+  /**
+   * The standing instructions the developer run will inherit. Drafting against
+   * them is what keeps a card's acceptance criteria from asking for a check the
+   * run is configured to skip.
+   */
+  workflow?: StageWorkflow | null;
   /**
    * Called as the harness reports what the planner is doing. The panel prints
    * these lines, so they come from tool events and never from a phase name.
@@ -272,6 +279,7 @@ export function buildPrompt(
   handoff: Handoff | string | null = null,
   mode?: PlanMode,
   budget = 0,
+  workflow: StageWorkflow | null = null,
 ): string {
   // Notes are records for the panel (a handoff divider), not things either
   // person said. They are stored in the transcript but not replayed as speech.
@@ -297,6 +305,8 @@ export function buildPrompt(
   if (draft) parts.push(draft);
   const tickets = renderBoard(board);
   if (tickets) parts.push(tickets);
+  const workflowBrief = workflow ? renderWorkflowBrief(workflow) : "";
+  if (workflowBrief) parts.push(workflowBrief);
   if (brief.trim()) {
     parts.push(
       `<repo-index>\n${brief}\n</repo-index>\n\nThe index above is the repo as of the last commit. Trust it for paths and manifests; read a file only when the detail matters to a card.`,
@@ -840,6 +850,7 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
       options.handoff ?? null,
       options.mode,
       budget,
+      options.workflow ?? null,
     ),
     budget,
     id: "plan-1",

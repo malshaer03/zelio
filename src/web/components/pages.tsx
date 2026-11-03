@@ -2,18 +2,22 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Blocks,
   ChartNoAxesColumnIncreasing,
+  Check,
   ChevronDown,
   FolderGit2,
   GitPullRequest,
   LayoutGrid,
   List,
+  NotebookPen,
   Plus,
   Search,
+  ShieldCheck,
   Smartphone,
   Star,
   Terminal,
 } from "lucide-react";
 
+import { hasWorkflow, WORKFLOW_STAGES, type StageWorkflow } from "../../run/workflow.js";
 import type { AgentProfile, RepoStatus, createApi } from "../lib/api";
 import { THINKING_LEVELS } from "../../run/thinking.js";
 import { cn } from "../lib/utils";
@@ -466,6 +470,164 @@ export function ProfilePage() {
             ))}
           </dl>
         </div>
+      </div>
+    </PageShell>
+  );
+}
+
+export function WorkflowsPage({
+  workflow,
+  onEdit,
+}: {
+  workflow: StageWorkflow;
+  onEdit: () => void;
+}) {
+  const custom = hasWorkflow(workflow);
+
+  return (
+    <PageShell
+      eyebrow="Workflows"
+      title="Agent workflows"
+      description="Standing instructions the board gives a run before it starts. The ticket still carries the work; this is how you expect it done."
+    >
+      <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
+        <section className="rounded-2xl border border-line bg-surface p-5">
+          <div className="flex items-start gap-3">
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[#f1f1f3]">
+              <NotebookPen className="size-4 text-ink-soft" strokeWidth={1.8} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <h2 className="text-[14px] font-semibold text-ink">
+                  {WORKFLOW_STAGES.in_progress}
+                </h2>
+                <span className="rounded-full border border-line px-2 py-0.5 text-[10.5px] font-medium text-ink-faint">
+                  developer
+                </span>
+                {!custom && (
+                  <span className="rounded-full bg-[#f1f1f3] px-2 py-0.5 text-[10.5px] font-medium text-ink-faint">
+                    Board defaults
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-ink-soft">
+                Every run started from this column reads it: a first start, a retry, an unblock, a
+                send-back, or a mention of the developer.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onEdit}
+              className="shrink-0 rounded-lg border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium text-ink hover:bg-[#f7f7f7]"
+            >
+              {custom ? "Edit workflow" : "Set up workflow"}
+            </button>
+          </div>
+
+          {!custom ? (
+            <div className="mt-5 rounded-xl border border-dashed border-line-strong bg-[#fafafa] px-4 py-5">
+              <p className="text-[12.5px] leading-relaxed text-ink-soft">
+                No standing instructions yet. The agent follows the ticket and the board&apos;s own
+                rules. Add the checks and habits you usually repeat, and the planner will draft
+                acceptance that matches them.
+              </p>
+            </div>
+          ) : (
+            <div className="mt-5 space-y-4">
+              <div>
+                <p className="text-[10.5px] font-bold tracking-[0.08em] text-ink-faint uppercase">
+                  Checks
+                </p>
+                {workflow.checks.length > 0 ? (
+                  <ul className="mt-1.5 space-y-1">
+                    {workflow.checks.map((item) => (
+                      <li
+                        key={`${item.label}-${item.command}`}
+                        className="flex items-baseline gap-2"
+                      >
+                        <span className="min-w-16 text-[12px] font-medium text-ink-soft">
+                          {item.label}
+                        </span>
+                        <code className="rounded bg-[#f5f5f7] px-1.5 py-0.5 font-mono text-[11.5px] text-ink">
+                          {item.command}
+                        </code>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-[12px] text-ink-faint">None configured.</p>
+                )}
+                <p className="mt-1.5 text-[11.5px] leading-snug text-ink-faint">
+                  {workflow.allowTicketChecks
+                    ? "A check named on the ticket is also run."
+                    : "These are the only checks; a ticket that asks for another gets a skipped-check note."}
+                </p>
+              </div>
+
+              {workflow.notes.trim() && (
+                <div>
+                  <p className="text-[10.5px] font-bold tracking-[0.08em] text-ink-faint uppercase">
+                    How I work
+                  </p>
+                  <p className="mt-1 whitespace-pre-wrap text-[12.5px] leading-relaxed text-ink-soft">
+                    {workflow.notes}
+                  </p>
+                </div>
+              )}
+
+              {workflow.askFirst.length > 0 && (
+                <div>
+                  <p className="text-[10.5px] font-bold tracking-[0.08em] text-ink-faint uppercase">
+                    Stop and ask when
+                  </p>
+                  <ul className="mt-1 space-y-1">
+                    {workflow.askFirst.map((line) => (
+                      <li key={line} className="text-[12.5px] leading-snug text-ink-soft">
+                        {line}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        <aside className="space-y-4">
+          <section className="rounded-2xl border border-line bg-surface p-5">
+            <h2 className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
+              <ShieldCheck className="size-4 text-ink-soft" strokeWidth={1.8} />
+              Board rules
+            </h2>
+            <ul className="mt-3 space-y-2">
+              {[
+                "Status is reported only with the ticket's own token.",
+                "One ticket, one worktree. Never push to main.",
+                "Open a pull request and stop. A person merges.",
+              ].map((rule) => (
+                <li
+                  key={rule}
+                  className="flex items-start gap-2 text-[12px] leading-snug text-ink-soft"
+                >
+                  <Check className="mt-0.5 size-3.5 shrink-0 text-ink-faint" />
+                  {rule}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 border-t border-line pt-3 text-[11.5px] leading-relaxed text-ink-faint">
+              A workflow changes how the work is done. These always apply.
+            </p>
+          </section>
+
+          <section className="rounded-2xl border border-line bg-surface p-5">
+            <h2 className="text-[13px] font-semibold text-ink">When it applies</h2>
+            <p className="mt-2 text-[12px] leading-relaxed text-ink-soft">
+              The planner reads it before drafting, so acceptance asks for the checks you actually
+              run. Each run snapshots the workflow, so editing it later does not rewrite what an
+              earlier run was told.
+            </p>
+          </section>
+        </aside>
       </div>
     </PageShell>
   );

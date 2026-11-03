@@ -1,6 +1,7 @@
 export type Page =
   | "projects"
   | "board"
+  | "workflows"
   | "insights"
   | "integrations"
   | "agents"
@@ -10,6 +11,7 @@ export type Page =
 export const PAGES: readonly Page[] = [
   "projects",
   "board",
+  "workflows",
   "insights",
   "integrations",
   "agents",

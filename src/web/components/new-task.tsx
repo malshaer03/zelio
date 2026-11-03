@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, CornerDownLeft, Plus, Sparkles, Trash2, X } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  CornerDownLeft,
+  NotebookPen,
+  Plus,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
 
 import type {
   DraftCard,
@@ -9,6 +18,7 @@ import type {
   TurnStatus,
 } from "../../orchestrator/types.js";
 import { MAX_MESSAGE_CHARS } from "../../limits.js";
+import { hasWorkflow, type StageWorkflow } from "../../run/workflow.js";
 import { checkSpecGaps } from "../lib/api";
 import { isTextEntry, picksPayload, SKIP_ANSWER, type PlanPick } from "../lib/capture";
 import { cn } from "../lib/utils";
@@ -66,6 +76,7 @@ export function NewTaskDialog({
   busy,
   status,
   indexing,
+  workflow,
   onStart,
   onAnswer,
   onConfirm,
@@ -79,6 +90,8 @@ export function NewTaskDialog({
   status: TurnStatus | null;
   /** The repo map is being built: the one slow stretch the harness cannot report. */
   indexing: boolean;
+  /** The In Progress workflow the confirmed cards will run under. */
+  workflow?: StageWorkflow;
   /** One description in; the planner's first turn back, in its own session. */
   onStart: (text: string) => Promise<TaskTurn>;
   onAnswer: (session: string, text: string, answers: PlanAnswer[]) => Promise<TaskTurn>;
@@ -331,6 +344,23 @@ export function NewTaskDialog({
 
           {stage === "review" && (
             <div className="space-y-3">
+              {/*
+               * The card and the run have to agree on what done means. The
+               * planner already read this workflow; showing it here is the
+               * person's check that it did.
+               */}
+              <div className="flex items-start gap-2 rounded-lg border border-line bg-canvas px-3 py-2">
+                <NotebookPen className="mt-0.5 size-3.5 shrink-0 text-ink-faint" />
+                <p className="text-[12px] leading-snug text-ink-soft">
+                  {workflow && hasWorkflow(workflow)
+                    ? `Will run with the In Progress workflow${
+                        workflow.checks.length > 0
+                          ? `: ${workflow.checks.map((item) => item.label).join(" · ")}`
+                          : ""
+                      }.`
+                    : "Will run with the board defaults."}
+                </p>
+              </div>
               <p className="text-[12.5px] leading-snug text-ink-soft">
                 {plan?.reply?.trim() || "Here is what I would run."} Everything below is editable —
                 nothing starts until you confirm.

@@ -52,6 +52,12 @@ import { listAgentModels } from "../run/models.js";
 import { profileFor, type ProfilePatch } from "../run/profiles.js";
 import { parseThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "../run/thinking.js";
 import type { AgentRuntime, RunStatus } from "../run/types.js";
+import {
+  WORKFLOW_STAGES,
+  isWorkflowStage,
+  normaliseWorkflow,
+  type WorkflowStage,
+} from "../run/workflow.js";
 import { WorktreeError, ensureWorktree, type Worktree } from "../run/worktree.js";
 import { MAX_AUDIO_BYTES, VoiceError, createVoice, type Voice } from "../voice/index.js";
 import { createAuth } from "./auth.js";
@@ -518,6 +524,9 @@ export function createApp({
         command: harness,
         thinking: plannerThinking,
         budget: plannerToolBudget,
+        // The planner and the run it writes for must agree on what "done" means;
+        // otherwise every ticket it drafts asks for a check the run will skip.
+        workflow: db.getStageWorkflow("in_progress"),
         onStatus,
         onStats,
       }));
@@ -767,6 +776,34 @@ export function createApp({
     const command = asText(c.req.query("harness")) || process.env.ZELIO_HARNESS?.trim() || "pi";
     const result = await listAgentModels(command);
     return c.json({ harness: command, models: result.models, error: result.error });
+  });
+
+  /**
+   * Standing instructions per stage. This is config, not board state: the
+   * person writes it once and every run started from that stage receives it.
+   * It is read when a run starts and never copied onto the ticket.
+   */
+  app.get("/api/workflows", (c) => {
+    const workflows = Object.fromEntries(
+      (Object.keys(WORKFLOW_STAGES) as WorkflowStage[]).map((stage) => [
+        stage,
+        db.getStageWorkflow(stage),
+      ]),
+    );
+    return c.json({ workflows });
+  });
+
+  app.put("/api/workflows/:stage", async (c) => {
+    const stage = c.req.param("stage");
+    if (!isWorkflowStage(stage)) return c.json({ error: `no such stage: ${stage}` }, 400);
+
+    const body = await c.req
+      .json<{ workflow?: unknown }>()
+      .catch(() => ({}) as { workflow?: unknown });
+    const parsed = normaliseWorkflow(body.workflow);
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+
+    return c.json({ workflow: db.setStageWorkflow(stage, parsed.workflow) });
   });
 
   /**

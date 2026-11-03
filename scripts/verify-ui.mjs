@@ -20,6 +20,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ROUTES = [
   { name: "board", hash: "" },
   { name: "projects", hash: "#/projects" },
+  { name: "workflows", hash: "#/workflows" },
   { name: "settings", hash: "#/settings" },
   { name: "insights", hash: "#/insights" },
   { name: "integrations", hash: "#/integrations" },
@@ -233,6 +234,25 @@ class Cdp {
   }
 }
 
+async function captureWorkflowEditor(cdp, outDir, prefix) {
+  const opened = await cdp.evaluate(`(() => {
+    const button = [...document.querySelectorAll("button")].find((item) => {
+      const text = item.textContent?.trim();
+      return text === "Set up workflow" || text === "Edit workflow";
+    });
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  if (!opened) return;
+  await sleep(700);
+  await cdp.screenshot(join(outDir, `${prefix}workflow-editor.png`));
+  await cdp.evaluate(
+    `document.querySelector('[aria-label="Close In Progress workflow"]')?.click()`,
+  );
+  await sleep(400);
+}
+
 async function captureDialogs(cdp, outDir, prefix) {
   const newTask = await cdp.evaluate(`(() => {
     const button = document.querySelector('[title="New task (n)"]');
@@ -245,6 +265,19 @@ async function captureDialogs(cdp, outDir, prefix) {
     await cdp.screenshot(join(outDir, `${prefix}new-task.png`));
     await cdp.evaluate(`document.querySelector('[aria-label="Close new task"]')?.click()`);
     await sleep(400);
+  }
+
+  const menu = await cdp.evaluate(`(() => {
+    const button = document.querySelector('[aria-label="In Progress options"]');
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  if (menu) {
+    await sleep(300);
+    await cdp.screenshot(join(outDir, `${prefix}column-menu.png`));
+    await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`);
+    await sleep(300);
   }
 
   const drawer = await cdp.evaluate(`(() => {
@@ -338,6 +371,9 @@ async function main() {
       console.log(`captured ${name}`);
       if (route.name === "board") {
         await captureDialogs(cdp, outDir, parsed.theme ? `${parsed.theme}-` : "");
+      }
+      if (route.name === "workflows") {
+        await captureWorkflowEditor(cdp, outDir, parsed.theme ? `${parsed.theme}-` : "");
       }
     }
 

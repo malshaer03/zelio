@@ -13,10 +13,12 @@ import {
   GitBranch,
   GitPullRequest,
   MessageSquare,
+  NotebookPen,
   PanelRightClose,
   X,
 } from "lucide-react";
 
+import { hasWorkflow, type StageWorkflow } from "../../run/workflow.js";
 import type {
   AgentProfile,
   AgentRunRecord,
@@ -261,6 +263,8 @@ export interface TicketPanelProps {
   runRecord?: AgentRunRecord | null;
   /** Actual changes from the latest run that left one. */
   diff?: DiffSummary | null;
+  /** The In Progress instructions, used when this ticket has no run snapshot. */
+  workflow?: StageWorkflow;
   onClose: () => void;
   /** Agents a comment can mention; omitted in tests that do not render the composer. */
   profiles?: AgentProfile[];
@@ -314,6 +318,7 @@ export function TicketPanel({
   run,
   runRecord,
   diff,
+  workflow,
   profiles = [],
   onComment,
   onClose,
@@ -397,6 +402,7 @@ export function TicketPanel({
               run={run}
               runRecord={runRecord}
               diff={diff}
+              workflow={workflow}
               onOpenDiff={openDiff}
             />
           )}
@@ -425,6 +431,7 @@ function Overview({
   run,
   runRecord,
   diff,
+  workflow,
   onOpenDiff,
 }: {
   ticket: Ticket;
@@ -432,10 +439,20 @@ function Overview({
   run?: RunStatus;
   runRecord?: AgentRunRecord | null;
   diff?: DiffSummary | null;
+  workflow?: StageWorkflow;
   onOpenDiff: () => void;
 }) {
   const prUrl = pullRequestUrl(comments);
   const predicted = ticket.likely_files.length;
+  // The run's own copy wins: an edit made after it started must not rewrite the
+  // instructions the agent actually read.
+  const active = run?.workflow;
+  const configured = active ? true : workflow ? hasWorkflow(workflow) : false;
+  const checks = active?.checks ?? workflow?.checks ?? [];
+  const allowTicketChecks = active?.allowTicketChecks ?? workflow?.allowTicketChecks ?? true;
+  const skipped = comments.filter(
+    (comment) => comment.type === "decision" && /^skipped\b/i.test(comment.text.trim()),
+  );
 
   return (
     <div className="mx-auto w-full max-w-5xl px-8 py-8">
@@ -501,6 +518,55 @@ function Overview({
           </Fact>
         )}
       </dl>
+
+      <section data-workflow-section className="mt-8">
+        <div className="flex items-center gap-1.5">
+          <NotebookPen className="size-4 text-ink-soft" />
+          <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">Workflow</h3>
+          <span className="ml-auto text-[11px] text-ink-faint">
+            {active ? "applied to this run" : configured ? "current settings" : "board defaults"}
+          </span>
+        </div>
+        <div className="mt-2 rounded-xl border border-line bg-canvas px-3 py-2.5">
+          {configured ? (
+            <>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[12px] font-medium text-ink">In Progress workflow</span>
+                {checks.length > 0 ? (
+                  checks.map((item) => (
+                    <span
+                      key={`${item.label}-${item.command}`}
+                      title={item.command}
+                      className="rounded-full border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-soft"
+                    >
+                      {item.label}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-[11.5px] text-ink-faint">no checks configured</span>
+                )}
+              </div>
+              <p className="mt-1.5 text-[11.5px] leading-snug text-ink-faint">
+                {allowTicketChecks
+                  ? "Checks named on the ticket are also run."
+                  : "Only these checks run; a ticket check outside the list is skipped and noted."}
+              </p>
+            </>
+          ) : (
+            <p className="text-[12px] leading-snug text-ink-soft">
+              Board defaults. The agent follows the ticket and the board&apos;s own rules.
+            </p>
+          )}
+          {skipped.length > 0 && (
+            <p
+              data-workflow-skipped={skipped.length}
+              className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11.5px] font-medium text-amber-900"
+            >
+              {skipped.length} check{skipped.length === 1 ? "" : "s"} skipped — see Activity.
+            </p>
+          )}
+        </div>
+      </section>
 
       <ChangesCard diff={diff} predicted={ticket.likely_files} onOpenDiff={onOpenDiff} />
     </div>

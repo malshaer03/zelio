@@ -2,9 +2,19 @@ import type { AgentProfile } from "../../run/profiles.js";
 import type { DiffFile, DiffSummary } from "../../run/diff.js";
 import type { Conversation, DraftCard, PlanAnswer, TurnStatus } from "../../orchestrator/types.js";
 import type { RunStatus } from "../../run/types.js";
+import type { StageWorkflow, WorkflowRunSummary, WorkflowStage } from "../../run/workflow.js";
 import type { VoiceStatus } from "../../voice/whisper.js";
 
-export type { AgentProfile, DiffFile, DiffSummary, RunStatus, TurnStatus, VoiceStatus };
+export type {
+  AgentProfile,
+  DiffFile,
+  DiffSummary,
+  RunStatus,
+  TurnStatus,
+  StageWorkflow,
+  WorkflowStage,
+  VoiceStatus,
+};
 
 /** The editable half of a profile. Permissions are not a form field. */
 export interface ProfilePatch {
@@ -193,6 +203,30 @@ export function readTurnStatus(message: MessageEvent<string>): TurnStatus | null
  * ticket state is still whatever the database says; this only describes the
  * process that happens to be running right now.
  */
+/**
+ * The workflow a run was started with, as the stream reports it. A malformed
+ * frame reads as "no workflow": the card should show the board default rather
+ * than half a list of checks.
+ */
+function readRunWorkflow(value: unknown): WorkflowRunSummary | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const body = value as Record<string, unknown>;
+  if (body.stage !== "in_progress" || !Array.isArray(body.checks)) return undefined;
+
+  const checks: WorkflowRunSummary["checks"] = [];
+  for (const raw of body.checks) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+    const check = raw as Record<string, unknown>;
+    if (typeof check.label !== "string" || typeof check.command !== "string") return undefined;
+    checks.push({ label: check.label, command: check.command });
+  }
+  return {
+    stage: "in_progress",
+    checks,
+    allowTicketChecks: body.allowTicketChecks !== false,
+  };
+}
+
 export function readRunStatus(message: MessageEvent<string>): RunStatus | null {
   try {
     const body = JSON.parse(message.data) as { run?: Partial<RunStatus> | null };
@@ -220,6 +254,7 @@ export function readRunStatus(message: MessageEvent<string>): RunStatus | null {
         ? run.tail.filter((line): line is string => typeof line === "string").slice(-3)
         : [],
       error: typeof run.error === "string" ? run.error : null,
+      workflow: readRunWorkflow(run.workflow),
     };
   } catch {
     return null;
@@ -319,6 +354,36 @@ export function createApi(token: string) {
       if (!response.ok)
         throw new BoardError(`could not load profiles (${response.status})`, response.status);
       return ((await response.json()) as { profiles: AgentProfile[] }).profiles;
+    },
+
+    /** The standing instructions saved per stage. A missing stage is the empty one. */
+    async workflows(): Promise<Partial<Record<WorkflowStage, StageWorkflow>>> {
+      const response = await fetch("/api/workflows", { headers });
+      if (!response.ok)
+        throw new BoardError(`could not load workflows (${response.status})`, response.status);
+      return (
+        (await response.json()) as { workflows: Partial<Record<WorkflowStage, StageWorkflow>> }
+      ).workflows;
+    },
+
+    /**
+     * Saves one stage's instructions. Blanking every field clears the row, so
+     * the answer is what the server stored rather than what was sent.
+     */
+    async saveWorkflow(stage: WorkflowStage, workflow: StageWorkflow): Promise<StageWorkflow> {
+      const response = await fetch(`/api/workflows/${encodeURIComponent(stage)}`, {
+        method: "PUT",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ workflow }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not save the workflow (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { workflow: StageWorkflow }).workflow;
     },
 
     async updateProfile(name: string, patch: ProfilePatch): Promise<AgentProfile> {

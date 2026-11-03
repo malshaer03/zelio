@@ -1,10 +1,87 @@
-import { Plus } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { MoreHorizontal, NotebookPen, Plus } from "lucide-react";
 
-import type { Comment, RunStatus, State } from "../lib/api";
+import type { Comment, RunStatus, StageWorkflow, State } from "../lib/api";
+import { hasWorkflow } from "../../run/workflow.js";
 import { MOVE_IN_MS, MOVE_OUT_MS, type BoardCard } from "../lib/move-motion";
 import { cn } from "../lib/utils";
 import { TicketCard } from "./ticket-card";
 import type { ColumnConfig } from "./columns";
+
+/**
+ * The column's one settings menu. It holds workflow editing and nothing else:
+ * a menu with one item is honest about how little the column owns.
+ */
+function ColumnMenu({
+  label,
+  custom,
+  onEditWorkflow,
+}: {
+  label: string;
+  custom: boolean;
+  onEditWorkflow: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div ref={root} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((current) => !current)}
+        aria-label={`${label} options`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={custom ? "Edit this column's workflow" : "Set up this column's workflow"}
+        className={cn(
+          "relative grid size-7 place-items-center rounded-md transition-colors hover:bg-white/70 hover:text-ink-soft",
+          custom ? "accent-text" : "text-ink-faint/70",
+        )}
+      >
+        <MoreHorizontal className="size-4" />
+        {custom && (
+          <span className="absolute top-1 right-1 size-1.5 rounded-full bg-current" aria-hidden />
+        )}
+      </button>
+      {open && (
+        <div
+          role="menu"
+          aria-label={`${label} options`}
+          className="absolute top-full right-0 z-30 mt-1 w-48 rounded-lg border border-line bg-surface p-1 shadow-[0_12px_30px_-16px_rgb(0_0_0_/_0.35)]"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onEditWorkflow();
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[12.5px] font-medium text-ink-soft hover:bg-[#f5f5f7] hover:text-ink"
+          >
+            <NotebookPen className="size-4 text-ink-faint" strokeWidth={1.8} />
+            Edit workflow
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function Column({
   column,
@@ -15,6 +92,8 @@ export function Column({
   onSelect,
   onNewTask,
   onMove,
+  workflow,
+  onEditWorkflow,
 }: {
   column: ColumnConfig;
   cards: BoardCard[];
@@ -25,6 +104,9 @@ export function Column({
   onSelect: (ticketId: string) => void;
   onNewTask: () => void;
   onMove: (ticketId: string, to: State) => void;
+  /** The saved instructions for this column, when it can carry any. */
+  workflow?: StageWorkflow;
+  onEditWorkflow?: () => void;
 }) {
   const Icon = column.icon;
   // A card on its way in is coming; the column is not empty for those 160ms.
@@ -43,6 +125,15 @@ export function Column({
         </span>
         {cards.length > 0 && (
           <span className="accent-text text-[15px] font-medium tabular-nums">{cards.length}</span>
+        )}
+        {column.workflow && onEditWorkflow && (
+          <div className="ml-auto">
+            <ColumnMenu
+              label={column.label}
+              custom={workflow ? hasWorkflow(workflow) : false}
+              onEditWorkflow={onEditWorkflow}
+            />
+          </div>
         )}
       </header>
 

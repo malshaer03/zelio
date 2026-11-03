@@ -5,6 +5,7 @@ import {
   ChartNoAxesColumnIncreasing,
   LayoutDashboard,
   LayoutGrid,
+  NotebookPen,
   Settings,
   UserRound,
 } from "lucide-react";
@@ -16,6 +17,7 @@ import { cn } from "../lib/utils";
 const NAV: { id: Page; label: string; icon: LucideIcon }[] = [
   { id: "projects", label: "Projects", icon: LayoutGrid },
   { id: "board", label: "Board", icon: LayoutDashboard },
+  { id: "workflows", label: "Workflows", icon: NotebookPen },
   { id: "insights", label: "Insights", icon: ChartNoAxesColumnIncreasing },
   { id: "integrations", label: "Integrations", icon: Blocks },
   { id: "agents", label: "Agents", icon: Bot },

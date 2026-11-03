@@ -13,6 +13,13 @@ import type { RepoIndex } from "../repo/index.js";
 import { PROFILES, type AgentProfile, type ProfilePatch } from "../run/profiles.js";
 import { parseThinkingLevel } from "../run/thinking.js";
 import {
+  emptyWorkflow,
+  hasWorkflow,
+  normaliseWorkflow,
+  type StageWorkflow,
+  type WorkflowStage,
+} from "../run/workflow.js";
+import {
   canTransition,
   checkSpec,
   describeRefusal,
@@ -74,6 +81,13 @@ export interface AgentRunRecord {
    */
   input_tokens: number | null;
   output_tokens: number | null;
+  /**
+   * The stage workflow this run started with, if one was configured. Snapshot,
+   * not a join: editing the workflow later must not rewrite what an earlier run
+   * was told.
+   */
+  workflow_stage: WorkflowStage | null;
+  workflow: StageWorkflow | null;
 }
 
 export type BoardEvent =
@@ -222,6 +236,20 @@ const MIGRATIONS: readonly string[] = [
     position     INTEGER NOT NULL DEFAULT 0
   );
   `,
+  `
+  -- Standing instructions a person saved against a stage. Config, not a record:
+  -- it is read every time a run starts, and it survives a board clear. An empty
+  -- stage has no row rather than an empty string, so "using the board defaults"
+  -- and "saved as empty" cannot disagree.
+  CREATE TABLE IF NOT EXISTS stage_workflows (
+    stage               TEXT PRIMARY KEY,
+    checks              TEXT NOT NULL DEFAULT '[]',
+    allow_ticket_checks INTEGER NOT NULL DEFAULT 1,
+    notes               TEXT NOT NULL DEFAULT '',
+    ask_first           TEXT NOT NULL DEFAULT '[]',
+    updated_at          TEXT NOT NULL
+  );
+  `,
 ];
 
 /** One planner turn, as it is stored. */
@@ -318,7 +346,54 @@ function toAgentRun(row: Row): AgentRunRecord {
         ? null
         : Number(row.output_tokens),
     attempt: Number(row.attempt) || 1,
+    workflow_stage: parseWorkflowStage(row.workflow_stage),
+    workflow: parseWorkflow(row.workflow),
   };
+}
+
+function parseWorkflowStage(value: unknown): WorkflowStage | null {
+  return value === "in_progress" ? "in_progress" : null;
+}
+
+/** A malformed row reads as "no snapshot" rather than taking the board down. */
+function parseWorkflow(value: unknown): StageWorkflow | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    const parsed = normaliseWorkflow(JSON.parse(value));
+    return parsed.ok ? parsed.workflow : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseChecks(value: unknown): StageWorkflow["checks"] {
+  if (typeof value !== "string") return [];
+  try {
+    const parsed = normaliseWorkflow({
+      checks: JSON.parse(value),
+      allowTicketChecks: true,
+      notes: "",
+      askFirst: [],
+    });
+    return parsed.ok ? parsed.workflow.checks : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseAskFirst(value: unknown): string[] {
+  if (typeof value !== "string") return [];
+  try {
+    const parsed = normaliseWorkflow({
+      checks: [],
+      allowTicketChecks: true,
+      notes: "",
+      askFirst: JSON.parse(value),
+    });
+    return parsed.ok ? parsed.workflow.askFirst : [];
+  } catch {
+    return [];
+  }
 }
 
 export interface NewTicket {
@@ -364,6 +439,8 @@ export class ZelioDb {
     this.ensureColumn("agent_runs", "attempt", "INTEGER NOT NULL DEFAULT 1");
     this.ensureColumn("agent_runs", "input_tokens", "INTEGER");
     this.ensureColumn("agent_runs", "output_tokens", "INTEGER");
+    this.ensureColumn("agent_runs", "workflow_stage", "TEXT");
+    this.ensureColumn("agent_runs", "workflow", "TEXT");
     this.ensureColumn("planner_turns", "tool_budget", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("planner_turns", "capped", "TEXT");
 
@@ -792,7 +869,12 @@ export class ZelioDb {
     };
   }
 
-  startAgentRun(ticketId: string, attempt = 1): AgentRunRecord {
+  startAgentRun(
+    ticketId: string,
+    attempt = 1,
+    snapshot: { stage: WorkflowStage; workflow: StageWorkflow } | null = null,
+  ): AgentRunRecord {
+    const workflow = snapshot && hasWorkflow(snapshot.workflow) ? snapshot.workflow : null;
     const run: AgentRunRecord = {
       id: randomUUID(),
       ticket_id: ticketId,
@@ -806,12 +888,14 @@ export class ZelioDb {
       error: null,
       input_tokens: null,
       output_tokens: null,
+      workflow_stage: workflow ? (snapshot?.stage ?? null) : null,
+      workflow,
     };
     this.db
       .prepare(
         `INSERT INTO agent_runs (id, ticket_id, attempt, state, started_at, ended_at, exit_code,
-           git_status, git_diff, error, input_tokens, output_tokens)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           git_status, git_diff, error, input_tokens, output_tokens, workflow_stage, workflow)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         run.id,
@@ -826,6 +910,8 @@ export class ZelioDb {
         null,
         null,
         null,
+        run.workflow_stage,
+        run.workflow ? JSON.stringify(run.workflow) : null,
       );
     return run;
   }
@@ -1004,6 +1090,57 @@ export class ZelioDb {
       cards: Number(row.cards),
       started_at: String(row.started_at),
     }));
+  }
+
+  /**
+   * The standing instructions for one stage. A missing row is the empty
+   * workflow, which is what makes "never configured" a safe default.
+   */
+  getStageWorkflow(stage: WorkflowStage): StageWorkflow {
+    const row = this.db.prepare("SELECT * FROM stage_workflows WHERE stage = ?").get(stage) as
+      | Row
+      | undefined;
+    if (!row) return emptyWorkflow();
+
+    const checks = parseChecks(row.checks);
+    return {
+      checks,
+      allowTicketChecks: Number(row.allow_ticket_checks) !== 0,
+      notes: row.notes === null ? "" : String(row.notes),
+      askFirst: parseAskFirst(row.ask_first),
+    };
+  }
+
+  /**
+   * Saves a stage's instructions; an empty workflow deletes the row. Returns
+   * what is stored, because the client shows that rather than what it sent.
+   */
+  setStageWorkflow(stage: WorkflowStage, workflow: StageWorkflow): StageWorkflow {
+    if (!hasWorkflow(workflow)) {
+      this.db.prepare("DELETE FROM stage_workflows WHERE stage = ?").run(stage);
+      return emptyWorkflow();
+    }
+
+    this.db
+      .prepare(
+        `INSERT INTO stage_workflows
+           (stage, checks, allow_ticket_checks, notes, ask_first, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(stage) DO UPDATE SET checks = excluded.checks,
+           allow_ticket_checks = excluded.allow_ticket_checks,
+           notes = excluded.notes,
+           ask_first = excluded.ask_first,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        stage,
+        JSON.stringify(workflow.checks),
+        workflow.allowTicketChecks ? 1 : 0,
+        workflow.notes,
+        JSON.stringify(workflow.askFirst),
+        new Date().toISOString(),
+      );
+    return this.getStageWorkflow(stage);
   }
 
   /** Tickets in a state where something is (or is about to be) running. */

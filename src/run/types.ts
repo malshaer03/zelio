@@ -22,6 +22,7 @@ export interface AgentRun {
 }
 
 import type { ThinkingLevel } from "./thinking.js";
+import type { WorkflowRunSummary } from "./workflow.js";
 
 export interface AgentSpawnOptions {
   /** Extra environment for the process; never include secrets in the prompt. */
@@ -69,4 +70,10 @@ export interface RunStatus {
   /** Last few lines of terminal-like activity, newest last. */
   tail?: string[];
   error?: string | null;
+  /**
+   * The workflow this run was started with, snapshotted. Present only when the
+   * person had configured one, so a board with no workflow looks exactly like
+   * it did before workflows existed.
+   */
+  workflow?: WorkflowRunSummary;
 }
