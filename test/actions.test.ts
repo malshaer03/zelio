@@ -4,9 +4,11 @@ import {
   actionDetail,
   actionName,
   closeActions,
+  failedTests,
   finishAction,
   MAX_ACTION_OUTPUT,
   MAX_ACTIONS,
+  MAX_FAILED_TESTS,
   startAction,
 } from "../src/run/actions.js";
 import type { AgentAction } from "../src/run/types.js";
@@ -28,6 +30,51 @@ describe("an action's own name and subject", () => {
   it("keeps an unknown tool's own name instead of inventing one", () => {
     expect(actionName("apply_patch")).toBe("Apply patch");
     expect(actionDetail("apply_patch", {})).toBe("");
+  });
+});
+
+describe("the tests a failed call names", () => {
+  it("reads the name and the assertion out of vitest's failure lines", () => {
+    const output = [
+      "\u001b[31m FAIL \u001b[0m test/turn-line.test.ts > the trace > names the row",
+      "AssertionError: expected 1 to be 2",
+      "",
+      " FAIL  test/actions.test.ts > the trace > keeps output",
+      "AssertionError: expected 2 to be 1",
+    ].join("\n");
+
+    expect(failedTests(output)).toEqual([
+      {
+        name: "test/turn-line.test.ts > the trace > names the row",
+        excerpt: "AssertionError: expected 1 to be 2",
+      },
+      {
+        name: "test/actions.test.ts > the trace > keeps output",
+        excerpt: "AssertionError: expected 2 to be 1",
+      },
+    ]);
+  });
+
+  it("says nothing about a compiler error or missing output", () => {
+    expect(failedTests("src/run/actions.ts(12,3): error TS2304: Cannot find name 'x'.")).toEqual(
+      [],
+    );
+    expect(failedTests("FAIL src/run/manager.test.ts")).toEqual([]);
+    expect(failedTests(undefined)).toEqual([]);
+    expect(failedTests("  \n\t ")).toEqual([]);
+  });
+
+  it("names at most a rowful of tests, with bounded excerpts", () => {
+    const output = Array.from(
+      { length: MAX_FAILED_TESTS + 2 },
+      (_, index) => ` FAIL  test/a.test.ts > suite > case ${index}\n${"x".repeat(600)}`,
+    ).join("\n");
+    const tests = failedTests(output);
+
+    expect(tests).toHaveLength(MAX_FAILED_TESTS);
+    expect(tests[0]?.name).toContain("case 0");
+    expect(tests[0]?.excerpt.endsWith("…")).toBe(true);
+    expect(tests[0]?.excerpt.length).toBe(400);
   });
 });
 
