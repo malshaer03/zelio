@@ -349,6 +349,19 @@ export function createApp({
   }
 
   /**
+   * The board records a PR as a system comment when the run observes it. That
+   * URL is the reviewer's only reliable way to comment on the right PR.
+   */
+  function latestPullRequestUrl(ticketId: string): string | null {
+    for (const comment of db.listComments(ticketId).toReversed()) {
+      if (comment.type !== "system") continue;
+      const match = comment.text.match(/(?:Pull request opened:|PR:)\s*(https?:\/\/\S+)/);
+      if (match?.[1]) return match[1];
+    }
+    return null;
+  }
+
+  /**
    * A person mentioning an agent is a request for a second pass in the same
    * worktree. A reviewer stays in Review and only writes a comment; a developer
    * or tester is a send-back, so the card moves to In Progress while it works.
@@ -400,7 +413,9 @@ export function createApp({
 
     const reviewer = profile.name === "reviewer";
     const job: RunJob = {
-      prompt: reviewer ? buildReviewPrompt(ticket, comment) : buildCommentPrompt(ticket, comment),
+      prompt: reviewer
+        ? buildReviewPrompt(ticket, comment, latestPullRequestUrl(ticket.id))
+        : buildCommentPrompt(ticket, comment),
       profile: profile.name,
       systemPrompt: reviewer ? REVIEW_AGENT_PROMPT : COMMENT_AGENT_PROMPT,
       label: reviewer ? "Reviewing the diff" : "Working on your comment",
