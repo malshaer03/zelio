@@ -67,6 +67,13 @@ export interface AgentRunRecord {
   git_status: string | null;
   git_diff: string | null;
   error: string | null;
+  /**
+   * What the harness reported for the whole run. Null when it reported no
+   * usage at all: a missing number is not the same as zero, and the board must
+   * not invent one from the prompt or the transcript.
+   */
+  input_tokens: number | null;
+  output_tokens: number | null;
 }
 
 export type BoardEvent =
@@ -152,7 +159,9 @@ const MIGRATIONS: readonly string[] = [
     exit_code   INTEGER,
     git_status  TEXT,
     git_diff    TEXT,
-    error       TEXT
+    error       TEXT,
+    input_tokens  INTEGER,
+    output_tokens INTEGER
   );
 
   CREATE INDEX IF NOT EXISTS idx_agent_runs_ticket
@@ -302,6 +311,12 @@ function toAgentRun(row: Row): AgentRunRecord {
     git_status: row.git_status === null ? null : String(row.git_status),
     git_diff: row.git_diff === null ? null : String(row.git_diff),
     error: row.error === null ? null : String(row.error),
+    input_tokens:
+      row.input_tokens === null || row.input_tokens === undefined ? null : Number(row.input_tokens),
+    output_tokens:
+      row.output_tokens === null || row.output_tokens === undefined
+        ? null
+        : Number(row.output_tokens),
     attempt: Number(row.attempt) || 1,
   };
 }
@@ -347,6 +362,8 @@ export class ZelioDb {
     this.ensureColumn("orchestrator_messages", "kind", "TEXT NOT NULL DEFAULT 'message'");
     this.ensureColumn("comments", "blocker_kind", "TEXT");
     this.ensureColumn("agent_runs", "attempt", "INTEGER NOT NULL DEFAULT 1");
+    this.ensureColumn("agent_runs", "input_tokens", "INTEGER");
+    this.ensureColumn("agent_runs", "output_tokens", "INTEGER");
     this.ensureColumn("planner_turns", "tool_budget", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("planner_turns", "capped", "TEXT");
 
@@ -787,12 +804,14 @@ export class ZelioDb {
       git_status: null,
       git_diff: null,
       error: null,
+      input_tokens: null,
+      output_tokens: null,
     };
     this.db
       .prepare(
         `INSERT INTO agent_runs (id, ticket_id, attempt, state, started_at, ended_at, exit_code,
-           git_status, git_diff, error)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           git_status, git_diff, error, input_tokens, output_tokens)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         run.id,
@@ -800,6 +819,8 @@ export class ZelioDb {
         run.attempt,
         run.state,
         run.started_at,
+        null,
+        null,
         null,
         null,
         null,
@@ -817,12 +838,14 @@ export class ZelioDb {
       git_status: string | null;
       git_diff: string | null;
       error: string | null;
+      input_tokens?: number | null;
+      output_tokens?: number | null;
     },
   ): AgentRunRecord | null {
     this.db
       .prepare(
         `UPDATE agent_runs SET state = ?, ended_at = ?, exit_code = ?, git_status = ?,
-           git_diff = ?, error = ? WHERE id = ?`,
+           git_diff = ?, error = ?, input_tokens = ?, output_tokens = ? WHERE id = ?`,
       )
       .run(
         input.state,
@@ -831,6 +854,8 @@ export class ZelioDb {
         input.git_status,
         input.git_diff,
         input.error,
+        input.input_tokens ?? null,
+        input.output_tokens ?? null,
         id,
       );
     return this.getAgentRun(id);
@@ -877,6 +902,24 @@ export class ZelioDb {
       )
       .get(ticketId) as Row | undefined;
     return row ? toAgentRun(row) : null;
+  }
+
+  /**
+   * The board-wide token total the Insights tile reads. Null never becomes a
+   * guessed number: rows without usage are simply absent from the sum, and a
+   * board with no runs at all totals zero.
+   */
+  tokenTotals(): { input: number; output: number; total: number } {
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(input_tokens), 0) AS input,
+                COALESCE(SUM(output_tokens), 0) AS output
+         FROM agent_runs`,
+      )
+      .get() as { input: number; output: number };
+    const input = Number(row.input);
+    const output = Number(row.output);
+    return { input, output, total: input + output };
   }
 
   getRepoIndex(): RepoIndex | null {

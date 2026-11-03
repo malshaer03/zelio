@@ -51,6 +51,7 @@ export function App() {
     turnStatus,
     runStatuses,
     comments,
+    runRecords,
     loadComments,
   } = useBoard(token);
 
@@ -139,10 +140,12 @@ export function App() {
         if (live) setTicketDiff(loaded);
       })
       .catch(() => undefined);
+    // The stored row now has the run's ending facts, tokens included.
+    void loadComments(selectedTicketId).catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [api, selectedTicketId, runStatuses]);
+  }, [api, selectedTicketId, runStatuses, loadComments]);
 
   // The conversation lives on the server, so a reload (or a closed lid) comes
   // back to the same transcript and the same draft plan.
@@ -490,7 +493,7 @@ export function App() {
         )}
 
         {page === "projects" && <ProjectsPage repo={repo} onOpenBoard={() => navigate("board")} />}
-        {page === "insights" && <InsightsPage />}
+        {page === "insights" && <InsightsPage api={api} />}
         {page === "integrations" && <IntegrationsPage />}
         {page === "agents" && <AgentsPage api={api} />}
         {page === "profile" && <ProfilePage />}
@@ -517,6 +520,7 @@ export function App() {
           ticket={selectedTicket}
           comments={comments[selectedTicket.id] ?? []}
           run={runStatuses[selectedTicket.id]}
+          runRecord={runRecords[selectedTicket.id]}
           diff={ticketDiff}
           profiles={profiles}
           onComment={(text) => api.comment(selectedTicket.id, text)}

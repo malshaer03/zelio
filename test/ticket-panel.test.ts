@@ -2,7 +2,14 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { AgentProfile, Comment, DiffSummary, RunStatus, Ticket } from "../src/web/lib/api.js";
+import type {
+  AgentProfile,
+  AgentRunRecord,
+  Comment,
+  DiffSummary,
+  RunStatus,
+  Ticket,
+} from "../src/web/lib/api.js";
 import { TicketPanel } from "../src/web/components/ticket-panel.js";
 
 function ticket(patch: Partial<Ticket> = {}): Ticket {
@@ -33,6 +40,24 @@ function run(patch: Partial<RunStatus> = {}): RunStatus {
     tool: "read",
     startedAt: Date.now(),
     phase: "running",
+    ...patch,
+  };
+}
+
+function runRecord(patch: Partial<AgentRunRecord> = {}): AgentRunRecord {
+  return {
+    id: "run-1",
+    ticket_id: "T-1",
+    attempt: 1,
+    state: "completed",
+    started_at: new Date().toISOString(),
+    ended_at: new Date().toISOString(),
+    exit_code: 0,
+    git_status: "",
+    git_diff: null,
+    error: null,
+    input_tokens: 120,
+    output_tokens: 30,
     ...patch,
   };
 }
@@ -82,12 +107,14 @@ function panel({
   ticketPatch = {},
   comments = [],
   currentRun,
+  storedRun,
   rail = "comments",
   changes,
 }: {
   ticketPatch?: Partial<Ticket>;
   comments?: Comment[];
   currentRun?: RunStatus;
+  storedRun?: AgentRunRecord | null;
   rail?: "comments" | "activity" | "spec";
   changes?: DiffSummary | null;
 } = {}) {
@@ -96,6 +123,7 @@ function panel({
       ticket: ticket(ticketPatch),
       comments,
       run: currentRun,
+      runRecord: storedRun,
       diff: changes,
       onClose: () => undefined,
       initialRail: rail,
@@ -205,6 +233,23 @@ describe("the ticket surface", () => {
 
   it("says there is no run rather than leaving an empty trace", () => {
     expect(panel({ rail: "activity" })).toContain("No active run.");
+  });
+
+  it("shows what the stored run cost beside its state and timing", () => {
+    const html = panel({ storedRun: runRecord() });
+
+    expect(html).toContain('data-ticket-tokens=""');
+    expect(html).toContain("120 in · 30 out");
+    expect(html).toContain("completed");
+  });
+
+  it("shows a dash, not zero, when the run reported no tokens", () => {
+    const html = panel({
+      storedRun: runRecord({ input_tokens: null, output_tokens: null }),
+    });
+
+    expect(html).toContain("— in · — out");
+    expect(html).not.toContain("0 in · 0 out");
   });
 
   it("offers one comment field in the comments rail", () => {

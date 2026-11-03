@@ -101,6 +101,28 @@ interface RpcRecord {
   partialResult?: unknown;
   result?: unknown;
   isError?: boolean;
+  message?: { usage?: unknown };
+}
+
+/**
+ * The two token counts worth keeping. Providers and pi versions disagree about
+ * the field names, so both the short and the snake_case spellings are read; a
+ * message with no numeric usage is not a zero, it is silence.
+ */
+export function readUsage(usage: unknown): { input: number; output: number } | null {
+  if (!usage || typeof usage !== "object") return null;
+  const fields = usage as Record<string, unknown>;
+  const count = (...names: string[]): number | undefined => {
+    for (const name of names) {
+      const value = fields[name];
+      if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;
+    }
+    return undefined;
+  };
+  const input = count("input", "input_tokens", "inputTokens");
+  const output = count("output", "output_tokens", "outputTokens");
+  if (input === undefined && output === undefined) return null;
+  return { input: input ?? 0, output: output ?? 0 };
 }
 
 /**
@@ -246,6 +268,13 @@ export class PiRpcRuntime implements AgentRuntime {
 
         // A long command is the one case where nothing else moves for minutes.
         if (record.type === "tool_execution_update") pushToolText(record, record.partialResult);
+
+        // The per-message usage is authoritative; `message_update` usage is
+        // cumulative per response and must not be summed.
+        if (record.type === "message_end") {
+          const usage = readUsage(record.message?.usage);
+          if (usage) push({ type: "usage", ...usage });
+        }
 
         if (record.type === "tool_execution_end" && record.toolName) {
           // Belt and braces: the final result fills in whatever the updates missed.

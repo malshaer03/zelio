@@ -7,6 +7,11 @@ export type AgentEvent =
   | { type: "tool_start"; tool: string; args: unknown; label: string }
   | { type: "tool_output"; tool: string; text: string }
   | { type: "tool_end"; tool: string; isError: boolean }
+  /**
+   * What one completed message cost, as the harness reported it. A run with no
+   * usage records no event at all; nothing is estimated from prompt size.
+   */
+  | { type: "usage"; input: number; output: number }
   | { type: "settled" }
   | { type: "exit"; code: number | null; stderr: string; timedOut: boolean; spawnError?: boolean };
 

@@ -810,6 +810,9 @@ export function createApp({
       panel: summariseTurns(forDoor("panel")),
       task: summariseTurns(forDoor("task")),
       newTask: summariseTurns(forMode("new-task")),
+      // The one aggregate on Insights that is read from runs rather than turns.
+      // Existing fields keep their shape; this is an addition, not a change.
+      tokens: db.tokenTotals(),
       recent: turns.slice(0, 20),
     });
   });

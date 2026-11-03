@@ -130,6 +130,44 @@ describe("reading the log", () => {
     expect(body.recent).toHaveLength(2);
   });
 
+  it("adds a summed token tile without changing the existing metrics fields", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = db.createTicket({ title: "A run with usage" });
+    const first = db.startAgentRun(ticket.id);
+    db.finishAgentRun(first.id, {
+      state: "completed",
+      exit_code: 0,
+      git_status: null,
+      git_diff: null,
+      error: null,
+      input_tokens: 120,
+      output_tokens: 30,
+    });
+    const second = db.startAgentRun(ticket.id);
+    db.finishAgentRun(second.id, {
+      state: "completed",
+      exit_code: 0,
+      git_status: null,
+      git_diff: null,
+      error: null,
+      input_tokens: 80,
+      output_tokens: null,
+    });
+    db.recordPlannerTurn(turn());
+
+    const body = (await (
+      await get(createApp({ db, token, port: PORT }), token, "/api/metrics")
+    ).json()) as {
+      all: { count: number; p50Ms: number };
+      tokens: { input: number; output: number; total: number };
+    };
+
+    expect(body.tokens).toEqual({ input: 200, output: 30, total: 230 });
+    // The payload it returned before is still there, unchanged in shape.
+    expect(body.all).toMatchObject({ count: 1, p50Ms: 10_000 });
+  });
+
   it("reports the newest turn first", () => {
     const db = new ZelioDb(":memory:");
     db.recordPlannerTurn(turn({ started_at: "2026-11-02T10:00:00.000Z" }));

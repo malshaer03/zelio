@@ -229,6 +229,90 @@ setTimeout(() => process.exit(0), 5000);
   });
 });
 
+function usageHarness(dir: string, records: { input: number; output: number }[]): string {
+  const harness = join(dir, "usage-harness.mjs");
+  writeFileSync(
+    harness,
+    `#!/usr/bin/env node
+const emit = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+process.stdin.once("data", () => {
+${records
+  .map(
+    (record) =>
+      `  emit({ type: "message_end", message: { usage: { input: ${record.input}, output: ${record.output} } } });`,
+  )
+  .join("\n")}
+  emit({ type: "agent_settled" });
+});
+process.stdin.on("end", () => process.exit(0));
+setTimeout(() => process.exit(0), 5000);
+`,
+  );
+  chmodSync(harness, 0o755);
+  return harness;
+}
+
+describe("what a run cost", () => {
+  it("sums the input and output tokens the end-of-message records carry", async () => {
+    const repoRoot = repo();
+    const harness = usageHarness(tempDir(), [
+      { input: 120, output: 30 },
+      { input: 80, output: 20 },
+    ]);
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      runtime: new PiRpcRuntime({ command: harness, timeoutMs: 5000 }),
+    });
+
+    const started = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "in_progress",
+    });
+    expect(started.status).toBe(200);
+
+    const record = await waitForRun(db, ticket.id);
+    expect(record.input_tokens).toBe(200);
+    expect(record.output_tokens).toBe(50);
+    // The ticket detail reads the latest stored row, tokens included.
+    const detail = await app.request(`http://${HOST}/api/tickets/${ticket.id}`, {
+      headers: { host: HOST, "x-zelio-token": token },
+    });
+    const body = (await detail.json()) as {
+      run: { input_tokens: number | null; output_tokens: number | null };
+    };
+    expect(body.run.input_tokens).toBe(200);
+    expect(body.run.output_tokens).toBe(50);
+    expect(db.tokenTotals()).toEqual({ input: 200, output: 50, total: 250 });
+  });
+
+  it("leaves both columns null when the harness reports no usage", async () => {
+    const repoRoot = repo();
+    const harness = usageHarness(tempDir(), []);
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      runtime: new PiRpcRuntime({ command: harness, timeoutMs: 5000 }),
+    });
+
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+
+    const record = await waitForRun(db, ticket.id);
+    // Silence is not zero: no usage was reported, so the row has no number.
+    expect(record.input_tokens).toBeNull();
+    expect(record.output_tokens).toBeNull();
+  });
+});
+
 describe("starting a ticket", () => {
   it("runs the agent in the ticket worktree and records the diff", async () => {
     const repoRoot = repo();
