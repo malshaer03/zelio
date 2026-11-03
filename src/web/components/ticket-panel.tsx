@@ -444,6 +444,7 @@ function Overview({
 }) {
   const prUrl = pullRequestUrl(comments);
   const predicted = ticket.likely_files.length;
+  const tokens = runTokens(run, runRecord);
   // The run's own copy wins: an edit made after it started must not rewrite the
   // instructions the agent actually read.
   const active = run?.workflow;
@@ -494,9 +495,11 @@ function Overview({
                 : "not started"}
         </Fact>
         <Fact label="Tokens">
-          <span data-ticket-tokens="">
-            {formatTokens(runRecord?.input_tokens)} in · {formatTokens(runRecord?.output_tokens)}{" "}
-            out
+          <span
+            data-ticket-tokens=""
+            data-tokens-live={run?.phase === "running" ? "true" : undefined}
+          >
+            {formatTokens(tokens.input)} in · {formatTokens(tokens.output)} out
           </span>
         </Fact>
         <Fact label="Files">
@@ -1204,6 +1207,7 @@ function ActivityRail({
   runRecord?: AgentRunRecord | null;
 }) {
   const events = comments.filter((comment) => !isConversation(comment));
+  const tokens = runTokens(run, runRecord);
   return (
     <div className="space-y-4 px-4 py-4">
       <section>
@@ -1215,8 +1219,7 @@ function ActivityRail({
         <div className="mt-2 rounded-lg border border-line bg-white p-2.5">
           <RunTrace key={run?.runId || "no-run"} run={run} />
           <p className="mt-1.5 text-[11px] text-ink-faint tabular-nums" data-run-tokens="">
-            Tokens · {formatTokens(runRecord?.input_tokens)} in ·{" "}
-            {formatTokens(runRecord?.output_tokens)} out
+            Tokens · {formatTokens(tokens.input)} in · {formatTokens(tokens.output)} out
           </p>
         </div>
       </section>
@@ -1248,6 +1251,18 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 /** A missing count is shown as a dash, never as zero. */
 function formatTokens(value: number | null | undefined): string {
   return typeof value === "number" ? value.toLocaleString() : "—";
+}
+
+/**
+ * The live total wins while a run is going, because the stored row is only as
+ * fresh as its last write. Once the run ends, the row is the record.
+ */
+function runTokens(
+  run: RunStatus | undefined,
+  runRecord: AgentRunRecord | null | undefined,
+): { input: number | null | undefined; output: number | null | undefined } {
+  if (run?.tokens) return run.tokens;
+  return { input: runRecord?.input_tokens, output: runRecord?.output_tokens };
 }
 
 function shortDate(iso: string): string {

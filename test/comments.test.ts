@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
 import type { AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
@@ -185,6 +185,13 @@ describe("comments from the person", () => {
       expect(db.listComments(ticket.id).at(-1)?.text).toContain(
         "no question or instruction to act on",
       );
+
+      // The run settles asynchronously after the request returns. Closing the
+      // database first leaves its finish path writing to a closed handle.
+      await vi.waitFor(() => {
+        const run = db.latestAgentRun(ticket.id);
+        if (run?.state === "running") throw new Error("the reviewer run is still in flight");
+      });
     } finally {
       db.close();
       rmSync(root, { recursive: true, force: true });

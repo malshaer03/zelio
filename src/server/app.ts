@@ -111,6 +111,8 @@ export interface AppOptions {
   ghCommand?: string;
   /** How often an active run checks for new commits and a PR. Defaults to 3s. */
   factsPollMs?: number;
+  /** How often a running ticket's live token total is stored and published. Defaults to 7s. */
+  tokenPublishMs?: number;
   /** Attempts per ticket and the board-wide breaker. See design notes §21. */
   retryPolicy?: Partial<RetryPolicy>;
   /**
@@ -270,6 +272,7 @@ export function createApp({
   ghCommand,
   factsPollMs,
   retryPolicy,
+  tokenPublishMs,
   mergePollMs,
   index: indexOverride,
   indexOnStart,
@@ -322,6 +325,7 @@ export function createApp({
     ghCommand,
     factsPollMs,
     retryPolicy,
+    tokenPublishMs,
   );
 
   // A restart empties the run map, so any ticket that was mid-run comes back

@@ -71,6 +71,11 @@ export interface RunStatus {
   tail?: string[];
   error?: string | null;
   /**
+   * Tokens the harness has reported so far, refreshed while the run is in
+   * flight. Absent until the first report: a missing count is not zero.
+   */
+  tokens?: { input: number; output: number };
+  /**
    * The workflow this run was started with, snapshotted. Present only when the
    * person had configured one, so a board with no workflow looks exactly like
    * it did before workflows existed.

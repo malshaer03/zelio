@@ -948,6 +948,18 @@ export class ZelioDb {
   }
 
   /**
+   * A live total, written while the run is still going. It only touches a run
+   * that is still `running`: a finish must be the last word on its own row.
+   */
+  updateAgentRunTokens(id: string, tokens: { input: number; output: number }): void {
+    this.db
+      .prepare(
+        "UPDATE agent_runs SET input_tokens = ?, output_tokens = ? WHERE id = ? AND state = 'running'",
+      )
+      .run(tokens.input, tokens.output, id);
+  }
+
+  /**
    * The run ended without moving its ticket. Only the state and the reason are
    * written: the captured status and diff stay, because the work is still there
    * and the person still has to read it.

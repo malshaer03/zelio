@@ -60,9 +60,25 @@ export function RunActivity({ run }: { run: RunStatus }) {
           · {run.attempt ?? 1} of {run.attempts}
         </span>
       )}
+      {run.tokens && (
+        <span
+          className="shrink-0 tabular-nums text-ink-faint"
+          data-run-tokens={run.tokens.input + run.tokens.output}
+          title={`${run.tokens.input.toLocaleString()} in · ${run.tokens.output.toLocaleString()} out`}
+        >
+          · {compactTokens(run.tokens.input + run.tokens.output)} tok
+        </span>
+      )}
       <span className="shrink-0 tabular-nums text-ink-faint">· {seconds}s</span>
     </p>
   );
+}
+
+/** A card is narrow; thousands are enough to see the size, not the exact bill. */
+function compactTokens(value: number): string {
+  if (value < 1_000) return String(value);
+  const thousands = value / 1_000;
+  return `${thousands < 10 ? thousands.toFixed(1).replace(/\.0$/, "") : Math.round(thousands)}k`;
 }
 
 /**
