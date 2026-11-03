@@ -82,6 +82,7 @@ export function useNotifications(
       actionProps: {
         children: "View",
         onClick: () => {
+          setItems((current) => markRead(current, record.id));
           toast.close(record.id);
           openRef.current(record.ticketId);
         },
