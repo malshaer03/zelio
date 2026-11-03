@@ -546,8 +546,12 @@ export function QuestionStep({
               aria-pressed={picked}
               onClick={() => onPick(option.id)}
               className={cn(
-                "flex w-full items-start gap-2 rounded-md border bg-white px-2.5 py-1.5 text-left transition-colors",
-                picked ? "border-ink-faint" : "border-line hover:border-ink-faint",
+                "flex w-full items-start gap-2 rounded-md border px-2.5 py-1.5 text-left transition-colors",
+                // Picked is a fill first: a darker border alone is too quiet to
+                // read at a glance across a list of same-shaped rows.
+                picked
+                  ? "border-ink-faint bg-picked"
+                  : "border-line bg-white hover:border-ink-faint",
               )}
             >
               {/* The number is the shortcut, so it has to be visible to be one. */}

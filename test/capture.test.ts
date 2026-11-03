@@ -172,6 +172,33 @@ describe("one question in the wizard", () => {
     expect(typed).not.toContain('aria-pressed="true"');
     expect(step({ pick: { optionId: "q1o1" } })).toContain('aria-pressed="true"');
   });
+
+  it("fills the picked option, and only the picked option", () => {
+    const picked = step({ pick: { optionId: "q1o1" } });
+
+    // A fill is what makes a chosen row readable at a glance, so it has to be
+    // on the row that says it is pressed and nowhere else.
+    const row = picked.match(/<button[^>]*aria-pressed="true"[^>]*>/)?.[0] ?? "";
+    expect(row).toContain("bg-picked");
+    expect(picked.split("bg-picked").length - 1).toBe(1);
+
+    // Undecided rows keep the plain white surface they always had.
+    expect(step()).not.toContain("bg-picked");
+    expect(step()).toContain("border-line bg-white");
+  });
+
+  it("fills nothing when the answer is typed or the pick is stale", () => {
+    const typed = step({ pick: { text: "a third table" } });
+
+    expect(typed).not.toContain('aria-pressed="true"');
+    expect(typed).not.toContain("bg-picked");
+
+    // The wizard clears picks when new questions arrive, so a pick naming an
+    // option this question does not have must not light up any row.
+    const stale = step({ pick: { optionId: "q2o1" } });
+    expect(stale).not.toContain('aria-pressed="true"');
+    expect(stale).not.toContain("bg-picked");
+  });
 });
 
 const sheet = (over: Partial<DraftCard> = {}) =>
