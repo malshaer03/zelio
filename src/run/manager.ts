@@ -9,6 +9,7 @@ import {
   type RunFacts,
 } from "./diff.js";
 import { buildTicketPrompt } from "./prompt.js";
+import { profileFor } from "./profiles.js";
 import type { AgentRun, AgentRuntime, RunStatus } from "./types.js";
 import type { Worktree } from "./worktree.js";
 
@@ -194,7 +195,7 @@ export class RunManager {
           number: attempt,
           of: this.retry.maxAttempts,
         }),
-        { env },
+        { env, thinking: profileFor(ticket.profile).thinking },
       );
     } catch (cause) {
       const error = cause instanceof Error ? cause.message : "the agent could not start";

@@ -35,6 +35,7 @@ import { buildIndex, readHead, readRepoName, renderBrief, type RepoIndex } from 
 import { RunAlreadyActiveError, RunManager, type RetryPolicy } from "../run/manager.js";
 import { MergeWatcher } from "../run/merge-watch.js";
 import { PiRpcRuntime } from "../run/pi-rpc.js";
+import type { ThinkingLevel } from "../run/thinking.js";
 import type { AgentRuntime, RunStatus } from "../run/types.js";
 import { WorktreeError, ensureWorktree, type Worktree } from "../run/worktree.js";
 import { createAuth } from "./auth.js";
@@ -70,6 +71,8 @@ export interface AppOptions {
   summarize?: (request: SummaryRequest) => Promise<string>;
   /** Harness command for both passes. Defaults to ZELIO_HARNESS, then `pi`. */
   harness?: string;
+  /** Planner thinking level. Defaults to ZELIO_PLANNER_THINKING, then `high`. */
+  plannerThinking?: ThinkingLevel;
   /** How long the handoff summary gets before the fallback takes over. */
   summaryTimeoutMs?: number;
   /** Injected in tests so ticket runs do not spawn a subprocess. */
@@ -224,6 +227,7 @@ export function createApp({
   plan,
   summarize,
   harness,
+  plannerThinking,
   summaryTimeoutMs,
   runtime,
   runTimeoutMs,
@@ -373,6 +377,7 @@ export function createApp({
         // real turn the chat prompt while tests saw the new-task one.
         mode,
         command: harness,
+        thinking: plannerThinking,
         onStatus,
         onStats,
       }));
@@ -395,6 +400,7 @@ export function createApp({
             priorSummary: request.priorSummary,
             command: harness,
             timeoutMs: summaryTimeoutMs,
+            thinking: plannerThinking,
             onStatus: request.onStatus,
           }));
 

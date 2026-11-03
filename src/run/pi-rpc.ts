@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 
 import { CODING_AGENT_PROMPT } from "./prompt.js";
+import { resolveThinkingLevel, thinkingArgs, type ThinkingLevel } from "./thinking.js";
 import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "./types.js";
 
 /** A ticket can be a long job; the timeout is a backstop, not a turn budget. */
@@ -84,6 +85,11 @@ export interface PiRpcOptions {
   /** Defaults to ZELIO_HARNESS or `pi`. */
   command?: string;
   timeoutMs?: number;
+  /**
+   * Fallback thinking level for a spawn that does not name one. Ticket runs
+   * pass their profile's level; tests and direct callers use this.
+   */
+  thinking?: ThinkingLevel;
 }
 
 interface RpcRecord {
@@ -105,13 +111,18 @@ interface RpcRecord {
 export class PiRpcRuntime implements AgentRuntime {
   private readonly command: string;
   private readonly timeoutMs: number;
+  private readonly fallbackThinking: ThinkingLevel;
 
   constructor(options: PiRpcOptions = {}) {
     this.command = options.command ?? process.env.ZELIO_HARNESS ?? "pi";
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.fallbackThinking =
+      options.thinking ??
+      resolveThinkingLevel(process.env.ZELIO_AGENT_THINKING, "ZELIO_AGENT_THINKING", "low");
   }
 
   spawn(cwd: string, prompt: string, options: AgentSpawnOptions = {}): AgentRun {
+    const thinking = options.thinking ?? this.fallbackThinking;
     const child = spawn(
       this.command,
       [
@@ -124,6 +135,7 @@ export class PiRpcRuntime implements AgentRuntime {
         "--no-prompt-templates",
         "--system-prompt",
         CODING_AGENT_PROMPT,
+        ...thinkingArgs(thinking),
       ],
       {
         cwd,

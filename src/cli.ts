@@ -11,6 +11,7 @@ import { summariseTurns } from "./metrics.js";
 import { createApp } from "./server/app.js";
 import { loadOrCreateToken } from "./server/auth.js";
 import { seedDemoBoard } from "./server/demo.js";
+import { parseThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "./run/thinking.js";
 import { ticketCommand } from "./ticket-cli.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -21,6 +22,16 @@ interface Options {
   open: boolean;
   demo: boolean;
   harness?: string;
+  plannerThinking?: ThinkingLevel;
+}
+
+function thinkingLevel(flag: string, value: string | undefined): ThinkingLevel {
+  const level = parseThinkingLevel(value);
+  if (!level) {
+    console.error(`${flag} must be one of ${THINKING_LEVELS.join(", ")}`);
+    process.exit(1);
+  }
+  return level;
 }
 
 function parseArgs(argv: string[]): Options {
@@ -32,6 +43,7 @@ function parseArgs(argv: string[]): Options {
     else if (arg === "--port") options.port = Number(argv[++i] ?? options.port);
     else if (arg === "--root") options.root = resolve(argv[++i] ?? options.root);
     else if (arg === "--harness") options.harness = argv[++i];
+    else if (arg === "--planner-thinking") options.plannerThinking = thinkingLevel(arg, argv[++i]);
     else if (arg === "--help" || arg === "-h") {
       console.log(usage());
       process.exit(0);
@@ -51,6 +63,7 @@ function usage(): string {
     "  --port <n>     port for the local board (default 7400)",
     "  --root <dir>   repo the board belongs to (default: cwd)",
     "  --harness <cmd>  agent command to run (default: ZELIO_HARNESS or pi)",
+    "  --planner-thinking <level>  planner thinking (default: high)",
     "  --demo         fill the board with sample tickets (dev only)",
     "  --no-open      don't try to open a browser",
     "",
@@ -261,6 +274,7 @@ const app = createApp({
   webRoot: existsSync(webRoot) ? webRoot : undefined,
   repoRoot: options.root,
   harness: options.harness,
+  plannerThinking: options.plannerThinking,
   agentPath,
   // Warm the repo map while the person is still looking at the board, so the
   // first message does not pay for it.

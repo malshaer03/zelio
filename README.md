@@ -85,7 +85,9 @@ The orchestrator plans. It never executes and never merges. The plan stays an ed
 
 ## Agent profiles
 
-A profile is a harness, a model, a system prompt, and a tool scope. That's the reusable asset: `developer`, `reviewer`, `tester`, `assistant`.
+A profile is a harness, a model, a system prompt, a tool scope, and a thinking level. That's the reusable asset: `developer`, `reviewer`, `tester`, `assistant`.
+
+Thinking is part of the profile: `developer` and `tester` run at `low`, `reviewer` at `high`, and `assistant` at `low`. The planner stays at `high`, because the spec is the product; override it with `--planner-thinking` or `ZELIO_PLANNER_THINKING`. On a model with no real `medium` level — DeepSeek Flash maps it to nothing — pi clamps upward to `high`, so `low` is the step below high that actually exists.
 
 Instances spawn on demand rather than idling. Concurrency is capped, because spawning is cheap and running in parallel is not:
 

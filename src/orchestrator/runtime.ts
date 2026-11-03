@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 
+import { resolveThinkingLevel, thinkingArgs, type ThinkingLevel } from "../run/thinking.js";
 import { NEW_TASK_PROMPT } from "./new-task-prompt.js";
 import { ORCHESTRATOR_PROMPT, SUMMARY_PROMPT } from "./prompt.js";
 import type {
@@ -92,6 +93,8 @@ export interface RunOptions {
   /** Defaults to ZELIO_HARNESS or `pi`. */
   command?: string;
   timeoutMs?: number;
+  /** The planner's thinking level. Defaults to high; the spec is the product. */
+  thinking?: ThinkingLevel;
   /**
    * Called as the harness reports what the planner is doing. The panel prints
    * these lines, so they come from tool events and never from a phase name.
@@ -110,6 +113,8 @@ export interface SummaryOptions {
   priorSummary?: string | null;
   command?: string;
   timeoutMs?: number;
+  /** Defaults to high for the same reason the planner does. */
+  thinking?: ThinkingLevel;
   onStatus?: (status: TurnStatus) => void;
   /** Everything the turn cost, reported once when the harness exits. */
   onStats?: (stats: TurnStats) => void;
@@ -488,6 +493,7 @@ interface HarnessOptions {
   repoRoot: string;
   command: string;
   timeoutMs: number;
+  thinking?: ThinkingLevel;
   systemPrompt: string;
   prompt: string;
   id: string;
@@ -532,6 +538,7 @@ async function runHarness(options: HarnessOptions): Promise<string> {
       TOOLS,
       "--system-prompt",
       options.systemPrompt,
+      ...thinkingArgs(options.thinking),
     ],
     { cwd: options.repoRoot, stdio: ["pipe", "pipe", "pipe"] },
   );
@@ -648,6 +655,9 @@ export async function summarizeConversation(options: SummaryOptions): Promise<st
     repoRoot: options.repoRoot,
     command: options.command ?? process.env.ZELIO_HARNESS ?? "pi",
     timeoutMs: options.timeoutMs ?? SUMMARY_TIMEOUT_MS,
+    thinking:
+      options.thinking ??
+      resolveThinkingLevel(process.env.ZELIO_PLANNER_THINKING, "ZELIO_PLANNER_THINKING", "high"),
     systemPrompt: SUMMARY_PROMPT,
     prompt: buildSummaryPrompt(options),
     id: "summary-1",
@@ -664,6 +674,9 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
     repoRoot: options.repoRoot,
     command: options.command ?? process.env.ZELIO_HARNESS ?? "pi",
     timeoutMs: options.timeoutMs ?? 240_000,
+    thinking:
+      options.thinking ??
+      resolveThinkingLevel(process.env.ZELIO_PLANNER_THINKING, "ZELIO_PLANNER_THINKING", "high"),
     // The door decides who you are. A description in the dialog is a different
     // job from a conversation in the panel, and a mode flag on one prompt could
     // not grow one without dragging the other along.

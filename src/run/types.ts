@@ -16,9 +16,13 @@ export interface AgentRun {
   abort(): void;
 }
 
+import type { ThinkingLevel } from "./thinking.js";
+
 export interface AgentSpawnOptions {
   /** Extra environment for the process; never include secrets in the prompt. */
   env?: Record<string, string>;
+  /** The profile's thinking level, when the runtime supports one. */
+  thinking?: ThinkingLevel;
 }
 
 export interface AgentRuntime {
