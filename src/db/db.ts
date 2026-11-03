@@ -1000,6 +1000,31 @@ export class ZelioDb {
   }
 
   /**
+   * The latest run of every ticket that has one, keyed by ticket id. The board
+   * needs one row per card to say what that card last did and cost without
+   * opening it; asking per ticket would be a request per card, and a card wants
+   * the answer before anyone clicks it.
+   */
+  latestAgentRuns(): Record<string, AgentRunRecord> {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM agent_runs AS run
+         WHERE run.rowid = (
+           SELECT rowid FROM agent_runs WHERE ticket_id = run.ticket_id
+           ORDER BY started_at DESC, rowid DESC LIMIT 1
+         )`,
+      )
+      .all() as Row[];
+
+    const runs: Record<string, AgentRunRecord> = {};
+    for (const row of rows) {
+      const run = toAgentRun(row);
+      runs[run.ticket_id] = run;
+    }
+    return runs;
+  }
+
+  /**
    * The latest run that actually left a diff. A reviewer run or a failed spawn
    * can be newer than the developer's run, but it has nothing to show; the
    * changes card still belongs to the run that changed the branch.
