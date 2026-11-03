@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
 import {
   BoardError,
@@ -9,9 +9,9 @@ import {
   type BoardEvent,
   type Comment,
   type RunStatus,
-  type Ticket,
   type TurnStatus,
 } from "./api";
+import { boardReducer, EMPTY_BOARD, MOVE_IN_MS, MOVE_OUT_MS } from "./move-motion";
 
 function mergeComments(current: Comment[] = [], incoming: Comment[]): Comment[] {
   const byId = new Map(current.map((comment) => [comment.id, comment]));
@@ -25,7 +25,12 @@ function mergeComments(current: Comment[] = [], incoming: Comment[]): Comment[] 
  * in the database first.
  */
 export function useBoard(token: string) {
-  const [tickets, setTickets] = useState<Ticket[]>([]);
+  /**
+   * Tickets and the moves still playing live together: a column change has to
+   * start its shrink in the same commit that changes the ticket, or the card
+   * flashes in its new column before it is pulled back.
+   */
+  const [board, dispatch] = useReducer(boardReducer, EMPTY_BOARD);
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [unauthorized, setUnauthorized] = useState(false);
@@ -45,6 +50,16 @@ export function useBoard(token: string) {
   // every render, reopening the event stream in a loop.
   const api = useMemo(() => createApi(token), [token]);
 
+  // Read once: the person's motion preference is not something a running board
+  // should keep re-checking. No moves are started at all when it is set, so
+  // cards simply appear in their new column.
+  const reducedMotion = useMemo(
+    () =>
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true,
+    [],
+  );
+
   const loadComments = useCallback(
     async (ticketId: string) => {
       const detail = await api.ticket(ticketId);
@@ -56,41 +71,6 @@ export function useBoard(token: string) {
     [api],
   );
 
-  const upsert = useMemo(() => {
-    return (ticket: Ticket) => {
-      setTickets((current) => {
-        const index = current.findIndex((t) => t.id === ticket.id);
-        if (index === -1) return [...current, ticket];
-        const next = current.slice();
-        next[index] = ticket;
-        return next;
-      });
-    };
-  }, []);
-
-  /**
-   * A deleted card takes its timeline and its live run with it. Both are keyed
-   * by ticket id and can never be reached again, and the drawer closes on its
-   * own because it is selected out of this list.
-   */
-  const forget = useMemo(() => {
-    return (ticketId: string) => {
-      setTickets((current) => current.filter((ticket) => ticket.id !== ticketId));
-      setComments((current) => {
-        if (!(ticketId in current)) return current;
-        const next = { ...current };
-        delete next[ticketId];
-        return next;
-      });
-      setRunStatuses((current) => {
-        if (!(ticketId in current)) return current;
-        const next = { ...current };
-        delete next[ticketId];
-        return next;
-      });
-    };
-  }, []);
-
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
@@ -98,7 +78,7 @@ export function useBoard(token: string) {
       .tickets()
       .then((loaded) => {
         if (cancelled) return;
-        setTickets(loaded);
+        dispatch({ type: "loaded", tickets: loaded });
         setUnauthorized(false);
       })
       .catch((cause: unknown) => {
@@ -120,8 +100,31 @@ export function useBoard(token: string) {
 
     const onEvent = (message: MessageEvent<string>) => {
       const event = JSON.parse(message.data) as BoardEvent;
-      if (event.type === "ticket_created" || event.type === "ticket_updated") upsert(event.ticket);
-      else if (event.type === "ticket_deleted") forget(event.ticket.id);
+      if (event.type === "ticket_created" || event.type === "ticket_updated") {
+        dispatch({ type: "upsert", ticket: event.ticket, animate: !reducedMotion });
+        return;
+      }
+      if (event.type !== "ticket_deleted") return;
+
+      /*
+       * A deleted card takes its timeline and its live run with it. Both are
+       * keyed by ticket id and can never be reached again, and the drawer
+       * closes on its own because it is selected out of the list.
+       */
+      const ticketId = event.ticket.id;
+      dispatch({ type: "forget", ticketId });
+      setComments((current) => {
+        if (!(ticketId in current)) return current;
+        const next = { ...current };
+        delete next[ticketId];
+        return next;
+      });
+      setRunStatuses((current) => {
+        if (!(ticketId in current)) return current;
+        const next = { ...current };
+        delete next[ticketId];
+        return next;
+      });
     };
 
     const onComment = (message: MessageEvent<string>) => {
@@ -149,10 +152,54 @@ export function useBoard(token: string) {
     source.addEventListener("run_status", onRun as EventListener);
 
     return () => source.close();
-  }, [api, token, upsert, forget]);
+  }, [api, token, reducedMotion]);
+
+  /**
+   * Shrinking and growing are separate CSS animations, so a timer hands the
+   * card from the first to the second and then stops rendering the ghost. The
+   * key is id *and* phase: retargeting a move reuses the id but must restart
+   * the clock. The inline animation durations use the same constants, so the
+   * DOM never outlives (or cuts short) what is on screen.
+   */
+  const timers = useRef(new Map<string, number>());
+
+  useEffect(() => {
+    const wanted = new Set(board.moves.map((move) => `${move.id}:${move.phase}`));
+    for (const [key, timer] of timers.current) {
+      if (wanted.has(key)) continue;
+      window.clearTimeout(timer);
+      timers.current.delete(key);
+    }
+
+    for (const move of board.moves) {
+      const key = `${move.id}:${move.phase}`;
+      if (timers.current.has(key)) continue;
+      const duration = move.phase === "out" ? MOVE_OUT_MS : MOVE_IN_MS;
+      timers.current.set(
+        key,
+        window.setTimeout(() => {
+          timers.current.delete(key);
+          dispatch({
+            type: move.phase === "out" ? "out-finished" : "in-finished",
+            id: move.id,
+          });
+        }, duration),
+      );
+    }
+  }, [board.moves]);
+
+  // Clearing on unmount only, so a new move never restarts a running timer.
+  useEffect(() => {
+    const scheduled = timers.current;
+    return () => {
+      for (const timer of scheduled.values()) window.clearTimeout(timer);
+      scheduled.clear();
+    };
+  }, []);
 
   return {
-    tickets,
+    tickets: board.tickets,
+    moves: board.moves,
     error,
     connected,
     unauthorized,

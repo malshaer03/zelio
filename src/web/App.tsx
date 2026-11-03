@@ -4,6 +4,7 @@ import type { ChatMessage, DraftCard, Plan, PlanAnswer } from "../orchestrator/t
 
 import { createApi, readToken, type RepoStatus, type State } from "./lib/api";
 import { isTextEntry } from "./lib/capture";
+import { cardsForColumn } from "./lib/move-motion";
 import { useBoard } from "./lib/use-board";
 import { usePage } from "./lib/use-page";
 import { usePanelOpen } from "./lib/use-panel-open";
@@ -33,6 +34,7 @@ export function App() {
   const [token, setToken] = useState(readToken);
   const {
     tickets,
+    moves,
     error,
     connected,
     unauthorized,
@@ -265,11 +267,18 @@ export function App() {
         )
       : tickets;
 
+    // A search can hide the ticket that is moving; in that case let it jump
+    // silently instead of drawing a ghost that isn't in the results.
+    const visibleIds = new Set(visible.map((ticket) => ticket.id));
+    const visibleMoves = moves.filter((motion) => visibleIds.has(motion.ticket.id));
+
     return COLUMNS.map((column) => ({
       column,
-      tickets: visible.filter((ticket) => column.states.includes(ticket.state)),
+      cards: cardsForColumn(column.id, visible, visibleMoves),
+      incoming: visibleMoves.filter((motion) => motion.phase === "out" && motion.to === column.id)
+        .length,
     }));
-  }, [tickets, query]);
+  }, [tickets, moves, query]);
 
   if (!token || unauthorized) {
     return <TokenGate expired={unauthorized} onToken={setToken} />;
@@ -302,11 +311,12 @@ export function App() {
              */}
             <div className="flex min-h-0 flex-1 overflow-hidden">
               <main className="flex min-h-0 min-w-0 flex-1 items-start gap-5 overflow-auto p-6">
-                {byColumn.map(({ column, tickets: columnTickets }) => (
+                {byColumn.map(({ column, cards, incoming }) => (
                   <Column
                     key={column.id}
                     column={column}
-                    tickets={columnTickets}
+                    cards={cards}
+                    incoming={incoming}
                     runStatuses={runStatuses}
                     comments={comments}
                     onSelect={openTicket}

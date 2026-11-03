@@ -181,7 +181,52 @@
   }
 }
 
+/*
+ * A ticket changing columns shrinks in the column it left, then grows in the
+ * one it joined. move-motion.ts hands the card between the two steps; the
+ * durations are set inline from the same constants so the DOM and the
+ * animation end together.
+ */
+.card-move-out {
+  /* Duration comes from the inline style, built from MOVE_OUT_MS. */
+  animation: zelio-card-leave cubic-bezier(0.4, 0, 1, 1) forwards;
+  pointer-events: none;
+}
+
+.card-move-in {
+  /* Duration comes from the inline style, built from MOVE_IN_MS. */
+  animation: zelio-card-arrive cubic-bezier(0, 0, 0.2, 1) both;
+}
+
+@keyframes zelio-card-leave {
+  from {
+    transform: scale(1);
+    opacity: 1;
+  }
+  to {
+    transform: scale(0.82);
+    opacity: 0;
+  }
+}
+
+@keyframes zelio-card-arrive {
+  from {
+    transform: scale(0.82);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  /* The hand-off skips motion entirely; cards just change columns. */
+  .card-move-out,
+  .card-move-in {
+    animation: none;
+  }
+
   .shimmer-text {
     animation: none;
     background: none;
