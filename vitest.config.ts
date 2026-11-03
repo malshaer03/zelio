@@ -5,14 +5,9 @@ export default defineConfig({
     environment: "node",
     include: ["test/**/*.test.ts"],
     testTimeout: 30_000,
-    // These tests drive real git repos and child processes. Running all files
-    // at once starves the event loop enough that run promises miss their wait
-    // windows, so keep the integration suite deterministic.
-    //
-    // Measured on this repo: default file parallelism ~61s but 4 timing
-    // failures; 2 workers pass in ~61s; 3 workers fail one test; serial passes
-    // in ~75s. Fourteen seconds is not worth a flaky suite. Iterate with
-    // `pnpm test:changed` or one test file; keep the full run for handoff.
-    fileParallelism: false,
+    // Files run in parallel (Vitest's default). The integration tests drive
+    // real git repos and child processes, so their waits use `vi.waitFor`:
+    // a wall-clock timeout with retries keeps them stable when parallel files
+    // starve the event loop. Don't reintroduce fixed-iteration polling loops.
   },
 });

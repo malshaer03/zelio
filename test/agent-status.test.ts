@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb, type Ticket } from "../src/db/db.js";
 import { CODING_AGENT_PROMPT } from "../src/run/prompt.js";
@@ -97,22 +97,25 @@ function queued(db: ZelioDb, title = "Add email digests"): Ticket {
 }
 
 async function waitFor(check: () => boolean, label: string): Promise<void> {
-  for (let i = 0; i < 200; i++) {
-    if (check()) return;
-    // oxlint-disable-next-line no-await-in-loop
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`${label} never happened`);
+  await vi.waitFor(
+    () => {
+      if (!check()) throw new Error(`${label} never happened`);
+    },
+    { timeout: 15_000, interval: 10 },
+  );
 }
 
-async function waitForRun(db: ZelioDb, ticketId: string) {
-  for (let i = 0; i < 200; i++) {
-    const run = db.latestAgentRun(ticketId);
-    if (run && run.state !== "running") return run;
-    // oxlint-disable-next-line no-await-in-loop
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`run for ${ticketId} never settled`);
+function waitForRun(db: ZelioDb, ticketId: string) {
+  return vi.waitFor(
+    () => {
+      const run = db.latestAgentRun(ticketId);
+      if (!run || run.state === "running") {
+        throw new Error(`run for ${ticketId} never settled`);
+      }
+      return run;
+    },
+    { timeout: 15_000, interval: 10 },
+  );
 }
 
 function gatedEvents(setRelease: (release: () => void) => void): AsyncGenerator<AgentEvent> {

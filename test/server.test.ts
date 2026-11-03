@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
 import type { AgentRuntime } from "../src/run/types.js";
@@ -61,15 +61,17 @@ function gitRepo(): string {
   return dir;
 }
 
-async function waitForRun(db: ZelioDb, ticketId: string) {
-  for (let i = 0; i < 100; i++) {
-    const run = db.latestAgentRun(ticketId);
-    if (run && run.state !== "running") return run;
-    // The run is a real async side effect, even when its runtime is a stub.
-    // oxlint-disable-next-line no-await-in-loop
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`run for ${ticketId} never settled`);
+function waitForRun(db: ZelioDb, ticketId: string) {
+  return vi.waitFor(
+    () => {
+      const run = db.latestAgentRun(ticketId);
+      if (!run || run.state === "running") {
+        throw new Error(`run for ${ticketId} never settled`);
+      }
+      return run;
+    },
+    { timeout: 15_000, interval: 10 },
+  );
 }
 
 /** A ticket that has passed the spec gate and is waiting for a slot. */

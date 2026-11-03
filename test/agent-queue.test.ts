@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb, type NewTicket, type Ticket } from "../src/db/db.js";
 import type { AgentEvent, AgentRuntime } from "../src/run/types.js";
@@ -89,12 +89,12 @@ async function transition(
 }
 
 async function waitFor(check: () => boolean, label: string): Promise<void> {
-  for (let i = 0; i < 300; i++) {
-    if (check()) return;
-    // oxlint-disable-next-line no-await-in-loop
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`${label} never happened`);
+  await vi.waitFor(
+    () => {
+      if (!check()) throw new Error(`${label} never happened`);
+    },
+    { timeout: 15_000, interval: 10 },
+  );
 }
 
 function controlledEvents(state: {

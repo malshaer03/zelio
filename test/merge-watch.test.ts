@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb, type Ticket } from "../src/db/db.js";
 import { createApp } from "../src/server/app.js";
@@ -96,12 +96,12 @@ async function inReview(db: ZelioDb, root: string): Promise<Ticket> {
 }
 
 async function waitFor(check: () => boolean, label: string): Promise<void> {
-  for (let i = 0; i < 300; i++) {
-    if (check()) return;
-    // oxlint-disable-next-line no-await-in-loop
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`${label} never happened`);
+  await vi.waitFor(
+    () => {
+      if (!check()) throw new Error(`${label} never happened`);
+    },
+    { timeout: 15_000, interval: 10 },
+  );
 }
 
 function board(root: string, ghCommand: string) {

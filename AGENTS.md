@@ -10,11 +10,11 @@ pnpm test:changed                              # tests affected by local changes
 pnpm test                                      # full suite, once before handoff
 ```
 
-The full suite is **intentionally serial** (`fileParallelism: false` in
-`vitest.config.ts`). It drives real git repositories, worktrees, child
-processes, and 10ms polling windows. Parallel files starve the event loop and
-the run-settled waits miss; measured on this repo, default parallelism saves
-~14 seconds and fails 4 timing tests.
+The full suite runs files in parallel (Vitest's default). It drives real git
+repositories, worktrees, child processes, and 10ms polling windows. Waits use
+`vi.waitFor` with wall-clock timeouts and retries, so parallel files that starve
+the event loop still settle. Keep it that way: fixed-iteration polling loops
+shrink under load and flake.
 
 Budget roughly 70–80 seconds for `pnpm test` once, not after every edit. If you
 are changing one area, run its test file directly: the UI-only files finish in
