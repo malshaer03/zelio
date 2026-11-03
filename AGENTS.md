@@ -1,0 +1,46 @@
+# Working on Zelio
+
+## Tests
+
+Run the smallest thing that proves the change.
+
+```bash
+pnpm exec vitest run test/<the-test>.test.ts   # while iterating
+pnpm test:changed                              # tests affected by local changes
+pnpm test                                      # full suite, once before handoff
+```
+
+The full suite is **intentionally serial** (`fileParallelism: false` in
+`vitest.config.ts`). It drives real git repositories, worktrees, child
+processes, and 10ms polling windows. Parallel files starve the event loop and
+the run-settled waits miss; measured on this repo, default parallelism saves
+~14 seconds and fails 4 timing tests.
+
+Budget roughly 70–80 seconds for `pnpm test` once, not after every edit. If you
+are changing one area, run its test file directly: the UI-only files finish in
+milliseconds, while `agent-run`, `worktree`, and `merge-watch` are the slow
+integration files.
+
+## UI verification
+
+```bash
+pnpm verify:ui
+```
+
+This builds the app, boots a demo board in a temporary repository, captures the
+main routes plus the ticket drawer and new-task dialog at 1440×1000 into
+`artifacts/ui/`, and kills both the demo server and Chromium in a `finally`
+block. It needs a Chromium binary; set `CHROMIUM_BIN=/path/to/chromium` if the
+automatic lookup misses. Pass `--theme dark` to set `zelio.theme` before
+capturing (meaningful once the theme setting is present), and `--out <dir>` to
+change the output folder.
+
+Do not start your own demo server or headless browser unless you need a
+different flow. If you do, clean up both — a demo board on port 7411 and a
+Chromium debugging port left behind will confuse the next run.
+
+## Commits
+
+Conventional Commits, lowercase imperative subject, no tool/model footers.
+Keep a visual redesign and its supporting data/behaviour work together; split
+unrelated changes.
