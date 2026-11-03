@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
+import { loginCommand, logoutCommand, whoamiCommand } from "./cloud/command.js";
 import { ZelioDb } from "./db/db.js";
 import { summariseTurns } from "./metrics.js";
 import { createApp } from "./server/app.js";
@@ -71,6 +72,9 @@ function usage(): string {
     "Usage: zelio [options]",
     "       zelio reset [--root <dir>] [--yes]",
     "       zelio metrics [--root <dir>] [--limit <n>] [--json]",
+    "       zelio login [--issuer <url>] [--client-id <id>] [--resource <url>] [--api-url <url>] [--no-open]",
+    "       zelio whoami",
+    "       zelio logout",
     "",
     "  --port <n>     port for the local board (default 7400)",
     "  --root <dir>   repo the board belongs to (default: cwd)",
@@ -86,6 +90,16 @@ function usage(): string {
     "zelio metrics    what recent planner turns cost, and how many tools they ran",
     "  --limit <n>    how many turns to read (default 200)",
     "  --json         print the numbers, not a table",
+    "",
+    "zelio login      sign in with the browser and store credentials for sync",
+    "  --issuer <url>   Auth URL of your Neon branch (default: ZELIO_AUTH_ISSUER)",
+    "  --client-id <id> OAuth client id from Neon (or ZELIO_CLIENT_ID)",
+    "  --resource <url> API audience (default: https://api.zelio.dev)",
+    "  --api-url <url>  where the API runs (default: http://localhost:8787)",
+    "  --no-open        print the URL instead of opening a browser",
+    "",
+    "zelio whoami     show the signed-in account",
+    "zelio logout     delete stored credentials",
     "",
     'zelio ticket comment <id> --type <decision|blocker|done> --text "..."',
     "                 record a typed comment from inside an agent worktree",
@@ -269,6 +283,18 @@ if (argv[0] === "reset") {
 }
 if (argv[0] === "metrics") {
   process.exitCode = await metricsCommand(argv.slice(1));
+  process.exit(process.exitCode);
+}
+if (argv[0] === "login") {
+  process.exitCode = await loginCommand(argv.slice(1), { openBrowser });
+  process.exit(process.exitCode);
+}
+if (argv[0] === "whoami") {
+  process.exitCode = await whoamiCommand(argv.slice(1));
+  process.exit(process.exitCode);
+}
+if (argv[0] === "logout") {
+  process.exitCode = logoutCommand();
   process.exit(process.exitCode);
 }
 
