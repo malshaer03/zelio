@@ -1,6 +1,5 @@
 import {
   Blocks,
-  Box,
   Bot,
   ChartNoAxesColumnIncreasing,
   LayoutDashboard,
@@ -14,6 +13,7 @@ import type { LucideIcon } from "lucide-react";
 
 import type { Page } from "../lib/pages";
 import { cn } from "../lib/utils";
+import { Logo } from "./logo";
 
 const NAV: { id: Page; label: string; icon: LucideIcon }[] = [
   { id: "projects", label: "Projects", icon: LayoutGrid },
@@ -46,7 +46,7 @@ export function Sidebar({
           aria-label="Zelio home"
           className="grid size-10 place-items-center rounded-xl text-ink transition-colors hover:bg-[#f5f5f5]"
         >
-          <Box className="size-7" strokeWidth={2.2} />
+          <Logo size={28} />
         </button>
 
         <nav className="mt-8 flex flex-col items-center gap-1">
