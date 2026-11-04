@@ -57,7 +57,14 @@ export function createBoardRelay(options: BoardRelayOptions): BoardRelay {
   const log = options.log ?? console;
   const fetchImpl = options.fetchImpl ?? fetch;
   const credentialsFile = options.credentialsFile ?? defaultCredentialsPath(env);
-  const apiUrl = (options.apiUrl ?? env.ZELIO_API_URL ?? DEFAULT_API_URL).replace(/\/+$/, "");
+  // Same rule as the presence loop: the login's API URL is the fallback, not
+  // an environment variable the person has to remember.
+  const apiUrl = (
+    options.apiUrl ??
+    env.ZELIO_API_URL ??
+    loadCredentials(credentialsFile)?.apiUrl ??
+    DEFAULT_API_URL
+  ).replace(/\/+$/, "");
   const boardFile = join(options.zelioDir, "board.json");
 
   let socket: WebSocket | null = null;

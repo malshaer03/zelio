@@ -1,5 +1,5 @@
 import type { CloudConfig, ConfigOverrides } from "./config.js";
-import { resolveConfig } from "./config.js";
+import { resolveConfig, resolveLoginConfig } from "./config.js";
 import {
   clearCredentials,
   defaultCredentialsPath,
@@ -38,21 +38,38 @@ interface Me {
   boards: number;
 }
 
+/**
+ * A missing answer and a rejected answer are different problems with different
+ * fixes: "is the API running" versus "this token belongs to another API".
+ */
+type MeResult =
+  | { ok: true; me: Me }
+  | { ok: false; kind: "unreachable" }
+  | { ok: false; kind: "rejected"; status: number };
+
 async function fetchMe(
   config: CloudConfig,
   accessToken: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<Me | null> {
+): Promise<MeResult> {
   try {
     const response = await fetchImpl(`${config.apiUrl}/v1/me`, {
       headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
       signal: AbortSignal.timeout(5_000),
     });
-    if (!response.ok) return null;
-    return (await response.json()) as Me;
+    if (!response.ok) return { ok: false, kind: "rejected", status: response.status };
+    return { ok: true, me: (await response.json()) as Me };
   } catch {
-    return null;
+    return { ok: false, kind: "unreachable" };
   }
+}
+
+/** One sentence for "the token and the API URL disagree", used by login/whoami. */
+function rejectedMessage(config: CloudConfig, status: number): string {
+  return (
+    `${config.apiUrl} rejected this session (${status}). It was issued by ` +
+    `${new URL(config.issuer).host} for ${config.resource}.`
+  );
 }
 
 export async function accessTokenFor(
@@ -72,7 +89,8 @@ export async function loginCommand(argv: string[], deps: CommandDeps = {}): Prom
 
   let config: CloudConfig;
   try {
-    config = resolveConfig(overrides(argv));
+    // No --issuer / --client-id: ask the API where its users sign in.
+    config = await resolveLoginConfig(overrides(argv));
   } catch (error) {
     console.error(`\n  ${(error as Error).message}\n`);
     return 1;
@@ -96,11 +114,14 @@ export async function loginCommand(argv: string[], deps: CommandDeps = {}): Prom
     const credentials = await session.result;
     console.log(`\n  Signed in. Credentials: ${defaultCredentialsPath()}\n`);
 
-    const me = await fetchMe(config, credentials.accessToken);
-    if (me) {
+    const result = await fetchMe(config, credentials.accessToken);
+    if (result.ok) {
+      const { me } = result;
       console.log(`  ${me.user.id} · ${me.boards} board${me.boards === 1 ? "" : "s"}\n`);
+    } else if (result.kind === "unreachable") {
+      console.log(`  Saved, but could not reach the API at ${config.apiUrl}. Is it running?\n`);
     } else {
-      console.log(`  Saved, but ${config.apiUrl} did not answer. Is the API running?\n`);
+      console.log(`  Saved, but ${rejectedMessage(config, result.status)}\n`);
     }
 
     return 0;
@@ -126,6 +147,8 @@ export async function whoamiCommand(argv: string[]): Promise<number> {
         issuer: stored.issuer,
         clientId: stored.clientId,
         resource: stored.resource,
+        // Where the login happened, not wherever the shell points today.
+        apiUrl: stored.apiUrl,
       }),
     );
   } catch (error) {
@@ -135,13 +158,18 @@ export async function whoamiCommand(argv: string[]): Promise<number> {
 
   try {
     const credentials = await accessTokenFor(config, stored);
-    const me = await fetchMe(config, credentials.accessToken);
+    const result = await fetchMe(config, credentials.accessToken);
 
-    if (!me) {
-      console.error(`\n  Could not reach the API at ${config.apiUrl}.\n`);
+    if (!result.ok) {
+      if (result.kind === "unreachable") {
+        console.error(`\n  Could not reach the API at ${config.apiUrl}.\n`);
+      } else {
+        console.error(`\n  ${rejectedMessage(config, result.status)}\n`);
+      }
       return 1;
     }
 
+    const { me } = result;
     console.log(`\n  ${me.user.id} · ${me.boards} board${me.boards === 1 ? "" : "s"}\n`);
     return 0;
   } catch (error) {
