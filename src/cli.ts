@@ -7,7 +7,9 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 import { createBoardPresence } from "./cloud/board.js";
-import { loginCommand, logoutCommand, whoamiCommand } from "./cloud/command.js";
+import { accessTokenFor, loginCommand, logoutCommand, whoamiCommand } from "./cloud/command.js";
+import { resolveConfig } from "./cloud/config.js";
+import { loadCredentials } from "./cloud/credentials.js";
 import { pairCommand } from "./cloud/pair.js";
 import { createBoardRelay } from "./cloud/relay.js";
 import { ZelioDb } from "./db/db.js";
@@ -88,6 +90,8 @@ function usage(): string {
     "  --demo         fill the board with sample tickets (dev only)",
     "  --no-open      don't try to open a browser",
     "",
+    "  The board opens only after a login: a first run signs you in, then starts it.",
+    "",
     "zelio reset      delete every ticket, comment and orchestrator chat on this board",
     "  --yes          skip the confirmation prompt",
     "",
@@ -102,6 +106,8 @@ function usage(): string {
     "  --resource <url> API audience (default: the discovered resource)",
     "  --api-url <url>  where the API runs (default: ZELIO_API_URL or http://localhost:8787)",
     "  --no-open        print the URL instead of opening a browser",
+    "  ZELIO_CONFIG_DIR keeps a separate login (dev/prod); the default is the",
+    "  platform config directory: XDG on Linux, Application Support on macOS, APPDATA on Windows.",
     "",
     "zelio pair       print a QR that opens this board on a phone",
     "  --api-url <url>  API base for the link (default: ZELIO_API_URL)",
@@ -310,7 +316,52 @@ if (argv[0] === "logout") {
   process.exit(process.exitCode);
 }
 
+/**
+ * A credentials file is not the same as a working login: the token may be
+ * expired, or issued for a different API than the one this run points at.
+ * Refresh an expiring token now; when that fails, the caller runs the login
+ * flow instead of opening a panel that cannot talk to the cloud.
+ */
+async function hasUsableLogin(args: string[]): Promise<boolean> {
+  const stored = loadCredentials();
+  if (!stored) return false;
+
+  const index = args.indexOf("--api-url");
+  const candidate = index >= 0 ? args[index + 1] : undefined;
+  const flagged = candidate && !candidate.startsWith("--") ? candidate : undefined;
+  const wanted = (flagged ?? process.env.ZELIO_API_URL)?.trim();
+
+  // A login belongs to one API. Pointing the board elsewhere is a new login,
+  // not a board that silently mints against the wrong audience.
+  if (stored.apiUrl && wanted && stored.apiUrl.replace(/\/+$/, "") !== wanted.replace(/\/+$/, "")) {
+    return false;
+  }
+
+  try {
+    const config = resolveConfig({
+      issuer: stored.issuer,
+      clientId: stored.clientId,
+      resource: stored.resource,
+      apiUrl: stored.apiUrl,
+    });
+    await accessTokenFor(config, stored);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const options = parseArgs(argv);
+
+// The board is the panel; do not open it for someone who is not signed in.
+// A usable login is reused, so only a first run, an expired session, or a
+// change of API pays for the browser trip. Login flags such as --api-url and
+// --no-open pass through with the same argv.
+if (!(await hasUsableLogin(argv))) {
+  const code = await loginCommand(argv, { openBrowser });
+  if (code !== 0) process.exit(code);
+}
+
 const zelioDir = join(options.root, ".zelio");
 const token = loadOrCreateToken(zelioDir);
 
@@ -338,8 +389,9 @@ const app = createApp({
 const url = `http://127.0.0.1:${options.port}/?t=${token}`;
 
 // Register this repo and check in once a minute. It starts only once the
-// local board is listening, and without awaiting anything: the board has to
-// open whether or not the cloud, the network or a login is there.
+// local board is listening, and without awaiting anything: the login was
+// already required above, so a failed check-in is a status line and never a
+// reason to keep the panel closed.
 const presence = createBoardPresence({ root: options.root, zelioDir });
 const relay = createBoardRelay({ zelioDir, port: options.port, token });
 
