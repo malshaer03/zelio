@@ -2,13 +2,13 @@ import { cn } from "../lib/utils";
 
 /**
  * Three bars in a tray — the board, not the chat. The same mark the cloud app
- * uses, drawn from currentColor so each surface supplies its own accent.
+ * uses, in the same lime, drawn from currentColor so a caller can override it.
  */
 export function Logo({ className, size = 24 }: { className?: string; size?: number }) {
   return (
     <svg
       aria-hidden="true"
-      className={cn("text-brand", className)}
+      className={cn("text-logo", className)}
       width={size}
       height={size}
       viewBox="0 0 24 24"

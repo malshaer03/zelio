@@ -18,6 +18,13 @@
   --color-brand: #5046e4;
   --color-brand-hover: #453bd0;
 
+  /*
+   * The app mark keeps the cloud's lime, not the board's blue: same identity in
+   * the tab, the iOS icon and the rail. It sits on an ink tile so it stays
+   * legible on this light surface.
+   */
+  --color-logo: #c6f24e;
+
   --radius-card: 12px;
 }
 
