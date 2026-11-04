@@ -16,6 +16,8 @@
     "build:server": "tsc -p tsconfig.server.json",
     "dev": "vite",
     "start": "node dist/cli.js",
+    "zelio:login": "node dist/cli.js login",
+    "zelio:logout": "node dist/cli.js logout",
     "test": "vitest run",
     "test:changed": "vitest run --changed --passWithNoTests",
     "verify:ui": "node scripts/verify-ui.mjs",
