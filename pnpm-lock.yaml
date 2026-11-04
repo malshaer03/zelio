@@ -8,9 +8,6 @@ importers:
 
   .:
     dependencies:
-      '@base-ui/react':
-        specifier: ^1.9.0
-        version: 1.9.0(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@hono/node-server':
         specifier: ^2.1.5
         version: 2.1.5(hono@4.13.14)
@@ -23,16 +20,13 @@ importers:
       qrcode-terminal:
         specifier: ^0.12.0
         version: 0.12.0
-      sherpa-onnx-node:
-        specifier: ^2.0.1
-        version: 2.0.1
-      vaul:
-        specifier: ^1.1.2
-        version: 1.1.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       ws:
         specifier: ^8.22.1
         version: 8.22.1
     devDependencies:
+      '@base-ui/react':
+        specifier: ^1.9.0
+        version: 1.9.0(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tailwindcss/vite':
         specifier: ^4.3.3
         version: 4.3.3(vite@8.3.5(@types/node@26.6.6)(jiti@2.7.0))
@@ -93,12 +87,19 @@ importers:
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
+      vaul:
+        specifier: ^1.1.2
+        version: 1.1.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       vite:
         specifier: ^8.3.5
         version: 8.3.5(@types/node@26.6.6)(jiti@2.7.0)
       vitest:
         specifier: ^5.0.5
         version: 5.0.5(@types/node@26.6.6)(happy-dom@21.0.4)(vite@8.3.5(@types/node@26.6.6)(jiti@2.7.0))
+    optionalDependencies:
+      sherpa-onnx-node:
+        specifier: ^2.0.1
+        version: 2.0.1
 
 packages:
 
@@ -2667,6 +2668,7 @@ snapshots:
       sherpa-onnx-win-arm64: 2.0.1
       sherpa-onnx-win-ia32: 2.0.1
       sherpa-onnx-win-x64: 2.0.1
+    optional: true
 
   sherpa-onnx-win-arm64@2.0.1:
     optional: true
