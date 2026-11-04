@@ -44,7 +44,7 @@ export function Sidebar({
           type="button"
           onClick={() => onNavigate("board")}
           aria-label="Zelio home"
-          className="grid size-10 place-items-center rounded-xl bg-ink transition-colors hover:bg-[#2b2b2b]"
+          className="grid size-10 place-items-center rounded-xl transition-colors hover:bg-[#f5f5f5]"
         >
           <Logo size={28} />
         </button>
