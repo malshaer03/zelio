@@ -65,12 +65,15 @@ function flagValue(argv: string[], name: string): string | undefined {
 }
 
 function configFor(credentials: Credentials, env: NodeJS.ProcessEnv, apiUrl?: string): CloudConfig {
+  const fromEnv = env.ZELIO_API_URL?.trim();
   return resolveConfig(
     {
       issuer: credentials.issuer,
       clientId: credentials.clientId,
       resource: credentials.resource,
-      apiUrl,
+      // Flag, then environment, then the API the login was actually made
+      // against. The last one is what makes `zelio pair` work without exports.
+      apiUrl: apiUrl ?? (fromEnv || credentials.apiUrl),
     },
     env,
   );
@@ -143,6 +146,15 @@ export async function createPairLink(options: PairLinkOptions): Promise<PairLink
       throw new PairError(
         503,
         "The API has mobile turned off. Set MOBILE_TOKEN_SECRET on the Worker.",
+      );
+    }
+
+    if (response.status === 401) {
+      throw new PairError(
+        502,
+        `The API at ${config.apiUrl} rejected this session (401). It was issued by ` +
+          `${new URL(config.issuer).host} for ${config.resource}; log in again against ` +
+          "the API you are pointing at.",
       );
     }
 

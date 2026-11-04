@@ -387,6 +387,28 @@ describe("board presence", () => {
     expect(registrations[1]?.authorization).toBe("Bearer access-2");
     expect(api.boards.size).toBe(1);
   });
+
+  it("uses the API remembered by the login when no URL is passed", async () => {
+    const repo = tempRepo("https://github.com/example/zelio.git");
+    const api = await startApi();
+    const credentialsFile = saveCreds(repo, { apiUrl: api.apiUrl });
+    const log = { log: vi.fn(), warn: vi.fn() };
+
+    const presence = createBoardPresence({
+      root: repo,
+      zelioDir: join(repo, ".zelio"),
+      credentialsFile,
+      intervalMs: 60_000,
+      env: {},
+      log,
+    });
+
+    await presence.checkIn();
+
+    expect(api.calls[0]?.path).toBe("/v1/boards");
+    expect(api.calls[0]?.authorization).toBe("Bearer access-1");
+    expect(log.warn).not.toHaveBeenCalled();
+  });
 });
 
 /** Stands in for the issuer's token endpoint; only refresh is exercised here. */

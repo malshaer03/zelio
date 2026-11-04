@@ -216,4 +216,40 @@ describe("zelio pair", () => {
     expect(code).toBe(1);
     expect(log.error).toHaveBeenCalledWith(expect.stringContaining("no longer knows"));
   });
+
+  it("uses the API the login was made against when nothing is passed", async () => {
+    const repo = tempRepo();
+    const api = await fakePairApi();
+    const credentialsFile = join(repo, "credentials.json");
+    saveCredentials(credentials(api.url, { apiUrl: api.url }), credentialsFile);
+
+    const qr = vi.fn();
+    const log = makeLog();
+
+    const code = await pairCommand(["--root", repo], { credentialsFile, env: {}, qr, log });
+
+    expect(code).toBe(0);
+    expect(qr).toHaveBeenCalledTimes(1);
+    expect(api.calls[0]?.path).toBe(`/v1/boards/${BOARD_ID}/mobile-token`);
+    expect(log.error).not.toHaveBeenCalled();
+  });
+
+  it("says the API rejected the session rather than only the status", async () => {
+    const repo = tempRepo();
+    const api = await fakePairApi();
+    api.refuseMobile(2);
+    const credentialsFile = join(repo, "credentials.json");
+    saveCredentials(credentials(api.url, { apiUrl: api.url }), credentialsFile);
+    const log = makeLog();
+
+    const code = await pairCommand(["--root", repo], {
+      credentialsFile,
+      env: {},
+      qr: vi.fn(),
+      log,
+    });
+
+    expect(code).toBe(1);
+    expect(log.error).toHaveBeenCalledWith(expect.stringContaining("rejected this session (401)"));
+  });
 });

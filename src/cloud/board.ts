@@ -240,8 +240,16 @@ export function createBoardPresence(options: BoardPresenceOptions): BoardPresenc
   const env = options.env ?? process.env;
   const log = options.log ?? console;
   const fetchImpl = options.fetchImpl ?? fetch;
-  const apiUrl = (options.apiUrl ?? env.ZELIO_API_URL ?? DEFAULT_API_URL).replace(/\/+$/, "");
   const credentialsFile = options.credentialsFile ?? defaultCredentialsPath(env);
+  // The login remembers the API it came from; a bare ZELIO_API_URL is only an
+  // override. Reading the file here keeps the default URL honest even when the
+  // shell exports nothing.
+  const apiUrl = (
+    options.apiUrl ??
+    env.ZELIO_API_URL ??
+    loadCredentials(credentialsFile)?.apiUrl ??
+    DEFAULT_API_URL
+  ).replace(/\/+$/, "");
   const intervalMs = options.intervalMs ?? HEARTBEAT_INTERVAL_MS;
   const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const stateFile = join(options.zelioDir, "board.json");

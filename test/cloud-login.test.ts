@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -101,6 +101,7 @@ describe("credentials", () => {
       issuer: "https://issuer.test/neondb/auth",
       clientId: "zelio-cli",
       resource: "https://api.zelio.dev",
+      apiUrl: "https://api.zelio.test",
       accessToken: "access",
       refreshToken: "refresh",
       expiresAt: Date.now() + 3_600_000,
@@ -116,6 +117,25 @@ describe("credentials", () => {
 
     expect(clearCredentials(file)).toBe(true);
     expect(loadCredentials(file)).toBeNull();
+  });
+
+  it("loads a file written before the API URL was stored", () => {
+    const file = tempCredentials();
+    writeFileSync(
+      file,
+      JSON.stringify({
+        issuer: "https://issuer.test/neondb/auth",
+        clientId: "zelio-cli",
+        resource: "https://api.zelio.dev",
+        accessToken: "access",
+        refreshToken: "refresh",
+        expiresAt: Date.now() + 3_600_000,
+        obtainedAt: new Date(0).toISOString(),
+      }),
+      { mode: 0o600 },
+    );
+
+    expect(loadCredentials(file)?.apiUrl).toBeUndefined();
   });
 });
 
@@ -150,6 +170,7 @@ describe("loopback login", () => {
     expect(sent?.authorization).toBeNull();
 
     expect(loadCredentials(file)?.refreshToken).toBe("refresh-1");
+    expect(loadCredentials(file)?.apiUrl).toBe(config.apiUrl);
   });
 
   it("discards a callback whose state does not match", async () => {
@@ -231,6 +252,7 @@ describe("refresh", () => {
       issuer: config.issuer,
       clientId: config.clientId,
       resource: config.resource,
+      apiUrl: "https://api.zelio.test",
       accessToken: "stale",
       refreshToken: "refresh-1",
       expiresAt: 0,
@@ -239,7 +261,25 @@ describe("refresh", () => {
 
     expect(refreshed.accessToken).toBe("access-1");
     expect(refreshed.refreshToken).toBe("refresh-2");
+    expect(refreshed.apiUrl).toBe("https://api.zelio.test");
     expect(issuer.calls[0]?.body.get("grant_type")).toBe("refresh_token");
     expect(issuer.calls[0]?.body.get("refresh_token")).toBe("refresh-1");
+  });
+
+  it("leaves an unknown API URL unknown instead of writing localhost", async () => {
+    const issuer = await fakeIssuer();
+    const config = resolveConfig({ issuer: issuer.url, clientId: "zelio-cli" });
+
+    const refreshed = await refreshCredentials(config, {
+      issuer: config.issuer,
+      clientId: config.clientId,
+      resource: config.resource,
+      accessToken: "stale",
+      refreshToken: "refresh-1",
+      expiresAt: 0,
+      obtainedAt: new Date(0).toISOString(),
+    });
+
+    expect(refreshed.apiUrl).toBeUndefined();
   });
 });

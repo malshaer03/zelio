@@ -12,6 +12,13 @@ export interface Credentials {
   issuer: string;
   clientId: string;
   resource: string;
+  /**
+   * The API this login came from. Optional because files written before the CLI
+   * remembered it exist; those fall back to ZELIO_API_URL or the documented
+   * local API. Without it, `whoami` after a prod login silently talks to
+   * localhost.
+   */
+  apiUrl?: string;
   accessToken: string;
   refreshToken: string | null;
   /** Epoch milliseconds. */
@@ -41,6 +48,8 @@ export function loadCredentials(file: string = defaultCredentialsPath()): Creden
     issuer: typeof record.issuer === "string" ? record.issuer : "",
     clientId: typeof record.clientId === "string" ? record.clientId : "",
     resource: typeof record.resource === "string" ? record.resource : "",
+    apiUrl:
+      typeof record.apiUrl === "string" && record.apiUrl.trim() ? record.apiUrl.trim() : undefined,
     accessToken,
     refreshToken: typeof record.refreshToken === "string" ? record.refreshToken : null,
     expiresAt: typeof record.expiresAt === "number" ? record.expiresAt : 0,
