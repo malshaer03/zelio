@@ -95,6 +95,20 @@ export interface AgentRunRecord {
    */
   workflow_stage: WorkflowStage | null;
   workflow: StageWorkflow | null;
+  /**
+   * The harness session this run opened. A fresh run seeds it with its own id,
+   * and a resumed run keeps the id it was given: the conversation is what has
+   * to survive a restart, not only the diff.
+   */
+  session_id: string | null;
+  /**
+   * How many times this attempt has been resumed after a restart. It lives on
+   * the row because the counter has to outlive the process it describes: a run
+   * that keeps dying must not resume forever.
+   */
+  resume_count: number;
+  /** The profile the run started with, so a resume asks the same agent. */
+  profile: string | null;
 }
 
 export type BoardEvent =
@@ -367,6 +381,10 @@ function toAgentRun(row: Row): AgentRunRecord {
     attempt: Number(row.attempt) || 1,
     workflow_stage: parseWorkflowStage(row.workflow_stage),
     workflow: parseWorkflow(row.workflow),
+    session_id:
+      row.session_id === null || row.session_id === undefined ? null : String(row.session_id),
+    resume_count: Number(row.resume_count) || 0,
+    profile: row.profile === null || row.profile === undefined ? null : String(row.profile),
   };
 }
 
@@ -460,6 +478,9 @@ export class ZelioDb {
     this.ensureColumn("agent_runs", "attempt", "INTEGER NOT NULL DEFAULT 1");
     this.ensureColumn("agent_runs", "input_tokens", "INTEGER");
     this.ensureColumn("agent_runs", "output_tokens", "INTEGER");
+    this.ensureColumn("agent_runs", "session_id", "TEXT");
+    this.ensureColumn("agent_runs", "resume_count", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("agent_runs", "profile", "TEXT");
     this.ensureColumn("agent_runs", "workflow_stage", "TEXT");
     this.ensureColumn("agent_runs", "workflow", "TEXT");
     this.ensureColumn("planner_turns", "tool_budget", "INTEGER NOT NULL DEFAULT 0");
@@ -892,10 +913,16 @@ export class ZelioDb {
     };
   }
 
+  /**
+   * A row per process. `session` carries the conversation forward: a resuming
+   * run is given the id it already had, a fresh one gets its own id so there is
+   * always something for the next restart to open.
+   */
   startAgentRun(
     ticketId: string,
     attempt = 1,
     snapshot: { stage: WorkflowStage; workflow: StageWorkflow } | null = null,
+    session: { id?: string | null; resumeCount?: number; profile?: string | null } = {},
   ): AgentRunRecord {
     const workflow = snapshot && hasWorkflow(snapshot.workflow) ? snapshot.workflow : null;
     const run: AgentRunRecord = {
@@ -913,12 +940,19 @@ export class ZelioDb {
       output_tokens: null,
       workflow_stage: workflow ? (snapshot?.stage ?? null) : null,
       workflow,
+      session_id: session.id ?? null,
+      resume_count: session.resumeCount ?? 0,
+      profile: session.profile ?? null,
     };
+    // A fresh run is its own session: the id is written before the process
+    // starts, so a crash one second later is still resumable.
+    if (!run.session_id) run.session_id = run.id;
     this.db
       .prepare(
         `INSERT INTO agent_runs (id, ticket_id, attempt, state, started_at, ended_at, exit_code,
-           git_status, git_diff, error, input_tokens, output_tokens, workflow_stage, workflow)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           git_status, git_diff, error, input_tokens, output_tokens, workflow_stage, workflow,
+           session_id, resume_count, profile)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         run.id,
@@ -935,6 +969,9 @@ export class ZelioDb {
         null,
         run.workflow_stage,
         run.workflow ? JSON.stringify(run.workflow) : null,
+        run.session_id,
+        run.resume_count,
+        run.profile,
       );
     return run;
   }
@@ -971,6 +1008,18 @@ export class ZelioDb {
   }
 
   /**
+   * A live total, written while the run is still going. It only touches a run
+   * that is still `running`: a finish must be the last word on its own row.
+   */
+  updateAgentRunTokens(id: string, tokens: { input: number; output: number }): void {
+    this.db
+      .prepare(
+        "UPDATE agent_runs SET input_tokens = ?, output_tokens = ? WHERE id = ? AND state = 'running'",
+      )
+      .run(tokens.input, tokens.output, id);
+  }
+
+  /**
    * The run ended without moving its ticket. Only the state and the reason are
    * written: the captured status and diff stay, because the work is still there
    * and the person still has to read it.
@@ -997,6 +1046,31 @@ export class ZelioDb {
       )
       .get(ticketId) as Row | undefined;
     return row ? toAgentRun(row) : null;
+  }
+
+  /**
+   * The latest run of every ticket that has one, keyed by ticket id. The board
+   * needs one row per card to say what that card last did and cost without
+   * opening it; asking per ticket would be a request per card, and a card wants
+   * the answer before anyone clicks it.
+   */
+  latestAgentRuns(): Record<string, AgentRunRecord> {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM agent_runs AS run
+         WHERE run.rowid = (
+           SELECT rowid FROM agent_runs WHERE ticket_id = run.ticket_id
+           ORDER BY started_at DESC, rowid DESC LIMIT 1
+         )`,
+      )
+      .all() as Row[];
+
+    const runs: Record<string, AgentRunRecord> = {};
+    for (const row of rows) {
+      const run = toAgentRun(row);
+      runs[run.ticket_id] = run;
+    }
+    return runs;
   }
 
   /**

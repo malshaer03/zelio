@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import type { TurnStatus } from "../../orchestrator/types.js";
+import { failedTests } from "../../run/actions.js";
 import type { AgentAction } from "../../run/types.js";
 import { cn } from "../lib/utils.js";
 
@@ -126,6 +127,13 @@ export function ActionList({ actions }: { actions?: AgentAction[] }) {
 
 function ActionRow({ action }: { action: AgentAction }) {
   const detail = action.detail || action.label;
+  // An empty result is not evidence: output that is only whitespace folds the
+  // same way output that was never there does.
+  const output = action.output?.trim() ? action.output : undefined;
+  // Marking is evidence, not prose: a test name is read only out of the output
+  // a failed call kept, so a done row that merely mentions FAIL stays a row.
+  const failures = action.state === "failed" ? failedTests(output) : [];
+
   const state =
     action.state === "running"
       ? "Running"
@@ -158,13 +166,38 @@ function ActionRow({ action }: { action: AgentAction }) {
           {state}
         </span>
       )}
-      {action.output && (
+      {output && failures.length === 0 && (
         <ChevronDown className="size-3 shrink-0 text-ink-faint transition-transform group-open/row:rotate-180" />
       )}
     </span>
   );
 
-  if (!action.output) {
+  // A failed test run names its broken tests on the row, each one a fold over
+  // its own excerpt. The log itself stays folded away: the names are the answer
+  // and the excerpt is the evidence, so printing the tail in between adds noise.
+  if (failures.length > 0) {
+    return (
+      <li className="min-w-0 py-0.5" data-action-state={action.state} data-test-failed="">
+        {row}
+        <ol className="mt-0.5 mb-1 ml-5 space-y-0.5 border-l border-line pl-2">
+          {failures.map((failure) => (
+            <li key={failure.name} className="min-w-0">
+              <details className="group/test">
+                <summary className="cursor-pointer list-none truncate font-mono text-[10.5px] leading-snug text-red-700 hover:text-red-800">
+                  {failure.name}
+                </summary>
+                <pre className="mt-0.5 mb-0.5 max-h-40 overflow-auto rounded border border-line bg-canvas px-2 py-1.5 font-mono text-[10.5px] leading-snug whitespace-pre-wrap text-ink-soft">
+                  {failure.excerpt}
+                </pre>
+              </details>
+            </li>
+          ))}
+        </ol>
+      </li>
+    );
+  }
+
+  if (!output) {
     return (
       <li className="min-w-0 py-0.5" data-action-state={action.state}>
         {row}
@@ -177,7 +210,7 @@ function ActionRow({ action }: { action: AgentAction }) {
       <details className="group/row">
         <summary className="cursor-pointer list-none py-0.5">{row}</summary>
         <pre className="mt-1 mb-1 ml-5 max-h-40 overflow-auto rounded border border-line bg-canvas px-2 py-1.5 font-mono text-[10.5px] leading-snug whitespace-pre-wrap text-ink-soft">
-          {action.output}
+          {output}
         </pre>
       </details>
     </li>

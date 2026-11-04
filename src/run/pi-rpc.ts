@@ -74,6 +74,11 @@ interface RpcRecord {
  * The two token counts worth keeping. Providers and pi versions disagree about
  * the field names, so both the short and the snake_case spellings are read; a
  * message with no numeric usage is not a zero, it is silence.
+ *
+ * A provider reports prompt tokens in three buckets: fresh input, cache reads
+ * and cache writes. Counting only `input` recorded the smallest one, so a long
+ * cached run looked nearly free. Input here is every token the model was sent,
+ * which also makes input + output match pi's own `totalTokens`.
  */
 export function readUsage(usage: unknown): { input: number; output: number } | null {
   if (!usage || typeof usage !== "object") return null;
@@ -88,7 +93,10 @@ export function readUsage(usage: unknown): { input: number; output: number } | n
   const input = count("input", "input_tokens", "inputTokens");
   const output = count("output", "output_tokens", "outputTokens");
   if (input === undefined && output === undefined) return null;
-  return { input: input ?? 0, output: output ?? 0 };
+  const cacheRead = count("cacheRead", "cache_read", "cacheReadTokens", "cache_read_tokens") ?? 0;
+  const cacheWrite =
+    count("cacheWrite", "cache_write", "cacheWriteTokens", "cache_write_tokens") ?? 0;
+  return { input: (input ?? 0) + cacheRead + cacheWrite, output: output ?? 0 };
 }
 
 /**
@@ -114,12 +122,23 @@ export class PiRpcRuntime implements AgentRuntime {
     // A profile may name its own harness; an empty value means the server's
     // default (ZELIO_HARNESS, then `pi`).
     const command = options.command?.trim() || this.command;
+    // A session is how a run outlives the process that was running it: the
+    // board opens the same id again after a restart, so the agent keeps its
+    // conversation instead of being briefed a second time. `--no-session` is
+    // only the fallback for a caller that has nowhere to keep one.
+    const sessionArgs = options.sessionId
+      ? [
+          "--session-id",
+          options.sessionId,
+          ...(options.sessionDir ? ["--session-dir", options.sessionDir] : []),
+        ]
+      : ["--no-session"];
     const child = spawn(
       command,
       [
         "--mode",
         "rpc",
-        "--no-session",
+        ...sessionArgs,
         "--no-mcp",
         "--no-extensions",
         "--no-skills",

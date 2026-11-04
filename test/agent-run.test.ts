@@ -8,10 +8,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb, type Ticket } from "../src/db/db.js";
-import { PiRpcRuntime, runToolLabel } from "../src/run/pi-rpc.js";
-import { CODING_AGENT_PROMPT, REVIEW_AGENT_PROMPT } from "../src/run/prompt.js";
+import { MAX_RESUMES } from "../src/run/manager.js";
+import { PiRpcRuntime, readUsage, runToolLabel } from "../src/run/pi-rpc.js";
+import { CODING_AGENT_PROMPT, RESUME_PROMPT, REVIEW_AGENT_PROMPT } from "../src/run/prompt.js";
 import { ensureWorktree } from "../src/run/worktree.js";
-import type { AgentEvent, AgentRuntime, AgentSpawnOptions, RunStatus } from "../src/run/types.js";
+import type {
+  AgentEvent,
+  AgentRun,
+  AgentRuntime,
+  AgentSpawnOptions,
+  RunStatus,
+} from "../src/run/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
 import { readRunStatus } from "../src/web/lib/api.js";
@@ -314,6 +321,82 @@ describe("what a run cost", () => {
     // Silence is not zero: no usage was reported, so the row has no number.
     expect(record.input_tokens).toBeNull();
     expect(record.output_tokens).toBeNull();
+  });
+
+  it("counts cached prompt tokens as input, not just fresh input", () => {
+    // A cache-heavy provider reports most of the prompt as cacheRead. Reading
+    // only `input` made a long run look almost free.
+    expect(
+      readUsage({ input: 100, output: 5, cacheRead: 500, cacheWrite: 20, totalTokens: 625 }),
+    ).toEqual({ input: 620, output: 5 });
+    expect(readUsage({ input_tokens: 7, output_tokens: 3 })).toEqual({ input: 7, output: 3 });
+    expect(readUsage({})).toBeNull();
+  });
+
+  it("publishes and stores the live total while the run is still going", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const runtime: AgentRuntime = {
+      spawn(): AgentRun {
+        return {
+          aborted: false,
+          abort() {
+            release();
+          },
+          events: (async function* () {
+            yield { type: "usage", input: 120, output: 30 };
+            await gate;
+            yield { type: "settled" };
+            yield { type: "exit", code: 0, stderr: "", timedOut: false };
+          })(),
+        };
+      },
+    };
+
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      runtime,
+      tokenPublishMs: 25,
+    });
+
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+
+    // The run is held open, so a number on the row can only come from the live
+    // write and not from the finish path that already has the final total.
+    const live = await vi.waitFor(() => {
+      const latest = db.latestAgentRun(ticket.id);
+      if (latest?.state !== "running" || latest.input_tokens !== 120) {
+        throw new Error("the live total was not stored yet");
+      }
+      return latest;
+    });
+    expect(live.output_tokens).toBe(30);
+
+    // Reopening the ticket reads this row, so the same total survives a reload.
+    const detail = await app.request(`http://${HOST}/api/tickets/${ticket.id}`, {
+      headers: { host: HOST, "x-zelio-token": token },
+    });
+    const body = (await detail.json()) as {
+      run: { state: string; input_tokens: number | null; output_tokens: number | null };
+    };
+    expect(body.run.state).toBe("running");
+    expect(body.run.input_tokens).toBe(120);
+    expect(body.run.output_tokens).toBe(30);
+
+    release();
+    const settled = await waitForRun(db, ticket.id);
+    expect(settled.input_tokens).toBe(120);
+    expect(settled.output_tokens).toBe(30);
   });
 });
 
@@ -836,7 +919,7 @@ describe("retrying a stall", () => {
 });
 
 describe("a restart", () => {
-  it("resumes the run the restart killed as attempt 2 in the same worktree", async () => {
+  it("resumes the killed run's conversation in the same worktree", async () => {
     const repoRoot = repo();
     const db = new ZelioDb(":memory:");
     const token = generateToken();
@@ -886,25 +969,29 @@ describe("a restart", () => {
     });
 
     await waitFor(() => worktrees.length === 1, "the resumed run to spawn");
-    // Same checkout as attempt 1: the interrupted work is the input to the
-    // next attempt, not something a fresh worktree would throw away.
+    // Same checkout as the killed run: the work in progress is what a resume
+    // continues, not something a fresh worktree would throw away.
     expect(worktrees[0]).toBe(first.path);
-    expect(prompts[0]).toContain("Add email digests");
-    expect(prompts[0]).toContain("This is a retry");
+    // The conversation is the brief. Repeating it would ask for a restart.
+    expect(prompts[0]).toBe(RESUME_PROMPT);
 
     const resumed = db.latestAgentRun(ticket.id);
-    expect(resumed?.attempt).toBe(2);
+    // A restart is a continuation, not a new attempt: the card keeps its budget.
+    expect(resumed?.attempt).toBe(1);
+    expect(resumed?.resume_count).toBe(1);
+    expect(resumed?.session_id).toBe(killed.session_id);
     expect(resumed?.state).toBe("running");
     // A restart is not a decision to move the card.
     expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
-    // The dead record is closed instead of claiming to run beside attempt 2.
+    // The dead record is closed instead of claiming to run beside the resume.
     expect(db.getAgentRun(killed.id)?.state).toBe("stalled");
     expect(db.getAgentRun(killed.id)?.error).toContain("restarted");
 
     const comments = db.listComments(ticket.id);
     expect(
       comments.some(
-        (comment) => comment.type === "system" && comment.text.includes("server restart"),
+        (comment) =>
+          comment.type === "system" && comment.text.includes("Resuming it from its last turn"),
       ),
     ).toBe(true);
     // The board does not claim the ticket finished: the run was interrupted.
@@ -919,7 +1006,7 @@ describe("a restart", () => {
     expect(ending.state).toBe("cancelled");
   });
 
-  it("does not resume a ticket whose attempts are spent", async () => {
+  it("does not resume a ticket whose attempts and resumes are spent", async () => {
     const repoRoot = repo();
     const db = new ZelioDb(":memory:");
     const token = generateToken();
@@ -933,7 +1020,8 @@ describe("a restart", () => {
       git_diff: null,
       error: "the agent finished without reporting a status",
     });
-    db.startAgentRun(ticket.id, 2);
+    // The last allowed attempt, already resumed as often as a restart may.
+    db.startAgentRun(ticket.id, 2, null, { resumeCount: MAX_RESUMES });
 
     let spawns = 0;
     const runtime: AgentRuntime = {
@@ -1079,6 +1167,60 @@ describe("a restart", () => {
 });
 
 describe("run activity on the board", () => {
+  it("reads a live token total off the run status", () => {
+    const event = new MessageEvent("run_status", {
+      data: JSON.stringify({
+        run: {
+          ticketId: "T-123",
+          runId: "run-1",
+          label: "Reading src/server/app.ts",
+          tool: "read",
+          startedAt: Date.now(),
+          phase: "running",
+          tokens: { input: 1162, output: 2 },
+        },
+      }),
+    });
+
+    expect(readRunStatus(event)?.tokens).toEqual({ input: 1162, output: 2 });
+  });
+
+  it("ignores a half-written token total instead of showing a wrong number", () => {
+    const event = new MessageEvent("run_status", {
+      data: JSON.stringify({
+        run: {
+          ticketId: "T-123",
+          runId: "run-1",
+          label: "Reading",
+          startedAt: Date.now(),
+          phase: "running",
+          tokens: { input: 1162 },
+        },
+      }),
+    });
+
+    expect(readRunStatus(event)?.tokens).toBeUndefined();
+  });
+
+  it("puts the token total on the card, not only inside the ticket", () => {
+    const html = renderToStaticMarkup(
+      createElement(RunActivity, {
+        run: {
+          ticketId: "T-123",
+          runId: "run-1",
+          label: "Reading src/server/app.ts",
+          tool: "read",
+          startedAt: Date.now(),
+          phase: "running",
+          tokens: { input: 1162, output: 2 },
+        },
+      }),
+    );
+
+    expect(html).toContain("1.2k tok");
+    expect(html).toContain('data-run-tokens="1164"');
+  });
+
   it("reads the last terminal lines from the event stream", () => {
     const event = new MessageEvent("run_status", {
       data: JSON.stringify({

@@ -279,6 +279,21 @@ function readRunWorkflow(value: unknown): WorkflowRunSummary | undefined {
   };
 }
 
+/** A live token total, accepted only when both halves are finite numbers. */
+function readRunTokens(value: unknown): { input: number; output: number } | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const body = value as Record<string, unknown>;
+  if (
+    typeof body.input !== "number" ||
+    !Number.isFinite(body.input) ||
+    typeof body.output !== "number" ||
+    !Number.isFinite(body.output)
+  ) {
+    return undefined;
+  }
+  return { input: body.input, output: body.output };
+}
+
 export function readRunStatus(message: MessageEvent<string>): RunStatus | null {
   try {
     const body = JSON.parse(message.data) as { run?: Partial<RunStatus> | null };
@@ -307,6 +322,7 @@ export function readRunStatus(message: MessageEvent<string>): RunStatus | null {
         : [],
       actions: readActions(run.actions),
       error: typeof run.error === "string" ? run.error : null,
+      tokens: readRunTokens(run.tokens),
       workflow: readRunWorkflow(run.workflow),
     };
   } catch {
@@ -395,6 +411,18 @@ export function createApi(token: string) {
         comments: Comment[];
         run: AgentRunRecord | null;
       };
+    },
+
+    /**
+     * Every card's latest stored run, keyed by ticket id. The board reads this
+     * once so a card can show its run's duration and cost unopened, and again
+     * when a run finishes so the numbers are the finished ones.
+     */
+    async latestRuns(): Promise<Record<string, AgentRunRecord | null>> {
+      const response = await fetch("/api/runs/latest", { headers });
+      if (!response.ok)
+        throw new BoardError(`could not load the runs (${response.status})`, response.status);
+      return ((await response.json()) as { runs: Record<string, AgentRunRecord | null> }).runs;
     },
 
     /**

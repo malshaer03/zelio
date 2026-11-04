@@ -289,6 +289,17 @@ describe("the ticket surface", () => {
     expect(html).not.toContain("0 in · 0 out");
   });
 
+  it("shows the live total while a run goes, not the stale stored row", () => {
+    const html = panel({
+      currentRun: run({ tokens: { input: 2_000, output: 50 } }),
+      storedRun: runRecord({ input_tokens: 120, output_tokens: 30 }),
+    });
+
+    expect(html).toContain("2,000 in · 50 out");
+    expect(html).toContain('data-tokens-live="true"');
+    expect(html).not.toContain("120 in · 30 out");
+  });
+
   it("offers one comment field in the comments rail", () => {
     const html = renderToStaticMarkup(
       createElement(TicketPanel, {
