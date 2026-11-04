@@ -89,6 +89,7 @@ function manager(db: ZelioDb, runtime: AgentRuntime, root: string): RunManager {
     "gh",
     60_000,
     { maxAttempts: 2 },
+    undefined,
     root,
   );
 }

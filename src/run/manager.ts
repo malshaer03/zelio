@@ -87,9 +87,18 @@ interface ActiveRun {
   actionOutput: string;
   /** Null until the harness reports usage; zeros are a real report. */
   tokens: { input: number; output: number } | null;
+  /** Set while the current total is waiting to be published. */
+  tokenTimer?: NodeJS.Timeout;
 }
 
 const FACTS_POLL_MS = 3_000;
+/**
+ * How often a live token total reaches the board and the stored row. The
+ * harness reports after every assistant message, which can be far more often
+ * than a person reads; seven seconds keeps the number moving without turning
+ * the event stream into a token counter.
+ */
+const TOKEN_PUBLISH_MS = 7_000;
 const OUTPUT_LINES = 12;
 const TAIL_LINES = 3;
 const OUTPUT_DELAY_MS = 250;
@@ -162,6 +171,7 @@ export class RunManager {
     private readonly ghCommand = "gh",
     private readonly factsPollMs = FACTS_POLL_MS,
     retry: Partial<RetryPolicy> = {},
+    private readonly tokenPublishMs = TOKEN_PUBLISH_MS,
     /** The checkout the board runs in, so a screenshot path resolves from a worktree. */
     private readonly repoRoot = process.cwd(),
   ) {
@@ -545,6 +555,18 @@ export class RunManager {
   }
 
   /**
+   * Send the total so far to the board and write it to the run row. The row
+   * matters as much as the stream: reopening the ticket, or reloading the tab,
+   * reads the stored row rather than replaying events it never saw.
+   */
+  private publishTokens(ticketId: string, runId: string, active: ActiveRun): void {
+    active.tokenTimer = undefined;
+    if (!active.tokens) return;
+    this.db.updateAgentRunTokens(runId, active.tokens);
+    this.update(ticketId, active, { tokens: active.tokens });
+  }
+
+  /**
    * Commits and pull requests are facts the runtime can observe, so they land
    * in the timeline even if the agent forgot to say them in a comment.
    */
@@ -680,6 +702,13 @@ export class RunManager {
             input: (active.tokens?.input ?? 0) + event.input,
             output: (active.tokens?.output ?? 0) + event.output,
           };
+          // Publish on a timer instead of per message: one report is a turn,
+          // not a number a person needs to see change mid-sentence.
+          if (!active.tokenTimer) {
+            active.tokenTimer = setTimeout(() => {
+              this.publishTokens(ticketId, runId, active);
+            }, this.tokenPublishMs);
+          }
         } else if (event.type === "exit") {
           exitCode = event.code;
           stderr = event.stderr;
@@ -692,6 +721,10 @@ export class RunManager {
     }
 
     clearInterval(factsTimer);
+    if (active.tokenTimer) {
+      clearTimeout(active.tokenTimer);
+      active.tokenTimer = undefined;
+    }
     let gitStatus: string | null = null;
     let gitDiff: string | null = null;
     try {
@@ -780,6 +813,7 @@ export class RunManager {
         error ?? undefined,
       ),
       error,
+      tokens: active.tokens ?? undefined,
     };
     this.statuses.set(ticketId, final);
     this.onStatus(final);

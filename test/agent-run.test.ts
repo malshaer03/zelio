@@ -9,10 +9,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb, type Ticket } from "../src/db/db.js";
 import { MAX_RESUMES } from "../src/run/manager.js";
-import { PiRpcRuntime, runToolLabel } from "../src/run/pi-rpc.js";
+import { PiRpcRuntime, readUsage, runToolLabel } from "../src/run/pi-rpc.js";
 import { CODING_AGENT_PROMPT, RESUME_PROMPT, REVIEW_AGENT_PROMPT } from "../src/run/prompt.js";
 import { ensureWorktree } from "../src/run/worktree.js";
-import type { AgentEvent, AgentRuntime, AgentSpawnOptions, RunStatus } from "../src/run/types.js";
+import type {
+  AgentEvent,
+  AgentRun,
+  AgentRuntime,
+  AgentSpawnOptions,
+  RunStatus,
+} from "../src/run/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
 import { readRunStatus } from "../src/web/lib/api.js";
@@ -315,6 +321,82 @@ describe("what a run cost", () => {
     // Silence is not zero: no usage was reported, so the row has no number.
     expect(record.input_tokens).toBeNull();
     expect(record.output_tokens).toBeNull();
+  });
+
+  it("counts cached prompt tokens as input, not just fresh input", () => {
+    // A cache-heavy provider reports most of the prompt as cacheRead. Reading
+    // only `input` made a long run look almost free.
+    expect(
+      readUsage({ input: 100, output: 5, cacheRead: 500, cacheWrite: 20, totalTokens: 625 }),
+    ).toEqual({ input: 620, output: 5 });
+    expect(readUsage({ input_tokens: 7, output_tokens: 3 })).toEqual({ input: 7, output: 3 });
+    expect(readUsage({})).toBeNull();
+  });
+
+  it("publishes and stores the live total while the run is still going", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const runtime: AgentRuntime = {
+      spawn(): AgentRun {
+        return {
+          aborted: false,
+          abort() {
+            release();
+          },
+          events: (async function* () {
+            yield { type: "usage", input: 120, output: 30 };
+            await gate;
+            yield { type: "settled" };
+            yield { type: "exit", code: 0, stderr: "", timedOut: false };
+          })(),
+        };
+      },
+    };
+
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      runtime,
+      tokenPublishMs: 25,
+    });
+
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+
+    // The run is held open, so a number on the row can only come from the live
+    // write and not from the finish path that already has the final total.
+    const live = await vi.waitFor(() => {
+      const latest = db.latestAgentRun(ticket.id);
+      if (latest?.state !== "running" || latest.input_tokens !== 120) {
+        throw new Error("the live total was not stored yet");
+      }
+      return latest;
+    });
+    expect(live.output_tokens).toBe(30);
+
+    // Reopening the ticket reads this row, so the same total survives a reload.
+    const detail = await app.request(`http://${HOST}/api/tickets/${ticket.id}`, {
+      headers: { host: HOST, "x-zelio-token": token },
+    });
+    const body = (await detail.json()) as {
+      run: { state: string; input_tokens: number | null; output_tokens: number | null };
+    };
+    expect(body.run.state).toBe("running");
+    expect(body.run.input_tokens).toBe(120);
+    expect(body.run.output_tokens).toBe(30);
+
+    release();
+    const settled = await waitForRun(db, ticket.id);
+    expect(settled.input_tokens).toBe(120);
+    expect(settled.output_tokens).toBe(30);
   });
 });
 
@@ -1085,6 +1167,60 @@ describe("a restart", () => {
 });
 
 describe("run activity on the board", () => {
+  it("reads a live token total off the run status", () => {
+    const event = new MessageEvent("run_status", {
+      data: JSON.stringify({
+        run: {
+          ticketId: "T-123",
+          runId: "run-1",
+          label: "Reading src/server/app.ts",
+          tool: "read",
+          startedAt: Date.now(),
+          phase: "running",
+          tokens: { input: 1162, output: 2 },
+        },
+      }),
+    });
+
+    expect(readRunStatus(event)?.tokens).toEqual({ input: 1162, output: 2 });
+  });
+
+  it("ignores a half-written token total instead of showing a wrong number", () => {
+    const event = new MessageEvent("run_status", {
+      data: JSON.stringify({
+        run: {
+          ticketId: "T-123",
+          runId: "run-1",
+          label: "Reading",
+          startedAt: Date.now(),
+          phase: "running",
+          tokens: { input: 1162 },
+        },
+      }),
+    });
+
+    expect(readRunStatus(event)?.tokens).toBeUndefined();
+  });
+
+  it("puts the token total on the card, not only inside the ticket", () => {
+    const html = renderToStaticMarkup(
+      createElement(RunActivity, {
+        run: {
+          ticketId: "T-123",
+          runId: "run-1",
+          label: "Reading src/server/app.ts",
+          tool: "read",
+          startedAt: Date.now(),
+          phase: "running",
+          tokens: { input: 1162, output: 2 },
+        },
+      }),
+    );
+
+    expect(html).toContain("1.2k tok");
+    expect(html).toContain('data-run-tokens="1164"');
+  });
+
   it("reads the last terminal lines from the event stream", () => {
     const event = new MessageEvent("run_status", {
       data: JSON.stringify({
