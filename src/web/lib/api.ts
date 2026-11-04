@@ -398,6 +398,18 @@ export function createApi(token: string) {
     },
 
     /**
+     * Every card's latest stored run, keyed by ticket id. The board reads this
+     * once so a card can show its run's duration and cost unopened, and again
+     * when a run finishes so the numbers are the finished ones.
+     */
+    async latestRuns(): Promise<Record<string, AgentRunRecord | null>> {
+      const response = await fetch("/api/runs/latest", { headers });
+      if (!response.ok)
+        throw new BoardError(`could not load the runs (${response.status})`, response.status);
+      return ((await response.json()) as { runs: Record<string, AgentRunRecord | null> }).runs;
+    },
+
+    /**
      * What the board has measured. The token total is the only tile Insights
      * fills in today; the rest of the payload is unchanged.
      */
@@ -505,6 +517,25 @@ export function createApi(token: string) {
         throw new BoardError(body.error ?? `comment failed (${response.status})`, response.status);
       }
       return ((await response.json()) as { comment: Comment }).comment;
+    },
+
+    /**
+     * Deletes the ticket with its comments and runs. Its worktree and its
+     * `zelio/<id>` branch stay on disk, so the answer is the card that left.
+     */
+    async deleteTicket(id: string): Promise<Ticket> {
+      const response = await fetch(`/api/tickets/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers,
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not delete the ticket (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { ticket: Ticket }).ticket;
     },
 
     events(): EventSource {

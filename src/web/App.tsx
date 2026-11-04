@@ -495,6 +495,7 @@ export function App() {
                     cards={cards}
                     incoming={incoming}
                     runStatuses={runStatuses}
+                    runRecords={runRecords}
                     comments={comments}
                     onSelect={openTicket}
                     onNewTask={() => setNewTaskOpen(true)}
@@ -603,6 +604,13 @@ export function App() {
           diff={ticketDiff}
           profiles={profiles}
           onComment={(text) => api.comment(selectedTicket.id, text)}
+          onDelete={async () => {
+            // The delete removes the card from the board too; closing here means
+            // the drawer is gone even when the event stream is down.
+            const id = selectedTicket.id;
+            await api.deleteTicket(id);
+            setSelectedTicketId((current) => (current === id ? null : current));
+          }}
           onClose={() => setSelectedTicketId(null)}
         />
       )}

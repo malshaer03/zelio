@@ -8,8 +8,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb, type Ticket } from "../src/db/db.js";
+import { MAX_RESUMES } from "../src/run/manager.js";
 import { PiRpcRuntime, readUsage, runToolLabel } from "../src/run/pi-rpc.js";
-import { CODING_AGENT_PROMPT, REVIEW_AGENT_PROMPT } from "../src/run/prompt.js";
+import { CODING_AGENT_PROMPT, RESUME_PROMPT, REVIEW_AGENT_PROMPT } from "../src/run/prompt.js";
 import { ensureWorktree } from "../src/run/worktree.js";
 import type {
   AgentEvent,
@@ -918,7 +919,7 @@ describe("retrying a stall", () => {
 });
 
 describe("a restart", () => {
-  it("resumes the run the restart killed as attempt 2 in the same worktree", async () => {
+  it("resumes the killed run's conversation in the same worktree", async () => {
     const repoRoot = repo();
     const db = new ZelioDb(":memory:");
     const token = generateToken();
@@ -968,25 +969,29 @@ describe("a restart", () => {
     });
 
     await waitFor(() => worktrees.length === 1, "the resumed run to spawn");
-    // Same checkout as attempt 1: the interrupted work is the input to the
-    // next attempt, not something a fresh worktree would throw away.
+    // Same checkout as the killed run: the work in progress is what a resume
+    // continues, not something a fresh worktree would throw away.
     expect(worktrees[0]).toBe(first.path);
-    expect(prompts[0]).toContain("Add email digests");
-    expect(prompts[0]).toContain("This is a retry");
+    // The conversation is the brief. Repeating it would ask for a restart.
+    expect(prompts[0]).toBe(RESUME_PROMPT);
 
     const resumed = db.latestAgentRun(ticket.id);
-    expect(resumed?.attempt).toBe(2);
+    // A restart is a continuation, not a new attempt: the card keeps its budget.
+    expect(resumed?.attempt).toBe(1);
+    expect(resumed?.resume_count).toBe(1);
+    expect(resumed?.session_id).toBe(killed.session_id);
     expect(resumed?.state).toBe("running");
     // A restart is not a decision to move the card.
     expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
-    // The dead record is closed instead of claiming to run beside attempt 2.
+    // The dead record is closed instead of claiming to run beside the resume.
     expect(db.getAgentRun(killed.id)?.state).toBe("stalled");
     expect(db.getAgentRun(killed.id)?.error).toContain("restarted");
 
     const comments = db.listComments(ticket.id);
     expect(
       comments.some(
-        (comment) => comment.type === "system" && comment.text.includes("server restart"),
+        (comment) =>
+          comment.type === "system" && comment.text.includes("Resuming it from its last turn"),
       ),
     ).toBe(true);
     // The board does not claim the ticket finished: the run was interrupted.
@@ -1001,7 +1006,7 @@ describe("a restart", () => {
     expect(ending.state).toBe("cancelled");
   });
 
-  it("does not resume a ticket whose attempts are spent", async () => {
+  it("does not resume a ticket whose attempts and resumes are spent", async () => {
     const repoRoot = repo();
     const db = new ZelioDb(":memory:");
     const token = generateToken();
@@ -1015,7 +1020,8 @@ describe("a restart", () => {
       git_diff: null,
       error: "the agent finished without reporting a status",
     });
-    db.startAgentRun(ticket.id, 2);
+    // The last allowed attempt, already resumed as often as a restart may.
+    db.startAgentRun(ticket.id, 2, null, { resumeCount: MAX_RESUMES });
 
     let spawns = 0;
     const runtime: AgentRuntime = {
