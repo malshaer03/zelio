@@ -1,5 +1,5 @@
 {
-  "name": "zelio-cli",
+  "name": "zelio",
   "version": "0.1.0-beta.1",
   "description": "Supervise a crew of coding agents from a kanban board.",
   "keywords": [
@@ -19,8 +19,7 @@
     "url": "git+https://github.com/malshaer03/zelio.git"
   },
   "bin": {
-    "zelio": "dist/cli.js",
-    "zelio-cli": "dist/cli.js"
+    "zelio": "dist/cli.js"
   },
   "files": [
     "dist"
