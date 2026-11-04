@@ -1547,12 +1547,15 @@ export function createApp({
     });
 
     // Vite copies `public/` to the web root; the board only serves `/assets/*`
-    // otherwise, and a 404 favicon shows a blank tab icon.
-    app.get("/favicon.svg", async (c) => {
-      const file = await readFileSafe(join(webRoot, "favicon.svg"));
-      if (!file) return c.notFound();
-      return c.body(file.body, 200, { "content-type": file.type });
-    });
+    // otherwise, and a 404 icon leaves the tab blank and the iOS home screen
+    // generic. Both icons are copied from the app mark.
+    for (const asset of ["favicon.svg", "apple-touch-icon.png"]) {
+      app.get(`/${asset}`, async (c) => {
+        const file = await readFileSafe(join(webRoot, asset));
+        if (!file) return c.notFound();
+        return c.body(file.body, 200, { "content-type": file.type });
+      });
+    }
 
     app.get("/assets/*", async (c) => {
       const path = c.req.path.replace(/^\/+/, "");
