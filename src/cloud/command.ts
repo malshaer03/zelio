@@ -5,6 +5,8 @@ import {
   defaultCredentialsPath,
   isExpiring,
   loadCredentials,
+  loadSettings,
+  rememberApiUrl,
   saveCredentials,
   type Credentials,
 } from "./credentials.js";
@@ -47,7 +49,7 @@ type MeResult =
   | { ok: false; kind: "unreachable" }
   | { ok: false; kind: "rejected"; status: number };
 
-async function fetchMe(
+export async function fetchMe(
   config: CloudConfig,
   accessToken: string,
   fetchImpl: typeof fetch = fetch,
@@ -89,8 +91,15 @@ export async function loginCommand(argv: string[], deps: CommandDeps = {}): Prom
 
   let config: CloudConfig;
   try {
-    // No --issuer / --client-id: ask the API where its users sign in.
-    config = await resolveLoginConfig(overrides(argv));
+    // No --issuer / --client-id: ask the API where its users sign in. A
+    // re-login against a stored session defaults to that session's API unless
+    // the shell explicitly points somewhere else.
+    const loginOverrides = overrides(argv);
+    if (!loginOverrides.apiUrl && !process.env.ZELIO_API_URL?.trim()) {
+      // The last login remembers its API; a settings file outlives logout.
+      loginOverrides.apiUrl = loadCredentials()?.apiUrl ?? loadSettings().apiUrl;
+    }
+    config = await resolveLoginConfig(loginOverrides);
   } catch (error) {
     console.error(`\n  ${(error as Error).message}\n`);
     return 1;
@@ -112,19 +121,28 @@ export async function loginCommand(argv: string[], deps: CommandDeps = {}): Prom
 
   try {
     const credentials = await session.result;
+    // Write the pointer even when the API rejects the session below: the next
+    // attempt should retry the same deployment, not localhost.
+    rememberApiUrl(config.apiUrl);
     console.log(`\n  Signed in. Credentials: ${defaultCredentialsPath()}\n`);
 
     const result = await fetchMe(config, credentials.accessToken);
     if (result.ok) {
       const { me } = result;
       console.log(`  ${me.user.id} · ${me.boards} board${me.boards === 1 ? "" : "s"}\n`);
-    } else if (result.kind === "unreachable") {
-      console.log(`  Saved, but could not reach the API at ${config.apiUrl}. Is it running?\n`);
-    } else {
-      console.log(`  Saved, but ${rejectedMessage(config, result.status)}\n`);
+      return 0;
     }
 
-    return 0;
+    if (result.kind === "unreachable") {
+      console.log(`  Saved, but could not reach the API at ${config.apiUrl}. Is it running?\n`);
+      return 0;
+    }
+
+    console.log(`  Saved, but ${rejectedMessage(config, result.status)}\n`);
+    // The token is on disk, but this API will not accept it: the caller must
+    // not open a board that cannot work. A fresh login with matching config is
+    // the only fix.
+    return 1;
   } catch (error) {
     console.error(`\n  ${(error as Error).message}\n`);
     return 1;

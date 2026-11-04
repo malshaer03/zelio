@@ -132,13 +132,7 @@ export function saveCredentials(
   credentials: Credentials,
   file: string = defaultCredentialsPath(),
 ): void {
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-
-  const temp = `${file}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(credentials, null, 2)}\n`, { mode: 0o600 });
-  chmodSync(temp, 0o600);
-  renameSync(temp, file);
-  chmodSync(file, 0o600);
+  writePrivateJson(file, credentials);
 }
 
 export function clearCredentials(file: string = resolveCredentialsFile()): boolean {
@@ -148,6 +142,56 @@ export function clearCredentials(file: string = resolveCredentialsFile()): boole
   } catch {
     return false;
   }
+}
+
+/**
+ * Settings survive `logout`: they say which API this CLI is pointed at, which
+ * is not a secret and not part of being signed in. Without it, a fresh start
+ * after logout has no idea that this machine was using the production API and
+ * falls back to localhost.
+ */
+export interface CloudSettings {
+  apiUrl?: string;
+}
+
+export function defaultSettingsPath(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  home: string = homedir(),
+): string {
+  return join(dirname(defaultCredentialsPath(env, platform, home)), "config.json");
+}
+
+export function loadSettings(file: string = defaultSettingsPath()): CloudSettings {
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as unknown;
+    if (!raw || typeof raw !== "object") return {};
+    const record = raw as Record<string, unknown>;
+    const apiUrl =
+      typeof record.apiUrl === "string" && record.apiUrl.trim()
+        ? record.apiUrl.trim().replace(/\/+$/, "")
+        : undefined;
+    return { apiUrl };
+  } catch {
+    return {};
+  }
+}
+
+/** Remember the API without rewriting the file on every start. */
+export function rememberApiUrl(apiUrl: string, file: string = defaultSettingsPath()): void {
+  const normalized = apiUrl.trim().replace(/\/+$/, "");
+  if (!normalized || loadSettings(file).apiUrl === normalized) return;
+  writePrivateJson(file, { apiUrl: normalized });
+}
+
+function writePrivateJson(file: string, value: unknown): void {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  chmodSync(temp, 0o600);
+  renameSync(temp, file);
+  chmodSync(file, 0o600);
 }
 
 /** Treat a token expiring within a minute as already gone. */

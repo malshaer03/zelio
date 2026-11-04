@@ -9,7 +9,10 @@ import { resolveConfig } from "../src/cloud/config.js";
 import {
   clearCredentials,
   defaultCredentialsPath,
+  defaultSettingsPath,
   loadCredentials,
+  loadSettings,
+  rememberApiUrl,
   resolveCredentialsFile,
   saveCredentials,
   type Credentials,
@@ -207,6 +210,44 @@ describe("credential paths", () => {
   });
 });
 
+describe("cloud settings", () => {
+  it("lives beside the credentials on every platform", () => {
+    expect(defaultSettingsPath({ ZELIO_CONFIG_DIR: "/cfg" }, "darwin", "/home/z")).toBe(
+      join("/cfg", "config.json"),
+    );
+    expect(defaultSettingsPath({}, "darwin", "/home/z")).toBe(
+      join("/home/z", "Library", "Application Support", "zelio", "config.json"),
+    );
+  });
+
+  it("remembers the API across logout", () => {
+    const root = mkdtempSync(join(tmpdir(), "zelio-settings-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const credentialsFile = join(root, "credentials.json");
+    const settingsFile = join(root, "config.json");
+
+    saveCredentials(
+      {
+        issuer: "https://issuer.test/neondb/auth",
+        clientId: "zelio-cli",
+        resource: "https://api.zelio.dev",
+        apiUrl: "https://api.zelio.test",
+        accessToken: "access",
+        refreshToken: null,
+        expiresAt: Date.now() + 3_600_000,
+        obtainedAt: new Date(0).toISOString(),
+      },
+      credentialsFile,
+    );
+    rememberApiUrl("https://api.zelio.test/", settingsFile);
+
+    expect(loadSettings(settingsFile).apiUrl).toBe("https://api.zelio.test");
+
+    expect(clearCredentials(credentialsFile)).toBe(true);
+    expect(loadSettings(settingsFile).apiUrl).toBe("https://api.zelio.test");
+  });
+});
+
 describe("loopback login", () => {
   it("exchanges the code and stores the tokens", async () => {
     const issuer = await fakeIssuer();
@@ -334,7 +375,7 @@ describe("refresh", () => {
     expect(issuer.calls[0]?.body.get("refresh_token")).toBe("refresh-1");
   });
 
-  it("leaves an unknown API URL unknown instead of writing localhost", async () => {
+  it("records the API a refresh used when the file predates the field", async () => {
     const issuer = await fakeIssuer();
     const config = resolveConfig({ issuer: issuer.url, clientId: "zelio-cli" });
 
@@ -348,6 +389,6 @@ describe("refresh", () => {
       obtainedAt: new Date(0).toISOString(),
     });
 
-    expect(refreshed.apiUrl).toBeUndefined();
+    expect(refreshed.apiUrl).toBe(config.apiUrl);
   });
 });

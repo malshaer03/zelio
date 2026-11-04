@@ -84,7 +84,7 @@ describe("config discovery", () => {
 
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toMatch(/Could not reach .*\/v1\/config/);
-    expect((error as Error).message).toMatch(/ZELIO_AUTH_ISSUER/);
+    expect((error as Error).message).toMatch(/ZELIO_API_URL/);
   });
 
   it("reports a refused config route", async () => {

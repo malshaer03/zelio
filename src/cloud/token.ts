@@ -1,4 +1,4 @@
-import { DEFAULT_API_URL, type CloudConfig } from "./config.js";
+import type { CloudConfig } from "./config.js";
 import type { Credentials } from "./credentials.js";
 
 /**
@@ -57,11 +57,9 @@ export async function refreshCredentials(
 
   const refreshed = await tokenRequest(config, body, fetchImpl, credentials.refreshToken);
   // A refresh talks to the issuer, not the API, so the API URL can only come
-  // from the file it is refreshing. A file written before the field existed
-  // stays unknown rather than cementing the default localhost into it.
-  const apiUrl =
-    credentials.apiUrl ?? (config.apiUrl === DEFAULT_API_URL ? undefined : config.apiUrl);
-  return { ...refreshed, apiUrl };
+  // from the file it is refreshing or the configuration that chose it. Record
+  // it: a later `logout` should still know which API this machine uses.
+  return { ...refreshed, apiUrl: credentials.apiUrl ?? config.apiUrl };
 }
 
 async function tokenRequest(

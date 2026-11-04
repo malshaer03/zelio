@@ -7,9 +7,15 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 import { createBoardPresence } from "./cloud/board.js";
-import { accessTokenFor, loginCommand, logoutCommand, whoamiCommand } from "./cloud/command.js";
+import {
+  accessTokenFor,
+  fetchMe,
+  loginCommand,
+  logoutCommand,
+  whoamiCommand,
+} from "./cloud/command.js";
 import { resolveConfig } from "./cloud/config.js";
-import { loadCredentials } from "./cloud/credentials.js";
+import { loadCredentials, rememberApiUrl } from "./cloud/credentials.js";
 import { pairCommand } from "./cloud/pair.js";
 import { createBoardRelay } from "./cloud/relay.js";
 import { ZelioDb } from "./db/db.js";
@@ -104,7 +110,7 @@ function usage(): string {
     "  --issuer <url>   Auth URL of your Neon branch (default: ZELIO_AUTH_ISSUER, else discovered)",
     "  --client-id <id> OAuth client id (default: ZELIO_CLIENT_ID, else discovered)",
     "  --resource <url> API audience (default: the discovered resource)",
-    "  --api-url <url>  where the API runs (default: ZELIO_API_URL or http://localhost:8787)",
+    "  --api-url <url>  API base (default: the remembered API, else the production API)",
     "  --no-open        print the URL instead of opening a browser",
     "  ZELIO_CONFIG_DIR keeps a separate login (dev/prod); the default is the",
     "  platform config directory: XDG on Linux, Application Support on macOS, APPDATA on Windows.",
@@ -326,6 +332,9 @@ async function hasUsableLogin(args: string[]): Promise<boolean> {
   const stored = loadCredentials();
   if (!stored) return false;
 
+  // Carry an existing login's API into settings so it outlives `logout`.
+  if (stored.apiUrl) rememberApiUrl(stored.apiUrl);
+
   const index = args.indexOf("--api-url");
   const candidate = index >= 0 ? args[index + 1] : undefined;
   const flagged = candidate && !candidate.startsWith("--") ? candidate : undefined;
@@ -344,8 +353,12 @@ async function hasUsableLogin(args: string[]): Promise<boolean> {
       resource: stored.resource,
       apiUrl: stored.apiUrl,
     });
-    await accessTokenFor(config, stored);
-    return true;
+    rememberApiUrl(config.apiUrl);
+    const credentials = await accessTokenFor(config, stored);
+    // A valid token can still belong to another deployment: ask this API. An
+    // unreachable API is not a bad login — the local board stays usable.
+    const result = await fetchMe(config, credentials.accessToken);
+    return result.ok || result.kind === "unreachable";
   } catch {
     return false;
   }

@@ -18,11 +18,16 @@ export interface CloudConfig {
   ports: number[];
 }
 
-// There is deliberately no default: Neon generates the id when the client is
-// created, so a hardcoded one could never match. `zelio login` fails early and
-// says where to find it instead of sending the user to `invalid_client`.
+// There is deliberately no default client id: Neon generates it when the client
+// is created, so a hardcoded one could never match. `zelio login` fails early
+// and says where to find it instead of sending the user to `invalid_client`.
 export const DEFAULT_RESOURCE = "https://api.zelio.dev";
-export const DEFAULT_API_URL = "http://localhost:8787";
+/**
+ * The product API. A remembered login or config.json still wins; local
+ * development is explicit — the zelio-cloud dev wrapper sets ZELIO_API_URL to
+ * http://localhost:8787.
+ */
+export const DEFAULT_API_URL = "https://api.zelio.tenorlabs.dev";
 export const DEFAULT_PORTS = [5391, 5392, 5393];
 
 export interface ConfigOverrides {
@@ -100,7 +105,7 @@ async function fetchDiscoveredConfig(
   base: string,
   fetchImpl: typeof fetch,
 ): Promise<{ issuer: string; clientId: string; resource: string }> {
-  const hint = "Set ZELIO_AUTH_ISSUER and ZELIO_CLIENT_ID to sign in without discovery.";
+  const hint = "Pass --api-url or set ZELIO_API_URL to point at the API.";
 
   let response: Response;
   try {
