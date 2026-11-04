@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 
 import { createBoardPresence } from "./cloud/board.js";
 import { loginCommand, logoutCommand, whoamiCommand } from "./cloud/command.js";
+import { pairCommand } from "./cloud/pair.js";
+import { createBoardRelay } from "./cloud/relay.js";
 import { ZelioDb } from "./db/db.js";
 import { summariseTurns } from "./metrics.js";
 import { createApp } from "./server/app.js";
@@ -74,6 +76,7 @@ function usage(): string {
     "       zelio reset [--root <dir>] [--yes]",
     "       zelio metrics [--root <dir>] [--limit <n>] [--json]",
     "       zelio login [--issuer <url>] [--client-id <id>] [--resource <url>] [--api-url <url>] [--no-open]",
+    "       zelio pair [--root <dir>] [--api-url <url>]",
     "       zelio whoami",
     "       zelio logout",
     "",
@@ -98,6 +101,9 @@ function usage(): string {
     "  --resource <url> API audience (default: https://api.zelio.dev)",
     "  --api-url <url>  where the API runs (default: http://localhost:8787)",
     "  --no-open        print the URL instead of opening a browser",
+    "",
+    "zelio pair       print a QR that opens this board on a phone",
+    "  --api-url <url>  API base for the link (default: ZELIO_API_URL)",
     "",
     "zelio whoami     show the signed-in account",
     "zelio logout     delete stored credentials",
@@ -290,6 +296,10 @@ if (argv[0] === "login") {
   process.exitCode = await loginCommand(argv.slice(1), { openBrowser });
   process.exit(process.exitCode);
 }
+if (argv[0] === "pair") {
+  process.exitCode = await pairCommand(argv.slice(1));
+  process.exit(process.exitCode);
+}
 if (argv[0] === "whoami") {
   process.exitCode = await whoamiCommand(argv.slice(1));
   process.exit(process.exitCode);
@@ -330,16 +340,19 @@ const url = `http://127.0.0.1:${options.port}/?t=${token}`;
 // local board is listening, and without awaiting anything: the board has to
 // open whether or not the cloud, the network or a login is there.
 const presence = createBoardPresence({ root: options.root, zelioDir });
+const relay = createBoardRelay({ zelioDir, port: options.port, token });
 
 serve({ fetch: app.fetch, port: options.port, hostname: "127.0.0.1" }, () => {
   console.log(`\n  Zelio board: ${url}`);
   console.log(`  Board is local to this machine. Close it with Ctrl+C.\n`);
   presence.start();
+  relay.start();
   if (options.open) openBrowser(url);
 });
 
 const shutdown = () => {
   presence.stop();
+  relay.stop();
   db.close();
   process.exit(0);
 };

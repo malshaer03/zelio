@@ -26,6 +26,7 @@ import type { Dictation } from "./lib/voice";
 import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
 import { NewTaskDialog, type TaskTurn } from "./components/new-task";
+import { PairPhoneDialog } from "./components/pair-phone";
 import {
   AgentsPage,
   IntegrationsPage,
@@ -95,6 +96,7 @@ export function App() {
   const [profiles, setProfiles] = useState<AgentProfile[]>([]);
   const [ticketDiff, setTicketDiff] = useState<DiffSummary | null>(null);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
+  const [pairOpen, setPairOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
   /** Standing instructions, keyed by stage. An empty object means board defaults. */
@@ -455,7 +457,12 @@ export function App() {
 
   return (
     <div className="flex h-full min-h-0">
-      <Sidebar page={page} onNavigate={navigate} connected={connected} />
+      <Sidebar
+        page={page}
+        onNavigate={navigate}
+        connected={connected}
+        onPairPhone={() => setPairOpen(true)}
+      />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {page === "board" && (
@@ -560,6 +567,8 @@ export function App() {
         {page === "profile" && <ProfilePage />}
         {page === "settings" && <SettingsPage />}
       </div>
+
+      {pairOpen && <PairPhoneDialog api={api} onClose={() => setPairOpen(false)} />}
 
       {newTaskOpen && (
         <NewTaskDialog

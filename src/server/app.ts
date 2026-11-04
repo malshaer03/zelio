@@ -3,7 +3,10 @@ import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import QRCode from "qrcode";
 
+import { readBoardState } from "../cloud/board.js";
+import { createPairLink, PairError } from "../cloud/pair.js";
 import type { BoardEvent, Comment, NewTicket, Ticket, ZelioDb } from "../db/db.js";
 import {
   AttachmentError,
@@ -754,6 +757,50 @@ export function createApp({
   });
 
   app.use("/api/*", auth);
+
+  /**
+   * The phone's read-only surface. Deliberately narrower than `/api/tickets`:
+   * the board list and one ticket's comments, with no agent run record and no
+   * diff. The Mac relay client only forwards these two paths.
+   */
+  app.get("/api/mobile/board", (c) => c.json({ tickets: db.listTickets() }));
+
+  app.get("/api/mobile/tickets/:id", (c) => {
+    const ticket = db.getTicket(c.req.param("id"));
+    if (!ticket) return c.json({ error: "no such ticket" }, 404);
+    return c.json({ ticket, comments: db.listComments(ticket.id) });
+  });
+
+  /**
+   * The board's Pair phone dialog. The page already has the local server token;
+   * this route mints the same link `zelio pair` prints and returns a PNG data
+   * URL, so the browser needs no QR package and the cloud credentials never
+   * leave this process.
+   */
+  app.post("/api/cloud/pair", async (c) => {
+    const board = readBoardState(join(root, ".zelio", "board.json"));
+    if (!board) {
+      return c.json(
+        {
+          error:
+            "This board is not registered with the cloud yet. Keep zelio running and try again.",
+          code: "not_registered",
+        },
+        409,
+      );
+    }
+
+    try {
+      const link = await createPairLink({ boardId: board.boardId });
+      const qr = await QRCode.toDataURL(link.url, { margin: 1, width: 320 });
+      return c.json({ ...link, qr });
+    } catch (error) {
+      if (error instanceof PairError) {
+        return c.json({ error: error.message, code: "pair_failed" }, error.status);
+      }
+      return c.json({ error: "Could not create a pairing link.", code: "pair_failed" }, 502);
+    }
+  });
 
   app.get("/api/profiles", (c) => c.json({ profiles: db.listProfiles() }));
 

@@ -55,14 +55,15 @@ async function fetchMe(
   }
 }
 
-async function accessTokenFor(
+export async function accessTokenFor(
   config: CloudConfig,
   credentials: Credentials,
   fetchImpl: typeof fetch = fetch,
+  credentialsFile: string = defaultCredentialsPath(),
 ): Promise<Credentials> {
   if (!isExpiring(credentials)) return credentials;
   const refreshed = await refreshCredentials(config, credentials, fetchImpl);
-  saveCredentials(refreshed);
+  saveCredentials(refreshed, credentialsFile);
   return refreshed;
 }
 

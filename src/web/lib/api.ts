@@ -367,6 +367,22 @@ export function createApi(token: string) {
       return body.tickets;
     },
 
+    /**
+     * A phone link minted by this machine. The QR arrives as a PNG data URL so
+     * the browser needs no QR package; the token stays in this response.
+     */
+    async pairPhone(): Promise<{ url: string; expiresAt: string; qr: string }> {
+      const response = await fetch("/api/cloud/pair", { method: "POST", headers });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not create a pairing link (${response.status})`,
+          response.status,
+        );
+      }
+      return (await response.json()) as { url: string; expiresAt: string; qr: string };
+    },
+
     /** One ticket with its timeline and its latest stored run. */
     async ticket(
       id: string,

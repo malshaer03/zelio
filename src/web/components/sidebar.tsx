@@ -7,6 +7,7 @@ import {
   LayoutGrid,
   NotebookPen,
   Settings,
+  Smartphone,
   UserRound,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -29,10 +30,12 @@ export function Sidebar({
   page,
   onNavigate,
   connected,
+  onPairPhone = () => {},
 }: {
   page: Page;
   onNavigate: (page: Page) => void;
   connected: boolean;
+  onPairPhone?: () => void;
 }) {
   return (
     <aside className="h-full w-16 shrink-0 border-r border-line bg-surface">
@@ -58,25 +61,28 @@ export function Sidebar({
           ))}
         </nav>
 
-        <button
-          type="button"
-          onClick={() => onNavigate("profile")}
-          aria-label="Profile"
-          aria-current={page === "profile" ? "page" : undefined}
-          className="group relative mt-auto grid size-9 place-items-center rounded-full bg-[#e9e3ff] text-[12px] font-bold text-[#6747f3]"
-        >
-          Z
-          <span
-            className={cn(
-              "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-white",
-              connected ? "bg-emerald-500" : "bg-amber-400",
-            )}
-            title={connected ? "Board is live" : "Reconnecting to the board"}
-          />
-          <span className="pointer-events-none absolute top-1/2 left-[calc(100%+12px)] z-50 hidden -translate-y-1/2 rounded-lg bg-ink px-2.5 py-1.5 text-[11.5px] font-medium whitespace-nowrap text-white shadow-lg group-hover:block">
-            Profile
-          </span>
-        </button>
+        <div className="mt-auto flex flex-col items-center gap-2">
+          <RailButton label="Pair phone" icon={Smartphone} active={false} onClick={onPairPhone} />
+          <button
+            type="button"
+            onClick={() => onNavigate("profile")}
+            aria-label="Profile"
+            aria-current={page === "profile" ? "page" : undefined}
+            className="group relative grid size-9 place-items-center rounded-full bg-[#e9e3ff] text-[12px] font-bold text-[#6747f3]"
+          >
+            Z
+            <span
+              className={cn(
+                "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-white",
+                connected ? "bg-emerald-500" : "bg-amber-400",
+              )}
+              title={connected ? "Board is live" : "Reconnecting to the board"}
+            />
+            <span className="pointer-events-none absolute top-1/2 left-[calc(100%+12px)] z-50 hidden -translate-y-1/2 rounded-lg bg-ink px-2.5 py-1.5 text-[11.5px] font-medium whitespace-nowrap text-white shadow-lg group-hover:block">
+              Profile
+            </span>
+          </button>
+        </div>
       </div>
     </aside>
   );
