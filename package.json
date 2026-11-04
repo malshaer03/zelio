@@ -1,6 +1,6 @@
 {
-  "name": "@zelio-cli/zelio",
-  "version": "0.1.0",
+  "name": "zelio-cli",
+  "version": "0.1.0-beta.1",
   "description": "Supervise a crew of coding agents from a kanban board.",
   "keywords": [
     "agents",
@@ -19,15 +19,13 @@
     "url": "git+https://github.com/malshaer03/zelio.git"
   },
   "bin": {
-    "zelio": "dist/cli.js"
+    "zelio": "dist/cli.js",
+    "zelio-cli": "dist/cli.js"
   },
   "files": [
     "dist"
   ],
   "type": "module",
-  "publishConfig": {
-    "access": "public"
-  },
   "scripts": {
     "build": "pnpm run build:web && pnpm run build:server",
     "build:web": "vite build",
