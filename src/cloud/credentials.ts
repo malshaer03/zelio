@@ -1,4 +1,12 @@
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -26,12 +34,75 @@ export interface Credentials {
   obtainedAt: string;
 }
 
-export function defaultCredentialsPath(env: NodeJS.ProcessEnv = process.env): string {
-  const base = env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config");
+/** What earlier builds used on every platform: `<XDG or ~/.config>/zelio`. */
+function legacyCredentialsPath(env: NodeJS.ProcessEnv, home: string): string {
+  const base = env.XDG_CONFIG_HOME?.trim() || join(home, ".config");
   return join(base, "zelio", "credentials.json");
 }
 
-export function loadCredentials(file: string = defaultCredentialsPath()): Credentials | null {
+/**
+ * The platform default, plus two explicit overrides:
+ *
+ * - `ZELIO_CONFIG_DIR` isolates a login (dev vs prod, or a test) and skips the
+ *   legacy migration below, because an explicit location is not a home default.
+ * - `XDG_CONFIG_HOME` is honored on every platform, including macOS, so the
+ *   habit and the documented workaround keep working.
+ *
+ * Windows uses APPDATA, macOS uses Application Support, everything else uses
+ * the XDG default.
+ */
+export function defaultCredentialsPath(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  home: string = homedir(),
+): string {
+  const override = env.ZELIO_CONFIG_DIR?.trim();
+  if (override) return join(override, "credentials.json");
+
+  const xdg = env.XDG_CONFIG_HOME?.trim();
+  if (xdg) return join(xdg, "zelio", "credentials.json");
+
+  if (platform === "win32") {
+    const appData = env.APPDATA?.trim() || join(home, "AppData", "Roaming");
+    return join(appData, "zelio", "credentials.json");
+  }
+
+  if (platform === "darwin") {
+    return join(home, "Library", "Application Support", "zelio", "credentials.json");
+  }
+
+  return join(home, ".config", "zelio", "credentials.json");
+}
+
+/**
+ * The file to read. A login written by an older build (always `~/.config`) is
+ * moved to the platform default once, so upgrading does not silently sign
+ * everyone out. If the move fails, the old file still works for this run.
+ */
+export function resolveCredentialsFile(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  home: string = homedir(),
+): string {
+  const preferred = defaultCredentialsPath(env, platform, home);
+  if (existsSync(preferred)) return preferred;
+
+  // An explicit directory is an isolated login, not the default home.
+  if (env.ZELIO_CONFIG_DIR?.trim()) return preferred;
+
+  const legacy = legacyCredentialsPath(env, home);
+  if (legacy === preferred || !existsSync(legacy)) return preferred;
+
+  try {
+    mkdirSync(dirname(preferred), { recursive: true, mode: 0o700 });
+    renameSync(legacy, preferred);
+    return preferred;
+  } catch {
+    return legacy;
+  }
+}
+
+export function loadCredentials(file: string = resolveCredentialsFile()): Credentials | null {
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(file, "utf8"));
@@ -70,7 +141,7 @@ export function saveCredentials(
   chmodSync(file, 0o600);
 }
 
-export function clearCredentials(file: string = defaultCredentialsPath()): boolean {
+export function clearCredentials(file: string = resolveCredentialsFile()): boolean {
   try {
     rmSync(file);
     return true;

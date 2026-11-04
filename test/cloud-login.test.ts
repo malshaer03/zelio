@@ -1,14 +1,16 @@
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { resolveConfig } from "../src/cloud/config.js";
 import {
   clearCredentials,
+  defaultCredentialsPath,
   loadCredentials,
+  resolveCredentialsFile,
   saveCredentials,
   type Credentials,
 } from "../src/cloud/credentials.js";
@@ -136,6 +138,72 @@ describe("credentials", () => {
     );
 
     expect(loadCredentials(file)?.apiUrl).toBeUndefined();
+  });
+});
+
+describe("credential paths", () => {
+  const home = "/home/zelio";
+
+  it("uses the platform config directory", () => {
+    expect(defaultCredentialsPath({}, "linux", home)).toBe(
+      join(home, ".config", "zelio", "credentials.json"),
+    );
+    expect(defaultCredentialsPath({}, "darwin", home)).toBe(
+      join(home, "Library", "Application Support", "zelio", "credentials.json"),
+    );
+    expect(defaultCredentialsPath({ APPDATA: "/appdata" }, "win32", home)).toBe(
+      join("/appdata", "zelio", "credentials.json"),
+    );
+  });
+
+  it("falls back to the roaming folder when Windows has no APPDATA", () => {
+    expect(defaultCredentialsPath({}, "win32", home)).toBe(
+      join(home, "AppData", "Roaming", "zelio", "credentials.json"),
+    );
+  });
+
+  it("lets XDG_CONFIG_HOME and ZELIO_CONFIG_DIR override the platform", () => {
+    expect(defaultCredentialsPath({ XDG_CONFIG_HOME: "/xdg" }, "darwin", home)).toBe(
+      join("/xdg", "zelio", "credentials.json"),
+    );
+    expect(defaultCredentialsPath({ ZELIO_CONFIG_DIR: "/cfg" }, "win32", home)).toBe(
+      join("/cfg", "credentials.json"),
+    );
+  });
+
+  it("moves a login written at the old path onto the platform path", () => {
+    const root = mkdtempSync(join(tmpdir(), "zelio-home-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+
+    const legacy = join(root, ".config", "zelio", "credentials.json");
+    mkdirSync(dirname(legacy), { recursive: true });
+    writeFileSync(legacy, "{}", { mode: 0o600 });
+
+    const resolved = resolveCredentialsFile({}, "darwin", root);
+
+    expect(resolved).toBe(
+      join(root, "Library", "Application Support", "zelio", "credentials.json"),
+    );
+    expect(existsSync(resolved)).toBe(true);
+    expect(existsSync(legacy)).toBe(false);
+  });
+
+  it("does not pull a legacy login into an explicit config directory", () => {
+    const root = mkdtempSync(join(tmpdir(), "zelio-home-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+
+    const legacy = join(root, ".config", "zelio", "credentials.json");
+    mkdirSync(dirname(legacy), { recursive: true });
+    writeFileSync(legacy, "{}", { mode: 0o600 });
+
+    const resolved = resolveCredentialsFile(
+      { ZELIO_CONFIG_DIR: join(root, "custom") },
+      "darwin",
+      root,
+    );
+
+    expect(resolved).toBe(join(root, "custom", "credentials.json"));
+    expect(existsSync(legacy)).toBe(true);
   });
 });
 
