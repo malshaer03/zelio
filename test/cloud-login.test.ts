@@ -282,6 +282,58 @@ describe("loopback login", () => {
     expect(loadCredentials(file)?.apiUrl).toBe(config.apiUrl);
   });
 
+  it("sends the browser to the board after a successful callback", async () => {
+    const issuer = await fakeIssuer();
+    const file = tempCredentials();
+    const config = resolveConfig({ issuer: issuer.url, clientId: "zelio-cli" });
+    const boardUrl = "http://127.0.0.1:7400/?t=board-token";
+
+    const session = await startLogin(config, {
+      ports: [0],
+      credentialsFile: file,
+      openBrowser: () => {},
+      returnTo: boardUrl,
+    });
+    cleanups.push(() => session.close());
+
+    const response = await fetch(
+      `http://127.0.0.1:${session.port}/callback?code=code-1&state=${session.state}`,
+      { redirect: "manual" },
+    );
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe(boardUrl);
+    await session.result;
+  });
+
+  it("does not save or redirect a session the API rejects", async () => {
+    const issuer = await fakeIssuer();
+    const file = tempCredentials();
+    const config = resolveConfig({ issuer: issuer.url, clientId: "zelio-cli" });
+
+    const session = await startLogin(config, {
+      ports: [0],
+      credentialsFile: file,
+      openBrowser: () => {},
+      returnTo: "http://127.0.0.1:7400/?t=board-token",
+      validate: async () => {
+        throw new Error("rejected by the API");
+      },
+    });
+    cleanups.push(() => session.close());
+
+    const rejected = expect(session.result).rejects.toThrow(/rejected by the API/);
+    const response = await fetch(
+      `http://127.0.0.1:${session.port}/callback?code=code-1&state=${session.state}`,
+      { redirect: "manual" },
+    );
+
+    expect(response.status).toBe(500);
+    expect(response.headers.get("location")).toBeNull();
+    await rejected;
+    expect(loadCredentials(file)).toBeNull();
+  });
+
   it("discards a callback whose state does not match", async () => {
     const issuer = await fakeIssuer();
     const file = tempCredentials();

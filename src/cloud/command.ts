@@ -15,6 +15,8 @@ import { refreshCredentials } from "./token.js";
 
 export interface CommandDeps {
   openBrowser?: (url: string) => void;
+  /** The board URL the login tab should land on, when login was part of start. */
+  returnTo?: string;
 }
 
 /** `--flag value`, or undefined when the value is missing or itself a flag. */
@@ -106,10 +108,22 @@ export async function loginCommand(argv: string[], deps: CommandDeps = {}): Prom
   }
 
   console.log(`\n  Signing in to ${new URL(config.issuer).host}\n`);
+  // Remember the target even if the browser is closed or the API rejects the
+  // token: the next attempt should retry this deployment, not localhost.
+  rememberApiUrl(config.apiUrl);
 
   let session;
   try {
-    session = await startLogin(config, { openBrowser: noOpen ? undefined : deps.openBrowser });
+    session = await startLogin(config, {
+      openBrowser: noOpen ? undefined : deps.openBrowser,
+      returnTo: deps.returnTo,
+      validate: async (credentials) => {
+        const result = await fetchMe(config, credentials.accessToken);
+        if (!result.ok && result.kind === "rejected") {
+          throw new Error(rejectedMessage(config, result.status));
+        }
+      },
+    });
   } catch (error) {
     console.error(`\n  ${(error as Error).message}\n`);
     return 1;
@@ -121,9 +135,6 @@ export async function loginCommand(argv: string[], deps: CommandDeps = {}): Prom
 
   try {
     const credentials = await session.result;
-    // Write the pointer even when the API rejects the session below: the next
-    // attempt should retry the same deployment, not localhost.
-    rememberApiUrl(config.apiUrl);
     console.log(`\n  Signed in. Credentials: ${defaultCredentialsPath()}\n`);
 
     const result = await fetchMe(config, credentials.accessToken);

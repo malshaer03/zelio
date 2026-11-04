@@ -366,15 +366,6 @@ async function hasUsableLogin(args: string[]): Promise<boolean> {
 
 const options = parseArgs(argv);
 
-// The board is the panel; do not open it for someone who is not signed in.
-// A usable login is reused, so only a first run, an expired session, or a
-// change of API pays for the browser trip. Login flags such as --api-url and
-// --no-open pass through with the same argv.
-if (!(await hasUsableLogin(argv))) {
-  const code = await loginCommand(argv, { openBrowser });
-  if (code !== 0) process.exit(code);
-}
-
 const zelioDir = join(options.root, ".zelio");
 const token = loadOrCreateToken(zelioDir);
 
@@ -401,20 +392,36 @@ const app = createApp({
 
 const url = `http://127.0.0.1:${options.port}/?t=${token}`;
 
-// Register this repo and check in once a minute. It starts only once the
-// local board is listening, and without awaiting anything: the login was
-// already required above, so a failed check-in is a status line and never a
-// reason to keep the panel closed.
+// Listen before the login so the callback can redirect straight into this
+// board. Nothing is opened yet: the panel still waits for a working session.
+await new Promise<void>((ready, reject) => {
+  const server = serve({ fetch: app.fetch, port: options.port, hostname: "127.0.0.1" }, () =>
+    ready(),
+  );
+  server.on("error", reject);
+});
+
+// The board is the panel; do not open it for someone who is not signed in.
+// A usable login is reused, so only a first run, an expired session, or a
+// change of API pays for the browser trip. Login flags such as --api-url and
+// --no-open pass through with the same argv. On success the callback tab is
+// sent to `url`, so the login tab becomes the board instead of a dead end.
+let redirected = false;
+if (!(await hasUsableLogin(argv))) {
+  const code = await loginCommand(argv, { openBrowser, returnTo: url });
+  if (code !== 0) process.exit(code);
+  redirected = true;
+}
+
+// Built after login so they capture the API the login actually chose.
 const presence = createBoardPresence({ root: options.root, zelioDir });
 const relay = createBoardRelay({ zelioDir, port: options.port, token });
+presence.start();
+relay.start();
 
-serve({ fetch: app.fetch, port: options.port, hostname: "127.0.0.1" }, () => {
-  console.log(`\n  Zelio board: ${url}`);
-  console.log(`  Board is local to this machine. Close it with Ctrl+C.\n`);
-  presence.start();
-  relay.start();
-  if (options.open) openBrowser(url);
-});
+console.log(`\n  Zelio board: ${url}`);
+console.log(`  Board is local to this machine. Close it with Ctrl+C.\n`);
+if (options.open && !redirected) openBrowser(url);
 
 const shutdown = () => {
   presence.stop();

@@ -21,6 +21,18 @@ export interface LoginOptions {
   credentialsFile?: string;
   ports?: number[];
   timeoutMs?: number;
+  /**
+   * Where to send this tab after the callback succeeds. The board passes its
+   * own URL so the login tab becomes the board instead of dead-ending on a
+   * "close this tab" page and relying on a popup that a browser may block.
+   */
+  returnTo?: string;
+  /**
+   * Check the new token before the browser is sent anywhere. Throwing here
+   * keeps a rejected session off the board and leaves nothing in the
+   * credentials file.
+   */
+  validate?: (credentials: Credentials) => Promise<void>;
 }
 
 export interface LoginSession {
@@ -98,8 +110,19 @@ export async function startLogin(
         { code, verifier: pkce.verifier, redirectUri },
         options.fetchImpl,
       );
+      // Validate before saving or redirecting: a token this API refuses must
+      // not be written down, and the browser must not land on the board.
+      await options.validate?.(credentials);
       saveCredentials(credentials, options.credentialsFile ?? defaultCredentialsPath());
-      respond(response, 200, "Signed in. Close this tab and return to the terminal.");
+      if (options.returnTo) {
+        response.writeHead(302, {
+          location: options.returnTo,
+          "cache-control": "no-store",
+        });
+        response.end();
+      } else {
+        respond(response, 200, "Signed in. Close this tab and return to the terminal.");
+      }
       settle(null, credentials);
     } catch (cause) {
       respond(response, 500, "Sign-in failed. The terminal has the error.");
