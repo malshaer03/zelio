@@ -46,7 +46,7 @@ export function Sidebar({
           aria-label="Zelio home"
           className="grid size-10 place-items-center rounded-xl transition-colors hover:bg-[#f5f5f5]"
         >
-          <Logo size={28} />
+          <Logo size={32} />
         </button>
 
         <nav className="mt-8 flex flex-col items-center gap-1">

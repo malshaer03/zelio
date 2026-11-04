@@ -19,9 +19,10 @@
   --color-brand-hover: #453bd0;
 
   /*
-   * The app mark keeps the cloud's lime, not the board's blue: same identity in
-   * the tab, the iOS icon and the rail. It sits on an ink tile so it stays
-   * legible on this light surface.
+   * The mark is monochrome and inherits the surrounding ink, so on this light
+   * surface it reads black and white. Lime is kept for the places that can
+   * carry it: the dark-browser tab tile and any dark surface that opts in with
+   * `text-logo`. Not the board's blue — the mark keeps the cloud's lime.
    */
   --color-logo: #c6f24e;
 
