@@ -261,6 +261,8 @@ describe("the board top bar", () => {
     expect(html).toContain(">zelio</span>");
     expect(html).not.toContain("Main Board");
     expect(html).not.toContain("Star this board");
+    expect(html).not.toContain('aria-label="Board view"');
+    expect(html).not.toContain("Timeline");
     expect(html).toContain('aria-label="Search tickets"');
     expect(html).toContain('aria-label="New task"');
   });

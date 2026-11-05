@@ -28,31 +28,6 @@ export function TopBar({
         </span>
       </div>
 
-      <div
-        role="tablist"
-        aria-label="Board view"
-        className="hidden shrink-0 items-center rounded-lg bg-[#f1f1f1] p-1 sm:flex"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected="true"
-          className="rounded-md bg-white px-3.5 py-1.5 text-[13px] font-semibold text-ink shadow-sm"
-        >
-          Board
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected="false"
-          disabled
-          title="Timeline is not built yet"
-          className="rounded-md px-3.5 py-1.5 text-[13px] font-medium text-ink-soft/80"
-        >
-          Timeline
-        </button>
-      </div>
-
       <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-3">
         <button
           type="button"
