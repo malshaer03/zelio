@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { extractToken, saveToken } from "../lib/api";
+import { isCoarsePointer } from "../lib/pointer";
 
 /**
  * Shown when this tab has no token, or when the one it has is rejected. Without
@@ -39,7 +40,9 @@ export function TokenGate({
         </p>
 
         <input
-          autoFocus
+          // The gate is the first screen at a new address; a phone should read
+          // it before the keyboard covers it.
+          autoFocus={!isCoarsePointer()}
           value={value}
           onChange={(event) => {
             setValue(event.target.value);

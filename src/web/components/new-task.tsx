@@ -30,6 +30,7 @@ import {
   SKIP_ANSWER,
   type PlanPick,
 } from "../lib/capture";
+import { isCoarsePointer } from "../lib/pointer";
 import { cn } from "../lib/utils";
 import type { Dictation } from "../lib/voice";
 import { ActionList, TurnLine } from "./turn-line";
@@ -292,10 +293,12 @@ export function NewTaskDialog({
     }
   };
 
-  // A step is a screen, so the thing it is asking you to do has the focus.
+  // A step is a screen, so on a desktop the thing it is asking you to do has
+  // the focus. A phone is not asked: focusing the box raises the keyboard over
+  // the screen that just opened, so the person taps when they mean to type.
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    if (stage === "describe") field.current?.focus();
+    if (stage === "describe" && !isCoarsePointer()) field.current?.focus();
   }, [stage]);
 
   /**
@@ -407,7 +410,6 @@ export function NewTaskDialog({
                 <Plus className="mt-2 size-4 shrink-0 text-ink-faint" />
                 <textarea
                   ref={field}
-                  autoFocus
                   rows={4}
                   value={text}
                   maxLength={MAX_MESSAGE_CHARS}
