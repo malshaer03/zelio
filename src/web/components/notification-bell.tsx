@@ -27,6 +27,7 @@ export interface NotificationBellProps {
   onEnable: () => void;
   onEnablePush: () => void;
   onDisablePush: () => void;
+  onTestPush: () => void;
   onSelect: (ticketId: string) => void;
 }
 
@@ -44,6 +45,7 @@ export function NotificationBell({
   onEnable,
   onEnablePush,
   onDisablePush,
+  onTestPush,
   onSelect,
 }: NotificationBellProps) {
   const [open, setOpen] = useState(false);
@@ -196,13 +198,22 @@ export function NotificationBell({
                     <Check className="size-3.5" strokeWidth={2.4} />
                     Alerts are on
                   </p>
-                  <button
-                    type="button"
-                    onClick={onDisablePush}
-                    className="text-[11.5px] font-medium text-ink-faint hover:text-ink-soft"
-                  >
-                    Turn off
-                  </button>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={onTestPush}
+                      className="text-[11.5px] font-medium text-ink-faint hover:text-ink-soft"
+                    >
+                      Send test
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onDisablePush}
+                      className="text-[11.5px] font-medium text-ink-faint hover:text-ink-soft"
+                    >
+                      Turn off
+                    </button>
+                  </div>
                 </div>
               ) : push === "denied" ? (
                 <p

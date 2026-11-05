@@ -545,6 +545,7 @@ export function App() {
                   onEnable: () => void notifications.enableWebNotifications(),
                   onEnablePush: () => void notifications.enablePush(),
                   onDisablePush: () => void notifications.disablePush(),
+                  onTestPush: () => void notifications.sendTestPush(),
                   onSelect: openTicket,
                 }}
               />

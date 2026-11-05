@@ -69,6 +69,7 @@ const noopNotifications = {
   onEnable: () => undefined,
   onEnablePush: () => undefined,
   onDisablePush: () => undefined,
+  onTestPush: () => undefined,
   onSelect: () => undefined,
 };
 

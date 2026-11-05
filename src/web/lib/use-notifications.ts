@@ -48,6 +48,7 @@ export interface NotificationCenterState {
   enableWebNotifications: () => Promise<void>;
   enablePush: () => Promise<void>;
   disablePush: () => Promise<void>;
+  sendTestPush: () => Promise<void>;
 }
 
 /**
@@ -258,6 +259,24 @@ export function useNotifications(
     }
   }, [options.api]);
 
+  const sendTestPush = useCallback(async () => {
+    if (!options.canPush || !options.api) return;
+    try {
+      await options.api.testPush();
+      toast.add({
+        type: "success",
+        title: "Test sent",
+        description: "It should arrive in a second.",
+      });
+    } catch (cause) {
+      toast.add({
+        type: "warning",
+        title: "Could not send a test",
+        description: cause instanceof Error ? cause.message : "Try again from this screen.",
+      });
+    }
+  }, [options.api, options.canPush]);
+
   return {
     items,
     unread: unreadCount(items),
@@ -271,5 +290,6 @@ export function useNotifications(
     enableWebNotifications,
     enablePush,
     disablePush,
+    sendTestPush,
   };
 }

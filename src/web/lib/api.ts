@@ -525,6 +525,22 @@ export function createApi(token: string) {
       }
     },
 
+    /** One notification now, to every device that enabled alerts. */
+    async testPush(): Promise<void> {
+      const response = await write("/api/push/test", { method: "POST" });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          code?: string;
+        };
+        throw new BoardError(
+          body.error ?? `could not send a test (${response.status})`,
+          response.status,
+          { code: body.code ?? null },
+        );
+      }
+    },
+
     async tickets(): Promise<Ticket[]> {
       const response = await fetch("/api/tickets", { headers });
       if (!response.ok) {
