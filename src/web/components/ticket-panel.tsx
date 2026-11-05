@@ -280,6 +280,8 @@ export interface TicketPanelProps {
   onMove?: (to: State) => void;
   /** False while the Mac is offline; the move row and delete are disabled. */
   canWrite?: boolean;
+  /** False on a phone: the tunnel allowlist does not include ticket deletion. */
+  canDelete?: boolean;
   /** Tests can choose the first rail tab. */
   initialRail?: RailTab;
 }
@@ -334,6 +336,7 @@ export function TicketPanel({
   onDelete,
   onMove,
   canWrite = true,
+  canDelete = true,
   onClose,
   initialRail,
 }: TicketPanelProps) {
@@ -455,6 +458,7 @@ export function TicketPanel({
           onComment={onComment}
           onDelete={onDelete}
           canWrite={canWrite}
+          canDelete={canDelete}
           ticket={ticket}
         />
       </div>
@@ -1039,6 +1043,7 @@ function TicketRail({
   onComment,
   onDelete,
   canWrite = true,
+  canDelete = true,
   ticket,
 }: {
   rail: RailTab;
@@ -1052,6 +1057,7 @@ function TicketRail({
   onComment?: (text: string) => Promise<Comment>;
   onDelete?: () => Promise<void>;
   canWrite?: boolean;
+  canDelete?: boolean;
   ticket: Ticket;
 }) {
   const conversationCount = comments.filter(isConversation).length;
@@ -1143,7 +1149,12 @@ function TicketRail({
             )}
             {rail === "settings" && (
               <div className="px-4 py-4">
-                <DangerZone ticketId={ticket.id} onDelete={onDelete} canWrite={canWrite} />
+                <DangerZone
+                  ticketId={ticket.id}
+                  onDelete={onDelete}
+                  canWrite={canWrite}
+                  canDelete={canDelete}
+                />
               </div>
             )}
           </div>
@@ -1164,11 +1175,13 @@ export function DangerZone({
   ticketId,
   onDelete,
   canWrite = true,
+  canDelete = true,
   initialConfirm = false,
 }: {
   ticketId: string;
   onDelete?: () => Promise<void>;
   canWrite?: boolean;
+  canDelete?: boolean;
   /** Tests can start in the confirm state. */
   initialConfirm?: boolean;
 }) {
@@ -1195,6 +1208,20 @@ export function DangerZone({
     setConfirming(false);
     setError(null);
   };
+
+  if (!canDelete) {
+    return (
+      <section data-ticket-danger-zone="" aria-label="Danger zone">
+        <h4 className="text-[10px] font-bold tracking-[0.08em] text-ink-faint uppercase">
+          Danger zone
+        </h4>
+        <p className="mt-2 rounded-xl border border-line bg-[#fafafa] p-3 text-[12px] leading-relaxed text-ink-soft">
+          Deleting a ticket is only available on the Mac. The phone can move it, comment on it, and
+          read its timeline.
+        </p>
+      </section>
+    );
+  }
 
   return (
     <section data-ticket-danger-zone="" aria-label="Danger zone">
