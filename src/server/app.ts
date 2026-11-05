@@ -1616,6 +1616,17 @@ export function createApp({
       if (!file) return c.notFound();
       return c.body(file.body, 200, { "content-type": file.type });
     });
+
+    // The manifest and icon set are part of the built document. The Mac is
+    // plain http, so it never registers sw.js, but serving the file keeps the
+    // build-inspection path honest and avoids a 404 from a stray tab.
+    for (const path of ["/manifest.webmanifest", "/sw.js", "/icons/*"]) {
+      app.get(path, async (c) => {
+        const file = await readFileSafe(join(webRoot, c.req.path.replace(/^\/+/, "")));
+        if (!file) return c.notFound();
+        return c.body(file.body, 200, { "content-type": file.type });
+      });
+    }
   }
 
   return app;
@@ -1627,6 +1638,7 @@ const TYPES: Record<string, string> = {
   svg: "image/svg+xml",
   png: "image/png",
   woff2: "font/woff2",
+  webmanifest: "application/manifest+json",
 };
 
 async function readFileSafe(path: string): Promise<{ body: ArrayBuffer; type: string } | null> {
