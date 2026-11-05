@@ -14,7 +14,7 @@ export function TopBar({
   notifications: Omit<NotificationBellProps, "connected">;
 }) {
   return (
-    <header className="flex h-[72px] shrink-0 items-center gap-4 border-b border-line bg-surface px-6">
+    <header className="flex h-16 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 sm:h-[72px] sm:gap-4 sm:px-6">
       <div className="flex min-w-0 shrink-0 items-center gap-2.5">
         <span className="truncate text-[18px] font-bold tracking-[-0.02em] text-ink">
           Main Board
@@ -23,7 +23,7 @@ export function TopBar({
           type="button"
           title="Star this board"
           aria-label="Star this board"
-          className="grid size-7 shrink-0 place-items-center rounded-md text-ink-faint/80 transition-colors hover:bg-[#f4f4f4] hover:text-ink-soft"
+          className="hidden size-7 shrink-0 place-items-center rounded-md text-ink-faint/80 transition-colors hover:bg-[#f4f4f4] hover:text-ink-soft sm:grid"
         >
           <Star className="size-4" strokeWidth={1.8} />
         </button>
@@ -65,11 +65,11 @@ export function TopBar({
           onClick={onSearch}
           title="Search tickets (⌘K)"
           aria-label="Search tickets"
-          className="hidden h-10 items-center gap-2 rounded-lg border border-line bg-[#f7f7f7] px-3 text-[13px] text-ink-soft transition-colors hover:bg-[#f1f1f3] md:flex"
+          className="grid size-10 shrink-0 place-items-center rounded-lg border border-line bg-[#f7f7f7] text-ink-soft transition-colors hover:bg-[#f1f1f3] md:flex md:h-10 md:w-auto md:gap-2 md:px-3"
         >
           <Search className="size-4 text-ink-faint" strokeWidth={2} />
-          Search
-          <kbd className="rounded border border-line bg-white px-1.5 py-0.5 font-sans text-[10px] text-ink-faint">
+          <span className="hidden md:inline">Search</span>
+          <kbd className="hidden rounded border border-line bg-white px-1.5 py-0.5 font-sans text-[10px] text-ink-faint md:inline">
             ⌘K
           </kbd>
         </button>
@@ -82,11 +82,12 @@ export function TopBar({
           type="button"
           onClick={onNewTask}
           title="New task (n)"
-          className="flex h-10 items-center gap-2.5 rounded-lg bg-brand px-4 text-[14px] font-semibold text-white shadow-[0_4px_12px_-6px_rgb(80_70_228_/_0.7)] transition-colors hover:bg-brand-hover"
+          aria-label="New task"
+          className="flex h-10 items-center gap-2 rounded-lg bg-brand px-3 text-[13px] font-semibold text-white shadow-[0_4px_12px_-6px_rgb(80_70_228_/_0.7)] transition-colors hover:bg-brand-hover sm:gap-2.5 sm:px-4 sm:text-[14px]"
         >
           <CirclePlus className="size-[18px]" strokeWidth={2} />
-          New Task
-          <kbd className="ml-0.5 grid size-6 place-items-center rounded-md bg-white/20 text-[11px] font-semibold text-white">
+          <span className="hidden min-[360px]:inline">New Task</span>
+          <kbd className="ml-0.5 hidden size-6 place-items-center rounded-md bg-white/20 text-[11px] font-semibold text-white sm:grid">
             N
           </kbd>
         </button>

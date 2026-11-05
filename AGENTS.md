@@ -32,8 +32,16 @@ main routes plus the ticket drawer and new-task dialog at 1440×1000 into
 `artifacts/ui/`, and kills both the demo server and Chromium in a `finally`
 block. It needs a Chromium binary; set `CHROMIUM_BIN=/path/to/chromium` if the
 automatic lookup misses. Pass `--theme dark` to set `zelio.theme` before
-capturing (meaningful once the theme setting is present), and `--out <dir>` to
-change the output folder.
+capturing (meaningful once the theme setting is present), `--out <dir>` to
+change the output folder, and `--viewport 390x844 --mobile` to capture the
+phone layout with touch emulation:
+
+```bash
+CHROMIUM_BIN=/path/to/chromium pnpm verify:ui --mobile --viewport 390x844
+```
+
+The mobile run also opens Search and the ticket rail, because those are the
+screens most likely to overflow.
 
 Do not start your own demo server or headless browser unless you need a
 different flow. If you do, clean up both — a demo board on port 7411 and a

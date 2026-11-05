@@ -52,7 +52,7 @@ function PageShell({
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <header className="border-b border-line bg-surface px-8 py-7">
+      <header className="border-b border-line bg-surface px-4 py-6 sm:px-8 sm:py-7">
         <div className="mx-auto max-w-5xl">
           <p className="text-[11px] font-bold tracking-[0.08em] text-ink-faint uppercase">
             {eyebrow}
@@ -63,7 +63,9 @@ function PageShell({
           </p>
         </div>
       </header>
-      <div className="mx-auto w-full max-w-5xl flex-1 px-8 py-7">{children}</div>
+      <div className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 pb-10 sm:px-8 sm:py-7">
+        {children}
+      </div>
     </div>
   );
 }
@@ -86,12 +88,14 @@ export function ProjectsPage({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="mx-auto w-full max-w-6xl px-8 py-10">
+      <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-8 sm:py-10">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <h1 className="text-[32px] font-semibold tracking-[-0.03em] text-ink">Projects</h1>
+          <h1 className="text-[28px] font-semibold tracking-[-0.03em] text-ink sm:text-[32px]">
+            Projects
+          </h1>
 
-          <div className="flex items-center gap-2">
-            <label className="relative block w-[250px]">
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+            <label className="relative block min-w-0 flex-1 sm:w-[250px] sm:flex-none">
               <Search
                 className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-faint"
                 strokeWidth={2}
@@ -493,12 +497,12 @@ export function WorkflowsPage({
     >
       <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
         <section className="rounded-2xl border border-line bg-surface p-5">
-          <div className="flex items-start gap-3">
+          <div className="flex flex-wrap items-start gap-3">
             <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[#f1f1f3]">
               <NotebookPen className="size-4 text-ink-soft" strokeWidth={1.8} />
             </span>
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-[14px] font-semibold text-ink">
                   {WORKFLOW_STAGES.in_progress}
                 </h2>
@@ -519,7 +523,7 @@ export function WorkflowsPage({
             <button
               type="button"
               onClick={onEdit}
-              className="shrink-0 rounded-lg border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium text-ink hover:bg-[#f7f7f7]"
+              className="w-full shrink-0 rounded-lg border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium text-ink hover:bg-[#f7f7f7] sm:w-auto"
             >
               {custom ? "Edit workflow" : "Set up workflow"}
             </button>

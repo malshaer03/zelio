@@ -68,7 +68,12 @@ export function Sidebar({
 
         <div className="mt-auto flex flex-col items-center gap-2">
           {onPairPhone ? (
-            <RailButton label="Pair phone" icon={Smartphone} active={false} onClick={onPairPhone} />
+            <RailButton
+              label={compact ? "Pair" : "Pair phone"}
+              icon={Smartphone}
+              active={false}
+              onClick={onPairPhone}
+            />
           ) : null}
           {compact ? null : (
             <button
@@ -120,6 +125,7 @@ function RailButton({
       )}
     >
       <Icon className="size-[19px]" strokeWidth={1.8} />
+      <span className="sidebar-label">{label}</span>
       <span className="pointer-events-none absolute top-1/2 left-[calc(100%+12px)] z-50 hidden -translate-y-1/2 rounded-lg bg-ink px-2.5 py-1.5 text-[11.5px] font-medium whitespace-nowrap text-white shadow-lg group-hover:block">
         {label}
       </span>

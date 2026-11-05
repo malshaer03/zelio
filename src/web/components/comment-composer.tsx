@@ -153,7 +153,7 @@ export function CommentComposer({
           <button
             type="submit"
             disabled={busy || !text.trim() || !canWrite}
-            className="ml-auto flex items-center gap-1.5 rounded-lg bg-ink px-2.5 py-1.5 text-[12px] font-medium text-white transition-opacity disabled:opacity-30"
+            className="ml-auto flex min-h-9 items-center gap-1.5 rounded-lg bg-ink px-2.5 py-1.5 text-[12px] font-medium text-white transition-opacity disabled:opacity-30"
           >
             <Send className="size-3.5" strokeWidth={2} />
             {busy ? "Sending…" : "Send"}

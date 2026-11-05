@@ -95,6 +95,7 @@ export function SearchPalette({
 
   return createPortal(
     <div
+      data-overlay=""
       className="fixed inset-0 z-[70] flex items-start justify-center bg-[rgb(16_18_25/0.28)] px-4 pt-[14vh]"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();

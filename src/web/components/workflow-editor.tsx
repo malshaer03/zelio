@@ -344,8 +344,8 @@ export function WorkflowEditor({
             )}
           </div>
 
-          <footer className="flex shrink-0 items-center gap-2 border-t border-line px-4 py-3">
-            <span className="text-[11.5px] text-ink-faint">
+          <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-4 py-3">
+            <span className="w-full text-[11.5px] text-ink-faint sm:w-auto">
               {hasWorkflow(draft)
                 ? "Applies to the next run. A running agent keeps the old instructions."
                 : "Empty is the board default."}

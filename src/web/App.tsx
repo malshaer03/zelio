@@ -82,6 +82,17 @@ export function App() {
   const canWrite = !offline && (!remote || capabilities.includes("board:write"));
 
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  // A phone-sized viewport gets the phone rail even when the session is local.
+  const [narrow, setNarrow] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 720px)").matches,
+  );
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 720px)");
+    const sync = () => setNarrow(media.matches);
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
 
   const openTicket = useCallback(
     (ticketId: string) => {
@@ -510,7 +521,8 @@ export function App() {
           page={page}
           onNavigate={navigate}
           connected={connected}
-          onPairPhone={() => setPairOpen(true)}
+          compact={remote || narrow}
+          onPairPhone={remote ? undefined : () => setPairOpen(true)}
         />
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">

@@ -338,6 +338,7 @@ export function NewTaskDialog({
 
   return (
     <div
+      data-overlay=""
       className="fixed inset-0 z-50 flex items-start justify-center bg-[rgb(16_18_25/0.28)] p-4 pt-[12vh]"
       onClick={(event) => {
         // A click on the backdrop is the same door as Escape and the close

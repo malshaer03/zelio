@@ -61,6 +61,7 @@ export function PairPhoneDialog({ api, onClose }: { api: Api; onClose: () => voi
 
   return createPortal(
     <div
+      data-overlay=""
       className="fixed inset-0 z-[70] grid place-items-center bg-black/40 p-4"
       onMouseDown={onClose}
     >

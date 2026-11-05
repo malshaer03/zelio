@@ -241,6 +241,11 @@
   }
 }
 
+/* The bottom rail shows its labels; the desktop rail uses hover tooltips. */
+.sidebar-label {
+  display: none;
+}
+
 /*
  * The phone is the same board, not a second one. The rail becomes a bottom
  * bar, the columns keep their horizontal rhythm one screen at a time, and the
@@ -270,10 +275,31 @@
   .app-shell > .sidebar > div {
     flex-direction: row;
     align-items: center;
-    justify-content: flex-start;
-    gap: 0.25rem;
-    padding: 0.25rem 0.5rem;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.125rem 0.5rem;
     overflow-x: auto;
+  }
+
+  .sidebar nav {
+    flex: 0 0 auto;
+  }
+
+  .sidebar nav button {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    width: auto;
+    height: 2.75rem;
+    padding: 0.25rem 0.75rem;
+  }
+
+  .sidebar-label {
+    display: block;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
   }
 
   .app-shell > .sidebar nav {
@@ -296,11 +322,36 @@
   .board-columns {
     gap: 0.75rem;
     padding: 0.75rem;
+    scroll-snap-type: x proximity;
   }
 
   .column-shell {
     min-width: min(88vw, 420px);
     padding: 0.5rem;
+    scroll-snap-align: start;
+  }
+
+  /* A thumb target, not a pointer target. */
+  [data-move-to],
+  [data-overlay] footer button {
+    min-height: 40px;
+  }
+
+  /* The ticket rail is a drawer on a phone, not a 330px column that squeezes
+     the ticket off the screen. Its own close button brings the ticket back. */
+  .ticket-rail-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    width: 100% !important;
+    background: var(--color-surface);
+  }
+
+  /* iOS zooms any focused field below 16px. Keep the draft and the viewport. */
+  input:not([type="checkbox"]):not([type="radio"]),
+  textarea,
+  select {
+    font-size: 16px;
   }
 
   /* A thumb target, not a mouse target. */
@@ -318,6 +369,16 @@
     max-height: 100dvh !important;
     border-radius: 0 !important;
     border: 0 !important;
+  }
+
+  /* A dialog backdrop on a phone has no room for a gutter. */
+  [data-overlay] {
+    padding: 0 !important;
+  }
+
+  [data-overlay] [role="dialog"] {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
   }
 
   /* The rail's tooltips are a mouse affordance; the label is already there. */

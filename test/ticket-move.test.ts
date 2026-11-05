@@ -50,6 +50,23 @@ describe("mobile move controls", () => {
   });
 });
 
+describe("a ticket still in To Do", () => {
+  it("offers Queue and Cancel, not an empty move row", () => {
+    const html = renderToStaticMarkup(
+      createElement(TicketPanel, {
+        ticket: { ...ticket, state: "todo" },
+        comments: [],
+        onClose: () => undefined,
+        onMove: () => undefined,
+      }),
+    );
+    expect(html).toContain('data-move-to="queued"');
+    expect(html).toContain('data-move-to="cancelled"');
+    expect(html).toContain(">Queue<");
+    expect(html).toContain(">Cancel<");
+  });
+});
+
 describe("ticket delete capability", () => {
   it("does not offer delete on a tunnel session", () => {
     const html = renderToStaticMarkup(

@@ -306,7 +306,7 @@ export function TicketDrawer(props: TicketPanelProps) {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[rgb(16_18_25/0.38)] p-3 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[rgb(16_18_25/0.38)] p-0 sm:p-6"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) props.onClose();
       }}
@@ -322,6 +322,13 @@ export function TicketDrawer(props: TicketPanelProps) {
     </div>,
     document.body,
   );
+}
+
+/** The mobile move row's words: Queue and Cancel are not columns. */
+function moveLabel(to: State): string {
+  if (to === "queued") return "Queue";
+  if (to === "cancelled") return "Cancel";
+  return columnForState(to)?.label ?? to;
 }
 
 export function TicketPanel({
@@ -350,6 +357,11 @@ export function TicketPanel({
   const [diffOpen, setDiffOpen] = useState(false);
   const [diffPath, setDiffPath] = useState<string | null>(null);
   const prUrl = pullRequestUrl(comments);
+  // Every state the machine allows, including Queue and Cancel. The row is
+  // hidden entirely when the ticket is final.
+  const moves = (
+    ["todo", "queued", "in_progress", "blocked", "review", "done", "cancelled"] as State[]
+  ).filter((to) => canTransition(ticket.state, to));
 
   const openDiff = (path?: string) => {
     if (!diff || diff.files.length === 0) return;
@@ -365,7 +377,7 @@ export function TicketPanel({
       aria-labelledby="ticket-panel-title"
       className="flex min-h-0 flex-1 flex-col bg-surface"
     >
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-4">
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:gap-3 sm:px-4">
         <button
           type="button"
           onClick={onClose}
@@ -374,9 +386,11 @@ export function TicketPanel({
         >
           <ArrowLeft className="size-4" strokeWidth={1.8} />
         </button>
-        <span className="shrink-0 text-[12.5px] font-medium text-ink-faint">Board</span>
-        <span className="text-[12.5px] text-line-strong">/</span>
-        <span className="truncate font-mono text-[11.5px] text-ink-soft">{ticket.id}</span>
+        <span className="hidden shrink-0 text-[12.5px] font-medium text-ink-faint sm:inline">
+          Board
+        </span>
+        <span className="hidden text-[12.5px] text-line-strong sm:inline">/</span>
+        <span className="min-w-0 truncate font-mono text-[11.5px] text-ink-soft">{ticket.id}</span>
         <Badge variant="soft" size="sm" className="shrink-0 uppercase tracking-wide">
           {ticket.state.replaceAll("_", " ")}
         </Badge>
@@ -403,25 +417,26 @@ export function TicketPanel({
         </div>
       </header>
 
-      {onMove ? (
-        <div className="flex items-center gap-2 overflow-x-auto border-b border-line px-4 py-2 sm:hidden">
+      {onMove && moves.length > 0 ? (
+        <div className="flex items-center gap-2 overflow-x-auto border-b border-line px-3 py-2 sm:hidden">
           <span className="shrink-0 text-[10.5px] font-semibold tracking-[0.08em] text-ink-faint uppercase">
             Move
           </span>
-          {(["todo", "in_progress", "blocked", "review", "done"] as State[])
-            .filter((to) => canTransition(ticket.state, to))
-            .map((to) => (
-              <button
-                key={to}
-                type="button"
-                data-move-to={to}
-                disabled={!canWrite}
-                onClick={() => onMove(to)}
-                className="shrink-0 rounded-lg border border-line bg-white px-3 py-1.5 text-[12.5px] font-medium text-ink-soft active:bg-[#f1f1f3] disabled:opacity-40"
-              >
-                {columnForState(to)?.label ?? to}
-              </button>
-            ))}
+          {moves.map((to) => (
+            <button
+              key={to}
+              type="button"
+              data-move-to={to}
+              disabled={!canWrite}
+              onClick={() => onMove(to)}
+              className={cn(
+                "shrink-0 rounded-lg border bg-white px-3 py-1.5 text-[12.5px] font-medium active:bg-[#f1f1f3] disabled:opacity-40",
+                to === "cancelled" ? "border-red-200 text-red-700" : "border-line text-ink-soft",
+              )}
+            >
+              {moveLabel(to)}
+            </button>
+          ))}
         </div>
       ) : null}
 
@@ -497,8 +512,8 @@ function Overview({
   );
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-8 py-8">
-      <h2 className="max-w-3xl text-[28px] leading-tight font-semibold tracking-[-0.025em] text-ink">
+    <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-8 sm:py-8">
+      <h2 className="max-w-3xl text-[24px] leading-tight font-semibold tracking-[-0.025em] text-ink sm:text-[28px]">
         {ticket.title}
       </h2>
       {ticket.goal && (
@@ -507,7 +522,7 @@ function Overview({
         </div>
       )}
 
-      <dl className="mt-8 grid grid-cols-2 gap-x-10 gap-y-5 lg:grid-cols-3">
+      <dl className="mt-6 grid grid-cols-1 gap-x-6 gap-y-5 sm:mt-8 sm:grid-cols-2 sm:gap-x-10 lg:grid-cols-3">
         <Fact label="Status">
           <Badge variant="soft" size="sm" className="uppercase tracking-wide">
             {ticket.state.replaceAll("_", " ")}
@@ -1081,7 +1096,7 @@ function TicketRail({
   };
 
   return (
-    <aside className="flex min-h-0 shrink-0 border-l border-line bg-[#fbfbfb]">
+    <aside className="ticket-rail flex min-h-0 shrink-0 border-l border-line bg-[#fbfbfb]">
       <div className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-line bg-surface py-3">
         <RailButton
           label="Comments"
@@ -1112,7 +1127,7 @@ function TicketRail({
       </div>
 
       {open && (
-        <section className="flex w-[330px] min-w-0 flex-col">
+        <section className="ticket-rail-panel flex w-[330px] min-w-0 flex-col">
           <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4">
             <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">{title}</h3>
             {rail === "comments" && conversationCount > 0 && (

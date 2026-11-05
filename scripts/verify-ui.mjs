@@ -32,22 +32,41 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 function usage() {
   return [
-    "Usage: pnpm verify:ui [--out <dir>] [--theme light|dark] [--no-build]",
+    "Usage: pnpm verify:ui [--out <dir>] [--theme light|dark] [--viewport WxH] [--mobile] [--no-build]",
     "",
     "  --out <dir>       where to write screenshots (default: artifacts/ui)",
     "  --theme <name>    set localStorage zelio.theme first, when supported",
+    "  --viewport WxH    capture at this CSS viewport (default: 1440x1000)",
+    "  --mobile          enable touch emulation and the mobile device metrics",
     "  --no-build        reuse the existing dist/ instead of building first",
     "",
     "Set CHROMIUM_BIN to point at a Chromium binary if discovery misses.",
   ].join("\n");
 }
 
+function parseViewport(value) {
+  const match = /^(\d+)x(\d+)$/.exec(value ?? "");
+  if (!match) throw new Error(`--viewport expects WxH, got ${value}`);
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  if (width < 320 || height < 320) throw new Error(`viewport is too small: ${value}`);
+  return { width, height };
+}
+
 function options(argv) {
-  const parsed = { out: join(ROOT, "artifacts/ui"), theme: "", build: true };
+  const parsed = {
+    out: join(ROOT, "artifacts/ui"),
+    theme: "",
+    viewport: { width: 1440, height: 1000 },
+    mobile: false,
+    build: true,
+  };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--out") parsed.out = resolve(argv[++i] ?? parsed.out);
     else if (arg === "--theme") parsed.theme = String(argv[++i] ?? "");
+    else if (arg === "--viewport") parsed.viewport = parseViewport(argv[++i]);
+    else if (arg === "--mobile") parsed.mobile = true;
     else if (arg === "--no-build") parsed.build = false;
     else if (arg === "--help" || arg === "-h") {
       console.log(usage());
@@ -133,7 +152,7 @@ function startDemo(root, port) {
   return { child, output: () => output };
 }
 
-function startChromium(browser, port, profile) {
+function startChromium(browser, port, profile, viewport) {
   const child = spawn(
     browser,
     [
@@ -143,7 +162,7 @@ function startChromium(browser, port, profile) {
       "--hide-scrollbars",
       `--remote-debugging-port=${port}`,
       `--user-data-dir=${profile}`,
-      "--window-size=1440,1000",
+      `--window-size=${viewport.width},${viewport.height}`,
       "about:blank",
     ],
     {
@@ -267,6 +286,23 @@ async function captureDialogs(cdp, outDir, prefix) {
     await sleep(400);
   }
 
+  const search = await cdp.evaluate(`(() => {
+    const button = document.querySelector('[aria-label="Search tickets"]');
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  if (search) {
+    await sleep(500);
+    await cdp.screenshot(join(outDir, `${prefix}search.png`));
+    await cdp.evaluate(`(() => {
+      const input = document.querySelector('input[aria-label="Search tickets"]');
+      if (input) input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      else document.querySelector('[data-overlay]')?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    })()`);
+    await sleep(400);
+  }
+
   const menu = await cdp.evaluate(`(() => {
     const button = document.querySelector('[aria-label="In Progress options"]');
     if (!button) return false;
@@ -289,6 +325,22 @@ async function captureDialogs(cdp, outDir, prefix) {
   if (drawer) {
     await sleep(900);
     await cdp.screenshot(join(outDir, `${prefix}ticket-drawer.png`));
+
+    const rail = await cdp.evaluate(`(() => {
+      const button = document.querySelector('[aria-label="Comments"]');
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`);
+    if (rail) {
+      await sleep(500);
+      await cdp.screenshot(join(outDir, `${prefix}ticket-comments.png`));
+      await cdp.evaluate(
+        `document.querySelector('[aria-label="Collapse ticket sidebar"]')?.click()`,
+      );
+      await sleep(300);
+    }
+
     await cdp.evaluate(`document.querySelector('[aria-label="Close ticket panel"]')?.click()`);
     await sleep(400);
   }
@@ -336,7 +388,7 @@ async function main() {
     const url = `http://127.0.0.1:${boardPort}/?t=${encodeURIComponent(token)}`;
     await waitFor(() => probe(url), "the demo board");
 
-    chromium = startChromium(browser, debugPort, profile);
+    chromium = startChromium(browser, debugPort, profile, parsed.viewport);
     await waitFor(() => probe(`http://127.0.0.1:${debugPort}/json/version`), "Chromium");
 
     const pages = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
@@ -347,11 +399,17 @@ async function main() {
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("Emulation.setDeviceMetricsOverride", {
-      width: 1440,
-      height: 1000,
-      deviceScaleFactor: 1,
-      mobile: false,
+      width: parsed.viewport.width,
+      height: parsed.viewport.height,
+      deviceScaleFactor: parsed.mobile ? 2 : 1,
+      mobile: parsed.mobile,
     });
+    if (parsed.mobile) {
+      await cdp.send("Emulation.setTouchEmulationEnabled", {
+        enabled: true,
+        maxTouchPoints: 5,
+      });
+    }
     await cdp.send("Page.navigate", { url });
     await sleep(1_500);
 
@@ -366,14 +424,15 @@ async function main() {
         await cdp.evaluate(`window.location.hash = ${JSON.stringify(route.hash)}`);
         await sleep(700);
       }
-      const name = `${parsed.theme ? `${parsed.theme}-` : ""}${route.name}.png`;
+      const prefix = `${parsed.mobile ? "mobile-" : ""}${parsed.theme ? `${parsed.theme}-` : ""}`;
+      const name = `${prefix}${route.name}.png`;
       await cdp.screenshot(join(outDir, name));
       console.log(`captured ${name}`);
       if (route.name === "board") {
-        await captureDialogs(cdp, outDir, parsed.theme ? `${parsed.theme}-` : "");
+        await captureDialogs(cdp, outDir, prefix);
       }
       if (route.name === "workflows") {
-        await captureWorkflowEditor(cdp, outDir, parsed.theme ? `${parsed.theme}-` : "");
+        await captureWorkflowEditor(cdp, outDir, prefix);
       }
     }
 
