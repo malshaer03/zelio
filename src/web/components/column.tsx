@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { MoreHorizontal, NotebookPen, Plus } from "lucide-react";
 
-import type { AgentRunRecord, Comment, RunStatus, StageWorkflow, State } from "../lib/api";
+import type { RunStatus, StageWorkflow, State } from "../lib/api";
 import { hasWorkflow } from "../../run/workflow.js";
 import { MOVE_IN_MS, MOVE_OUT_MS, type BoardCard } from "../lib/move-motion";
 import { cn } from "../lib/utils";
@@ -88,8 +88,6 @@ export function Column({
   cards,
   incoming = 0,
   runStatuses,
-  runRecords = {},
-  comments,
   onSelect,
   onNewTask,
   onMove,
@@ -101,9 +99,6 @@ export function Column({
   /** Cards still shrinking in another column on their way here. */
   incoming?: number;
   runStatuses: Record<string, RunStatus>;
-  /** Each card's latest stored run, so its chips need no click to be read. */
-  runRecords?: Record<string, AgentRunRecord | null>;
-  comments: Record<string, Comment[]>;
   onSelect: (ticketId: string) => void;
   onNewTask: () => void;
   onMove: (ticketId: string, to: State) => void;
@@ -164,8 +159,6 @@ export function Column({
             <TicketCard
               ticket={ticket}
               run={runStatuses[ticket.id]}
-              runRecord={runRecords[ticket.id]}
-              comments={comments[ticket.id]}
               onOpen={() => onSelect(ticket.id)}
               onMove={(to) => onMove(ticket.id, to)}
             />

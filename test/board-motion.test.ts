@@ -65,7 +65,6 @@ function renderColumn(state: BoardState, columnId: ColumnId): string {
       cards: cardsForColumn(columnId, state.tickets, state.moves),
       incoming: state.moves.filter((move) => move.phase === "out" && move.to === columnId).length,
       runStatuses: {},
-      comments: {},
       onSelect: () => undefined,
       onNewTask: () => undefined,
       onMove: () => undefined,

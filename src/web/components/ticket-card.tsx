@@ -1,10 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { CalendarDays, CircleUserRound, Coins, Eye, Flag, Tag, Timer } from "lucide-react";
+import { Eye } from "lucide-react";
 
 import {
   checkSpecGaps,
   type AgentRunRecord,
-  type Comment,
   type RunStatus,
   type State,
   type Ticket,
@@ -12,39 +10,6 @@ import {
 import { cn } from "../lib/utils";
 import { RunActivity } from "./run-activity";
 import { Card } from "./ui/card";
-
-function MetaChip({
-  title,
-  chip,
-  tone,
-  children,
-}: {
-  title: string;
-  /** Which fact this chip carries, so a test can find it without the icon. */
-  chip?: string;
-  tone?: "danger" | "accent";
-  children: ReactNode;
-}) {
-  return (
-    <span
-      title={title}
-      data-chip={chip}
-      className={cn(
-        "grid size-8 place-items-center rounded-lg border border-[#ededed] bg-white text-[#8a8a8a]",
-        tone === "danger" && "border-red-200 text-red-500",
-        tone === "accent" && "accent-text",
-      )}
-    >
-      {children}
-    </span>
-  );
-}
-
-function createdLabel(createdAt: string): string {
-  const date = new Date(createdAt);
-  if (Number.isNaN(date.getTime())) return "an unknown date";
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
 
 /**
  * A run's length the way a person reads it aloud: two units at most, because
@@ -75,32 +40,18 @@ function trimTrailingZero(text: string): string {
   return text.endsWith(".0") ? text.slice(0, -2) : text;
 }
 
-/**
- * A live run's clock. Only a running run needs a tick: a finished one has a
- * stamped end, and re-rendering it every second would only burn frames.
- */
-function useRunClock(live: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!live) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [live]);
-  return now;
-}
-
 interface RunFacts {
-  /** What the timer chip says on hover. */
+  /** How long the latest run took, in words. */
   duration: string;
-  /** What the token chip says on hover. */
+  /** How many tokens the latest run spent, in words. */
   tokens: string;
 }
 
 /**
- * The two facts a card can state without being opened. A live run is read from
- * the process (its start is known, its end is not); everything else comes from
- * the latest stored row, so a finished run keeps its numbers after a reload.
+ * The two facts the ticket panel states about the latest run. A live run is
+ * read from the process (its start is known, its end is not); everything else
+ * comes from the latest stored row, so a finished run keeps its numbers after a
+ * reload.
  *
  * A missing number is never shown as zero: no run is "No run yet", a run the
  * harness reported no usage for is "Tokens not reported", and a stored run
@@ -150,25 +101,17 @@ export function runFacts(
 export function TicketCard({
   ticket,
   run,
-  runRecord,
-  comments = [],
   onOpen,
   onMove,
 }: {
   ticket: Ticket;
   run?: RunStatus;
-  /** The ticket's latest stored run, read board-wide, so the chips need no click. */
-  runRecord?: AgentRunRecord | null;
-  comments?: Comment[];
   onOpen?: () => void;
   onMove?: (to: State) => void;
 }) {
   const isDraft = ticket.state === "proposed";
   const gaps = isDraft ? checkSpecGaps(ticket) : [];
   const blocked = ticket.state === "blocked" && Boolean(ticket.blocker_reason);
-  const live = run?.phase === "running";
-  const now = useRunClock(Boolean(live));
-  const facts = runFacts(run, runRecord ?? undefined, now);
 
   return (
     <Card
@@ -191,36 +134,6 @@ export function TicketCard({
       <h3 className="text-[16.5px] leading-snug font-semibold tracking-[-0.01em] break-words text-ink">
         {ticket.title}
       </h3>
-
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <MetaChip title={ticket.profile ?? "Unassigned"} chip="assignee">
-          <CircleUserRound className="size-[18px]" strokeWidth={1.8} />
-        </MetaChip>
-        <MetaChip title={facts.duration} chip="timer">
-          <Timer className="size-[18px]" strokeWidth={1.8} />
-        </MetaChip>
-        <MetaChip title={facts.tokens} chip="tokens">
-          <Coins className="size-[18px]" strokeWidth={1.8} />
-        </MetaChip>
-        <MetaChip title={`Created ${createdLabel(ticket.created_at)}`} chip="created">
-          <CalendarDays className="size-[18px]" strokeWidth={1.8} />
-        </MetaChip>
-        <MetaChip
-          title={blocked ? `Blocked: ${ticket.blocker_reason}` : "No blocker"}
-          chip="blocker"
-          tone={blocked ? "danger" : undefined}
-        >
-          <Flag className="size-[18px]" strokeWidth={1.8} />
-        </MetaChip>
-        <MetaChip
-          chip="files"
-          title={`${ticket.likely_files.length} likely file${
-            ticket.likely_files.length === 1 ? "" : "s"
-          }${comments.length > 0 ? ` · ${comments.length} comment${comments.length === 1 ? "" : "s"}` : ""}`}
-        >
-          <Tag className="size-[18px]" strokeWidth={1.8} />
-        </MetaChip>
-      </div>
 
       {ticket.state === "review" && run?.phase === "running" && (
         <p className="mt-3 flex items-center gap-1.5 text-[11.5px] text-ink-faint">

@@ -56,67 +56,50 @@ function live(patch: Partial<RunStatus> = {}): RunStatus {
   };
 }
 
-function card(
-  patch: Partial<Ticket> = {},
-  run?: RunStatus,
-  runRecord?: AgentRunRecord | null,
-): string {
-  return renderToStaticMarkup(createElement(TicketCard, { ticket: ticket(patch), run, runRecord }));
+function card(patch: Partial<Ticket> = {}, run?: RunStatus): string {
+  return renderToStaticMarkup(createElement(TicketCard, { ticket: ticket(patch), run }));
 }
 
-/** The hover text of one chip, so the assertion is about what the hover says. */
-function chipTitle(html: string, chip: string): string | undefined {
-  return html.match(new RegExp(`<span title="([^"]*)" data-chip="${chip}"`))?.[1];
+/** Every opening tag in the markup, so a check can be about attributes. */
+function tags(html: string): string[] {
+  return html.match(/<[^>]+>/g) ?? [];
 }
 
-describe("the card's chips", () => {
-  it("names the assignee and says when there is none", () => {
-    expect(chipTitle(card({ profile: "developer" }), "assignee")).toBe("developer");
-    expect(chipTitle(card({ profile: null }), "assignee")).toBe("Unassigned");
-  });
+/** A square icon chip: the row of bordered `size-8` boxes this card dropped. */
+function iconSquares(html: string): string[] {
+  return tags(html).filter((tag) => /\bsize-8\b/.test(tag) && /\bborder\b/.test(tag));
+}
 
-  it("shows the latest stored run's duration and tokens", () => {
-    const html = card({ state: "done" }, undefined, record());
-
-    expect(chipTitle(html, "timer")).toBe("1m 24s");
-    expect(chipTitle(html, "tokens")).toBe("12.3k in · 410 out");
-  });
-
-  it("keeps the created-date chip and wraps the row in a narrow column", () => {
+describe("a card without its chip row", () => {
+  it("draws no chip and no bordered icon square under the title", () => {
     const html = card();
 
-    expect(html).toContain('data-chip="created"');
-    expect(html).toMatch(/flex flex-wrap items-center gap-2/);
+    expect(html).toContain("Add a settings rail tab");
+    expect(html).not.toContain("data-chip");
+    expect(iconSquares(html)).toEqual([]);
   });
 
-  it("says no run yet instead of inventing a zero", () => {
-    const html = card();
-
-    expect(chipTitle(html, "timer")).toBe("No run yet");
-    expect(chipTitle(html, "tokens")).toBe("No run yet");
-    expect(html).not.toContain("0s");
-    expect(html).not.toContain("0 tokens");
+  it("draws no squares on a card that is running or done either", () => {
+    expect(iconSquares(card({ state: "in_progress" }, live()))).toEqual([]);
+    expect(
+      iconSquares(card({ state: "done" }, live({ phase: "done", endedAt: Date.now() }))),
+    ).toEqual([]);
+    expect(
+      iconSquares(card({ state: "blocked", blocker_reason: "The token gate rejects it" })),
+    ).toEqual([]);
   });
 
-  it("reads a run whose end was never stamped as an unknown duration", () => {
-    const html = card(
-      { state: "in_progress" },
-      undefined,
-      record({ state: "running", ended_at: null, input_tokens: null, output_tokens: null }),
-    );
-
-    expect(chipTitle(html, "timer")).toBe("duration unknown");
-    expect(chipTitle(html, "tokens")).toBe("Tokens not reported");
-  });
-
-  it("says the harness reported no usage rather than zero tokens", () => {
-    const html = card(
-      { state: "done" },
-      undefined,
-      record({ input_tokens: null, output_tokens: null }),
-    );
-
-    expect(chipTitle(html, "tokens")).toBe("Tokens not reported");
+  it("never says how a run was measured, because it no longer measures one", () => {
+    for (const html of [
+      card(),
+      card({ state: "done" }, live({ phase: "done", endedAt: Date.now() })),
+      card({ state: "in_progress" }, live({ label: "Running pnpm check" })),
+    ]) {
+      expect(html).not.toContain("No run yet");
+      expect(html).not.toContain("Tokens not reported");
+      expect(html).not.toContain("duration unknown");
+      expect(html).not.toContain("12.3k in");
+    }
   });
 });
 
