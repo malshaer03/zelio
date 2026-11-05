@@ -39,6 +39,8 @@ export function useBoard(token: string) {
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [unauthorized, setUnauthorized] = useState(false);
+  /** A 401 for a revoked device is not the same dead end as a phone that never paired. */
+  const [revoked, setRevoked] = useState(false);
   /**
    * A phone has no shell token. Its Worker session cookie is the credential,
    * and /api/me says whether this tab is a tunnel principal. `null` means the
@@ -140,6 +142,7 @@ export function useBoard(token: string) {
         if (cause instanceof BoardError) {
           if (cause.status === 401) {
             setUnauthorized(true);
+            setRevoked(cause.code === "session_revoked");
             return;
           }
           if (cause.status === 503 && cause.code === "mac_offline") {
@@ -179,6 +182,7 @@ export function useBoard(token: string) {
         if (me.principal.kind === "tunnel") {
           setRemote(true);
           setUnauthorized(false);
+          setRevoked(false);
         } else {
           setRemote(false);
           setUnauthorized(true);
@@ -187,8 +191,12 @@ export function useBoard(token: string) {
       .catch((cause: unknown) => {
         if (cancelled) return;
         setRemote(false);
-        if (cause instanceof BoardError && cause.status === 401) setUnauthorized(true);
-        else setError(cause instanceof Error ? cause.message : "session unavailable");
+        if (cause instanceof BoardError && cause.status === 401) {
+          setUnauthorized(true);
+          setRevoked(cause.code === "session_revoked");
+        } else {
+          setError(cause instanceof Error ? cause.message : "session unavailable");
+        }
       });
     return () => {
       cancelled = true;
@@ -326,6 +334,7 @@ export function useBoard(token: string) {
       } catch (cause) {
         if (cause instanceof BoardError && cause.status === 401) {
           setUnauthorized(true);
+          setRevoked(cause.code === "session_revoked");
           return;
         }
         schedule(30_000);
@@ -481,6 +490,7 @@ export function useBoard(token: string) {
     error,
     connected,
     unauthorized,
+    revoked,
     remote: remote === true,
     sessionChecked: remote !== null,
     capabilities,
