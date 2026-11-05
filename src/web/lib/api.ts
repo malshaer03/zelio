@@ -91,7 +91,7 @@ export interface AgentRunRecord {
   output_tokens: number | null;
 }
 
-/** The Insights tile's one real number, plus the run counts it is made of. */
+/** The Tokens tile's number, with the halves it is made of. */
 export interface TokenTotals {
   input: number;
   output: number;
@@ -632,8 +632,8 @@ export function createApi(token: string) {
 
     /**
      * Every card's latest stored run, keyed by ticket id. The board reads this
-     * once so a card can show its run's duration and cost unopened, and again
-     * when a run finishes so the numbers are the finished ones.
+     * once so a card can show its run's duration and cost unopened, and
+     * Insights counts the tickets that have one.
      */
     async latestRuns(): Promise<Record<string, AgentRunRecord | null>> {
       const response = await fetch("/api/runs/latest", { headers });
@@ -643,8 +643,8 @@ export function createApi(token: string) {
     },
 
     /**
-     * What the board has measured. The token total is the only tile Insights
-     * fills in today; the rest of the payload is unchanged.
+     * What the board has measured. Insights reads the token total from here;
+     * the rest of the payload stays as a planner diagnostic.
      */
     async metrics(): Promise<{ tokens: TokenTotals }> {
       const response = await fetch("/api/metrics", { headers });

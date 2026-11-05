@@ -284,56 +284,79 @@ export function ProjectsPage({
 
 export function InsightsPage({ api }: { api: ReturnType<typeof createApi> }) {
   /**
-   * The token tile is the one number this page measures today. A failed read
-   * leaves it at "—" with the reason beside it: a board that is unreachable
-   * must not look like a board that spent nothing.
+   * Two numbers, two reads. A failed read leaves only its own tile at "—" and
+   * says why beneath the grid: a board that is unreachable must not look like a
+   * board that ran nothing or spent nothing.
    */
+  const [runs, setRuns] = useState<number | null>(null);
   const [tokens, setTokens] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failures, setFailures] = useState<string[]>([]);
 
   useEffect(() => {
     let live = true;
+    const fail = (message: string) => {
+      if (!live) return;
+      setFailures((current) => [...current, message]);
+    };
+
+    api
+      .latestRuns()
+      .then((latest) => {
+        if (!live) return;
+        // A null value is a card with no stored run; only real rows count.
+        setRuns(Object.values(latest).filter((run) => run !== null).length);
+      })
+      .catch((cause: unknown) => {
+        if (!live) return;
+        setRuns(null);
+        fail(cause instanceof Error ? cause.message : "could not load the runs");
+      });
+
     api
       .metrics()
       .then((metrics) => {
         if (!live) return;
         setTokens(metrics.tokens.total);
-        setError(null);
       })
       .catch((cause: unknown) => {
         if (!live) return;
         setTokens(null);
-        setError(cause instanceof Error ? cause.message : "could not load insights");
+        fail(cause instanceof Error ? cause.message : "could not load insights");
       });
+
     return () => {
       live = false;
     };
   }, [api]);
 
-  const tiles: [string, string, string][] = [
-    ["Planner p50", "Median turn", "—"],
-    ["Planner p90", "Slow turn", "—"],
-    ["Runs", "Recent tickets", "—"],
-    [
-      "Tokens",
-      "Input and output, summed over runs",
-      tokens === null ? "—" : tokens.toLocaleString(),
-    ],
+  const tiles: { key: string; label: string; hint: string; value: string }[] = [
+    {
+      key: "runs",
+      label: "Runs",
+      hint: "Tickets with a stored run",
+      value: runs === null ? "—" : runs.toLocaleString(),
+    },
+    {
+      key: "tokens",
+      label: "Tokens",
+      hint: "Input and output, summed over runs",
+      value: tokens === null ? "—" : tokens.toLocaleString(),
+    },
   ];
 
   return (
     <PageShell
       eyebrow="Insights"
       title="How the crew is doing"
-      description="Planner latency, run outcomes, failures, and retries — measured from this board, not estimated."
+      description="How many tickets have run, and what those runs spent — read from this board's own runs, not estimated."
     >
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {tiles.map(([label, hint, value]) => (
-          <div key={label} className="rounded-2xl border border-line bg-surface p-4">
+      <div className="grid gap-3 sm:grid-cols-2">
+        {tiles.map(({ key, label, hint, value }) => (
+          <div key={key} className="rounded-2xl border border-line bg-surface p-4">
             <p className="text-[11px] font-medium text-ink-faint">{label}</p>
             <p
               className="mt-2 text-[24px] font-semibold tracking-[-0.02em] text-ink tabular-nums"
-              data-insight-tile={label.toLowerCase().replaceAll(" ", "-")}
+              data-insight-tile={key}
             >
               {value}
             </p>
@@ -342,12 +365,12 @@ export function InsightsPage({ api }: { api: ReturnType<typeof createApi> }) {
         ))}
       </div>
 
-      {error && (
+      {failures.length > 0 && (
         <p
           className="mt-3 rounded-lg border border-red-200/80 bg-red-50/70 px-3 py-2 text-[12px] text-red-800"
           data-insights-error=""
         >
-          {error}
+          {failures.join(" · ")}
         </p>
       )}
 
@@ -357,8 +380,8 @@ export function InsightsPage({ api }: { api: ReturnType<typeof createApi> }) {
         </span>
         <p className="mt-3 text-[14px] font-medium text-ink">No measurements yet</p>
         <p className="mt-1 max-w-[360px] text-[12.5px] leading-relaxed text-ink-faint">
-          Run a few planner turns and tickets. Durations, failure counts, and retries will appear
-          here once there is something honest to show.
+          Run a few tickets. These two numbers are all this page reads today; a chart can follow
+          once there is more to show.
         </p>
       </div>
     </PageShell>
