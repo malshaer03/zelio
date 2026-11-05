@@ -84,7 +84,7 @@ export function PairPhoneDialog({ api, onClose }: { api: Api; onClose: () => voi
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="grid size-8 shrink-0 place-items-center rounded-lg text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+            className="grid size-8 shrink-0 place-items-center rounded-lg text-ink-faint hover:bg-muted-strong hover:text-ink"
           >
             <X className="size-4" />
           </button>
@@ -100,7 +100,7 @@ export function PairPhoneDialog({ api, onClose }: { api: Api; onClose: () => voi
               className="mx-auto mt-6 size-56 rounded-xl border border-line bg-white p-2"
             />
 
-            <div className="mt-4 flex items-center gap-2 rounded-lg border border-line bg-white px-3 py-2">
+            <div className="mt-4 flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2">
               <code className="min-w-0 flex-1 break-all text-[11px] leading-snug text-ink-soft">
                 {link.url}
               </code>
@@ -123,7 +123,9 @@ export function PairPhoneDialog({ api, onClose }: { api: Api; onClose: () => voi
             {isLoopback(link.url) ? (
               <p className="mt-4 text-[12px] leading-relaxed text-amber-700">
                 This link only works on this Mac. Set{" "}
-                <code className="rounded bg-[#f1f1f3] px-1 py-0.5 text-[11px]">ZELIO_API_URL</code>{" "}
+                <code className="rounded bg-muted-strong px-1 py-0.5 text-[11px]">
+                  ZELIO_API_URL
+                </code>{" "}
                 to a LAN or deployed API URL before starting zelio for a real phone.
               </p>
             ) : null}

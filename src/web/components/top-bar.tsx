@@ -23,7 +23,7 @@ export function TopBar({
           type="button"
           title="Star this board"
           aria-label="Star this board"
-          className="grid size-7 shrink-0 place-items-center rounded-md text-ink-faint/80 transition-colors hover:bg-[#f4f4f4] hover:text-ink-soft"
+          className="grid size-7 shrink-0 place-items-center rounded-md text-ink-faint/80 transition-colors hover:bg-muted hover:text-ink-soft"
         >
           <Star className="size-4" strokeWidth={1.8} />
         </button>
@@ -32,13 +32,13 @@ export function TopBar({
       <div
         role="tablist"
         aria-label="Board view"
-        className="hidden shrink-0 items-center rounded-lg bg-[#f1f1f1] p-1 sm:flex"
+        className="hidden shrink-0 items-center rounded-lg bg-muted-strong p-1 sm:flex"
       >
         <button
           type="button"
           role="tab"
           aria-selected="true"
-          className="rounded-md bg-white px-3.5 py-1.5 text-[13px] font-semibold text-ink shadow-sm"
+          className="rounded-md bg-surface px-3.5 py-1.5 text-[13px] font-semibold text-ink shadow-sm"
         >
           Board
         </button>
@@ -65,11 +65,11 @@ export function TopBar({
           onClick={onSearch}
           title="Search tickets (⌘K)"
           aria-label="Search tickets"
-          className="hidden h-10 items-center gap-2 rounded-lg border border-line bg-[#f7f7f7] px-3 text-[13px] text-ink-soft transition-colors hover:bg-[#f1f1f3] md:flex"
+          className="hidden h-10 items-center gap-2 rounded-lg border border-line bg-sunken px-3 text-[13px] text-ink-soft transition-colors hover:bg-muted-strong md:flex"
         >
           <Search className="size-4 text-ink-faint" strokeWidth={2} />
           Search
-          <kbd className="rounded border border-line bg-white px-1.5 py-0.5 font-sans text-[10px] text-ink-faint">
+          <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 font-sans text-[10px] text-ink-faint">
             ⌘K
           </kbd>
         </button>
@@ -86,7 +86,7 @@ export function TopBar({
         >
           <CirclePlus className="size-[18px]" strokeWidth={2} />
           New Task
-          <kbd className="ml-0.5 grid size-6 place-items-center rounded-md bg-white/20 text-[11px] font-semibold text-white">
+          <kbd className="ml-0.5 grid size-6 place-items-center rounded-md bg-surface/20 text-[11px] font-semibold text-white">
             N
           </kbd>
         </button>

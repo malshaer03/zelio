@@ -142,7 +142,7 @@ export function WorkflowEditor({
       <DrawerContent className="data-[vaul-drawer-direction=right]:w-[600px] data-[vaul-drawer-direction=right]:max-w-[94vw]">
         <div className="flex min-h-0 flex-1 flex-col" data-workflow-editor={stage}>
           <header className="flex shrink-0 items-start gap-3 border-b border-line px-5 pt-4 pb-3">
-            <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-[#f1f1f3]">
+            <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-muted-strong">
               <NotebookPen className="size-4 text-ink-soft" strokeWidth={1.8} />
             </span>
             <div className="min-w-0 flex-1">
@@ -155,7 +155,7 @@ export function WorkflowEditor({
               type="button"
               onClick={onClose}
               aria-label={`Close ${label} workflow`}
-              className="grid size-8 place-items-center rounded-full text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+              className="grid size-8 place-items-center rounded-full text-ink-faint hover:bg-muted-strong hover:text-ink"
             >
               <X className="size-4" />
             </button>
@@ -203,7 +203,7 @@ export function WorkflowEditor({
                         onClick={() => moveCheck(index, -1)}
                         disabled={index === 0}
                         aria-label={`Move check ${index + 1} up`}
-                        className="grid size-8 place-items-center rounded-md text-ink-faint hover:bg-[#f1f1f3] hover:text-ink disabled:opacity-25"
+                        className="grid size-8 place-items-center rounded-md text-ink-faint hover:bg-muted-strong hover:text-ink disabled:opacity-25"
                       >
                         <ArrowUp className="size-3.5" />
                       </button>
@@ -212,7 +212,7 @@ export function WorkflowEditor({
                         onClick={() => moveCheck(index, 1)}
                         disabled={index === draft.checks.length - 1}
                         aria-label={`Move check ${index + 1} down`}
-                        className="grid size-8 place-items-center rounded-md text-ink-faint hover:bg-[#f1f1f3] hover:text-ink disabled:opacity-25"
+                        className="grid size-8 place-items-center rounded-md text-ink-faint hover:bg-muted-strong hover:text-ink disabled:opacity-25"
                       >
                         <ArrowDown className="size-3.5" />
                       </button>
@@ -234,7 +234,7 @@ export function WorkflowEditor({
                   type="button"
                   onClick={addCheck}
                   disabled={draft.checks.length >= WORKFLOW_LIMITS.checks}
-                  className="flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-[12.5px] font-medium text-ink-soft hover:bg-[#f7f7f7] disabled:opacity-40"
+                  className="flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-[12.5px] font-medium text-ink-soft hover:bg-sunken disabled:opacity-40"
                 >
                   <Plus className="size-3.5" />
                   Add check
@@ -308,7 +308,7 @@ export function WorkflowEditor({
               />
             </section>
 
-            <section className="rounded-xl border border-line bg-[#fafafa] p-3">
+            <section className="rounded-xl border border-line bg-sunken p-3">
               <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">
                 Board rules that always apply
               </h3>
@@ -354,7 +354,7 @@ export function WorkflowEditor({
               type="button"
               onClick={reset}
               disabled={saving || !hasWorkflow(draft)}
-              className="ml-auto flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[12.5px] text-ink-soft hover:bg-[#f1f1f3] disabled:opacity-30"
+              className="ml-auto flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[12.5px] text-ink-soft hover:bg-muted-strong disabled:opacity-30"
             >
               <RotateCcw className="size-3.5" />
               Reset
@@ -363,7 +363,7 @@ export function WorkflowEditor({
               type="button"
               onClick={onClose}
               disabled={saving}
-              className="rounded-md px-2.5 py-1.5 text-[12.5px] text-ink-soft hover:bg-[#f1f1f3] disabled:opacity-30"
+              className="rounded-md px-2.5 py-1.5 text-[12.5px] text-ink-soft hover:bg-muted-strong disabled:opacity-30"
             >
               Cancel
             </button>
@@ -372,7 +372,7 @@ export function WorkflowEditor({
               onClick={() => void save()}
               disabled={saving}
               className={cn(
-                "rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-white disabled:opacity-30",
+                "rounded-md bg-inverse px-3 py-1.5 text-[13px] font-medium text-inverse-ink disabled:opacity-30",
               )}
             >
               {saving ? "Saving…" : saved ? "Save changes" : "Save workflow"}

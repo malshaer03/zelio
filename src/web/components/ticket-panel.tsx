@@ -72,8 +72,8 @@ const META = {
   review: {
     label: "Review",
     Icon: Eye,
-    className: "border-[#ddd3ff] bg-[#f7f4ff] text-ink",
-    icon: "text-[#6747f3]",
+    className: "border-brand-line bg-brand-wash text-ink",
+    icon: "text-brand-mark",
   },
   decision: {
     label: "Decision",
@@ -370,7 +370,7 @@ export function TicketPanel({
           type="button"
           onClick={onClose}
           aria-label="Back to board"
-          className="grid size-8 shrink-0 place-items-center rounded-lg text-ink-faint hover:bg-[#f5f5f5] hover:text-ink"
+          className="grid size-8 shrink-0 place-items-center rounded-lg text-ink-faint hover:bg-muted hover:text-ink"
         >
           <ArrowLeft className="size-4" strokeWidth={1.8} />
         </button>
@@ -386,7 +386,7 @@ export function TicketPanel({
               href={prUrl}
               target="_blank"
               rel="noreferrer"
-              className="flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-[11.5px] font-medium text-ink-soft hover:bg-[#f5f5f5] hover:text-ink"
+              className="flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-[11.5px] font-medium text-ink-soft hover:bg-muted hover:text-ink"
             >
               <GitPullRequest className="size-3.5" strokeWidth={1.8} />
               PR
@@ -396,7 +396,7 @@ export function TicketPanel({
             type="button"
             onClick={onClose}
             aria-label="Close ticket panel"
-            className="grid size-8 place-items-center rounded-lg text-ink-faint hover:bg-[#f5f5f5] hover:text-ink"
+            className="grid size-8 place-items-center rounded-lg text-ink-faint hover:bg-muted hover:text-ink"
           >
             <X className="size-4" />
           </button>
@@ -417,7 +417,7 @@ export function TicketPanel({
                 data-move-to={to}
                 disabled={!canWrite}
                 onClick={() => onMove(to)}
-                className="shrink-0 rounded-lg border border-line bg-white px-3 py-1.5 text-[12.5px] font-medium text-ink-soft active:bg-[#f1f1f3] disabled:opacity-40"
+                className="shrink-0 rounded-lg border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium text-ink-soft active:bg-muted-strong disabled:opacity-40"
               >
                 {columnForState(to)?.label ?? to}
               </button>
@@ -515,12 +515,12 @@ function Overview({
         </Fact>
         <Fact label="Assignee">
           <span className="flex items-center gap-2">
-            <span className="size-4 rounded-full bg-[#6d4aff]" aria-hidden />
+            <span className="size-4 rounded-full bg-brand-dot" aria-hidden />
             {ticket.profile ?? "Unassigned"}
           </span>
         </Fact>
         <Fact label="Branch">
-          <span className="flex items-center gap-1.5 font-mono text-[12px] text-[#5b3df5]">
+          <span className="flex items-center gap-1.5 font-mono text-[12px] text-brand-link">
             <GitBranch className="size-3.5" strokeWidth={1.8} />
             zelio/{ticket.id}
           </span>
@@ -554,7 +554,7 @@ function Overview({
               href={prUrl}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex max-w-[220px] items-center gap-1.5 truncate text-[12px] text-[#5b3df5] hover:underline"
+              className="inline-flex max-w-[220px] items-center gap-1.5 truncate text-[12px] text-brand-link hover:underline"
             >
               <GitPullRequest className="size-3.5 shrink-0" strokeWidth={1.8} />
               <span className="truncate">{prUrl.replace(/^https?:\/\//, "")}</span>
@@ -679,7 +679,7 @@ function ChangesCard({
             Changes
           </h2>
         </div>
-        <div className="mt-3 rounded-xl border border-dashed border-line-strong bg-white/60 p-4">
+        <div className="mt-3 rounded-xl border border-dashed border-line-strong bg-surface/60 p-4">
           <p className="text-[12.5px] text-ink-faint">
             {predicted.length > 0
               ? "The diff appears when a run settles."
@@ -690,7 +690,7 @@ function ChangesCard({
               {predicted.map((file) => (
                 <span
                   key={file}
-                  className="rounded-md bg-[#f5f5f5] px-2 py-1 font-mono text-[11px] text-ink-soft"
+                  className="rounded-md bg-muted px-2 py-1 font-mono text-[11px] text-ink-soft"
                 >
                   {file}
                 </span>
@@ -712,8 +712,8 @@ function ChangesCard({
       </div>
 
       <div className="mt-3 overflow-hidden rounded-xl border border-line bg-surface">
-        <div className="flex items-center gap-3 border-b border-line bg-[#fafafa] px-4 py-3">
-          <span className="grid size-8 place-items-center rounded-lg bg-[#eef0ff] text-[#5b3df5]">
+        <div className="flex items-center gap-3 border-b border-line bg-sunken px-4 py-3">
+          <span className="grid size-8 place-items-center rounded-lg bg-brand-wash-soft text-brand-link">
             <FileCode2 className="size-4" strokeWidth={1.8} />
           </span>
           <div>
@@ -737,7 +737,7 @@ function ChangesCard({
                 onMouseLeave={closeSoon}
                 onFocus={(event) => show(file, event.currentTarget)}
                 onBlur={closeSoon}
-                className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[#fafafa] focus-visible:bg-[#fafafa] focus-visible:outline-none"
+                className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-sunken focus-visible:bg-sunken focus-visible:outline-none"
               >
                 <FileText className="size-3.5 shrink-0 text-ink-faint" strokeWidth={1.8} />
                 <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-soft">
@@ -756,7 +756,7 @@ function ChangesCard({
           <button
             type="button"
             onClick={() => setExpanded((current) => !current)}
-            className="flex w-full items-center gap-1.5 border-t border-line px-4 py-2.5 text-[12px] font-medium text-ink-soft hover:bg-[#fafafa] hover:text-ink"
+            className="flex w-full items-center gap-1.5 border-t border-line px-4 py-2.5 text-[12px] font-medium text-ink-soft hover:bg-sunken hover:text-ink"
           >
             {expanded ? "Show fewer" : `All ${files.length} files`}
             <ChevronDown
@@ -830,13 +830,13 @@ function DiffPopover({
       </div>
       {/* The pane scrolls on its own; the wheel must not chain to the panel,
           which would close the preview mid-read. */}
-      <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-white">
+      <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-surface">
         <DiffPatch file={file} maxLines={80} />
       </div>
       <button
         type="button"
         onClick={onOpen}
-        className="shrink-0 border-t border-line px-3 py-2 text-left text-[12px] font-medium text-[#5b3df5] hover:bg-[#fafafa]"
+        className="shrink-0 border-t border-line px-3 py-2 text-left text-[12px] font-medium text-brand-link hover:bg-sunken"
       >
         Open full diff
       </button>
@@ -863,7 +863,7 @@ function DiffView({
         <button
           type="button"
           onClick={onBack}
-          className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px] font-medium text-ink-soft hover:bg-[#f5f5f5] hover:text-ink"
+          className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px] font-medium text-ink-soft hover:bg-muted hover:text-ink"
         >
           <ArrowLeft className="size-4" strokeWidth={1.8} />
           Overview
@@ -885,7 +885,7 @@ function DiffView({
               onClick={() => setSelected(item.path)}
               className={cn(
                 "flex w-full items-start gap-2 px-3 py-2 text-left transition-colors",
-                item.path === file?.path ? "bg-[#f5f5f5]" : "hover:bg-[#fafafa]",
+                item.path === file?.path ? "bg-muted" : "hover:bg-sunken",
               )}
             >
               <FileText className="mt-0.5 size-3.5 shrink-0 text-ink-faint" strokeWidth={1.8} />
@@ -902,7 +902,7 @@ function DiffView({
           ))}
         </nav>
 
-        <div className="min-w-0 flex-1 overflow-auto bg-white">
+        <div className="min-w-0 flex-1 overflow-auto bg-surface">
           {file ? (
             <DiffPatch file={file} />
           ) : (
@@ -978,7 +978,7 @@ function DiffPatch({ file, maxLines }: { file: DiffFile; maxLines?: number }) {
           return (
             <div
               key={index}
-              className="border-y border-line bg-[#f7f7f8] px-3 py-1 text-[10.5px] text-ink-faint"
+              className="border-y border-line bg-sunken px-3 py-1 text-[10.5px] text-ink-faint"
             >
               {row.text}
             </div>
@@ -1081,7 +1081,7 @@ function TicketRail({
   };
 
   return (
-    <aside className="flex min-h-0 shrink-0 border-l border-line bg-[#fbfbfb]">
+    <aside className="flex min-h-0 shrink-0 border-l border-line bg-rail">
       <div className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-line bg-surface py-3">
         <RailButton
           label="Comments"
@@ -1116,7 +1116,7 @@ function TicketRail({
           <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4">
             <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">{title}</h3>
             {rail === "comments" && conversationCount > 0 && (
-              <span className="rounded-full bg-[#f1f1f1] px-1.5 py-0.5 text-[10px] text-ink-faint tabular-nums">
+              <span className="rounded-full bg-muted-strong px-1.5 py-0.5 text-[10px] text-ink-faint tabular-nums">
                 {conversationCount}
               </span>
             )}
@@ -1124,7 +1124,7 @@ function TicketRail({
               type="button"
               onClick={() => onOpenChange(false)}
               aria-label="Collapse ticket sidebar"
-              className="ml-auto grid size-7 place-items-center rounded-md text-ink-faint hover:bg-[#f1f1f1] hover:text-ink"
+              className="ml-auto grid size-7 place-items-center rounded-md text-ink-faint hover:bg-muted-strong hover:text-ink"
             >
               <PanelRightClose className="size-4" strokeWidth={1.8} />
             </button>
@@ -1215,7 +1215,7 @@ export function DangerZone({
         <h4 className="text-[10px] font-bold tracking-[0.08em] text-ink-faint uppercase">
           Danger zone
         </h4>
-        <p className="mt-2 rounded-xl border border-line bg-[#fafafa] p-3 text-[12px] leading-relaxed text-ink-soft">
+        <p className="mt-2 rounded-xl border border-line bg-sunken p-3 text-[12px] leading-relaxed text-ink-soft">
           Deleting a ticket is only available on the Mac. The phone can move it, comment on it, and
           read its timeline.
         </p>
@@ -1259,7 +1259,7 @@ export function DangerZone({
               onClick={cancel}
               disabled={deleting}
               data-delete-cancel=""
-              className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11.5px] font-medium text-ink-soft hover:bg-[#f5f5f5] hover:text-ink disabled:opacity-60"
+              className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11.5px] font-medium text-ink-soft hover:bg-muted hover:text-ink disabled:opacity-60"
             >
               Cancel
             </button>
@@ -1315,12 +1315,12 @@ function RailButton({
       aria-pressed={active}
       className={cn(
         "relative grid size-9 place-items-center rounded-lg transition-colors",
-        active ? "bg-[#f1f1f1] text-ink" : "text-ink-faint hover:bg-[#f7f7f7] hover:text-ink-soft",
+        active ? "bg-muted-strong text-ink" : "text-ink-faint hover:bg-sunken hover:text-ink-soft",
       )}
     >
       {children}
       {count !== undefined && count > 0 && (
-        <span className="absolute top-1 right-1 size-1.5 rounded-full bg-[#5b3df5]" />
+        <span className="absolute top-1 right-1 size-1.5 rounded-full bg-brand-dot" />
       )}
     </button>
   );
@@ -1344,7 +1344,7 @@ function CommentsRail({
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4">
         {reviewing && (
-          <p className="flex items-center gap-1.5 rounded-lg bg-[#f7f4ff] px-2.5 py-1.5 text-[12px] text-[#6747f3]">
+          <p className="flex items-center gap-1.5 rounded-lg bg-brand-wash px-2.5 py-1.5 text-[12px] text-brand-mark">
             <Eye className="size-3.5" strokeWidth={1.8} />
             The reviewer is taking a look.
           </p>
@@ -1359,7 +1359,7 @@ function CommentsRail({
       </div>
 
       {onComment && (
-        <div className="shrink-0 border-t border-line bg-[#fbfbfb] p-3">
+        <div className="shrink-0 border-t border-line bg-rail p-3">
           <CommentComposer profiles={profiles} onSubmit={onComment} />
         </div>
       )}
@@ -1376,10 +1376,10 @@ function CommentMessage({ comment }: { comment: Comment }) {
         className={cn(
           "mt-0.5 grid size-6 shrink-0 place-items-center rounded-full text-[10px] font-semibold",
           user
-            ? "bg-[#1e1e1e] text-white"
+            ? "bg-inverse text-inverse-ink"
             : review
-              ? "bg-[#f0ebff] text-[#6747f3]"
-              : "bg-[#f1f1f1] text-ink-soft",
+              ? "bg-brand-chip text-brand-mark"
+              : "bg-muted-strong text-ink-soft",
         )}
         aria-hidden
       >
@@ -1419,7 +1419,7 @@ function ActivityRail({
           <h4 className="text-[10px] font-bold tracking-[0.08em] text-ink-faint uppercase">Run</h4>
           <span className="ml-auto text-[10.5px] text-ink-faint">{run ? run.phase : "no run"}</span>
         </div>
-        <div className="mt-2 rounded-lg border border-line bg-white p-2.5">
+        <div className="mt-2 rounded-lg border border-line bg-surface p-2.5">
           <RunTrace key={run?.runId || "no-run"} run={run} />
           <p className="mt-1.5 text-[11px] text-ink-faint tabular-nums" data-run-tokens="">
             Tokens · {formatTokens(tokens.input)} in · {formatTokens(tokens.output)} out

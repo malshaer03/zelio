@@ -196,7 +196,7 @@ describe("one question in the wizard", () => {
 
     // Undecided rows keep the plain white surface they always had.
     expect(step()).not.toContain("bg-picked");
-    expect(step()).toContain("border-line bg-white");
+    expect(step()).toContain("border-line bg-surface");
   });
 
   it("fills nothing when the answer is typed or the pick is stale", () => {

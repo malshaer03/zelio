@@ -285,7 +285,7 @@ export function VoiceButton({
         "flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-[12.5px] transition-colors disabled:opacity-40",
         phase === "listening"
           ? "bg-red-50 text-red-700"
-          : "text-ink-soft hover:bg-[#f1f1f3] hover:text-ink",
+          : "text-ink-soft hover:bg-muted-strong hover:text-ink",
       )}
     >
       {busy ? (
