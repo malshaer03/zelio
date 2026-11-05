@@ -1,6 +1,8 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { readPairTarget } from "../src/web/components/pair-gate.js";
+import { PairGate, readPairTarget } from "../src/web/components/pair-gate.js";
 
 describe("pair link fragment", () => {
   it("reads a board id and code from the fragment", () => {
@@ -16,5 +18,19 @@ describe("pair link fragment", () => {
     expect(readPairTarget("#/board")).toBeNull();
     expect(readPairTarget("")).toBeNull();
     expect(readPairTarget("#/pair?board=only-a-board")).toBeNull();
+  });
+});
+
+describe("pair gate copy", () => {
+  it("invites a phone that has never paired", () => {
+    const html = renderToStaticMarkup(createElement(PairGate, { expired: false }));
+    expect(html).toContain("Pair this phone");
+    expect(html).toContain("choose Pair phone");
+  });
+
+  it("tells a revoked phone to scan a fresh code", () => {
+    const html = renderToStaticMarkup(createElement(PairGate, { expired: true }));
+    expect(html).toContain("This phone was unpaired");
+    expect(html).toContain("revoked this device");
   });
 });

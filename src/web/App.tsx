@@ -61,6 +61,7 @@ export function App() {
     error,
     connected,
     unauthorized,
+    revoked,
     remote,
     sessionChecked,
     capabilities,
@@ -485,7 +486,7 @@ export function App() {
 
   if (!token && !localHost) {
     if (!sessionChecked) return <PairGate expired={false} />;
-    if (!remote) return <PairGate expired={unauthorized} />;
+    if (!remote) return <PairGate expired={revoked} />;
   }
 
   if ((!token && !remote) || (token && unauthorized)) {

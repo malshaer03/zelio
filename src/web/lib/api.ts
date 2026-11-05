@@ -458,7 +458,15 @@ export function createApi(token: string) {
     }> {
       const response = await fetch("/api/me", { headers });
       if (!response.ok) {
-        throw new BoardError(`session unavailable (${response.status})`, response.status);
+        const body = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          code?: string;
+        };
+        throw new BoardError(
+          body.error ?? `session unavailable (${response.status})`,
+          response.status,
+          { code: body.code ?? null },
+        );
       }
       return (await response.json()) as {
         principal: { kind: "local" | "tunnel"; boardId?: string };
