@@ -19,7 +19,6 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const ROUTES = [
   { name: "board", hash: "" },
-  { name: "projects", hash: "#/projects" },
   { name: "workflows", hash: "#/workflows" },
   { name: "settings", hash: "#/settings" },
   { name: "insights", hash: "#/insights" },

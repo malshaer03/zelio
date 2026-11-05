@@ -242,10 +242,10 @@
 }
 
 /*
- * The phone is the same board, not a second one. The rail becomes a bottom
- * bar, the columns keep their horizontal rhythm one screen at a time, and the
- * ticket panel takes the whole viewport. No affordance is hover-only: every
- * control the phone needs is visible on touch.
+ * The phone is the same board, not a second one. The desktop rail is replaced
+ * by the floating MobileNav component, and the columns keep their horizontal
+ * rhythm one screen at a time. No affordance is hover-only: every control the
+ * phone needs is visible on touch.
  */
 @media (max-width: 720px) {
   html,
@@ -259,38 +259,7 @@
   }
 
   .app-shell > .sidebar {
-    order: 2;
-    height: calc(56px + env(safe-area-inset-bottom));
-    width: 100%;
-    border-top: 1px solid var(--color-line);
-    border-right: 0;
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-
-  .app-shell > .sidebar > div {
-    flex-direction: row;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 0.25rem;
-    padding: 0.25rem 0.5rem;
-    overflow-x: auto;
-  }
-
-  .app-shell > .sidebar nav {
-    flex-direction: row;
-    gap: 0;
-    margin-top: 0;
-  }
-
-  .app-shell > .sidebar .mt-auto {
-    flex-direction: row;
-    gap: 0.25rem;
-    margin-top: 0;
-    margin-left: auto;
-  }
-
-  .app-shell > div {
-    order: 1;
+    display: none;
   }
 
   .board-columns {
@@ -308,16 +277,6 @@
   [role="button"],
   a {
     touch-action: manipulation;
-  }
-
-  /* Every dialog is a page on a phone, including the ticket panel. */
-  [role="dialog"] {
-    width: 100% !important;
-    max-width: 100% !important;
-    height: 100dvh !important;
-    max-height: 100dvh !important;
-    border-radius: 0 !important;
-    border: 0 !important;
   }
 
   /* The rail's tooltips are a mouse affordance; the label is already there. */
