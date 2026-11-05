@@ -74,7 +74,9 @@ import {
 } from "../run/workflow.js";
 import { WorktreeError, ensureWorktree, type Worktree } from "../run/worktree.js";
 import { MAX_AUDIO_BYTES, VoiceError, createVoice, type Voice } from "../voice/index.js";
-import { createAuth } from "./auth.js";
+import { createAuth, type AuthEnv } from "./auth.js";
+import { createIdempotency } from "./idempotency.js";
+import { capabilitiesFor } from "./principal.js";
 
 export interface SummaryRequest {
   messages: ChatMessage[];
@@ -143,6 +145,8 @@ export interface AppOptions {
   indexOnStart?: boolean;
   /** Injected in tests so dictation never spawns whisper or fetches a model. */
   voice?: Voice;
+  /** The Mac's build hash, used by /api/version and the tunnel hello. */
+  build?: string;
 }
 
 const BOARD_COLUMNS: readonly State[] = ["todo", "in_progress", "blocked", "review", "done"];
@@ -294,9 +298,12 @@ export function createApp({
   index: indexOverride,
   indexOnStart,
   voice: voiceOverride,
+  build: buildOption,
 }: AppOptions) {
-  const app = new Hono();
+  const app = new Hono<AuthEnv>();
   const auth = createAuth({ token, port });
+  const idempotency = createIdempotency(db);
+  const build = buildOption?.trim() || process.env.ZELIO_BUILD_HASH?.trim() || "dev";
   const voice = voiceOverride ?? createVoice();
   const root = repoRoot ?? process.cwd();
   const maxConcurrentRuns = maxRunning ?? 2;
@@ -315,7 +322,11 @@ export function createApp({
   // opened halfway through a turn still counts the turn.
   let turnStartedAt = 0;
   const turnWatchers = new Set<(status: TurnStatus | null) => void>();
+  // Ephemeral state is part of the snapshot's ETag too. A status line that
+  // changes without a board write still has to reach a refetching client.
+  let liveRev = 0;
   const publish = (status: TurnStatus | null) => {
+    liveRev += 1;
     if (status === null) {
       turnStatus = null;
       turnStartedAt = 0;
@@ -328,6 +339,7 @@ export function createApp({
 
   const runWatchers = new Set<(status: RunStatus) => void>();
   const publishRun = (status: RunStatus) => {
+    liveRev += 1;
     for (const watcher of runWatchers) watcher(status);
     // A finished process frees a slot. Ask the allocator for the next ticket,
     // but never derive ticket state from this event.
@@ -760,7 +772,54 @@ export function createApp({
     return c.json({ comment }, 201);
   });
 
-  app.use("/api/*", auth);
+  app.use("/api/*", auth, idempotency);
+
+  /**
+   * Who the caller is and what it may do. The phone uses this to hide controls
+   * the tunnel allowlist would refuse anyway; the server stays the authority.
+   */
+  app.get("/api/me", (c) => {
+    const principal = c.get("principal");
+    return c.json({
+      principal:
+        principal.kind === "tunnel"
+          ? { kind: "tunnel", boardId: principal.boardId }
+          : { kind: "local" },
+      capabilities: capabilitiesFor(principal),
+      build,
+    });
+  });
+
+  /** Version skew: the phone compares this with the build in the tunnel hello. */
+  app.get("/api/version", (c) =>
+    c.json({ version: "1", protocol: 1, build }, 200, { "Cache-Control": "no-store" }),
+  );
+
+  /**
+   * The whole board in one read. `rev` is the persisted board revision; the
+   * ETag adds the in-memory live counter so a turn or run status change also
+   * invalidates a cached snapshot. A matching If-None-Match is a 304 with no
+   * ticket content, which is what makes the tick-then-refetch path cheap.
+   */
+  app.get("/api/snapshot", (c) => {
+    const rev = db.revision();
+    const etag = `"${rev}-${liveRev}"`;
+    if (c.req.header("if-none-match") === etag) {
+      return c.body(null, 304, { ETag: etag, "Cache-Control": "no-store" });
+    }
+    return c.json(
+      {
+        rev,
+        tickets: db.listTickets(),
+        runs: db.latestAgentRuns(),
+        turnStatus,
+        runStatuses: runs.listStatuses(),
+        serverTime: new Date().toISOString(),
+      },
+      200,
+      { ETag: etag, "Cache-Control": "no-store" },
+    );
+  });
 
   /**
    * The phone's read-only surface. Deliberately narrower than `/api/tickets`:
