@@ -6,9 +6,12 @@ import {
   type AgentRunRecord,
   type Comment,
   type RunStatus,
+  type SpecCandidate,
+  type Ticket,
   type TurnStatus,
 } from "./api";
 import { boardReducer, EMPTY_BOARD, MOVE_IN_MS, MOVE_OUT_MS } from "./move-motion";
+import { readCachedSnapshot, writeCachedSnapshot } from "./snapshot-cache";
 
 function mergeComments(current: Comment[] = [], incoming: Comment[]): Comment[] {
   const byId = new Map(current.map((comment) => [comment.id, comment]));
@@ -55,6 +58,8 @@ export function useBoard(token: string) {
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   /** The Mac is offline, and when it was last seen. Never a silent stall. */
   const [offline, setOffline] = useState<{ lastSeen: string | null } | null>(null);
+  /** The DO's hello build and the Mac's /api/version disagree. */
+  const [versionMismatch, setVersionMismatch] = useState(false);
 
   const api = useMemo(() => createApi(token), [token]);
   const etag = useRef<string | null>(null);
@@ -64,6 +69,7 @@ export function useBoard(token: string) {
   // slow older answer could overwrite a newer one.
   const loading = useRef(false);
   const again = useRef(false);
+  const liveLoaded = useRef(false);
   const loadRef = useRef<(initial: boolean) => Promise<void>>(async () => undefined);
 
   // Read once: the person's motion preference is not something a running board
@@ -123,6 +129,8 @@ export function useBoard(token: string) {
           Object.fromEntries((snapshot.runStatuses ?? []).map((run) => [run.ticketId, run])),
         );
         setLastUpdated(snapshot.serverTime);
+        liveLoaded.current = true;
+        void writeCachedSnapshot(snapshot, snapshot.serverTime);
         setConnected(true);
         setOffline(null);
         setUnauthorized(false);
@@ -189,8 +197,48 @@ export function useBoard(token: string) {
 
   useEffect(() => {
     if (!token && !remote) return;
+    let cancelled = false;
+
+    // Paint the last snapshot immediately, then let the live read replace it.
+    // A phone that opens in a tunnel should not stare at an empty board.
+    void (async () => {
+      const cached = await readCachedSnapshot();
+      if (cancelled || !cached || liveLoaded.current) return;
+      dispatch({ type: "loaded", tickets: cached.snapshot.tickets });
+      setRunRecords(cached.snapshot.runs ?? {});
+      setTurnStatus(cached.snapshot.turnStatus ?? null);
+      setRunStatuses(
+        Object.fromEntries((cached.snapshot.runStatuses ?? []).map((run) => [run.ticketId, run])),
+      );
+      setLastUpdated(cached.savedAt);
+    })();
+
     void loadSnapshot(true);
+    return () => {
+      cancelled = true;
+    };
   }, [api, token, remote, loadSnapshot]);
+
+  // Version skew is only visible across the tunnel: /api/rev carries the build
+  // from the Mac's hello, while /api/version is answered by the live Mac.
+  useEffect(() => {
+    if (!remote) {
+      setVersionMismatch(false);
+      return;
+    }
+    let cancelled = false;
+    Promise.all([api.version(), api.rev()])
+      .then(([version, boardRev]) => {
+        if (cancelled) return;
+        setVersionMismatch(
+          Boolean(boardRev.build && version.build && boardRev.build !== version.build),
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [api, remote]);
 
   /**
    * The fast path. A local tab uses a content-free SSE tick; a phone uses the
@@ -275,7 +323,11 @@ export function useBoard(token: string) {
           void loadSnapshot(false);
         }
         schedule(Date.now() - lastChange > 5 * 60_000 ? 60_000 : 30_000);
-      } catch {
+      } catch (cause) {
+        if (cause instanceof BoardError && cause.status === 401) {
+          setUnauthorized(true);
+          return;
+        }
         schedule(30_000);
       }
     };
@@ -295,6 +347,90 @@ export function useBoard(token: string) {
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [api, token, remote, loadSnapshot]);
+
+  /**
+   * A comment appears immediately and disappears if the Mac refuses it. The
+   * composer keeps the text on failure, so a rollback is visible without
+   * making the person retype what they said.
+   */
+  const addComment = useCallback(
+    async (ticketId: string, text: string): Promise<Comment> => {
+      const optimistic: Comment = {
+        id: `optimistic-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        ticket_id: ticketId,
+        type: "comment",
+        text,
+        author: "user",
+        blocker_kind: null,
+        created_at: new Date().toISOString(),
+      };
+      setComments((current) => ({
+        ...current,
+        [ticketId]: mergeComments(current[ticketId], [optimistic]),
+      }));
+
+      try {
+        const saved = await api.comment(ticketId, text);
+        setComments((current) => ({
+          ...current,
+          [ticketId]: mergeComments(
+            (current[ticketId] ?? []).filter((comment) => comment.id !== optimistic.id),
+            [saved],
+          ),
+        }));
+        return saved;
+      } catch (cause) {
+        setComments((current) => ({
+          ...current,
+          [ticketId]: (current[ticketId] ?? []).filter((comment) => comment.id !== optimistic.id),
+        }));
+        throw cause;
+      }
+    },
+    [api],
+  );
+
+  /**
+   * A new card appears where the person just confirmed it. The real ticket
+   * replaces it as soon as the Mac answers; a failure removes the ghost.
+   */
+  const createTicket = useCallback(
+    async (
+      card: SpecCandidate & { title: string },
+      attachments: string[] = [],
+    ): Promise<Ticket> => {
+      const now = new Date().toISOString();
+      const optimistic: Ticket = {
+        id: `optimistic-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        title: card.title,
+        goal: card.goal,
+        out_of_scope: card.out_of_scope,
+        acceptance: card.acceptance,
+        likely_files: card.likely_files,
+        attachments,
+        state: "proposed",
+        profile: null,
+        blocker_kind: null,
+        blocker_reason: null,
+        blocker_unblock: null,
+        created_at: now,
+        updated_at: now,
+        confirmed_at: null,
+      };
+      dispatch({ type: "upsert", ticket: optimistic, animate: false });
+
+      try {
+        const saved = await api.createTicket(card, attachments);
+        dispatch({ type: "forget", ticketId: optimistic.id });
+        dispatch({ type: "upsert", ticket: saved, animate: false });
+        return saved;
+      } catch (cause) {
+        dispatch({ type: "forget", ticketId: optimistic.id });
+        throw cause;
+      }
+    },
+    [api],
+  );
 
   /**
    * Shrinking and growing are separate CSS animations, so a timer hands the
@@ -348,11 +484,14 @@ export function useBoard(token: string) {
     remote: remote === true,
     sessionChecked: remote !== null,
     capabilities,
+    versionMismatch,
     turnStatus,
     runStatuses,
     comments,
     runRecords,
     loadComments,
+    addComment,
+    createTicket,
     tick,
     lastUpdated,
     offline,

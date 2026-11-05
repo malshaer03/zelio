@@ -240,3 +240,88 @@
     animation: none;
   }
 }
+
+/*
+ * The phone is the same board, not a second one. The rail becomes a bottom
+ * bar, the columns keep their horizontal rhythm one screen at a time, and the
+ * ticket panel takes the whole viewport. No affordance is hover-only: every
+ * control the phone needs is visible on touch.
+ */
+@media (max-width: 720px) {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  .app-shell {
+    flex-direction: column;
+  }
+
+  .app-shell > .sidebar {
+    order: 2;
+    height: calc(56px + env(safe-area-inset-bottom));
+    width: 100%;
+    border-top: 1px solid var(--color-line);
+    border-right: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .app-shell > .sidebar > div {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 0.25rem;
+    padding: 0.25rem 0.5rem;
+    overflow-x: auto;
+  }
+
+  .app-shell > .sidebar nav {
+    flex-direction: row;
+    gap: 0;
+    margin-top: 0;
+  }
+
+  .app-shell > .sidebar .mt-auto {
+    flex-direction: row;
+    gap: 0.25rem;
+    margin-top: 0;
+    margin-left: auto;
+  }
+
+  .app-shell > div {
+    order: 1;
+  }
+
+  .board-columns {
+    gap: 0.75rem;
+    padding: 0.75rem;
+  }
+
+  .column-shell {
+    min-width: min(88vw, 420px);
+    padding: 0.5rem;
+  }
+
+  /* A thumb target, not a mouse target. */
+  button,
+  [role="button"],
+  a {
+    touch-action: manipulation;
+  }
+
+  /* Every dialog is a page on a phone, including the ticket panel. */
+  [role="dialog"] {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    border-radius: 0 !important;
+    border: 0 !important;
+  }
+
+  /* The rail's tooltips are a mouse affordance; the label is already there. */
+  .sidebar .group-hover\:block {
+    display: none !important;
+  }
+}

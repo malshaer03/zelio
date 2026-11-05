@@ -208,19 +208,19 @@ The cost is accepted explicitly: if the machine dies there is no truth. That mak
 **Notes.** Two constraints belong in the protocol rather than being discovered:
 
 - **Per-message size caps.** Diffs exceed one frame, so chunking ships in the first version instead of being added when a diff breaks it.
-- **Long-lived streams keep the Durable Object awake.** Use the WebSocket **hibernation** API, and have the phone **poll** while it is visible rather than holding SSE open: a poll lets the DO sleep between requests, and a thin client makes a missed poll cost nothing.
+- **Long-lived streams keep the Durable Object awake.** The phone socket uses the WebSocket **hibernation** API and carries only content-free revision ticks. A visible phone also polls the DO's `/api/rev` every 30s, backing off to 60s after five quiet minutes, so a missed tick costs nothing and a dead socket is still visible.
 
-A dropped socket 502s; the phone says the desktop is unreachable and shows the snapshot with its age; the Mac reconnects with backoff. Nothing reconciles, because nothing was stored.
+A dropped socket is not silent: the DO answers `503 mac_offline` with `lastSeen`, the SPA keeps the last snapshot and shows a persistent banner, and writes are disabled. The Mac reconnects with backoff. Nothing reconciles, because nothing was stored.
 
-**Open.** Path-routed boards (`zelio.app/b/<id>/…`) versus a subdomain each. A path needs no wildcard certificate and makes the switcher a path; subdomains make per-board access policies tidier later. Take the path for v1, with opaque ids either way.
+**Decided.** The board is identified by an HttpOnly, SameSite=Strict session cookie. The SPA stays at `/` and calls absolute `/api/...`; there is no `/b/<id>` prefix and no second phone UI.
 
 ## 18. Pairing and devices
 
-**Decision.** A QR code pairs; it does not sync. One-time 128-bit nonce, two-minute TTL, carried in the URL **fragment** so it never reaches the relay's logs. The phone generates a **non-extractable** ECDSA key with WebCrypto, sends only the public key, and proves itself per request by signing a challenge.
+**Decision.** A QR code pairs; it does not sync. One-time 128-bit nonce, ten-minute TTL, carried in the URL **fragment** so it never reaches the relay's logs. The phone exchanges it for a random per-device token; the DO stores only the token's SHA-256 hash and returns the token as an HttpOnly, SameSite=Strict cookie. The token never appears in a URL or in JavaScript.
 
-**Why.** A PWA on iOS has no keychain, so a bearer token sitting in `localStorage` is the wrong shape. A non-extractable `CryptoKey` in IndexedDB cannot be read out by script at all.
+**Why.** The cookie is not readable by script, survives a reload, and is scoped to the Worker origin. Storing only the hash means a dump of the DO cannot be replayed as a session. Per-device rows make revocation one phone at a time instead of rotating a global secret.
 
-**Notes.** The Mac keeps a devices list — name, created, last seen, scope — and revoking tells the relay to drop the subscription. A read-only device scope makes a stolen phone a read leak rather than a shell. Several repos mean several boards and several tunnels, so the phone needs a board switcher from the first version or week two becomes "which of these is the auth one?"
+**Notes.** The Mac keeps a devices list — id, created, last used — and revoking deletes that device's hash in the DO; the next request is refused. A stolen phone can make requests through the Mac's method+route allowlist, not run a shell. Several repos mean several boards and several tunnels, so a board switcher is still a later problem.
 
 ## 19. Push, and what the relay may do
 

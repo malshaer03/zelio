@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 
+import { canTransition } from "../../db/lifecycle.js";
 import { hasWorkflow, type StageWorkflow } from "../../run/workflow.js";
 import type {
   AgentProfile,
@@ -28,6 +29,7 @@ import type {
   DiffFile,
   DiffSummary,
   RunStatus,
+  State,
   Ticket,
 } from "../lib/api";
 import { cn } from "../lib/utils";
@@ -274,6 +276,10 @@ export interface TicketPanelProps {
   onComment?: (text: string) => Promise<Comment>;
   /** Deleting is the one destructive write this panel can make. */
   onDelete?: () => Promise<void>;
+  /** A touch move control; the panel is the only place a phone can move a card. */
+  onMove?: (to: State) => void;
+  /** False while the Mac is offline; the move row and delete are disabled. */
+  canWrite?: boolean;
   /** Tests can choose the first rail tab. */
   initialRail?: RailTab;
 }
@@ -326,6 +332,8 @@ export function TicketPanel({
   profiles = [],
   onComment,
   onDelete,
+  onMove,
+  canWrite = true,
   onClose,
   initialRail,
 }: TicketPanelProps) {
@@ -392,6 +400,28 @@ export function TicketPanel({
         </div>
       </header>
 
+      {onMove ? (
+        <div className="flex items-center gap-2 overflow-x-auto border-b border-line px-4 py-2 sm:hidden">
+          <span className="shrink-0 text-[10.5px] font-semibold tracking-[0.08em] text-ink-faint uppercase">
+            Move
+          </span>
+          {(["todo", "in_progress", "blocked", "review", "done"] as State[])
+            .filter((to) => canTransition(ticket.state, to))
+            .map((to) => (
+              <button
+                key={to}
+                type="button"
+                data-move-to={to}
+                disabled={!canWrite}
+                onClick={() => onMove(to)}
+                className="shrink-0 rounded-lg border border-line bg-white px-3 py-1.5 text-[12.5px] font-medium text-ink-soft active:bg-[#f1f1f3] disabled:opacity-40"
+              >
+                {columnForState(to)?.label ?? to}
+              </button>
+            ))}
+        </div>
+      ) : null}
+
       <h1 id="ticket-panel-title" className="sr-only">
         {ticket.title}
       </h1>
@@ -424,6 +454,7 @@ export function TicketPanel({
           profiles={profiles}
           onComment={onComment}
           onDelete={onDelete}
+          canWrite={canWrite}
           ticket={ticket}
         />
       </div>
@@ -1007,6 +1038,7 @@ function TicketRail({
   profiles,
   onComment,
   onDelete,
+  canWrite = true,
   ticket,
 }: {
   rail: RailTab;
@@ -1019,6 +1051,7 @@ function TicketRail({
   profiles: AgentProfile[];
   onComment?: (text: string) => Promise<Comment>;
   onDelete?: () => Promise<void>;
+  canWrite?: boolean;
   ticket: Ticket;
 }) {
   const conversationCount = comments.filter(isConversation).length;
@@ -1110,7 +1143,7 @@ function TicketRail({
             )}
             {rail === "settings" && (
               <div className="px-4 py-4">
-                <DangerZone ticketId={ticket.id} onDelete={onDelete} />
+                <DangerZone ticketId={ticket.id} onDelete={onDelete} canWrite={canWrite} />
               </div>
             )}
           </div>
@@ -1130,10 +1163,12 @@ function TicketRail({
 export function DangerZone({
   ticketId,
   onDelete,
+  canWrite = true,
   initialConfirm = false,
 }: {
   ticketId: string;
   onDelete?: () => Promise<void>;
+  canWrite?: boolean;
   /** Tests can start in the confirm state. */
   initialConfirm?: boolean;
 }) {
@@ -1185,7 +1220,7 @@ export function DangerZone({
             <button
               type="button"
               onClick={() => void confirm()}
-              disabled={deleting}
+              disabled={deleting || !canWrite}
               data-delete-confirm=""
               className="flex items-center gap-1.5 rounded-lg bg-red-600 px-2.5 py-1.5 text-[11.5px] font-semibold text-white hover:bg-red-700 disabled:opacity-60"
             >

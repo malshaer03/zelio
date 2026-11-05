@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { AtSign, Send } from "lucide-react";
 
 import type { AgentProfile, Comment } from "../lib/api";
+import { useBoardMode } from "../lib/board-mode";
 import { cn } from "../lib/utils";
 
 const MENTION_TAIL = /(?:^|\s)@([a-zA-Z0-9_-]*)$/;
@@ -17,6 +18,7 @@ export function CommentComposer({
   profiles: AgentProfile[];
   onSubmit: (text: string) => Promise<Comment>;
 }) {
+  const { canWrite } = useBoardMode();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,7 +57,7 @@ export function CommentComposer({
 
   const send = async () => {
     const message = text.trim();
-    if (!message || busy) return;
+    if (!message || busy || !canWrite) return;
     setBusy(true);
     setError(null);
     try {
@@ -150,7 +152,7 @@ export function CommentComposer({
           <span className="text-[11px] text-ink-faint">@developer or @reviewer to mention</span>
           <button
             type="submit"
-            disabled={busy || !text.trim()}
+            disabled={busy || !text.trim() || !canWrite}
             className="ml-auto flex items-center gap-1.5 rounded-lg bg-ink px-2.5 py-1.5 text-[12px] font-medium text-white transition-opacity disabled:opacity-30"
           >
             <Send className="size-3.5" strokeWidth={2} />
@@ -159,6 +161,11 @@ export function CommentComposer({
         </div>
       </div>
 
+      {!canWrite ? (
+        <p className="mt-1.5 text-[11.5px] text-amber-800">
+          The Mac is offline. This draft is kept; sending is disabled until it returns.
+        </p>
+      ) : null}
       {error && <p className="mt-1.5 text-[11.5px] text-red-700">{error}</p>}
     </form>
   );
