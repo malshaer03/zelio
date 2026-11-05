@@ -237,3 +237,31 @@ describe("the bell in the top bar", () => {
     expect(html).not.toContain("data-notification-badge");
   });
 });
+
+describe("the top bar title", () => {
+  const props = {
+    connected: true,
+    onSearch: () => undefined,
+    onNewTask: () => undefined,
+    notifications: noopNotifications,
+  };
+
+  it("names the git repository the board is running in", () => {
+    const html = renderToStaticMarkup(createElement(TopBar, { ...props, repo: "zelio-cloud" }));
+
+    expect(html).toContain(">zelio-cloud<");
+  });
+
+  it("drops the old board heading and its star", () => {
+    const html = renderToStaticMarkup(createElement(TopBar, { ...props, repo: "zelio" }));
+
+    expect(html).not.toContain("Main Board");
+    expect(html).not.toContain("Star this board");
+  });
+
+  it("leaves the slot empty until the repo name arrives", () => {
+    const html = renderToStaticMarkup(createElement(TopBar, { ...props, repo: null }));
+
+    expect(html).not.toContain("Main Board");
+  });
+});

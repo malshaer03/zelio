@@ -796,7 +796,7 @@ export function createApp({
 
     try {
       const link = await createPairLink({ boardId: board.boardId });
-      const qr = await QRCode.toDataURL(link.url, { margin: 1, width: 320 });
+      const qr = await QRCode.toDataURL(link.url, { margin: 1, width: 512 });
       return c.json({ ...link, qr });
     } catch (error) {
       if (error instanceof PairError) {

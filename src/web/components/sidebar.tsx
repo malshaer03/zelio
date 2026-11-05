@@ -3,7 +3,6 @@ import {
   Bot,
   ChartNoAxesColumnIncreasing,
   LayoutDashboard,
-  LayoutGrid,
   NotebookPen,
   Settings,
   Smartphone,
@@ -16,7 +15,6 @@ import { cn } from "../lib/utils";
 import { Logo } from "./logo";
 
 const NAV: { id: Page; label: string; icon: LucideIcon }[] = [
-  { id: "projects", label: "Projects", icon: LayoutGrid },
   { id: "board", label: "Board", icon: LayoutDashboard },
   { id: "workflows", label: "Workflows", icon: NotebookPen },
   { id: "insights", label: "Insights", icon: ChartNoAxesColumnIncreasing },

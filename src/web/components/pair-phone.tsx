@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Copy, X } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
 
 import type { createApi } from "../lib/api";
 
@@ -48,6 +48,13 @@ export function PairPhoneDialog({ api, onClose }: { api: Api; onClose: () => voi
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  // "Copied" is an acknowledgement, not a state: it falls back on its own.
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
   async function copy() {
     if (!link) return;
     try {
@@ -94,30 +101,36 @@ export function PairPhoneDialog({ api, onClose }: { api: Api; onClose: () => voi
           <p className="mt-6 text-[13px] leading-relaxed text-red-700">{error}</p>
         ) : link ? (
           <>
+            {/*
+             * Full width: the QR is the whole point of the dialog, and a phone
+             * scanning from a desk is further away than a 56-unit image allows.
+             * The server renders it at 512px so it stays crisp when stretched.
+             */}
             <img
               src={link.qr}
               alt="QR code for the phone board"
-              className="mx-auto mt-6 size-56 rounded-xl border border-line bg-white p-2"
+              className="mt-6 w-full rounded-xl border border-line bg-white p-2"
             />
 
-            <div className="mt-4 flex items-center gap-2 rounded-lg border border-line bg-white px-3 py-2">
-              <code className="min-w-0 flex-1 break-all text-[11px] leading-snug text-ink-soft">
-                {link.url}
-              </code>
-              <button
-                type="button"
-                onClick={() => void copy()}
-                className="flex shrink-0 items-center gap-1 rounded-md border border-line px-2 py-1 text-[11px] font-medium text-ink-soft hover:border-ink-faint hover:text-ink"
-              >
-                <Copy className="size-3" />
-                {copied ? "Copied" : "Copy"}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => void copy()}
+              title={link.url}
+              className="mt-4 flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-line bg-white text-[13px] font-medium text-ink-soft transition-colors hover:border-ink-faint hover:text-ink"
+            >
+              {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+              {copied ? "Copied" : "Copy link"}
+            </button>
 
             {copyFailed ? (
-              <p className="mt-2 text-[11px] text-red-700">
-                Could not copy. Select the link above and copy it manually.
-              </p>
+              <>
+                <p className="mt-2 text-[11px] text-red-700">
+                  Could not copy. Select the link and copy it by hand:
+                </p>
+                <code className="mt-1 block min-w-0 break-all rounded-lg border border-line bg-white px-3 py-2 text-[11px] leading-snug text-ink-soft">
+                  {link.url}
+                </code>
+              </>
             ) : null}
 
             {isLoopback(link.url) ? (

@@ -469,6 +469,7 @@ export function App() {
           <>
             <TopBar
               connected={connected}
+              repo={repo?.name ?? null}
               onSearch={() => setSearchOpen(true)}
               onNewTask={() => setNewTaskOpen(true)}
               notifications={{
