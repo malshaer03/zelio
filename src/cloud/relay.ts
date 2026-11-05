@@ -1,64 +1,62 @@
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import WebSocket from "ws";
 
-import { readBoardState } from "./board.js";
+import { loadOrCreateTunnelSecret, readBoardState } from "./board.js";
 import { accessTokenFor } from "./command.js";
 import { DEFAULT_API_URL, resolveConfig, type CloudConfig } from "./config.js";
 import { defaultCredentialsPath, loadCredentials } from "./credentials.js";
+import { createTunnelClient, dialWebSocket, type TunnelClient } from "./tunnel.js";
 
 /**
- * The Mac side of the relay.
+ * The Mac side of the phone tunnel.
  *
  * It dials out, so the machine never opens an inbound port. Every request that
- * arrives on the socket is checked against a two-path whitelist and executed
- * against the loopback board with the local server token. The phone and the
- * relay never see that token.
+ * arrives on the socket is executed in-process against the live Hono app; the
+ * phone and the relay never see the local shell token. Reconnects use the same
+ * credentials the local board already has, and the per-board secret in the
+ * hello frame is the only thing the DO needs to recognise this Mac.
  */
 
 export interface BoardRelayOptions {
-  /** The board's `.zelio` directory; `board.json` supplies the board id. */
+  /** The board's `.zelio` directory; `board.json` and `tunnel-secret` live here. */
   zelioDir: string;
   /** The local Hono server's port. */
   port: number;
-  /** The local server token, attached to every forwarded request. */
-  token: string;
+  /** The Mac's build hash, sent in hello for the version-skew banner. */
+  build: string;
+  /** The live local app. The tunnel calls `fetch` in-process. */
+  app: { fetch(request: Request): Response | Promise<Response> };
   apiUrl?: string;
   credentialsFile?: string;
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
   log?: Pick<Console, "log" | "warn">;
+  heartbeatMs?: number;
+  reconnectBaseMs?: number;
+  reconnectMaxMs?: number;
 }
 
 export interface BoardRelay {
   start(): void;
   stop(): void;
+  /**
+   * Registers a fresh one-time code with the DO and returns the link the QR
+   * encodes. Null means the tunnel is not connected; a code nobody can reach is
+   * worse than an honest "not yet".
+   */
+  pair(): { url: string; expiresAt: string } | null;
 }
 
-const MAX_RESPONSE_CHARS = 512 * 1024;
-const LOCAL_TIMEOUT_MS = 8_000;
-const MAX_RETRY_MS = 30_000;
 const NO_BOARD_RETRY_MS = 2_000;
 const NO_LOGIN_RETRY_MS = 30_000;
-
-const ALLOWED_PATHS = [/^\/api\/mobile\/board$/, /^\/api\/mobile\/tickets\/[A-Za-z0-9_-]{1,80}$/];
-
-function isAllowed(path: string): boolean {
-  return ALLOWED_PATHS.some((pattern) => pattern.test(path));
-}
-
-interface RelayFrame {
-  t?: unknown;
-  id?: unknown;
-  path?: unknown;
-}
+const PREPARE_RETRY_MS = 30_000;
+const PAIR_TTL_MS = 10 * 60 * 1_000;
 
 export function createBoardRelay(options: BoardRelayOptions): BoardRelay {
   const env = options.env ?? process.env;
   const log = options.log ?? console;
   const fetchImpl = options.fetchImpl ?? fetch;
   const credentialsFile = options.credentialsFile ?? defaultCredentialsPath(env);
-  // Same rule as the presence loop: the login's API URL is the fallback, not
-  // an environment variable the person has to remember.
   const apiUrl = (
     options.apiUrl ??
     env.ZELIO_API_URL ??
@@ -66,94 +64,31 @@ export function createBoardRelay(options: BoardRelayOptions): BoardRelay {
     DEFAULT_API_URL
   ).replace(/\/+$/, "");
   const boardFile = join(options.zelioDir, "board.json");
+  const secret = loadOrCreateTunnelSecret(options.zelioDir);
 
-  let socket: WebSocket | null = null;
+  let client: TunnelClient | null = null;
+  let boardId: string | null = null;
+  let config: CloudConfig | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let preparing = false;
   let stopped = false;
-  let connecting = false;
-  let retryMs = 1_000;
-  let status: "unknown" | "connected" | "warned" = "unknown";
 
   const schedule = (delay: number) => {
     if (stopped || retryTimer) return;
     retryTimer = setTimeout(() => {
       retryTimer = null;
-      void connect();
+      void prepare();
     }, delay);
-    retryTimer.unref();
+    retryTimer.unref?.();
   };
 
-  const noteConnected = () => {
-    if (status === "connected") return;
-    const recovered = status === "warned";
-    status = "connected";
-    retryMs = 1_000;
-    log.log(recovered ? "  Phone relay is back." : "  Phone relay connected.");
-  };
-
-  const noteProblem = (message: string) => {
-    if (status === "warned") return;
-    status = "warned";
-    log.warn(`  Phone relay: ${message}. Retrying in the background.`);
-  };
-
-  const send = (frame: unknown) => {
-    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame));
-  };
-
-  async function forward(id: string, path: string): Promise<void> {
-    if (!isAllowed(path)) {
-      send({
-        t: "res",
-        id,
-        status: 404,
-        body: JSON.stringify({ error: "not found", code: "not_found" }),
-      });
-      return;
-    }
-
-    try {
-      const response = await fetchImpl(`http://127.0.0.1:${options.port}${path}`, {
-        headers: { "x-zelio-token": options.token, accept: "application/json" },
-        signal: AbortSignal.timeout(LOCAL_TIMEOUT_MS),
-      });
-      const body = await response.text();
-
-      if (body.length > MAX_RESPONSE_CHARS) {
-        send({
-          t: "res",
-          id,
-          status: 502,
-          body: JSON.stringify({
-            error: "the board answer is too large",
-            code: "response_too_large",
-          }),
-        });
-        return;
-      }
-
-      send({ t: "res", id, status: response.status, body });
-    } catch (error) {
-      send({
-        t: "res",
-        id,
-        status: 502,
-        body: JSON.stringify({
-          error: error instanceof Error ? error.message : "the local board did not answer",
-          code: "local_failed",
-        }),
-      });
-    }
-  }
-
-  async function connect(): Promise<void> {
-    if (stopped || connecting || socket) return;
-    connecting = true;
-
+  async function prepare(): Promise<void> {
+    if (stopped || preparing || client) return;
+    preparing = true;
     try {
       const board = readBoardState(boardFile);
       if (!board) {
-        // The presence module may still be registering the board; wait quietly.
+        // The presence loop may still be registering the board.
         schedule(NO_BOARD_RETRY_MS);
         return;
       }
@@ -164,77 +99,56 @@ export function createBoardRelay(options: BoardRelayOptions): BoardRelay {
         return;
       }
 
-      let config: CloudConfig;
-      try {
-        config = resolveConfig(
-          {
-            issuer: stored.issuer,
-            clientId: stored.clientId,
-            resource: stored.resource,
-            apiUrl,
-          },
-          env,
-        );
-      } catch {
-        schedule(NO_LOGIN_RETRY_MS);
-        return;
-      }
+      const resolved = resolveConfig(
+        {
+          issuer: stored.issuer,
+          clientId: stored.clientId,
+          resource: stored.resource,
+          apiUrl,
+        },
+        env,
+      );
+      const url = `${resolved.apiUrl.replace(/^http/, "ws")}/v1/boards/${board.boardId}/socket`;
 
-      const credentials = await accessTokenFor(config, stored, fetchImpl, credentialsFile);
-      const url = `${config.apiUrl.replace(/^http/, "ws")}/v1/boards/${board.boardId}/socket`;
-
-      const next = new WebSocket(url, {
-        headers: { authorization: `Bearer ${credentials.accessToken}` },
+      boardId = board.boardId;
+      config = resolved;
+      client = createTunnelClient({
+        boardId: board.boardId,
+        build: options.build,
+        secret,
+        port: options.port,
+        app: options.app,
+        url,
+        heartbeatMs: options.heartbeatMs,
+        reconnectBaseMs: options.reconnectBaseMs,
+        reconnectMaxMs: options.reconnectMaxMs,
+        log,
+        dial: async () => {
+          // The access token is refreshed on every reconnect, not once at
+          // startup: a laptop that slept for an hour still dials back in.
+          const current = loadCredentials(credentialsFile) ?? stored;
+          const credentials = await accessTokenFor(resolved, current, fetchImpl, credentialsFile);
+          return dialWebSocket(url, { authorization: `Bearer ${credentials.accessToken}` });
+        },
       });
-      socket = next;
-
-      next.on("open", () => noteConnected());
-
-      next.on("message", (data) => {
-        const text = Array.isArray(data) ? Buffer.concat(data).toString() : data.toString();
-        let frame: RelayFrame;
-        try {
-          frame = JSON.parse(text) as RelayFrame;
-        } catch {
-          return;
-        }
-        if (frame.t !== "req" || typeof frame.id !== "string" || typeof frame.path !== "string") {
-          return;
-        }
-        void forward(frame.id, frame.path);
-      });
-
-      next.on("error", (error) => {
-        noteProblem(error.message.slice(0, 200));
-      });
-
-      // A rejected upgrade does not always surface as a close, so terminate
-      // explicitly to guarantee the reconnect path runs.
-      next.on("unexpected-response", (_request, response) => {
-        noteProblem(`the relay answered ${response.statusCode ?? "no status"}`);
-        next.terminate();
-      });
-
-      next.on("close", () => {
-        if (socket === next) socket = null;
-        if (stopped) return;
-        schedule(retryMs);
-        retryMs = Math.min(MAX_RETRY_MS, retryMs * 2);
-      });
+      client.start();
     } catch (error) {
-      noteProblem(error instanceof Error ? error.message.slice(0, 200) : "the connection failed");
-      schedule(retryMs);
-      retryMs = Math.min(MAX_RETRY_MS, retryMs * 2);
+      log.warn(
+        `  Phone tunnel: ${
+          error instanceof Error ? error.message.slice(0, 200) : "the connection failed"
+        }. Retrying in the background.`,
+      );
+      schedule(PREPARE_RETRY_MS);
     } finally {
-      connecting = false;
+      preparing = false;
     }
   }
 
   return {
     start() {
-      if (!stopped && (socket || retryTimer || connecting)) return;
+      if (!stopped && (client || retryTimer || preparing)) return;
       stopped = false;
-      void connect();
+      void prepare();
     },
 
     stop() {
@@ -243,15 +157,21 @@ export function createBoardRelay(options: BoardRelayOptions): BoardRelay {
         clearTimeout(retryTimer);
         retryTimer = null;
       }
-      const current = socket;
-      socket = null;
-      if (current) {
-        try {
-          current.close(1000, "the local board is shutting down");
-        } catch {
-          // Already closed.
-        }
-      }
+      client?.stop();
+      client = null;
+    },
+
+    pair() {
+      if (!client?.connected() || !boardId || !config) return null;
+
+      const code = randomBytes(32).toString("base64url");
+      const expiresAt = Date.now() + PAIR_TTL_MS;
+      if (!client.announcePair(code, expiresAt)) return null;
+
+      // The code is in the fragment: it never reaches a request line or a proxy
+      // log. The device token that replaces it is HttpOnly and never in the URL.
+      const url = `${config.apiUrl}/#/pair?board=${boardId}&code=${encodeURIComponent(code)}`;
+      return { url, expiresAt: new Date(expiresAt).toISOString() };
     },
   };
 }

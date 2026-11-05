@@ -5,8 +5,6 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import QRCode from "qrcode";
 
-import { readBoardState } from "../cloud/board.js";
-import { createPairLink, PairError } from "../cloud/pair.js";
 import type { BoardEvent, Comment, NewTicket, Ticket, ZelioDb } from "../db/db.js";
 import {
   AttachmentError,
@@ -87,6 +85,11 @@ export interface SummaryRequest {
   onStatus?: (status: TurnStatus) => void;
 }
 
+/** The live tunnel, as the local Pair phone route sees it. */
+export interface PhonePairing {
+  pair(): { url: string; expiresAt: string } | null;
+}
+
 export interface AppOptions {
   db: ZelioDb;
   token: string;
@@ -147,6 +150,8 @@ export interface AppOptions {
   voice?: Voice;
   /** The Mac's build hash, used by /api/version and the tunnel hello. */
   build?: string;
+  /** The running tunnel. Absent in tests and when the cloud is not configured. */
+  phone?: PhonePairing;
 }
 
 const BOARD_COLUMNS: readonly State[] = ["todo", "in_progress", "blocked", "review", "done"];
@@ -299,6 +304,7 @@ export function createApp({
   indexOnStart,
   voice: voiceOverride,
   build: buildOption,
+  phone,
 }: AppOptions) {
   const app = new Hono<AuthEnv>();
   const auth = createAuth({ token, port });
@@ -835,34 +841,25 @@ export function createApp({
   });
 
   /**
-   * The board's Pair phone dialog. The page already has the local server token;
-   * this route mints the same link `zelio pair` prints and returns a PNG data
-   * URL, so the browser needs no QR package and the cloud credentials never
-   * leave this process.
+   * The board's Pair phone dialog. The tunnel is the only thing that can register
+   * a one-time code with the DO, so this route asks it for a fresh link and
+   * renders the QR. Nothing long-lived is minted here, and the code expires.
    */
   app.post("/api/cloud/pair", async (c) => {
-    const board = readBoardState(join(root, ".zelio", "board.json"));
-    if (!board) {
+    const link = phone?.pair() ?? null;
+    if (!link) {
       return c.json(
         {
           error:
-            "This board is not registered with the cloud yet. Keep zelio running and try again.",
-          code: "not_registered",
+            "The phone tunnel is not connected yet. Keep zelio running, signed in, and try again.",
+          code: "tunnel_offline",
         },
         409,
       );
     }
 
-    try {
-      const link = await createPairLink({ boardId: board.boardId });
-      const qr = await QRCode.toDataURL(link.url, { margin: 1, width: 320 });
-      return c.json({ ...link, qr });
-    } catch (error) {
-      if (error instanceof PairError) {
-        return c.json({ error: error.message, code: "pair_failed" }, error.status);
-      }
-      return c.json({ error: "Could not create a pairing link.", code: "pair_failed" }, 502);
-    }
+    const qr = await QRCode.toDataURL(link.url, { margin: 1, width: 320 });
+    return c.json({ ...link, qr });
   });
 
   app.get("/api/profiles", (c) => c.json({ profiles: db.listProfiles() }));
