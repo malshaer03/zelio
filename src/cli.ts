@@ -380,6 +380,9 @@ const webRoot = join(here, "web");
 // for a local server; an explicit env var wins when a packager has a better one.
 const build =
   process.env.ZELIO_BUILD_HASH?.trim() || (await readHead(options.root))?.slice(0, 12) || "dev";
+// The pair route asks this for a fresh one-time code. The tunnel is created
+// after login so it can use the API the login actually chose.
+let relay: ReturnType<typeof createBoardRelay> | null = null;
 const app = createApp({
   db,
   token,
@@ -391,6 +394,7 @@ const app = createApp({
   plannerThinking: options.plannerThinking,
   plannerToolBudget: options.plannerBudget,
   agentPath,
+  phone: { pair: () => relay?.pair() ?? null },
   // Warm the repo map while the person is still looking at the board, so the
   // first message does not pay for it.
   indexOnStart: true,
@@ -421,7 +425,12 @@ if (!(await hasUsableLogin(argv))) {
 
 // Built after login so they capture the API the login actually chose.
 const presence = createBoardPresence({ root: options.root, zelioDir });
-const relay = createBoardRelay({ zelioDir, port: options.port, token });
+relay = createBoardRelay({
+  zelioDir,
+  port: options.port,
+  build,
+  app: { fetch: app.fetch },
+});
 presence.start();
 relay.start();
 
@@ -431,7 +440,7 @@ if (options.open && !redirected) openBrowser(url);
 
 const shutdown = () => {
   presence.stop();
-  relay.stop();
+  relay?.stop();
   db.close();
   process.exit(0);
 };

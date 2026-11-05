@@ -371,9 +371,29 @@ export function readComment(message: MessageEvent<string>): Comment | null {
 }
 
 export function createApi(token: string) {
-  const headers = { "x-zelio-token": token };
+  // A phone has no shell token: the Worker authenticates its HttpOnly session
+  // cookie and the tunnel principal carries the rest. An empty header is not
+  // sent, because the local server would read it as a bad token.
+  const headers: Record<string, string> = token ? { "x-zelio-token": token } : {};
 
   return {
+    /** Who this tab is, and what it may render. A phone gets a tunnel principal. */
+    async me(): Promise<{
+      principal: { kind: "local" | "tunnel"; boardId?: string };
+      capabilities: string[];
+      build: string;
+    }> {
+      const response = await fetch("/api/me", { headers });
+      if (!response.ok) {
+        throw new BoardError(`session unavailable (${response.status})`, response.status);
+      }
+      return (await response.json()) as {
+        principal: { kind: "local" | "tunnel"; boardId?: string };
+        capabilities: string[];
+        build: string;
+      };
+    },
+
     async tickets(): Promise<Ticket[]> {
       const response = await fetch("/api/tickets", { headers });
       if (!response.ok) {

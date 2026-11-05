@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -42,6 +42,27 @@ export interface BoardState {
   boardId: string;
   remoteKey: string | null;
   registeredAt: string;
+}
+
+/**
+ * The per-board tunnel secret. It is generated once beside the board state and
+ * never leaves the machine except inside the WSS hello frame. The DO stores
+ * only its hash; a second Mac with a different secret is refused.
+ */
+export function loadOrCreateTunnelSecret(dir: string): string {
+  const file = join(dir, "tunnel-secret");
+  try {
+    const existing = readFileSync(file, "utf8").trim();
+    if (existing.length >= 32) return existing;
+  } catch {
+    // First run.
+  }
+
+  const secret = randomBytes(32).toString("base64url");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(file, `${secret}\n`, { mode: 0o600 });
+  chmodSync(file, 0o600);
+  return secret;
 }
 
 /** sha256 as lowercase hex: stable across machines, and useless without the URL. */

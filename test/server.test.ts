@@ -597,3 +597,45 @@ describe("deleting a ticket", () => {
     expect(db.getTicket(ticket.id)).toBeNull();
   });
 });
+
+describe("pairing route", () => {
+  it("returns a QR and a one-time link from the live tunnel", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      runtime: idleRuntime(),
+      phone: {
+        pair: () => ({
+          url: "https://api.test/#/pair?board=f9f4f4cd-9430-44fd-aa8a-e24a1949946d&code=code-1",
+          expiresAt: new Date(0).toISOString(),
+        }),
+      },
+    });
+
+    const response = await post(app, "/api/cloud/pair", token, {});
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { url: string; qr: string; expiresAt: string };
+    expect(body.url).toContain("/#/pair?board=");
+    expect(body.qr).toMatch(/^data:image\/png;base64,/);
+    expect(body.expiresAt).toBe(new Date(0).toISOString());
+  });
+
+  it("says the tunnel is offline instead of minting a code nobody can redeem", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      runtime: idleRuntime(),
+      phone: { pair: () => null },
+    });
+
+    const response = await post(app, "/api/cloud/pair", token, {});
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "tunnel_offline" });
+  });
+});

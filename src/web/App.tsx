@@ -26,6 +26,7 @@ import type { Dictation } from "./lib/voice";
 import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
 import { NewTaskDialog, type TaskTurn } from "./components/new-task";
+import { PairGate } from "./components/pair-gate";
 import { PairPhoneDialog } from "./components/pair-phone";
 import {
   AgentsPage,
@@ -58,6 +59,8 @@ export function App() {
     error,
     connected,
     unauthorized,
+    remote,
+    sessionChecked,
     turnStatus,
     runStatuses,
     comments,
@@ -451,7 +454,19 @@ export function App() {
     [tickets, moves],
   );
 
-  if (!token || unauthorized) {
+  // A local tab is a shell: it needs the token. A phone is the Worker origin:
+  // it has a session cookie, or it is waiting for one. Those are different
+  // dead ends, and only one of them should offer a token field.
+  const localHost =
+    typeof window !== "undefined" &&
+    ["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname);
+
+  if (!token && !localHost) {
+    if (!sessionChecked) return <PairGate expired={false} />;
+    if (!remote) return <PairGate expired={unauthorized} />;
+  }
+
+  if ((!token && !remote) || (token && unauthorized)) {
     return <TokenGate expired={unauthorized} onToken={setToken} />;
   }
 

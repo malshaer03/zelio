@@ -36,6 +36,13 @@ export function useBoard(token: string) {
   const [connected, setConnected] = useState(false);
   const [unauthorized, setUnauthorized] = useState(false);
   /**
+   * A phone has no shell token. Its Worker session cookie is the credential,
+   * and /api/me says whether this tab is a tunnel principal. `null` means the
+   * question is still open; `false` on a tokenless local tab means TokenGate.
+   */
+  const [remote, setRemote] = useState<boolean | null>(null);
+  const [capabilities, setCapabilities] = useState<string[]>([]);
+  /**
    * What the planner is doing right now. It rides the board's event stream
    * because that stream is already open, authenticated, and closed with the
    * page: a second connection for one line of text would be a second thing to
@@ -85,8 +92,40 @@ export function useBoard(token: string) {
     setRunRecords((current) => ({ ...current, ...runs }));
   }, [api]);
 
+  // One session probe. A local tab with a token skips it; a phone without one
+  // learns whether its cookie is a tunnel session before any board request.
   useEffect(() => {
-    if (!token) return;
+    if (token) {
+      setRemote(false);
+      return;
+    }
+    let cancelled = false;
+    api
+      .me()
+      .then((me) => {
+        if (cancelled) return;
+        setCapabilities(me.capabilities);
+        if (me.principal.kind === "tunnel") {
+          setRemote(true);
+          setUnauthorized(false);
+        } else {
+          setRemote(false);
+          setUnauthorized(true);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (cancelled) return;
+        setRemote(false);
+        if (cause instanceof BoardError && cause.status === 401) setUnauthorized(true);
+        else setError(cause instanceof Error ? cause.message : "session unavailable");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, token]);
+
+  useEffect(() => {
+    if (!token && !remote) return;
     let cancelled = false;
     api
       .tickets()
@@ -94,6 +133,7 @@ export function useBoard(token: string) {
         if (cancelled) return;
         dispatch({ type: "loaded", tickets: loaded });
         setUnauthorized(false);
+        setConnected(true);
       })
       .catch((cause: unknown) => {
         if (cancelled) return;
@@ -106,7 +146,7 @@ export function useBoard(token: string) {
     return () => {
       cancelled = true;
     };
-  }, [api, token, loadLatestRuns]);
+  }, [api, token, remote, loadLatestRuns]);
 
   useEffect(() => {
     if (!token) return;
@@ -230,6 +270,9 @@ export function useBoard(token: string) {
     error,
     connected,
     unauthorized,
+    remote: remote === true,
+    sessionChecked: remote !== null,
+    capabilities,
     turnStatus,
     runStatuses,
     comments,

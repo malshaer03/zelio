@@ -53,7 +53,7 @@ export interface TunnelClientOptions {
   port: number;
   app: TunnelApp;
   /** Dials one socket. Injected by tests; production uses `dialWebSocket`. */
-  dial?: (url: string, headers: Record<string, string>) => TunnelSocket;
+  dial?: (url: string, headers: Record<string, string>) => TunnelSocket | Promise<TunnelSocket>;
   url: string;
   /** Extra transport headers (today: the owner's bearer). Never includes x-zelio-*. */
   headers?: Record<string, string>;
@@ -70,6 +70,8 @@ export interface TunnelClient {
   stop(): void;
   /** A content-free board tick. The DO relays it; the phone refetches. */
   notifyChange(rev: number): void;
+  /** Registers a one-time pairing code with the DO. False means not connected. */
+  announcePair(code: string, expiresAt: number): boolean;
   connected(): boolean;
 }
 
@@ -80,6 +82,7 @@ interface RequestFrame {
   path: string;
   headers?: unknown;
   body?: unknown;
+  bodyEncoding?: unknown;
 }
 
 function headerRecord(value: unknown): Record<string, string> {
@@ -182,7 +185,7 @@ export function createTunnelClient(options: TunnelClientOptions): TunnelClient {
     attempt += 1;
     retryTimer = setTimeout(() => {
       retryTimer = null;
-      connect();
+      void connect();
     }, delay);
     retryTimer.unref?.();
   };
@@ -218,12 +221,18 @@ export function createTunnelClient(options: TunnelClientOptions): TunnelClient {
 
     const headers = headerRecord(frame.headers);
     const method = frame.method.toUpperCase();
-    const body =
+    const encoded =
       method === "GET" || method === "HEAD" || frame.body === undefined || frame.body === null
         ? undefined
         : typeof frame.body === "string"
           ? frame.body
           : undefined;
+    // A screenshot or recording arrives base64-encoded because the frame is
+    // JSON. The Request body itself is the original bytes.
+    const body =
+      encoded !== undefined && frame.bodyEncoding === "base64"
+        ? Uint8Array.from(Buffer.from(encoded, "base64"))
+        : encoded;
 
     let request: Request;
     try {
@@ -361,17 +370,29 @@ export function createTunnelClient(options: TunnelClientOptions): TunnelClient {
       path: frame.path,
       headers: (frame as { headers?: unknown }).headers,
       body: (frame as { body?: unknown }).body,
+      bodyEncoding: (frame as { bodyEncoding?: unknown }).bodyEncoding,
     });
   }
 
-  function connect(): void {
+  async function connect(): Promise<void> {
     if (stopped || socket) return;
     let next: TunnelSocket;
     try {
-      next = dial(options.url, options.headers ?? {});
+      const dialled = dial(options.url, options.headers ?? {});
+      // A synchronous dial (the tests, and the in-process wrapper) finishes
+      // attaching listeners before start() returns; an asynchronous one waits.
+      next = dialled instanceof Promise ? await dialled : dialled;
     } catch {
       noteProblem("the socket could not be opened");
       schedule();
+      return;
+    }
+    if (stopped) {
+      try {
+        next.close(1000, "stopped while dialling");
+      } catch {
+        // Already closed.
+      }
       return;
     }
     socket = next;
@@ -418,7 +439,7 @@ export function createTunnelClient(options: TunnelClientOptions): TunnelClient {
     start() {
       if (!stopped && (socket || retryTimer)) return;
       stopped = false;
-      connect();
+      void connect();
     },
 
     stop() {
@@ -440,6 +461,12 @@ export function createTunnelClient(options: TunnelClientOptions): TunnelClient {
 
     notifyChange(rev) {
       send({ t: "rev", n: rev, at: now() });
+    },
+
+    announcePair(code, expiresAt) {
+      if (!open) return false;
+      send({ t: "pair", code, expiresAt });
+      return true;
     },
 
     connected() {

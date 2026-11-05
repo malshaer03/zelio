@@ -42,9 +42,15 @@ function credentials(apiUrl: string): Credentials {
 
 interface Frame {
   t: string;
-  id: string;
-  status: number;
-  body: string;
+  id?: string;
+  method?: string;
+  path?: string;
+  status?: number;
+  body?: string;
+  secret?: string;
+  build?: string;
+  code?: string;
+  expiresAt?: number;
 }
 
 interface FakeRelay {
@@ -63,13 +69,21 @@ async function fakeRelay(): Promise<FakeRelay> {
 
   server.on("connection", (socket: WebSocket, request) => {
     auth.push(request.headers.authorization);
-    socket.send(JSON.stringify({ t: "req", id: "req-1", path: "/api/mobile/board" }));
 
     socket.on("message", (data) => {
       const frame = JSON.parse(data.toString()) as Frame;
       received.push(frame);
-      if (received.length === 1) {
-        socket.send(JSON.stringify({ t: "req", id: "req-2", path: "/api/profiles" }));
+
+      if (frame.t === "hello") {
+        socket.send(
+          JSON.stringify({
+            t: "req",
+            id: "req-1",
+            method: "GET",
+            path: "/api/tickets",
+            headers: { accept: "application/json", "x-zelio-token": "stolen" },
+          }),
+        );
       }
     });
   });
@@ -79,59 +93,95 @@ async function fakeRelay(): Promise<FakeRelay> {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  return {
-    url: `http://127.0.0.1:${port}`,
-    auth,
-    received,
-  };
+  return { url: `http://127.0.0.1:${port}`, auth, received };
 }
 
-describe("Mac relay", () => {
-  it("connects out, forwards the mobile board, and refuses anything else", async () => {
+describe("Mac phone tunnel", () => {
+  it("dials out, runs the request in-process, and strips x-zelio-* headers", async () => {
     const repo = tempRepo();
     const fake = await fakeRelay();
     const credentialsFile = join(repo, "credentials.json");
     saveCredentials(credentials(fake.url), credentialsFile);
 
-    const fetchImpl = vi.fn(
-      async () =>
-        new Response(JSON.stringify({ tickets: [] }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        }),
-    ) as unknown as typeof fetch;
-
+    const seen: Array<string | undefined> = [];
     const relay = createBoardRelay({
       zelioDir: join(repo, ".zelio"),
       port: 7400,
-      token: "local-token",
+      build: "build-1",
+      app: {
+        fetch(request) {
+          seen.push(request.headers.get("x-zelio-token") ?? undefined);
+          return Response.json({ tickets: [] });
+        },
+      },
       apiUrl: fake.url,
       credentialsFile,
       env: {},
-      fetchImpl,
+      heartbeatMs: 60_000,
       log: { log: vi.fn(), warn: vi.fn() },
     });
     cleanups.push(() => relay.stop());
 
     relay.start();
 
-    await vi.waitFor(() => expect(fake.received).toHaveLength(2), { timeout: 3_000 });
+    await vi.waitFor(() => expect(fake.received.some((frame) => frame.t === "res")).toBe(true), {
+      timeout: 3_000,
+      interval: 10,
+    });
 
     expect(fake.auth[0]).toBe("Bearer access-1");
-    expect(fake.received[0]).toMatchObject({
-      t: "res",
-      id: "req-1",
-      status: 200,
-      body: JSON.stringify({ tickets: [] }),
+    const hello = fake.received.find((frame) => frame.t === "hello");
+    expect(hello).toMatchObject({
+      boardId: BOARD_ID,
+      build: "build-1",
+      protocol: 1,
     });
-    expect(fake.received[1]).toMatchObject({ t: "res", id: "req-2", status: 404 });
+    expect(hello?.secret?.length).toBeGreaterThanOrEqual(32);
+    expect(seen).toEqual([undefined]);
 
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-    expect(fetchImpl).toHaveBeenCalledWith(
-      "http://127.0.0.1:7400/api/mobile/board",
-      expect.objectContaining({
-        headers: expect.objectContaining({ "x-zelio-token": "local-token" }),
-      }),
+    const answer = fake.received.find((frame) => frame.t === "res");
+    expect(answer).toMatchObject({ id: "req-1", status: 200 });
+    expect(JSON.parse(String(answer?.body))).toEqual({ tickets: [] });
+  });
+
+  it("issues one-time code frames only while connected", async () => {
+    const repo = tempRepo();
+    const fake = await fakeRelay();
+    const credentialsFile = join(repo, "credentials.json");
+    saveCredentials(credentials(fake.url), credentialsFile);
+
+    const relay = createBoardRelay({
+      zelioDir: join(repo, ".zelio"),
+      port: 7400,
+      build: "build-1",
+      app: { fetch: () => Response.json({}) },
+      apiUrl: fake.url,
+      credentialsFile,
+      env: {},
+      heartbeatMs: 60_000,
+      log: { log: vi.fn(), warn: vi.fn() },
+    });
+    cleanups.push(() => relay.stop());
+
+    expect(relay.pair()).toBeNull();
+
+    relay.start();
+    await vi.waitFor(() => expect(fake.received.some((frame) => frame.t === "hello")).toBe(true), {
+      timeout: 3_000,
+      interval: 10,
+    });
+
+    const link = relay.pair();
+    expect(link?.url).toMatch(/\/#\/pair\?board=.*&code=/);
+    const pair = await vi.waitFor(
+      () => {
+        const found = fake.received.find((frame) => frame.t === "pair");
+        if (!found) throw new Error("no pair frame yet");
+        return found;
+      },
+      { timeout: 2_000, interval: 10 },
     );
+    expect(pair.code?.length).toBeGreaterThanOrEqual(32);
+    expect(pair.expiresAt).toBeGreaterThan(Date.now());
   });
 });
