@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { watchPushNudges } from "../src/cloud/push-nudge.js";
 import { ZelioDb } from "../src/db/db.js";
 import type { AgentRuntime } from "../src/run/types.js";
 import { createApp } from "../src/server/app.js";
@@ -64,7 +65,7 @@ afterEach(() => {
 });
 
 describe("the Mac's push nudge", () => {
-  it("emits once per successful transition and never on a refusal or a snapshot", async () => {
+  it("follows the board, not the route, and ignores refusals and snapshots", async () => {
     const repoRoot = gitRepo();
     const db = new ZelioDb(":memory:");
     const token = generateToken();
@@ -75,8 +76,10 @@ describe("the Mac's push nudge", () => {
       port: PORT,
       repoRoot,
       runtime: idleRuntime(),
-      phone: { pair: () => null, nudge: () => (nudges += 1) },
     });
+    // The process wires this once, after the relay exists. The app itself no
+    // longer nudges, so a transition made anywhere on the board counts.
+    watchPushNudges(db, () => (nudges += 1));
 
     const ticket = db.createTicket({
       title: "Move me",
@@ -104,5 +107,13 @@ describe("the Mac's push nudge", () => {
     const refused = await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "done" });
     expect(refused.status).toBe(409);
     expect(nudges).toBe(1);
+
+    // A stalled run escalates directly through the database; no web route is
+    // involved, and that is exactly the case the old call sites missed.
+    db.transition(ticket.id, "blocked", {
+      blocker_kind: "decision",
+      blocker_reason: "the agent ended without reporting a status",
+    });
+    expect(nudges).toBe(2);
   });
 });
