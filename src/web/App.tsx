@@ -61,6 +61,7 @@ export function App() {
     unauthorized,
     remote,
     sessionChecked,
+    tick: boardTick,
     turnStatus,
     runStatuses,
     comments,
@@ -77,6 +78,13 @@ export function App() {
     },
     [loadComments],
   );
+
+  // A tile that is open follows the board's ticks: comments and the latest run
+  // are per-ticket reads, so the snapshot only says "ask again".
+  useEffect(() => {
+    if (!selectedTicketId) return;
+    void loadComments(selectedTicketId).catch(() => undefined);
+  }, [boardTick, selectedTicketId, loadComments]);
 
   const notifications = useNotifications(openTicket);
 

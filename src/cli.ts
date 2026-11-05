@@ -395,6 +395,7 @@ const app = createApp({
   plannerToolBudget: options.plannerBudget,
   agentPath,
   phone: { pair: () => relay?.pair() ?? null },
+  onLiveChange: () => relay?.notifyChange(db.revision()),
   // Warm the repo map while the person is still looking at the board, so the
   // first message does not pay for it.
   indexOnStart: true,
@@ -429,8 +430,12 @@ relay = createBoardRelay({
   zelioDir,
   port: options.port,
   build,
+  rev: () => db.revision(),
   app: { fetch: app.fetch },
 });
+// Every board write bumps the persisted revision and ticks the phone. The
+// socket carries no content; the phone refetches the snapshot with its ETag.
+db.onChange(() => relay?.notifyChange(db.revision()));
 presence.start();
 relay.start();
 

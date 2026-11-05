@@ -3,11 +3,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import {
   BoardError,
   createApi,
-  readComment,
-  readRunStatus,
-  readTurnStatus,
   type AgentRunRecord,
-  type BoardEvent,
   type Comment,
   type RunStatus,
   type TurnStatus,
@@ -20,10 +16,15 @@ function mergeComments(current: Comment[] = [], incoming: Comment[]): Comment[] 
   return [...byId.values()].toSorted((a, b) => a.created_at.localeCompare(b.created_at));
 }
 
+/** Visible means polls are allowed; hidden tabs cost nothing. */
+function visible(): boolean {
+  return typeof document === "undefined" || document.visibilityState === "visible";
+}
+
 /**
- * The board's only source of truth is the server. Mutations arrive as events,
- * not as optimistic local edits — a card that moves on screen must have moved
- * in the database first.
+ * The board's only source of truth is the server. A tick says "something
+ * changed, ask again"; the snapshot is the answer. There is no second event
+ * stream carrying ticket text, so a phone and a local tab share one path.
  */
 export function useBoard(token: string) {
   /**
@@ -42,12 +43,6 @@ export function useBoard(token: string) {
    */
   const [remote, setRemote] = useState<boolean | null>(null);
   const [capabilities, setCapabilities] = useState<string[]>([]);
-  /**
-   * What the planner is doing right now. It rides the board's event stream
-   * because that stream is already open, authenticated, and closed with the
-   * page: a second connection for one line of text would be a second thing to
-   * reconnect.
-   */
   const [turnStatus, setTurnStatus] = useState<TurnStatus | null>(null);
   /** Live ticket runs, keyed by ticket id. Ephemeral, like the planner status. */
   const [runStatuses, setRunStatuses] = useState<Record<string, RunStatus>>({});
@@ -55,10 +50,21 @@ export function useBoard(token: string) {
   const [comments, setComments] = useState<Record<string, Comment[]>>({});
   /** The latest stored run per ticket, so the panel can show what it cost. */
   const [runRecords, setRunRecords] = useState<Record<string, AgentRunRecord | null>>({});
+  /** Bumped after every applied snapshot; the panel refetches its open ticket. */
+  const [tick, setTick] = useState(0);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  /** The Mac is offline, and when it was last seen. Never a silent stall. */
+  const [offline, setOffline] = useState<{ lastSeen: string | null } | null>(null);
 
-  // Memoised: a new client per render would retrigger both effects below on
-  // every render, reopening the event stream in a loop.
   const api = useMemo(() => createApi(token), [token]);
+  const etag = useRef<string | null>(null);
+  const rev = useRef(0);
+  // One snapshot in flight at a time. A tick that lands while a read is open
+  // sets `again`; the caller then does exactly one more read. Without this a
+  // slow older answer could overwrite a newer one.
+  const loading = useRef(false);
+  const again = useRef(false);
+  const loadRef = useRef<(initial: boolean) => Promise<void>>(async () => undefined);
 
   // Read once: the person's motion preference is not something a running board
   // should keep re-checking. No moves are started at all when it is set, so
@@ -83,14 +89,71 @@ export function useBoard(token: string) {
   );
 
   /**
-   * Every card's latest stored run, in one read. Without it a card could only
-   * say what its run cost after its timeline had been opened, which is exactly
-   * the click the chips exist to save.
+   * One snapshot read. The first call has no ETag; every tick sends the one we
+   * last saw, so an unchanged board costs a 304 and no payload.
    */
-  const loadLatestRuns = useCallback(async () => {
-    const runs = await api.latestRuns();
-    setRunRecords((current) => ({ ...current, ...runs }));
-  }, [api]);
+  const loadSnapshot = useCallback(
+    async (initial: boolean) => {
+      if (loading.current) {
+        again.current = true;
+        return;
+      }
+      loading.current = true;
+      try {
+        const result = await api.snapshot(initial ? undefined : (etag.current ?? undefined));
+        if (result.status === 304) {
+          setConnected(true);
+          setOffline(null);
+          return;
+        }
+
+        const snapshot = result.snapshot;
+        if (!snapshot) return;
+
+        etag.current = result.etag;
+        rev.current = snapshot.rev;
+        dispatch({
+          type: initial ? "loaded" : "sync",
+          tickets: snapshot.tickets,
+          animate: !reducedMotion,
+        });
+        setRunRecords(snapshot.runs ?? {});
+        setTurnStatus(snapshot.turnStatus ?? null);
+        setRunStatuses(
+          Object.fromEntries((snapshot.runStatuses ?? []).map((run) => [run.ticketId, run])),
+        );
+        setLastUpdated(snapshot.serverTime);
+        setConnected(true);
+        setOffline(null);
+        setUnauthorized(false);
+        setError(null);
+        setTick((current) => current + 1);
+      } catch (cause: unknown) {
+        if (cause instanceof BoardError) {
+          if (cause.status === 401) {
+            setUnauthorized(true);
+            return;
+          }
+          if (cause.status === 503 && cause.code === "mac_offline") {
+            setConnected(false);
+            setOffline({ lastSeen: cause.lastSeen });
+            return;
+          }
+        }
+        setConnected(false);
+        setError(cause instanceof Error ? cause.message : "board unavailable");
+      } finally {
+        loading.current = false;
+        if (again.current) {
+          again.current = false;
+          void loadRef.current(false);
+        }
+      }
+    },
+    [api, reducedMotion],
+  );
+
+  loadRef.current = loadSnapshot;
 
   // One session probe. A local tab with a token skips it; a phone without one
   // learns whether its cookie is a tunnel session before any board request.
@@ -126,100 +189,112 @@ export function useBoard(token: string) {
 
   useEffect(() => {
     if (!token && !remote) return;
-    let cancelled = false;
-    api
-      .tickets()
-      .then((loaded) => {
-        if (cancelled) return;
-        dispatch({ type: "loaded", tickets: loaded });
-        setUnauthorized(false);
-        setConnected(true);
-      })
-      .catch((cause: unknown) => {
-        if (cancelled) return;
-        if (cause instanceof BoardError && cause.status === 401) setUnauthorized(true);
-        else setError(cause instanceof Error ? cause.message : "board unavailable");
-      });
-    // The run read is not part of the board: a card without its run still
-    // renders, so a failure here is a missing tooltip, not a broken board.
-    loadLatestRuns().catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [api, token, remote, loadLatestRuns]);
+    void loadSnapshot(true);
+  }, [api, token, remote, loadSnapshot]);
 
+  /**
+   * The fast path. A local tab uses a content-free SSE tick; a phone uses the
+   * hibernating WebSocket. Both only say "revision changed".
+   */
   useEffect(() => {
-    if (!token) return;
-    const source = api.events();
+    if (!token && !remote) return;
 
-    source.addEventListener("hello", () => setConnected(true));
-    source.addEventListener("error", () => setConnected(false));
+    if (token) {
+      const source = api.ticks();
+      const onTick = () => void loadSnapshot(false);
+      source.addEventListener("hello", onTick);
+      source.addEventListener("tick", onTick);
+      source.addEventListener("error", () => setConnected(false));
+      return () => source.close();
+    }
 
-    const onEvent = (message: MessageEvent<string>) => {
-      const event = JSON.parse(message.data) as BoardEvent;
-      if (event.type === "ticket_created" || event.type === "ticket_updated") {
-        dispatch({ type: "upsert", ticket: event.ticket, animate: !reducedMotion });
-        return;
+    let closed = false;
+    let socket: WebSocket | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+
+    const connect = () => {
+      if (closed) return;
+      socket = api.live();
+      socket.addEventListener("open", () => {
+        attempt = 0;
+        setConnected(true);
+      });
+      socket.addEventListener("message", (event) => {
+        try {
+          const frame = JSON.parse(String(event.data)) as { t?: unknown };
+          if (frame.t === "hello" || frame.t === "rev") void loadSnapshot(false);
+        } catch {
+          // A frame we cannot read is not a reason to tear down the socket.
+        }
+      });
+      socket.addEventListener("close", () => {
+        if (closed) return;
+        setConnected(false);
+        // Backoff with jitter: a phone on a flaky network should not hammer
+        // the DO, and a dropped socket must be visible, never silent.
+        const ceiling = Math.min(30_000, 1_000 * 2 ** attempt);
+        attempt += 1;
+        timer = setTimeout(connect, ceiling * (0.5 + Math.random() / 2));
+      });
+      socket.addEventListener("error", () => setConnected(false));
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (timer) clearTimeout(timer);
+      socket?.close();
+    };
+  }, [api, token, remote, loadSnapshot]);
+
+  /**
+   * The fallback. A DO-answered revision poll every 30s while visible, backing
+   * off to 60s after five quiet minutes. Visibility also forces a refetch,
+   * because a phone that just came back is exactly the stale one.
+   */
+  useEffect(() => {
+    if (!token && !remote) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let lastChange = Date.now();
+
+    const schedule = (delay: number) => {
+      if (stopped) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => void poll(), delay);
+    };
+
+    const poll = async () => {
+      if (stopped) return;
+      if (!visible()) return;
+      try {
+        const current = await api.rev();
+        if (current.rev !== rev.current) {
+          lastChange = Date.now();
+          void loadSnapshot(false);
+        }
+        schedule(Date.now() - lastChange > 5 * 60_000 ? 60_000 : 30_000);
+      } catch {
+        schedule(30_000);
       }
-      if (event.type !== "ticket_deleted") return;
-
-      /*
-       * A deleted card takes its timeline and its live run with it. Both are
-       * keyed by ticket id and can never be reached again, and the drawer
-       * closes on its own because it is selected out of the list.
-       */
-      const ticketId = event.ticket.id;
-      dispatch({ type: "forget", ticketId });
-      setComments((current) => {
-        if (!(ticketId in current)) return current;
-        const next = { ...current };
-        delete next[ticketId];
-        return next;
-      });
-      setRunStatuses((current) => {
-        if (!(ticketId in current)) return current;
-        const next = { ...current };
-        delete next[ticketId];
-        return next;
-      });
-      setRunRecords((current) => {
-        if (!(ticketId in current)) return current;
-        const next = { ...current };
-        delete next[ticketId];
-        return next;
-      });
     };
 
-    const onComment = (message: MessageEvent<string>) => {
-      const comment = readComment(message);
-      if (!comment) return;
-      setComments((current) => ({
-        ...current,
-        [comment.ticket_id]: mergeComments(current[comment.ticket_id], [comment]),
-      }));
+    const onVisibility = () => {
+      if (!visible()) return;
+      lastChange = Date.now();
+      void loadSnapshot(false);
+      schedule(30_000);
     };
 
-    source.addEventListener("ticket_created", onEvent as EventListener);
-    source.addEventListener("ticket_updated", onEvent as EventListener);
-    source.addEventListener("ticket_deleted", onEvent as EventListener);
-    source.addEventListener("comment_added", onComment as EventListener);
-
-    const onTurn = (message: MessageEvent<string>) => setTurnStatus(readTurnStatus(message));
-    source.addEventListener("turn_status", onTurn as EventListener);
-
-    const onRun = (message: MessageEvent<string>) => {
-      const run = readRunStatus(message);
-      if (!run) return;
-      setRunStatuses((current) => ({ ...current, [run.ticketId]: run }));
-      // A finished run is the moment the stored row gains its duration and its
-      // tokens. Re-reading them here is what lets the card's chips say what the
-      // run cost without a click or a reload.
-      if (run.phase !== "running") loadLatestRuns().catch(() => undefined);
+    schedule(30_000);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-    source.addEventListener("run_status", onRun as EventListener);
-
-    return () => source.close();
-  }, [api, token, reducedMotion, loadLatestRuns]);
+  }, [api, token, remote, loadSnapshot]);
 
   /**
    * Shrinking and growing are separate CSS animations, so a timer hands the
@@ -278,5 +353,8 @@ export function useBoard(token: string) {
     comments,
     runRecords,
     loadComments,
+    tick,
+    lastUpdated,
+    offline,
   };
 }

@@ -290,10 +290,10 @@ describe("tickets over HTTP", () => {
 });
 
 describe("live board", () => {
-  it("pushes a ticket_created event over SSE", async () => {
+  it("pushes a content-free tick and the snapshot carries the new ticket", async () => {
     const { db, app, token } = setup();
 
-    const response = await app.request(`http://${HOST}/api/events?t=${encodeURIComponent(token)}`, {
+    const response = await app.request(`http://${HOST}/api/ticks?t=${encodeURIComponent(token)}`, {
       headers: { host: HOST, origin: ORIGIN },
     });
     expect(response.status).toBe(200);
@@ -314,29 +314,38 @@ describe("live board", () => {
     db.createTicket({ title: "Add email digests" });
 
     const deadline = Date.now() + 5000;
-    while (!buffered.includes("event: ticket_created") && Date.now() < deadline) {
+    while (!buffered.includes("event: tick") && Date.now() < deadline) {
       // oxlint-disable-next-line no-await-in-loop
       const { value, done } = await reader.read();
       if (done) break;
       buffered += decoder.decode(value, { stream: true });
     }
-
     await reader.cancel();
 
-    expect(buffered).toContain("event: ticket_created");
-    expect(buffered).toContain("Add email digests");
+    expect(buffered).toContain("event: tick");
+    // The tick is content-free. The title only exists in the snapshot.
+    expect(buffered).not.toContain("Add email digests");
+    expect(buffered).toMatch(/"rev":\d+/);
+
+    const snapshot = await app.request(`http://${HOST}/api/snapshot`, {
+      headers: { host: HOST, origin: ORIGIN, "x-zelio-token": token },
+    });
+    const body = (await snapshot.json()) as { tickets: Array<{ title: string }> };
+    expect(body.tickets.map((ticket) => ticket.title)).toContain("Add email digests");
   });
 });
 
 describe("turn status", () => {
   /**
-   * The panel's status line is only as honest as this stream: it must carry the
-   * label the tool event produced and then clear itself, or a finished turn
-   * leaves "Reading app.ts" on screen forever.
+   * The panel's status line is only as honest as the snapshot it reads: it must
+   * carry the label the tool event produced and then clear itself, or a finished
+   * turn leaves "Reading app.ts" on screen forever.
    */
-  it("streams the label a tool event produced, then clears it", async () => {
+  it("carries a tool label in the snapshot and clears it when the turn ends", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
+    let release: (() => void) | undefined;
+
     const app = createApp({
       db,
       token,
@@ -346,7 +355,6 @@ describe("turn status", () => {
         throw new Error("git is missing");
       },
       plan: async (_messages, _brief, _draft, _board, onStatus) => {
-        onStatus?.({ label: "Thinking", tool: null, actions: [] });
         onStatus?.({
           label: "Reading src/server/app.ts",
           tool: "read",
@@ -362,57 +370,62 @@ describe("turn status", () => {
             },
           ],
         });
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        onStatus?.({ label: "Thinking", tool: null, actions: [] });
         return { reply: "ok", questions: [], cards: [] };
       },
     });
 
-    const response = await app.request(`http://${HOST}/api/events?t=${encodeURIComponent(token)}`, {
-      headers: { host: HOST, origin: ORIGIN },
-    });
-    expect(response.status).toBe(200);
-
-    const reader = response.body!.getReader();
-    const decoder = new TextDecoder();
-    let buffered = "";
-
-    // Subscribe before the turn starts, or the events land before anyone listens.
-    while (!buffered.includes("event: hello")) {
-      // oxlint-disable-next-line no-await-in-loop
-      const { value, done } = await reader.read();
-      if (done) throw new Error("stream closed before hello");
-      buffered += decoder.decode(value, { stream: true });
-    }
+    const snapshot = async () => {
+      const response = await app.request(`http://${HOST}/api/snapshot`, {
+        headers: { host: HOST, origin: ORIGIN, "x-zelio-token": token },
+      });
+      return (await response.json()) as {
+        turnStatus: {
+          label?: string;
+          tool?: string | null;
+          startedAt?: number;
+          actions?: Array<Record<string, unknown>>;
+        } | null;
+      };
+    };
 
     const turn = post(app, "/api/orchestrator/messages", token, { text: "read the app" });
 
-    // The subscription opens with the status it already has (null between
-    // turns), so wait for the tool's label and then for the null that follows
-    // it, not for any null at all.
-    const deadline = Date.now() + 5000;
-    for (;;) {
-      const label = buffered.indexOf("Reading src/server/app.ts");
-      if (label >= 0 && buffered.indexOf('"status":null', label) > label) break;
-      if (Date.now() > deadline) break;
-      // oxlint-disable-next-line no-await-in-loop
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffered += decoder.decode(value, { stream: true });
-    }
+    const running = await vi.waitFor(
+      async () => {
+        const body = await snapshot();
+        if (body.turnStatus?.label !== "Reading src/server/app.ts") {
+          throw new Error("the tool label has not arrived yet");
+        }
+        return body.turnStatus;
+      },
+      { timeout: 5_000, interval: 10 },
+    );
 
-    await reader.cancel();
-    expect((await turn).status).toBe(200);
-
-    expect(buffered).toContain("event: turn_status");
-    expect(buffered).toContain("Reading src/server/app.ts");
-    // The planner's trace is on the same frame, so the wizard and the panel
+    // The planner's trace is on the same status, so the wizard and the panel
     // fold the same rows instead of growing a second vocabulary.
-    expect(buffered).toContain('"actions":[');
-    expect(buffered).toContain('"name":"Read"');
-    expect(buffered).toContain('"detail":"src/server/app.ts"');
+    expect(running.actions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "Read", detail: "src/server/app.ts" }),
+      ]),
+    );
     // The turn's clock rides the status: a page that joins late still counts
     // the turn instead of restarting at zero.
-    expect(buffered).toMatch(/"startedAt":\d+/);
-    expect(buffered).toContain('"status":null');
+    expect(running.startedAt).toEqual(expect.any(Number));
+
+    release?.();
+    expect((await turn).status).toBe(200);
+
+    await vi.waitFor(
+      async () => {
+        const body = await snapshot();
+        if (body.turnStatus !== null) throw new Error("the turn status has not cleared yet");
+      },
+      { timeout: 5_000, interval: 10 },
+    );
   });
 });
 

@@ -49,6 +49,8 @@ export interface TunnelClientOptions {
   build: string;
   /** Per-board secret. The DO hashes and checks it; it is never logged. */
   secret: string;
+  /** The current board revision, sent in hello so a new DO has it immediately. */
+  rev?: () => number;
   /** Local server port, so the in-process Request has the real loopback URL. */
   port: number;
   app: TunnelApp;
@@ -406,6 +408,7 @@ export function createTunnelClient(options: TunnelClientOptions): TunnelClient {
         boardId: options.boardId,
         build: options.build,
         secret: options.secret,
+        rev: options.rev?.() ?? 0,
         at: now(),
       });
       clearBeat();
