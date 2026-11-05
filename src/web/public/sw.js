@@ -1,7 +1,7 @@
 /*
  * The board shell, cached; the board itself, never cached.
  *
- * __BUILD__ is replaced with the build hash by vite.config.ts. A new deploy
+ * The build hash in the cache name is injected by vite.config.ts. A new deploy
  * gets a new cache name, and activate deletes every older shell cache.
  */
 const CACHE = "zelio-shell-__BUILD__";
@@ -82,6 +82,22 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
+function urlBase64ToUint8Array(value) {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+function keyToBase64url(key) {
+  if (!key) return "";
+  let binary = "";
+  for (const byte of new Uint8Array(key)) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 self.addEventListener("push", (event) => {
   let payload = {};
   try {
@@ -122,6 +138,46 @@ self.addEventListener("notificationclick", (event) => {
         return;
       }
       await self.clients.openWindow(target);
+    })(),
+  );
+});
+
+/*
+ * The browser can rotate a subscription without the page being open. If the
+ * worker only re-subscribed, the server would keep posting to an endpoint the
+ * push service has already retired and every alert would vanish silently. The
+ * old subscription carries the VAPID key; when it does not, the public key is
+ * one unauthenticated fetch away.
+ */
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(
+    (async () => {
+      let subscription = event.newSubscription;
+      if (!subscription) {
+        let key = event.oldSubscription?.options?.applicationServerKey ?? null;
+        if (!key) {
+          const response = await fetch("/api/push/key");
+          if (!response.ok) return;
+          key = urlBase64ToUint8Array((await response.json()).key);
+        }
+        subscription = await self.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: key,
+        });
+      }
+
+      await fetch("/api/push", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          endpoint: subscription.endpoint,
+          keys: {
+            p256dh: keyToBase64url(subscription.getKey("p256dh")),
+            auth: keyToBase64url(subscription.getKey("auth")),
+          },
+          expirationTime: subscription.expirationTime ?? null,
+        }),
+      });
     })(),
   );
 });

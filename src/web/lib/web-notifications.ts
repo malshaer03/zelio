@@ -1,3 +1,4 @@
+import type { PushSubscriptionBody } from "./api";
 import { webNotificationBody, type TicketNotification } from "./notifications";
 
 export type NotificationPermissionState = NotificationPermission | "unsupported";
@@ -130,6 +131,40 @@ export function pushSubscriptionBody(subscription: PushSubscription): {
 export interface PushSubscribeResult {
   state: PushState;
   subscription: PushSubscription | null;
+}
+
+/** The browser's current subscription, if the worker is active and one exists. */
+export async function currentPushSubscription(): Promise<PushSubscription | null> {
+  if (!supportsPushNotifications()) return null;
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    return (await registration?.pushManager.getSubscription()) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The server learns about a subscription only when the person taps Enable. If
+ * that record is later lost — a redeploy before VAPID was configured, a DO that
+ * was reset, a device re-paired under the same browser — the browser still has
+ * a healthy subscription and the panel would say "Alerts are on" while nothing
+ * arrives. Re-posting the same endpoint is idempotent server-side, so the page
+ * does it on load and on focus. The endpoint, not the keys, is the identity.
+ *
+ * Returns the endpoint now known to the server; the caller keeps it so a focus
+ * does not write the same record again.
+ */
+export async function resyncPushSubscription(
+  subscribe: (body: PushSubscriptionBody) => Promise<void>,
+  lastSyncedEndpoint: string | null,
+): Promise<string | null> {
+  const subscription = await currentPushSubscription();
+  if (!subscription || subscription.endpoint === lastSyncedEndpoint) {
+    return lastSyncedEndpoint;
+  }
+  await subscribe(pushSubscriptionBody(subscription));
+  return subscription.endpoint;
 }
 
 /** Must be called from the bell's click: the permission prompt needs a gesture. */

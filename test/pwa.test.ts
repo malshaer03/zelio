@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -33,5 +35,21 @@ describe("service worker registration", () => {
 
     registerServiceWorker({ protocol: "https:", origin: "https://api.zelio.test" });
     expect(register).toHaveBeenCalledWith("/sw.js");
+  });
+});
+
+describe("the push worker", () => {
+  const source = readFileSync(fileURLToPath(new URL("../src/web/public/sw.js", import.meta.url)));
+  const worker = source.toString("utf8");
+
+  it("shows a notification for a push", () => {
+    expect(worker).toContain('addEventListener("push"');
+    expect(worker).toContain("self.registration.showNotification");
+  });
+
+  it("re-registers a rotated subscription with the board", () => {
+    expect(worker).toContain('addEventListener("pushsubscriptionchange"');
+    expect(worker).toContain('fetch("/api/push/key")');
+    expect(worker).toContain('fetch("/api/push"');
   });
 });
