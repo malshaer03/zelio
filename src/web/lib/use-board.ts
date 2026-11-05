@@ -38,6 +38,8 @@ export function useBoard(token: string) {
   const [board, dispatch] = useReducer(boardReducer, EMPTY_BOARD);
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
+  /** The live transport, separate from "the board answered a snapshot". */
+  const [live, setLive] = useState(false);
   const [unauthorized, setUnauthorized] = useState(false);
   /** A 401 for a revoked device is not the same dead end as a phone that never paired. */
   const [revoked, setRevoked] = useState(false);
@@ -257,10 +259,13 @@ export function useBoard(token: string) {
 
     if (token) {
       const source = api.ticks();
-      const onTick = () => void loadSnapshot(false);
+      const onTick = () => {
+        setLive(true);
+        void loadSnapshot(false);
+      };
       source.addEventListener("hello", onTick);
       source.addEventListener("tick", onTick);
-      source.addEventListener("error", () => setConnected(false));
+      source.addEventListener("error", () => setLive(false));
       return () => source.close();
     }
 
@@ -274,9 +279,10 @@ export function useBoard(token: string) {
       socket = api.live();
       socket.addEventListener("open", () => {
         attempt = 0;
-        setConnected(true);
+        setLive(true);
       });
       socket.addEventListener("message", (event) => {
+        setLive(true);
         try {
           const frame = JSON.parse(String(event.data)) as { t?: unknown };
           if (frame.t === "hello" || frame.t === "rev") void loadSnapshot(false);
@@ -286,14 +292,14 @@ export function useBoard(token: string) {
       });
       socket.addEventListener("close", () => {
         if (closed) return;
-        setConnected(false);
+        setLive(false);
         // Backoff with jitter: a phone on a flaky network should not hammer
         // the DO, and a dropped socket must be visible, never silent.
         const ceiling = Math.min(30_000, 1_000 * 2 ** attempt);
         attempt += 1;
         timer = setTimeout(connect, ceiling * (0.5 + Math.random() / 2));
       });
-      socket.addEventListener("error", () => setConnected(false));
+      socket.addEventListener("error", () => setLive(false));
     };
 
     connect();
@@ -489,6 +495,7 @@ export function useBoard(token: string) {
     moves: board.moves,
     error,
     connected,
+    live,
     unauthorized,
     revoked,
     remote: remote === true,
