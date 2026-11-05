@@ -39,6 +39,22 @@
 }
 
 /*
+ * A phone magnifies the page when a field under 16px takes focus, and there is
+ * no comfortable way back from that: the board is zoomed until the person
+ * pinches out. Touch pointers get the platform minimum on every form control;
+ * a mouse keeps the tighter type the board is designed around. The rule is
+ * unlayered on purpose, so it wins over the per-field text-[…] utilities that
+ * set each control's desktop size.
+ */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+/*
  * Per-column accent. Applied with data-column on the column shell so the
  * tinted panel, the header pill and the count all read from one place
  * instead of a dozen class strings.
