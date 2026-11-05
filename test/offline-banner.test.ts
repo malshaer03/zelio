@@ -32,7 +32,7 @@ describe("offline banner", () => {
 
     expect(html).toContain("Mac offline since");
     expect(html).toContain("Showing last data");
-    expect(html).toContain("Writes are disabled");
+    expect(html).toContain("Board writes are disabled");
     expect(html).toContain("Last updated");
   });
 

@@ -50,7 +50,7 @@ export function OfflineBanner({
             <WifiOff className="size-4 shrink-0" />
             {seen ? `Mac offline since ${seen}` : "Mac offline"}
           </span>
-          <span>Showing last data. Writes are disabled until it returns.</span>
+          <span>Showing last data. Board writes are disabled until it returns.</span>
           {updated ? <span className="text-amber-800/80">Last updated {updated}</span> : null}
         </>
       ) : null}
