@@ -60,6 +60,7 @@ export function App() {
     moves,
     error,
     connected,
+    live: liveUpdates,
     unauthorized,
     revoked,
     remote,
@@ -515,7 +516,7 @@ export function App() {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <OfflineBanner
             offline={Boolean(offline)}
-            liveDown={!connected}
+            liveDown={!liveUpdates && !offline}
             lastSeen={offline?.lastSeen ?? null}
             lastUpdated={lastUpdated}
             versionMismatch={versionMismatch}
