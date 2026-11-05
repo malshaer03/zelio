@@ -4,6 +4,16 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Zelio</title>
+    <script>
+      // Applied before the first paint so a dark board never flashes light.
+      try {
+        if (localStorage.getItem("zelio.theme") === "dark") {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (_) {
+        // Storage unavailable: the app falls back to Light.
+      }
+    </script>
   </head>
   <body class="h-full">
     <div id="root" class="h-full"></div>

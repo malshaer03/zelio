@@ -23,6 +23,7 @@ import { useBoard } from "./lib/use-board";
 import { useNotifications } from "./lib/use-notifications";
 import { usePage } from "./lib/use-page";
 import { usePanelOpen } from "./lib/use-panel-open";
+import { applyTheme, readTheme, writeTheme, type Theme } from "./lib/theme";
 import type { Dictation } from "./lib/voice";
 import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
@@ -111,6 +112,13 @@ export function App() {
   );
   const [page, navigate] = usePage();
   const [panelOpen, setPanelOpen] = usePanelOpen();
+  // Read once on mount, then write the choice back through the DOM: the
+  // attribute is what repaints, and persistence is a side effect of picking.
+  const [theme, setTheme] = useState<Theme>(readTheme);
+  useEffect(() => {
+    applyTheme(theme);
+    writeTheme(theme);
+  }, [theme]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [planning, setPlanning] = useState(false);
@@ -601,7 +609,7 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => setPanelOpen(true)}
-                      className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+                      className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-muted-strong hover:text-ink"
                       aria-label="Open orchestrator"
                       aria-expanded={false}
                       title="Open orchestrator"
@@ -629,7 +637,7 @@ export function App() {
           {page === "integrations" && <IntegrationsPage />}
           {page === "agents" && <AgentsPage api={api} />}
           {page === "profile" && <ProfilePage />}
-          {page === "settings" && <SettingsPage />}
+          {page === "settings" && <SettingsPage theme={theme} onTheme={setTheme} />}
         </div>
 
         {pairOpen && <PairPhoneDialog api={api} onClose={() => setPairOpen(false)} />}

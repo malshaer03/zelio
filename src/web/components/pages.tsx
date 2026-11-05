@@ -21,6 +21,7 @@ import {
 
 import { hasWorkflow, WORKFLOW_STAGES, type StageWorkflow } from "../../run/workflow.js";
 import type { AgentProfile, RepoStatus, createApi } from "../lib/api";
+import { THEME_OPTIONS, type Theme } from "../lib/theme";
 import { THINKING_LEVELS } from "../../run/thinking.js";
 import { cn } from "../lib/utils";
 
@@ -102,7 +103,7 @@ export function ProjectsPage({
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search projects..."
                 aria-label="Search projects"
-                className="h-10 w-full rounded-lg border border-line bg-white pr-3 pl-9 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-line-strong"
+                className="h-10 w-full rounded-lg border border-line bg-surface pr-3 pl-9 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-line-strong"
               />
             </label>
 
@@ -129,14 +130,14 @@ export function ProjectsPage({
             <ChevronDown className="size-3.5" strokeWidth={1.8} />
           </div>
 
-          <div className="flex items-center gap-0.5 rounded-lg border border-line bg-white p-0.5">
+          <div className="flex items-center gap-0.5 rounded-lg border border-line bg-surface p-0.5">
             <button
               type="button"
               aria-label="Grid view"
               aria-pressed={view === "grid"}
               onClick={() => setView("grid")}
               className={`grid size-8 place-items-center rounded-md transition-colors ${
-                view === "grid" ? "bg-[#f1f1f1] text-ink" : "text-ink-faint hover:text-ink"
+                view === "grid" ? "bg-muted-strong text-ink" : "text-ink-faint hover:text-ink"
               }`}
             >
               <LayoutGrid className="size-4" strokeWidth={1.8} />
@@ -147,7 +148,7 @@ export function ProjectsPage({
               aria-pressed={view === "list"}
               onClick={() => setView("list")}
               className={`grid size-8 place-items-center rounded-md transition-colors ${
-                view === "list" ? "bg-[#f1f1f1] text-ink" : "text-ink-faint hover:text-ink"
+                view === "list" ? "bg-muted-strong text-ink" : "text-ink-faint hover:text-ink"
               }`}
             >
               <List className="size-4" strokeWidth={1.8} />
@@ -156,7 +157,7 @@ export function ProjectsPage({
         </div>
 
         {!matched ? (
-          <div className="mt-8 flex min-h-[220px] flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-white/50 p-8 text-center">
+          <div className="mt-8 flex min-h-[220px] flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-surface/50 p-8 text-center">
             <Search className="size-5 text-ink-faint" strokeWidth={1.8} />
             <p className="mt-3 text-[13.5px] font-medium text-ink">
               No projects match “{query.trim()}”
@@ -197,7 +198,7 @@ export function ProjectsPage({
                   aria-pressed={starred}
                   aria-label={starred ? "Unstar project" : "Star project"}
                   title={starred ? "Unstar project" : "Star project"}
-                  className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-ink-faint transition-colors hover:bg-[#f5f5f5] hover:text-ink-soft"
+                  className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-ink-faint transition-colors hover:bg-muted hover:text-ink-soft"
                 >
                   <Star
                     className={`size-4 ${starred ? "fill-amber-400 text-amber-500" : ""}`}
@@ -207,14 +208,14 @@ export function ProjectsPage({
               </div>
 
               <div
-                className="mt-4 flex h-[190px] items-center justify-center rounded-lg border border-line bg-[#fafafa]"
+                className="mt-4 flex h-[190px] items-center justify-center rounded-lg border border-line bg-sunken"
                 aria-hidden
                 style={{
                   backgroundImage: "radial-gradient(circle, #dcdcdc 1px, transparent 1.1px)",
                   backgroundSize: "14px 14px",
                 }}
               >
-                <span className="grid size-12 place-items-center rounded-xl border border-line bg-white text-ink shadow-sm">
+                <span className="grid size-12 place-items-center rounded-xl border border-line bg-surface text-ink shadow-sm">
                   <FolderGit2 className="size-5" strokeWidth={1.8} />
                 </span>
               </div>
@@ -235,7 +236,7 @@ export function ProjectsPage({
               </div>
             </article>
 
-            <div className="flex min-h-[280px] flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-white/50 p-6 text-center">
+            <div className="flex min-h-[280px] flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-surface/50 p-6 text-center">
               <span className="grid size-10 place-items-center rounded-xl bg-surface text-ink-faint shadow-sm">
                 <Plus className="size-5" strokeWidth={1.8} />
               </span>
@@ -250,9 +251,9 @@ export function ProjectsPage({
             <button
               type="button"
               onClick={onOpenBoard}
-              className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[#fafafa]"
+              className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-sunken"
             >
-              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-[#f5f0ff] text-[#6747f3]">
+              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-wash-strong text-brand-mark">
                 <FolderGit2 className="size-4" strokeWidth={1.8} />
               </span>
               <span className="min-w-0 flex-1">
@@ -351,7 +352,7 @@ export function InsightsPage({ api }: { api: ReturnType<typeof createApi> }) {
         </p>
       )}
 
-      <div className="mt-6 flex min-h-[280px] flex-col items-center justify-center rounded-2xl border border-dashed border-line-strong bg-white/50 p-8 text-center">
+      <div className="mt-6 flex min-h-[280px] flex-col items-center justify-center rounded-2xl border border-dashed border-line-strong bg-surface/50 p-8 text-center">
         <span className="grid size-11 place-items-center rounded-xl bg-surface text-ink-faint shadow-sm">
           <ChartNoAxesColumnIncreasing className="size-5" strokeWidth={1.8} />
         </span>
@@ -403,13 +404,13 @@ export function IntegrationsPage() {
           return (
             <article key={item.name} className="rounded-2xl border border-line bg-surface p-5">
               <div className="flex items-start gap-3">
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#f5f5f5] text-ink-soft">
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-muted text-ink-soft">
                   <Icon className="size-5" strokeWidth={1.8} />
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-[14px] font-semibold text-ink">{item.name}</h2>
-                    <span className="rounded-full bg-[#f5f5f5] px-2 py-0.5 text-[10px] font-semibold text-ink-soft">
+                    <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-ink-soft">
                       {item.status}
                     </span>
                   </div>
@@ -435,7 +436,7 @@ export function ProfilePage() {
       <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
         <div className="rounded-2xl border border-line bg-surface p-6">
           <div className="flex items-center gap-4">
-            <span className="grid size-14 place-items-center rounded-2xl bg-[#f5f0ff] text-[22px] font-bold text-[#6747f3]">
+            <span className="grid size-14 place-items-center rounded-2xl bg-brand-wash-strong text-[22px] font-bold text-brand-mark">
               Z
             </span>
             <div>
@@ -451,7 +452,7 @@ export function ProfilePage() {
             <ReadOnlyField label="Board" value="Main Board" />
           </div>
 
-          <p className="mt-6 rounded-lg bg-[#fafafa] px-3 py-2.5 text-[12px] leading-relaxed text-ink-faint">
+          <p className="mt-6 rounded-lg bg-sunken px-3 py-2.5 text-[12px] leading-relaxed text-ink-faint">
             Editing is not wired to a profile store yet. This page is the shell for it.
           </p>
         </div>
@@ -494,7 +495,7 @@ export function WorkflowsPage({
       <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
         <section className="rounded-2xl border border-line bg-surface p-5">
           <div className="flex items-start gap-3">
-            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[#f1f1f3]">
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-muted-strong">
               <NotebookPen className="size-4 text-ink-soft" strokeWidth={1.8} />
             </span>
             <div className="min-w-0 flex-1">
@@ -506,7 +507,7 @@ export function WorkflowsPage({
                   developer
                 </span>
                 {!custom && (
-                  <span className="rounded-full bg-[#f1f1f3] px-2 py-0.5 text-[10.5px] font-medium text-ink-faint">
+                  <span className="rounded-full bg-muted-strong px-2 py-0.5 text-[10.5px] font-medium text-ink-faint">
                     Board defaults
                   </span>
                 )}
@@ -519,14 +520,14 @@ export function WorkflowsPage({
             <button
               type="button"
               onClick={onEdit}
-              className="shrink-0 rounded-lg border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium text-ink hover:bg-[#f7f7f7]"
+              className="shrink-0 rounded-lg border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium text-ink hover:bg-sunken"
             >
               {custom ? "Edit workflow" : "Set up workflow"}
             </button>
           </div>
 
           {!custom ? (
-            <div className="mt-5 rounded-xl border border-dashed border-line-strong bg-[#fafafa] px-4 py-5">
+            <div className="mt-5 rounded-xl border border-dashed border-line-strong bg-sunken px-4 py-5">
               <p className="text-[12.5px] leading-relaxed text-ink-soft">
                 No standing instructions yet. The agent follows the ticket and the board&apos;s own
                 rules. Add the checks and habits you usually repeat, and the planner will draft
@@ -549,7 +550,7 @@ export function WorkflowsPage({
                         <span className="min-w-16 text-[12px] font-medium text-ink-soft">
                           {item.label}
                         </span>
-                        <code className="rounded bg-[#f5f5f7] px-1.5 py-0.5 font-mono text-[11.5px] text-ink">
+                        <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11.5px] text-ink">
                           {item.command}
                         </code>
                       </li>
@@ -719,7 +720,7 @@ function AgentCard({
     <article className="flex min-w-0 flex-col rounded-2xl border border-line bg-surface p-5">
       <div className="flex items-center gap-3">
         <h2 className="text-[19px] font-bold tracking-[-0.01em] text-ink">{profile.name}</h2>
-        <span className="rounded-full bg-[#f1f1f3] px-2.5 py-1 text-[10px] font-semibold tracking-[0.06em] text-ink-soft uppercase">
+        <span className="rounded-full bg-muted-strong px-2.5 py-1 text-[10px] font-semibold tracking-[0.06em] text-ink-soft uppercase">
           {profile.touchesRepo ? "Writes to the repo" : "Read-only"}
         </span>
         <div className="ml-auto flex items-center gap-1">
@@ -728,7 +729,7 @@ function AgentCard({
             onClick={() => harnessRef.current?.focus()}
             aria-label={`Edit ${profile.name} harness`}
             title="Edit the harness"
-            className="inline-flex size-7 items-center justify-center rounded-md text-ink-faint transition-colors hover:bg-[#f5f5f5] hover:text-ink"
+            className="inline-flex size-7 items-center justify-center rounded-md text-ink-faint transition-colors hover:bg-muted hover:text-ink"
           >
             <Pencil className="size-4" aria-hidden />
           </button>
@@ -755,7 +756,7 @@ function AgentCard({
             onChange={(event) => setDraft({ ...draft, harness: event.target.value })}
             placeholder="ZELIO_HARNESS or pi"
             aria-label={`${profile.name} harness`}
-            className="mt-1.5 w-full rounded-lg border border-line bg-white px-3 py-2 font-mono text-[12.5px] text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+            className="mt-1.5 w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[12.5px] text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
           />
         </label>
 
@@ -769,7 +770,7 @@ function AgentCard({
             list={listId}
             placeholder="harness default"
             aria-label={`${profile.name} model`}
-            className="mt-1.5 w-full rounded-lg border border-line bg-white px-3 py-2 font-mono text-[12.5px] text-ink outline-none placeholder:italic placeholder:text-ink-faint focus:border-line-strong"
+            className="mt-1.5 w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[12.5px] text-ink outline-none placeholder:italic placeholder:text-ink-faint focus:border-line-strong"
           />
           <datalist id={listId}>
             {models.map((model) => (
@@ -800,7 +801,7 @@ function AgentCard({
               setDraft({ ...draft, thinking: event.target.value as AgentProfile["thinking"] })
             }
             aria-label={`${profile.name} thinking`}
-            className="w-full appearance-none rounded-lg border border-line bg-white py-2 pr-9 pl-8 text-[12.5px] text-ink outline-none focus:border-line-strong"
+            className="w-full appearance-none rounded-lg border border-line bg-surface py-2 pr-9 pl-8 text-[12.5px] text-ink outline-none focus:border-line-strong"
           >
             {THINKING_LEVELS.map((level) => (
               <option key={level} value={level}>
@@ -825,7 +826,7 @@ function AgentCard({
           rows={3}
           placeholder="Appended after the base prompt, never instead of it."
           aria-label={`${profile.name} extra prompt`}
-          className="mt-1.5 max-h-[240px] min-h-[92px] w-full resize-y overflow-y-auto rounded-lg border border-line bg-white px-3 py-2 text-[12.5px] leading-relaxed text-ink outline-none placeholder:italic placeholder:text-ink-faint focus:border-line-strong"
+          className="mt-1.5 max-h-[240px] min-h-[92px] w-full resize-y overflow-y-auto rounded-lg border border-line bg-surface px-3 py-2 text-[12.5px] leading-relaxed text-ink outline-none placeholder:italic placeholder:text-ink-faint focus:border-line-strong"
         />
       </label>
 
@@ -845,7 +846,7 @@ function AgentCard({
           type="button"
           onClick={() => void save()}
           disabled={saving}
-          className="rounded-lg bg-ink px-4 py-2 text-[13px] font-semibold text-white disabled:opacity-50"
+          className="rounded-lg bg-inverse px-4 py-2 text-[13px] font-semibold text-inverse-ink disabled:opacity-50"
         >
           {saving ? "Saving…" : `Save ${profile.name}`}
         </button>
@@ -914,7 +915,7 @@ export function AgentsPage({ api }: { api: ReturnType<typeof createApi> }) {
           type="button"
           onClick={() => void reset()}
           disabled={resetting}
-          className="rounded-lg border border-line bg-white px-3 py-1.5 text-[12.5px] font-medium text-ink-soft disabled:opacity-50"
+          className="rounded-lg border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium text-ink-soft disabled:opacity-50"
         >
           {resetting ? "Resetting…" : "Reset to seed"}
         </button>
@@ -946,18 +947,63 @@ export function AgentsPage({ api }: { api: ReturnType<typeof createApi> }) {
   );
 }
 
-export function SettingsPage() {
+export function SettingsPage({
+  theme,
+  onTheme,
+}: {
+  theme: Theme;
+  onTheme: (theme: Theme) => void;
+}) {
   return (
     <PageShell
       eyebrow="Settings"
       title="Board settings"
-      description="Notifications, run limits, and the one destructive action that needs a terminal."
+      description="Appearance, notifications, run limits, and the one destructive action that needs a terminal."
     >
       <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[12.5px] text-amber-800">
-        These controls are a preview. Changes are local to this page and are not persisted yet.
+        These controls are a preview. Theme is kept on this device; the rest is local to this page
+        and is not persisted yet.
       </div>
 
       <div className="mt-4 space-y-4">
+        <section className="rounded-2xl border border-line bg-surface p-5">
+          <h2 className="text-[14px] font-semibold text-ink">Appearance</h2>
+          <p className="mt-1 text-[12.5px] text-ink-soft">
+            Dark repaints the board, the panels, and every dialog. Your choice is kept on this
+            device.
+          </p>
+          <fieldset className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+            <legend className="sr-only">Theme</legend>
+            <div>
+              <p className="text-[12.5px] font-medium text-ink">Theme</p>
+              <p className="mt-0.5 text-[11.5px] leading-snug text-ink-faint">
+                Light keeps the board's current colours.
+              </p>
+            </div>
+            <div
+              role="group"
+              aria-label="Theme"
+              className="inline-flex items-center rounded-lg border border-line bg-sunken p-0.5"
+            >
+              {THEME_OPTIONS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={theme === option.id}
+                  onClick={() => onTheme(option.id)}
+                  className={cn(
+                    "rounded-md px-3 py-1.5 text-[12.5px] font-medium transition-colors",
+                    theme === option.id
+                      ? "bg-surface text-ink shadow-sm"
+                      : "text-ink-soft hover:text-ink",
+                  )}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+        </section>
         <section className="rounded-2xl border border-line bg-surface p-5">
           <h2 className="text-[14px] font-semibold text-ink">Notifications</h2>
           <p className="mt-1 text-[12.5px] text-ink-soft">
@@ -1007,7 +1053,7 @@ export function SettingsPage() {
               type="button"
               disabled
               title="Use `zelio reset` in the terminal"
-              className="cursor-not-allowed rounded-lg border border-red-200 bg-white px-3 py-1.5 text-[12.5px] font-medium text-red-700 opacity-60"
+              className="cursor-not-allowed rounded-lg border border-red-200 bg-surface px-3 py-1.5 text-[12.5px] font-medium text-red-700 opacity-60"
             >
               Reset board
             </button>
@@ -1027,7 +1073,7 @@ function ReadOnlyField({ label, value }: { label: string; value: string }) {
       <input
         readOnly
         value={value}
-        className="mt-1 w-full rounded-lg border border-line bg-[#fafafa] px-3 py-2 text-[12.5px] text-ink outline-none"
+        className="mt-1 w-full rounded-lg border border-line bg-sunken px-3 py-2 text-[12.5px] text-ink outline-none"
       />
     </label>
   );
@@ -1057,12 +1103,12 @@ function ToggleRow({
         onClick={() => setOn((current) => !current)}
         className={cn(
           "relative h-6 w-10 shrink-0 rounded-full transition-colors",
-          on ? "bg-ink" : "bg-[#d9d9d9]",
+          on ? "bg-inverse" : "bg-toggle-off",
         )}
       >
         <span
           className={cn(
-            "absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow-sm transition-transform",
+            "absolute top-0.5 left-0.5 size-5 rounded-full bg-surface shadow-sm transition-transform",
             on && "translate-x-4",
           )}
         />

@@ -3,7 +3,12 @@ import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
 import { Toaster } from "./components/ui/toast";
+import { applyTheme, readTheme } from "./lib/theme";
 import "./styles.css";
+
+// The inline script in index.html already did this before paint; doing it here
+// too keeps a mounted app correct when the document started without one.
+applyTheme(readTheme());
 
 const root = document.getElementById("root");
 if (!root) throw new Error("#root missing from index.html");
