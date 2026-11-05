@@ -681,6 +681,7 @@ export function App() {
             onComment={(text) => addComment(selectedTicket.id, text)}
             onMove={(to) => move(selectedTicket.id, to)}
             canWrite={canWrite}
+            canDelete={!remote}
             onDelete={async () => {
               // The delete removes the card from the board too; closing here means
               // the drawer is gone even when the live connection is down.

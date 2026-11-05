@@ -49,3 +49,19 @@ describe("mobile move controls", () => {
     expect(html).toContain('data-move-to="blocked"');
   });
 });
+
+describe("ticket delete capability", () => {
+  it("does not offer delete on a tunnel session", () => {
+    const html = renderToStaticMarkup(
+      createElement(TicketPanel, {
+        ticket,
+        comments: [],
+        onClose: () => undefined,
+        canDelete: false,
+        initialRail: "settings",
+      }),
+    );
+    expect(html).toContain("only available on the Mac");
+    expect(html).not.toContain("Delete ticket");
+  });
+});
