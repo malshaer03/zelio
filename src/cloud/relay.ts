@@ -24,6 +24,8 @@ export interface BoardRelayOptions {
   port: number;
   /** The Mac's build hash, sent in hello for the version-skew banner. */
   build: string;
+  /** The current board revision, sent in hello and on every tick. */
+  rev?: () => number;
   /** The live local app. The tunnel calls `fetch` in-process. */
   app: { fetch(request: Request): Response | Promise<Response> };
   apiUrl?: string;
@@ -45,6 +47,8 @@ export interface BoardRelay {
    * worse than an honest "not yet".
    */
   pair(): { url: string; expiresAt: string } | null;
+  /** A content-free board tick. The DO relays it to every phone socket. */
+  notifyChange(rev: number): void;
 }
 
 const NO_BOARD_RETRY_MS = 2_000;
@@ -116,6 +120,7 @@ export function createBoardRelay(options: BoardRelayOptions): BoardRelay {
         boardId: board.boardId,
         build: options.build,
         secret,
+        rev: options.rev,
         port: options.port,
         app: options.app,
         url,
@@ -159,6 +164,10 @@ export function createBoardRelay(options: BoardRelayOptions): BoardRelay {
       }
       client?.stop();
       client = null;
+    },
+
+    notifyChange(rev) {
+      client?.notifyChange(rev);
     },
 
     pair() {

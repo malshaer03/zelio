@@ -33,6 +33,7 @@ export interface BoardState {
 
 export type BoardAction =
   | { type: "loaded"; tickets: Ticket[] }
+  | { type: "sync"; tickets: Ticket[]; animate?: boolean }
   | { type: "upsert"; ticket: Ticket; animate?: boolean }
   | { type: "forget"; ticketId: string }
   | { type: "out-finished"; id: number }
@@ -139,6 +140,24 @@ export function boardReducer(state: BoardState, action: BoardAction): BoardState
   switch (action.type) {
     case "loaded":
       return { ...state, tickets: action.tickets };
+    case "sync": {
+      // A refetched snapshot is a set of upserts, not a reset: a card that
+      // changed column still gets its shrink and grow animation, and a card
+      // that disappeared takes its ghost with it.
+      let next = state;
+      for (const ticket of action.tickets) {
+        next = upsertTicket(next, ticket, action.animate !== false);
+      }
+      const ids = new Set(action.tickets.map((ticket) => ticket.id));
+      if (next.tickets.some((ticket) => !ids.has(ticket.id))) {
+        next = {
+          ...next,
+          tickets: next.tickets.filter((ticket) => ids.has(ticket.id)),
+          moves: next.moves.filter((move) => ids.has(move.ticket.id)),
+        };
+      }
+      return next;
+    }
     case "upsert":
       return upsertTicket(state, action.ticket, action.animate !== false);
     case "forget":

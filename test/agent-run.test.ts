@@ -661,40 +661,45 @@ describe("starting a ticket", () => {
     expect(started.status).toBe(200);
     await waitFor(() => typeof release === "function", "the fake run to start");
 
-    const stream = await app.request(`http://${HOST}/api/events?t=${encodeURIComponent(token)}`, {
-      headers: { host: HOST, origin: ORIGIN },
-    });
-    const reader = stream.body!.getReader();
-    const decoder = new TextDecoder();
-    let buffered = "";
-    // Let the board attach before the run prints anything.
+    // The board does not read a content stream: it polls the snapshot the tick
+    // points at. The live trace is in runStatuses.
     release?.();
-
-    const deadline = Date.now() + 5000;
-    while (!buffered.includes("PASS src/top-bar.test.tsx") && Date.now() < deadline) {
-      // oxlint-disable-next-line no-await-in-loop
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffered += decoder.decode(value, { stream: true });
-    }
-    await reader.cancel();
+    const run = await vi.waitFor(
+      async () => {
+        const response = await app.request(`http://${HOST}/api/snapshot`, {
+          headers: { host: HOST, "x-zelio-token": token },
+        });
+        const body = (await response.json()) as {
+          runStatuses?: Array<{
+            ticketId: string;
+            label?: string;
+            tail?: string[];
+            actions?: Array<Record<string, unknown>>;
+          }>;
+        };
+        const found = body.runStatuses?.find((item) => item.ticketId === ticket.id);
+        if (!found?.tail?.join("\n").includes("PASS src/top-bar.test.tsx")) {
+          throw new Error("the run tail has not arrived yet");
+        }
+        return found;
+      },
+      { timeout: 5_000, interval: 10 },
+    );
     await waitFor(() => typeof subscribed === "function", "the run to hold");
     subscribed?.();
     await waitForRun(db, ticket.id);
 
-    expect(buffered).toContain("event: run_status");
-    expect(buffered).toContain(ticket.id);
-    expect(buffered).toContain("Running pnpm test");
-    // The trace rides the same event: one row for the call, named and running.
-    expect(buffered).toContain('"actions":[');
-    expect(buffered).toContain('"name":"Bash"');
-    expect(buffered).toContain('"detail":"pnpm test"');
-    expect(buffered).toContain('"state":"running"');
-    // The tail is output, not a second copy of the label.
-    expect(buffered).toContain("PASS src/top-bar.test.tsx");
-    expect(buffered).toContain("…");
-    expect(buffered).not.toContain("x".repeat(500));
-    expect(buffered).not.toContain("▸");
+    expect(run).toMatchObject({ label: "Running pnpm test" });
+    const joined = (run.tail ?? []).join("\n");
+    expect(joined).toContain("PASS src/top-bar.test.tsx");
+    expect(joined).toContain("…");
+    expect(joined).not.toContain("x".repeat(500));
+    // The trace is on the same run: one row for the call, named and running.
+    expect(run.actions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "Bash", detail: "pnpm test", state: "running" }),
+      ]),
+    );
   });
 
   it("keeps a failed tool's output under its row on the final status", async () => {
@@ -734,25 +739,31 @@ describe("starting a ticket", () => {
 
     // The final status replay is the run's last evidence, so a window opened
     // after the process ended still sees which call failed and why.
-    const stream = await app.request(`http://${HOST}/api/events?t=${encodeURIComponent(token)}`, {
-      headers: { host: HOST, origin: ORIGIN },
-    });
-    const reader = stream.body!.getReader();
-    const decoder = new TextDecoder();
-    let buffered = "";
-    const deadline = Date.now() + 5000;
-    while (!buffered.includes("FAIL src/app.test.ts") && Date.now() < deadline) {
-      // oxlint-disable-next-line no-await-in-loop
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffered += decoder.decode(value, { stream: true });
-    }
-    await reader.cancel();
+    const run = await vi.waitFor(
+      async () => {
+        const response = await app.request(`http://${HOST}/api/snapshot`, {
+          headers: { host: HOST, "x-zelio-token": token },
+        });
+        const body = (await response.json()) as {
+          runStatuses?: Array<{
+            ticketId: string;
+            tail?: string[];
+            actions?: Array<Record<string, unknown>>;
+          }>;
+        };
+        const found = body.runStatuses?.find((item) => item.ticketId === ticket.id);
+        if (!found) throw new Error("the run is not in the snapshot yet");
+        return found;
+      },
+      { timeout: 5_000, interval: 10 },
+    );
 
-    expect(buffered).toContain('"name":"Bash"');
-    expect(buffered).toContain('"detail":"pnpm test"');
-    expect(buffered).toContain('"state":"failed"');
-    expect(buffered).toContain("FAIL src/app.test.ts");
+    expect(run.actions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "Bash", detail: "pnpm test", state: "failed" }),
+      ]),
+    );
+    expect((run.tail ?? []).join("\n")).toContain("FAIL src/app.test.ts");
   });
 
   it("cancels the process but keeps the worktree", async () => {

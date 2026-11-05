@@ -161,12 +161,39 @@ export function saveToken(input: string): string {
 /** Carries the status code so the UI can tell "wrong token" from "server gone". */
 export class BoardError extends Error {
   status: number;
+  /** "mac_offline" is the one the banner needs; other codes stay diagnostic. */
+  code: string | null;
+  lastSeen: string | null;
 
-  constructor(message: string, status: number) {
+  constructor(
+    message: string,
+    status: number,
+    details: { code?: string | null; lastSeen?: string | null } = {},
+  ) {
     super(message);
     this.name = "BoardError";
     this.status = status;
+    this.code = details.code ?? null;
+    this.lastSeen = details.lastSeen ?? null;
   }
+}
+
+/** The whole board in one read. Comments stay on the per-ticket route. */
+export interface Snapshot {
+  rev: number;
+  tickets: Ticket[];
+  runs: Record<string, AgentRunRecord | null>;
+  turnStatus: TurnStatus | null;
+  runStatuses: RunStatus[];
+  serverTime: string;
+}
+
+export interface BoardRev {
+  rev: number;
+  live?: number;
+  online?: boolean;
+  lastSeen?: string | null;
+  build?: string | null;
 }
 
 /**
@@ -404,6 +431,63 @@ export function createApi(token: string) {
     },
 
     /**
+     * The board snapshot with its revision ETag. A matching If-None-Match is a
+     * 304 and no body, which is the whole point of the tick path.
+     */
+    async snapshot(etag?: string): Promise<{
+      status: number;
+      etag: string | null;
+      snapshot: Snapshot | null;
+    }> {
+      const response = await fetch("/api/snapshot", {
+        headers: {
+          ...headers,
+          ...(etag ? { "if-none-match": etag } : {}),
+        },
+      });
+      if (response.status === 304) {
+        return { status: 304, etag: response.headers.get("etag"), snapshot: null };
+      }
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          code?: string;
+          lastSeen?: string | null;
+        };
+        throw new BoardError(
+          body.error ?? `board unavailable (${response.status})`,
+          response.status,
+          { code: body.code ?? null, lastSeen: body.lastSeen ?? null },
+        );
+      }
+      return {
+        status: 200,
+        etag: response.headers.get("etag"),
+        snapshot: (await response.json()) as Snapshot,
+      };
+    },
+
+    /** The polling fallback: a revision, never ticket content. */
+    async rev(): Promise<BoardRev> {
+      const response = await fetch("/api/rev", { headers });
+      if (!response.ok) {
+        throw new BoardError(`revision unavailable (${response.status})`, response.status);
+      }
+      return (await response.json()) as BoardRev;
+    },
+
+    /** Local content-free ticks. A phone uses the WebSocket instead. */
+    ticks(): EventSource {
+      return new EventSource(`/api/ticks?t=${encodeURIComponent(token)}`);
+    },
+
+    /** The phone's hibernating tick socket; the cookie is the credential. */
+    live(): WebSocket {
+      const protocol = window.location.protocol === "https:" ? "wss" : "ws";
+      return new WebSocket(`${protocol}://${window.location.host}/api/live`);
+    },
+
+    /**
      * A phone link minted by this machine. The QR arrives as a PNG data URL so
      * the browser needs no QR package; the token stays in this response.
      */
@@ -572,10 +656,6 @@ export function createApi(token: string) {
         );
       }
       return ((await response.json()) as { ticket: Ticket }).ticket;
-    },
-
-    events(): EventSource {
-      return new EventSource(`/api/events?t=${encodeURIComponent(token)}`);
     },
 
     /**

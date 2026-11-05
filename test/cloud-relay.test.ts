@@ -51,6 +51,8 @@ interface Frame {
   build?: string;
   code?: string;
   expiresAt?: number;
+  n?: number;
+  rev?: number;
 }
 
 interface FakeRelay {
@@ -108,6 +110,7 @@ describe("Mac phone tunnel", () => {
       zelioDir: join(repo, ".zelio"),
       port: 7400,
       build: "build-1",
+      rev: () => 3,
       app: {
         fetch(request) {
           seen.push(request.headers.get("x-zelio-token") ?? undefined);
@@ -137,7 +140,19 @@ describe("Mac phone tunnel", () => {
       protocol: 1,
     });
     expect(hello?.secret?.length).toBeGreaterThanOrEqual(32);
+    expect(hello?.rev).toBe(3);
     expect(seen).toEqual([undefined]);
+
+    relay.notifyChange(9);
+    const tick = await vi.waitFor(
+      () => {
+        const found = fake.received.find((frame) => frame.t === "rev");
+        if (!found) throw new Error("no rev tick yet");
+        return found;
+      },
+      { timeout: 2_000, interval: 10 },
+    );
+    expect(tick.n).toBe(9);
 
     const answer = fake.received.find((frame) => frame.t === "res");
     expect(answer).toMatchObject({ id: "req-1", status: 200 });

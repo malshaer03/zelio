@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import QRCode from "qrcode";
 
-import type { BoardEvent, Comment, NewTicket, Ticket, ZelioDb } from "../db/db.js";
+import type { Comment, NewTicket, Ticket, ZelioDb } from "../db/db.js";
 import {
   AttachmentError,
   absoluteAttachments,
@@ -152,6 +152,8 @@ export interface AppOptions {
   build?: string;
   /** The running tunnel. Absent in tests and when the cloud is not configured. */
   phone?: PhonePairing;
+  /** Called when only the ephemeral turn/run status moved, not the board. */
+  onLiveChange?: () => void;
 }
 
 const BOARD_COLUMNS: readonly State[] = ["todo", "in_progress", "blocked", "review", "done"];
@@ -305,6 +307,7 @@ export function createApp({
   voice: voiceOverride,
   build: buildOption,
   phone,
+  onLiveChange,
 }: AppOptions) {
   const app = new Hono<AuthEnv>();
   const auth = createAuth({ token, port });
@@ -341,12 +344,14 @@ export function createApp({
       turnStatus = { ...status, startedAt: turnStartedAt };
     }
     for (const watcher of turnWatchers) watcher(turnStatus);
+    onLiveChange?.();
   };
 
   const runWatchers = new Set<(status: RunStatus) => void>();
   const publishRun = (status: RunStatus) => {
     liveRev += 1;
     for (const watcher of runWatchers) watcher(status);
+    onLiveChange?.();
     // A finished process frees a slot. Ask the allocator for the next ticket,
     // but never derive ticket state from this event.
     if (status.phase !== "running") void scheduleTickets();
@@ -1026,43 +1031,46 @@ export function createApp({
     return c.json(parseUnifiedDiff(run?.git_diff));
   });
 
-  app.get("/api/events", auth, (c) =>
+  /** The local polling fallback: a board revision, never ticket content. */
+  app.get("/api/rev", (c) =>
+    c.json({ rev: db.revision(), live: liveRev }, 200, { "Cache-Control": "no-store" }),
+  );
+
+  /**
+   * Content-free ticks. A ticket write and a live status change both bump a
+   * counter; the page responds by refetching /api/snapshot with its ETag. No
+   * ticket text, comment text or tool output rides this stream.
+   */
+  app.get("/api/ticks", (c) =>
     streamSSE(c, async (stream) => {
       let closed = false;
-      const unsubscribe = db.onChange((event: BoardEvent) => {
+      const write = () => {
         if (closed) return;
-        void stream.writeSSE({ event: event.type, data: JSON.stringify(event) });
-      });
-
-      // A reload in the middle of a turn should join it rather than sit blind.
-      const onTurn = (status: TurnStatus | null) => {
-        if (closed) return;
-        void stream.writeSSE({ event: "turn_status", data: JSON.stringify({ status }) });
+        void stream.writeSSE({
+          event: "tick",
+          data: JSON.stringify({ rev: db.revision(), live: liveRev }),
+        });
       };
-      turnWatchers.add(onTurn);
 
-      // Ticket runs are independent processes, so each one has its own live
-      // status. A reload joins whichever runs are still in flight.
-      const onRun = (run: RunStatus) => {
-        if (closed) return;
-        void stream.writeSSE({ event: "run_status", data: JSON.stringify({ run }) });
-      };
-      runWatchers.add(onRun);
+      const unsubscribe = db.onChange(write);
+      turnWatchers.add(write);
+      runWatchers.add(write);
 
       stream.onAbort(() => {
         closed = true;
         unsubscribe();
-        turnWatchers.delete(onTurn);
-        runWatchers.delete(onRun);
+        turnWatchers.delete(write);
+        runWatchers.delete(write);
       });
 
-      await stream.writeSSE({ event: "hello", data: JSON.stringify({ ok: true }) });
-      onTurn(turnStatus);
-      for (const run of runs.listStatuses()) onRun(run);
+      await stream.writeSSE({
+        event: "hello",
+        data: JSON.stringify({ rev: db.revision(), live: liveRev }),
+      });
 
-      // Keep the connection open; stream.onAbort is what ends it.
+      // Keep the connection open; stream.onAbort is what ends it. The heartbeat
+      // carries no data, which is the point.
       for (;;) {
-        // A heartbeat every 15s; the awaits are the point, not a mistake.
         // oxlint-disable-next-line no-await-in-loop
         await stream.sleep(15_000);
         if (closed) return;

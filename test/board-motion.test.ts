@@ -74,6 +74,22 @@ function renderColumn(state: BoardState, columnId: ColumnId): string {
 }
 
 describe("moving a ticket between columns", () => {
+  it("syncs a snapshot without losing a move's animation or a deleted card", () => {
+    const loaded = load(ticket("T-1", "todo"), ticket("T-2", "todo"));
+    const synced = boardReducer(loaded, {
+      type: "sync",
+      tickets: [ticket("T-1", "review"), ticket("T-2", "todo")],
+      animate: true,
+    });
+
+    expect(synced.tickets.find((item) => item.id === "T-1")?.state).toBe("review");
+    expect(synced.moves).toHaveLength(1);
+    expect(synced.moves[0]?.ticket.id).toBe("T-1");
+
+    const shrunk = boardReducer(synced, { type: "sync", tickets: [ticket("T-2", "todo")] });
+    expect(shrunk.tickets.map((item) => item.id)).toEqual(["T-2"]);
+    expect(shrunk.moves).toEqual([]);
+  });
   it("does not animate the board's first paint or a brand-new card", () => {
     const loaded = load(ticket("T-1", "todo"), ticket("T-2", "review"));
 
