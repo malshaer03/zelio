@@ -25,6 +25,7 @@ import { summariseTurns } from "./metrics.js";
 import { createApp } from "./server/app.js";
 import { loadOrCreateToken } from "./server/auth.js";
 import { seedDemoBoard } from "./server/demo.js";
+import { createKeepAwake } from "./run/keep-awake.js";
 import { parseThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "./run/thinking.js";
 import { ticketCommand } from "./ticket-cli.js";
 
@@ -35,6 +36,7 @@ interface Options {
   port: number;
   open: boolean;
   demo: boolean;
+  keepAwake: boolean;
   harness?: string;
   plannerThinking?: ThinkingLevel;
   /** Tool calls a planning turn may make. Absent means the runtime's default. */
@@ -60,11 +62,18 @@ function toolBudget(flag: string, value: string | undefined): number {
 }
 
 function parseArgs(argv: string[]): Options {
-  const options: Options = { root: process.cwd(), port: 7400, open: true, demo: false };
+  const options: Options = {
+    root: process.cwd(),
+    port: 7400,
+    open: true,
+    demo: false,
+    keepAwake: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--no-open") options.open = false;
     else if (arg === "--demo") options.demo = true;
+    else if (arg === "--keep-awake") options.keepAwake = true;
     else if (arg === "--port") options.port = Number(argv[++i] ?? options.port);
     else if (arg === "--root") options.root = resolve(argv[++i] ?? options.root);
     else if (arg === "--harness") options.harness = argv[++i];
@@ -96,6 +105,8 @@ function usage(): string {
     "  --planner-thinking <level>  planner thinking (default: high)",
     "  --planner-budget <n>  tool calls a planning turn may make (default: 10; 0 turns it off)",
     "  --demo         fill the board with sample tickets (dev only)",
+    "  --keep-awake   keep the Mac awake while runs are live (macOS; closing the lid still",
+    "                 sleeps the machine)",
     "  --no-open      don't try to open a browser",
     "",
     "  The board opens only after a login: a first run signs you in, then starts it.",
@@ -376,6 +387,12 @@ const agentPath = ensureAgentBin(zelioDir);
 const db = new ZelioDb(join(zelioDir, "zelio.db"));
 if (options.demo) seedDemoBoard(db);
 
+// A run is a stream from a model provider, so the machine sleeping mid-turn
+// ends it. The assertion is held only while something is running: an idle board
+// has no reason to keep a laptop out of sleep, and `--keep-awake` is asked for
+// per run, not installed on the machine.
+const keepAwake = options.keepAwake ? createKeepAwake() : null;
+
 const webRoot = join(here, "web");
 // The phone compares this with /api/version. A commit is a good build identity
 // for a local server; an explicit env var wins when a packager has a better one.
@@ -397,6 +414,9 @@ const app = createApp({
   agentPath,
   phone: { pair: () => relay?.pair() ?? null },
   onLiveChange: () => relay?.notifyChange(db.revision()),
+  onRunsChange: keepAwake
+    ? (running) => (running > 0 ? keepAwake.hold() : keepAwake.release())
+    : undefined,
   // Warm the repo map while the person is still looking at the board, so the
   // first message does not pay for it.
   indexOnStart: true,
@@ -446,9 +466,17 @@ relay.start();
 
 console.log(`\n  Zelio board: ${url}`);
 console.log(`  Board is local to this machine. Close it with Ctrl+C.\n`);
+if (keepAwake) {
+  console.log(
+    process.platform === "darwin"
+      ? "  Keeping the Mac awake while a run is live. Closing the lid still sleeps it.\n"
+      : "  --keep-awake holds a sleep assertion on macOS only; ignored on this platform.\n",
+  );
+}
 if (options.open && !redirected) openBrowser(url);
 
 const shutdown = () => {
+  keepAwake?.stop();
   stopPushNudges();
   presence.stop();
   relay?.stop();

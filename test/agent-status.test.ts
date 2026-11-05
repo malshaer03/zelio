@@ -259,4 +259,34 @@ describe("the agent status contract", () => {
     expect(runtime.aborted()).toBe(true);
     expect((await waitForRun(db, ticket.id)).state).toBe("completed");
   });
+
+  it("reports the live run count so the CLI can hold the Mac awake", async () => {
+    const db = new ZelioDb(":memory:");
+    const serverToken = generateToken();
+    let env: Record<string, string> = {};
+    const runtime = gatedRuntime((spawnEnv) => {
+      env = spawnEnv;
+    });
+    const counts: number[] = [];
+    const app = createApp({
+      db,
+      token: serverToken,
+      port: PORT,
+      repoRoot: repo(),
+      runtime: runtime.runtime,
+      onRunsChange: (running) => counts.push(running),
+    });
+
+    const ticket = await startedTicket(db, app, serverToken);
+    await waitFor(() => Boolean(env.ZELIO_TICKET_TOKEN) && runtime.ready(), "the run env");
+    await waitFor(() => counts.at(-1) === 1, "the live run count");
+    expect(counts).toEqual([1]);
+
+    // The assertion has to come off the moment nothing is running, or a board
+    // left open overnight keeps a laptop out of sleep for no work at all.
+    await status(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", { to: "review" });
+    await waitForRun(db, ticket.id);
+    await waitFor(() => counts.at(-1) === 0, "the idle report");
+    expect(counts).toEqual([1, 0]);
+  });
 });
