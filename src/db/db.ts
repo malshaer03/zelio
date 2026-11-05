@@ -272,6 +272,31 @@ const MIGRATIONS: readonly string[] = [
     updated_at          TEXT NOT NULL
   );
   `,
+  `
+  -- The board's revision is a counter, not a timestamp: a client that saw
+  -- revision 41 asks for 41 and gets a 304, without the server trusting a clock.
+  -- It survives a restart because the board it describes does.
+  CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
+  -- A retried write is answered with the first attempt's response. The window
+  -- is bounded by created_at; a key outside it is simply forgotten, because an
+  -- idempotency key is not a durable record of the request.
+  CREATE TABLE IF NOT EXISTS idempotency_keys (
+    key        TEXT PRIMARY KEY,
+    method     TEXT NOT NULL,
+    path       TEXT NOT NULL,
+    status     INTEGER NOT NULL,
+    headers    TEXT NOT NULL DEFAULT '{}',
+    body       TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_idempotency_created
+    ON idempotency_keys(created_at);
+  `,
 ];
 
 /** One planner turn, as it is stored. */
@@ -456,6 +481,17 @@ export interface BoardCounts {
   conversations: number;
 }
 
+/** A write's first answer, kept long enough for a client to retry into it. */
+export interface IdempotencyRecord {
+  key: string;
+  method: string;
+  path: string;
+  status: number;
+  headers: Record<string, string>;
+  body: string;
+  created_at: string;
+}
+
 export class ZelioDb {
   private readonly db: DatabaseSync;
   private readonly listeners = new Set<(event: BoardEvent) => void>();
@@ -523,14 +559,88 @@ export class ZelioDb {
     this.db.close();
   }
 
-  /** The board subscribes to this; the server fans it out over SSE. */
+  /** The board subscribes to this; the server fans it out as a content-free tick. */
   onChange(listener: (event: BoardEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
+  /**
+   * The persisted revision. A board that has never changed is 0. Any listener
+   * that sees a higher number can refetch the snapshot; equal means 304.
+   */
+  revision(): number {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = 'board_rev'").get() as
+      | { value: string }
+      | undefined;
+    return row ? Number(row.value) || 0 : 0;
+  }
+
+  /** Bumped on every board write, before listeners run. */
+  private nextRevision(): number {
+    this.db
+      .prepare(
+        `INSERT INTO meta (key, value) VALUES ('board_rev', '1')
+         ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`,
+      )
+      .run();
+    return this.revision();
+  }
+
   private emit(event: BoardEvent): void {
+    this.nextRevision();
     for (const listener of this.listeners) listener(event);
+  }
+
+  getIdempotency(key: string): IdempotencyRecord | null {
+    const row = this.db.prepare("SELECT * FROM idempotency_keys WHERE key = ?").get(key) as
+      | Row
+      | undefined;
+    if (!row) return null;
+    let headers: Record<string, string> = {};
+    try {
+      const parsed: unknown = JSON.parse(String(row.headers ?? "{}"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        headers = Object.fromEntries(
+          Object.entries(parsed as Record<string, unknown>).filter(
+            (entry): entry is [string, string] => typeof entry[1] === "string",
+          ),
+        );
+      }
+    } catch {
+      headers = {};
+    }
+    return {
+      key: String(row.key),
+      method: String(row.method),
+      path: String(row.path),
+      status: Number(row.status),
+      headers,
+      body: String(row.body ?? ""),
+      created_at: String(row.created_at),
+    };
+  }
+
+  saveIdempotency(record: IdempotencyRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO idempotency_keys (key, method, path, status, headers, body, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(key) DO NOTHING`,
+      )
+      .run(
+        record.key,
+        record.method,
+        record.path,
+        record.status,
+        JSON.stringify(record.headers),
+        record.body,
+        record.created_at,
+      );
+  }
+
+  pruneIdempotency(before: string): void {
+    this.db.prepare("DELETE FROM idempotency_keys WHERE created_at < ?").run(before);
   }
 
   listTickets(): Ticket[] {
@@ -1291,7 +1401,9 @@ export class ZelioDb {
     }
 
     // No event: reset runs in its own process, so listeners in a running server
-    // would never hear it. An open board clears on reload.
+    // would never hear it. An open board clears on reload. The revision still
+    // moves, so a cached snapshot from before the reset cannot answer 304.
+    this.nextRevision();
     return counts;
   }
 }

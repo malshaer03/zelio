@@ -18,6 +18,7 @@ import { resolveConfig } from "./cloud/config.js";
 import { loadCredentials, rememberApiUrl } from "./cloud/credentials.js";
 import { pairCommand } from "./cloud/pair.js";
 import { createBoardRelay } from "./cloud/relay.js";
+import { readHead } from "./repo/index.js";
 import { ZelioDb } from "./db/db.js";
 import { summariseTurns } from "./metrics.js";
 import { createApp } from "./server/app.js";
@@ -375,10 +376,15 @@ const db = new ZelioDb(join(zelioDir, "zelio.db"));
 if (options.demo) seedDemoBoard(db);
 
 const webRoot = join(here, "web");
+// The phone compares this with /api/version. A commit is a good build identity
+// for a local server; an explicit env var wins when a packager has a better one.
+const build =
+  process.env.ZELIO_BUILD_HASH?.trim() || (await readHead(options.root))?.slice(0, 12) || "dev";
 const app = createApp({
   db,
   token,
   port: options.port,
+  build,
   webRoot: existsSync(webRoot) ? webRoot : undefined,
   repoRoot: options.root,
   harness: options.harness,
