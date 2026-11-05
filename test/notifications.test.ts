@@ -60,9 +60,15 @@ const noopNotifications = {
   items: [] as TicketNotification[],
   unread: 0,
   permission: "default" as const,
+  canPush: false,
+  push: null,
+  pushUnavailable: false,
+  iosInstallRequired: false,
   onMarkAllRead: () => undefined,
   onClear: () => undefined,
   onEnable: () => undefined,
+  onEnablePush: () => undefined,
+  onDisablePush: () => undefined,
   onSelect: () => undefined,
 };
 
@@ -212,6 +218,7 @@ describe("the bell in the top bar", () => {
     const html = renderToStaticMarkup(
       createElement(TopBar, {
         connected: true,
+        repoName: "zelio",
         onSearch: () => undefined,
         onNewTask: () => undefined,
         notifications: { ...noopNotifications, unread: 2 },
@@ -227,6 +234,7 @@ describe("the bell in the top bar", () => {
     const html = renderToStaticMarkup(
       createElement(TopBar, {
         connected: true,
+        repoName: "zelio",
         onSearch: () => undefined,
         onNewTask: () => undefined,
         notifications: noopNotifications,
@@ -235,5 +243,27 @@ describe("the bell in the top bar", () => {
 
     expect(html).toContain('aria-label="Notifications"');
     expect(html).not.toContain("data-notification-badge");
+  });
+});
+
+describe("the board top bar", () => {
+  it("names the git repo instead of Main Board and has no star control", () => {
+    const html = renderToStaticMarkup(
+      createElement(TopBar, {
+        connected: true,
+        repoName: "zelio",
+        onSearch: () => undefined,
+        onNewTask: () => undefined,
+        notifications: noopNotifications,
+      }),
+    );
+
+    expect(html).toContain(">zelio</span>");
+    expect(html).not.toContain("Main Board");
+    expect(html).not.toContain("Star this board");
+    expect(html).not.toContain('aria-label="Board view"');
+    expect(html).not.toContain("Timeline");
+    expect(html).toContain('aria-label="Search tickets"');
+    expect(html).toContain('aria-label="New task"');
   });
 });

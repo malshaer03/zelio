@@ -27,6 +27,7 @@ import { applyTheme, readTheme, writeTheme, type Theme } from "./lib/theme";
 import type { Dictation } from "./lib/voice";
 import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
+import { MobileNav } from "./components/mobile-nav";
 import { NewTaskDialog, type TaskTurn } from "./components/new-task";
 import { OfflineBanner } from "./components/offline-banner";
 import { PairGate } from "./components/pair-gate";
@@ -37,7 +38,6 @@ import {
   InsightsPage,
   ProfilePage,
   SettingsPage,
-  ProjectsPage,
   WorkflowsPage,
 } from "./components/pages";
 import { PlanPanel } from "./components/plan-panel";
@@ -99,9 +99,8 @@ export function App() {
     void loadComments(selectedTicketId).catch(() => undefined);
   }, [boardTick, selectedTicketId, loadComments]);
 
-  const notifications = useNotifications(openTicket);
-
   const api = useMemo(() => createApi(token), [token]);
+  const notifications = useNotifications(openTicket, { canPush: remote, api });
   const dictation = useMemo<Dictation>(
     () => ({
       status: () => api.voice(),
@@ -250,7 +249,7 @@ export function App() {
   // moved. Poll while either is possible: a rebuild during a message is exactly
   // when the strip has something to say, and a stale "ready" would hide it.
   useEffect(() => {
-    if (!token) return;
+    if (!token && !remote) return;
     let live = true;
     let timer: number | undefined;
 
@@ -272,7 +271,7 @@ export function App() {
       live = false;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [api, token, planning]);
+  }, [api, token, remote, planning]);
 
   /**
    * The panel's turn. It writes into the conversation the panel shows, so a
@@ -521,7 +520,7 @@ export function App() {
           onPairPhone={() => setPairOpen(true)}
         />
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col pb-[calc(78px+env(safe-area-inset-bottom))] md:pb-0">
           <OfflineBanner
             offline={Boolean(offline)}
             liveDown={!liveUpdates && !offline}
@@ -538,15 +537,22 @@ export function App() {
             <>
               <TopBar
                 connected={connected}
+                repoName={repo?.name ?? "Zelio"}
                 onSearch={() => setSearchOpen(true)}
                 onNewTask={() => setNewTaskOpen(true)}
                 notifications={{
                   items: notifications.items,
                   unread: notifications.unread,
                   permission: notifications.permission,
+                  canPush: remote,
+                  push: notifications.push,
+                  pushUnavailable: notifications.pushUnavailable,
+                  iosInstallRequired: notifications.iosInstallRequired,
                   onMarkAllRead: notifications.markAllRead,
                   onClear: notifications.clear,
                   onEnable: () => void notifications.enableWebNotifications(),
+                  onEnablePush: () => void notifications.enablePush(),
+                  onDisablePush: () => void notifications.disablePush(),
                   onSelect: openTicket,
                 }}
               />
@@ -624,9 +630,6 @@ export function App() {
             </>
           )}
 
-          {page === "projects" && (
-            <ProjectsPage repo={repo} onOpenBoard={() => navigate("board")} />
-          )}
           {page === "workflows" && (
             <WorkflowsPage
               workflow={stageWorkflow("in_progress")}
@@ -639,6 +642,8 @@ export function App() {
           {page === "profile" && <ProfilePage />}
           {page === "settings" && <SettingsPage theme={theme} onTheme={setTheme} />}
         </div>
+
+        <MobileNav page={page} onNavigate={navigate} onSearch={() => setSearchOpen(true)} />
 
         {pairOpen && <PairPhoneDialog api={api} onClose={() => setPairOpen(false)} />}
 

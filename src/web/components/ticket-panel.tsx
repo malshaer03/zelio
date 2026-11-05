@@ -306,7 +306,7 @@ export function TicketDrawer(props: TicketPanelProps) {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[rgb(16_18_25/0.38)] p-3 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[rgb(16_18_25/0.38)] p-0 sm:p-3 md:p-6"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) props.onClose();
       }}
@@ -315,7 +315,7 @@ export function TicketDrawer(props: TicketPanelProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="ticket-panel-title"
-        className="flex h-[92vh] min-h-0 w-[min(1400px,96vw)] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl"
+        className="flex h-[100dvh] min-h-0 w-full flex-col overflow-hidden border-0 bg-surface pt-[env(safe-area-inset-top)] shadow-2xl sm:h-[92vh] sm:w-[min(1400px,96vw)] sm:rounded-2xl sm:border sm:border-line sm:pt-0"
       >
         <TicketPanel {...props} />
       </div>

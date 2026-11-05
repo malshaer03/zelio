@@ -68,7 +68,7 @@ export function PairPhoneDialog({ api, onClose }: { api: Api; onClose: () => voi
         role="dialog"
         aria-modal="true"
         aria-labelledby="pair-phone-title"
-        className="w-full max-w-sm rounded-2xl border border-line bg-surface p-6 shadow-2xl"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto rounded-2xl border border-line bg-surface p-6 shadow-2xl"
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
@@ -97,27 +97,27 @@ export function PairPhoneDialog({ api, onClose }: { api: Api; onClose: () => voi
             <img
               src={link.qr}
               alt="QR code for the phone board"
-              className="mx-auto mt-6 size-56 rounded-xl border border-line bg-white p-2"
+              className="mx-auto mt-6 aspect-square w-full rounded-xl border border-line bg-white p-2"
             />
 
-            <div className="mt-4 flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2">
-              <code className="min-w-0 flex-1 break-all text-[11px] leading-snug text-ink-soft">
-                {link.url}
-              </code>
-              <button
-                type="button"
-                onClick={() => void copy()}
-                className="flex shrink-0 items-center gap-1 rounded-md border border-line px-2 py-1 text-[11px] font-medium text-ink-soft hover:border-ink-faint hover:text-ink"
-              >
-                <Copy className="size-3" />
-                {copied ? "Copied" : "Copy"}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => void copy()}
+              className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-[13px] font-medium text-ink-soft hover:border-ink-faint hover:text-ink"
+            >
+              <Copy className="size-3.5" />
+              {copied ? "Copied" : "Copy link"}
+            </button>
 
             {copyFailed ? (
-              <p className="mt-2 text-[11px] text-red-700">
-                Could not copy. Select the link above and copy it manually.
-              </p>
+              <>
+                <p className="mt-2 text-[11px] text-red-700">
+                  Could not copy. Select the link below and copy it manually.
+                </p>
+                <code className="mt-1 block select-all break-all rounded-lg border border-line bg-white px-3 py-2 text-[11px] leading-snug text-ink-soft">
+                  {link.url}
+                </code>
+              </>
             ) : null}
 
             {isLoopback(link.url) ? (

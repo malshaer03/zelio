@@ -49,6 +49,8 @@ export interface BoardRelay {
   pair(): { url: string; expiresAt: string } | null;
   /** A content-free board tick. The DO relays it to every phone socket. */
   notifyChange(rev: number): void;
+  /** A content-free "a card moved" hint for background push. */
+  nudge(): void;
 }
 
 const NO_BOARD_RETRY_MS = 2_000;
@@ -168,6 +170,10 @@ export function createBoardRelay(options: BoardRelayOptions): BoardRelay {
 
     notifyChange(rev) {
       client?.notifyChange(rev);
+    },
+
+    nudge() {
+      client?.nudge();
     },
 
     pair() {

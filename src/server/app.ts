@@ -146,6 +146,12 @@ export interface AppOptions {
   index?: () => Promise<RepoIndex>;
   /** Warm the index as soon as the server starts. The CLI asks for it. */
   indexOnStart?: boolean;
+  /**
+   * How many runs are live, reported whenever that number changes. The CLI
+   * holds a sleep assertion on it, so a laptop finishes a long turn without
+   * being kept awake between turns.
+   */
+  onRunsChange?: (running: number) => void;
   /** Injected in tests so dictation never spawns whisper or fetches a model. */
   voice?: Voice;
   /** The Mac's build hash, used by /api/version and the tunnel hello. */
@@ -304,6 +310,7 @@ export function createApp({
   mergePollMs,
   index: indexOverride,
   indexOnStart,
+  onRunsChange,
   voice: voiceOverride,
   build: buildOption,
   phone,
@@ -348,10 +355,19 @@ export function createApp({
   };
 
   const runWatchers = new Set<(status: RunStatus) => void>();
+  // Only a change is worth reporting: a token total or a tool label also moves
+  // through here, and waking the CLI every seven seconds to re-hold an
+  // assertion it already holds is churn, not information.
+  let liveRuns = 0;
   const publishRun = (status: RunStatus) => {
     liveRev += 1;
     for (const watcher of runWatchers) watcher(status);
     onLiveChange?.();
+    const running = runs.runningCount();
+    if (running !== liveRuns) {
+      liveRuns = running;
+      onRunsChange?.(running);
+    }
     // A finished process frees a slot. Ask the allocator for the next ticket,
     // but never derive ticket state from this event.
     if (status.phase !== "running") void scheduleTickets();
@@ -1616,6 +1632,17 @@ export function createApp({
       if (!file) return c.notFound();
       return c.body(file.body, 200, { "content-type": file.type });
     });
+
+    // The manifest and icon set are part of the built document. The Mac is
+    // plain http, so it never registers sw.js, but serving the file keeps the
+    // build-inspection path honest and avoids a 404 from a stray tab.
+    for (const path of ["/manifest.webmanifest", "/sw.js", "/icons/*"]) {
+      app.get(path, async (c) => {
+        const file = await readFileSafe(join(webRoot, c.req.path.replace(/^\/+/, "")));
+        if (!file) return c.notFound();
+        return c.body(file.body, 200, { "content-type": file.type });
+      });
+    }
   }
 
   return app;
@@ -1627,6 +1654,7 @@ const TYPES: Record<string, string> = {
   svg: "image/svg+xml",
   png: "image/png",
   woff2: "font/woff2",
+  webmanifest: "application/manifest+json",
 };
 
 async function readFileSafe(path: string): Promise<{ body: ArrayBuffer; type: string } | null> {

@@ -338,7 +338,7 @@ export function NewTaskDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-[rgb(16_18_25/0.28)] p-4 pt-[12vh]"
+      className="fixed inset-0 z-50 flex items-stretch justify-center bg-[rgb(16_18_25/0.28)] p-0 sm:items-start sm:p-4 sm:pt-[12vh]"
       onClick={(event) => {
         // A click on the backdrop is the same door as Escape and the close
         // button. Checking the target keeps a drag that began inside the card
@@ -371,7 +371,7 @@ export function NewTaskDialog({
         aria-label="New task"
         data-stage={stage}
         className={cn(
-          "flex max-h-[78vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border bg-surface shadow-xl transition-shadow",
+          "flex h-[100dvh] max-h-[100dvh] w-full max-w-none flex-col overflow-hidden border-0 bg-surface pt-[env(safe-area-inset-top)] shadow-xl transition-shadow sm:h-auto sm:max-h-[78vh] sm:max-w-xl sm:rounded-xl sm:border",
           dragging ? "border-ink-faint ring-2 ring-ink-faint" : "border-line",
         )}
       >
@@ -558,7 +558,7 @@ export function NewTaskDialog({
           )}
         </div>
 
-        <footer className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-2.5">
+        <footer className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:pb-2.5">
           {!canWrite ? (
             <span className="text-[11.5px] text-amber-800">
               Mac offline. The draft is kept; starting is disabled.
@@ -603,14 +603,6 @@ export function NewTaskDialog({
                 <CornerDownLeft className="size-3.5" />
                 Enter to start · Shift+Enter for a new line
               </Hint>
-              <button
-                type="button"
-                disabled={stuck || !text.trim()}
-                onClick={() => void start()}
-                className="ml-auto rounded-md bg-inverse px-3 py-1.5 text-[13px] font-medium text-inverse-ink disabled:opacity-30"
-              >
-                Start
-              </button>
             </>
           )}
 

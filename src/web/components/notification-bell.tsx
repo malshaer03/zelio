@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Bell, BellOff, Check, Trash2 } from "lucide-react";
 
-import type { NotificationPermissionState } from "../lib/web-notifications";
+import type { NotificationPermissionState, PushState } from "../lib/web-notifications";
 import {
   moveDetail,
   moveHeadline,
@@ -16,10 +16,17 @@ export interface NotificationBellProps {
   items: TicketNotification[];
   unread: number;
   permission: NotificationPermissionState;
+  /** Push is only offered on the Worker's tunnel session, never on the Mac. */
+  canPush: boolean;
+  push: PushState | null;
+  pushUnavailable: boolean;
+  iosInstallRequired: boolean;
   /** Opening the panel is reading it: the badge clears. */
   onMarkAllRead: () => void;
   onClear: () => void;
   onEnable: () => void;
+  onEnablePush: () => void;
+  onDisablePush: () => void;
   onSelect: (ticketId: string) => void;
 }
 
@@ -28,9 +35,15 @@ export function NotificationBell({
   items,
   unread,
   permission,
+  canPush,
+  push,
+  pushUnavailable,
+  iosInstallRequired,
   onMarkAllRead,
   onClear,
   onEnable,
+  onEnablePush,
+  onDisablePush,
   onSelect,
 }: NotificationBellProps) {
   const [open, setOpen] = useState(false);
@@ -108,7 +121,7 @@ export function NotificationBell({
         <div
           role="dialog"
           aria-label="Notifications"
-          className="absolute top-[calc(100%+10px)] right-0 z-50 w-[350px] overflow-hidden rounded-xl border border-line bg-surface shadow-[0_18px_45px_-18px_rgb(0_0_0_/_0.35)]"
+          className="absolute top-[calc(100%+10px)] right-0 z-50 w-[350px] overflow-hidden rounded-xl border border-line bg-surface shadow-[0_18px_45px_-18px_rgb(0_0_0_/_0.35)] max-sm:fixed max-sm:inset-x-3 max-sm:top-auto max-sm:right-3 max-sm:bottom-[calc(78px+env(safe-area-inset-bottom))] max-sm:max-h-[min(65dvh,520px)] max-sm:w-auto max-sm:overflow-y-auto max-sm:rounded-2xl max-sm:shadow-2xl"
         >
           <div className="flex items-center justify-between border-b border-line px-4 py-3">
             <span className="text-[13px] font-semibold text-ink">Notifications</span>
@@ -170,34 +183,81 @@ export function NotificationBell({
             </ul>
           )}
 
-          {permission !== "unsupported" && (
+          {canPush ? (
             <div className="border-t border-line bg-sunken px-4 py-2.5">
-              {permission === "granted" && (
-                <p className="flex items-center gap-1.5 text-[11.5px] font-medium text-emerald-700">
-                  <Check className="size-3.5" strokeWidth={2.4} />
-                  Desktop alerts on
+              {iosInstallRequired && push !== "subscribed" ? (
+                <p className="flex items-start gap-1.5 text-[11.5px] leading-relaxed text-ink-faint">
+                  <Bell className="mt-0.5 size-3.5 shrink-0" strokeWidth={2.2} />
+                  Add to Home Screen to get alerts
                 </p>
-              )}
-              {permission === "default" && (
+              ) : push === "subscribed" ? (
+                <div className="flex items-center justify-between gap-3">
+                  <p className="flex items-center gap-1.5 text-[11.5px] font-medium text-emerald-700">
+                    <Check className="size-3.5" strokeWidth={2.4} />
+                    Alerts are on
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onDisablePush}
+                    className="text-[11.5px] font-medium text-ink-faint hover:text-ink-soft"
+                  >
+                    Turn off
+                  </button>
+                </div>
+              ) : push === "denied" ? (
+                <p
+                  className="flex items-center gap-1.5 text-[11.5px] text-ink-faint"
+                  title="Allow notifications for this app in your browser settings."
+                >
+                  <BellOff className="size-3.5" strokeWidth={2.2} />
+                  Alerts are blocked in your browser
+                </p>
+              ) : pushUnavailable || push === "unsupported" ? (
+                <p className="flex items-center gap-1.5 text-[11.5px] text-ink-faint">
+                  <BellOff className="size-3.5" strokeWidth={2.2} />
+                  Alerts are unavailable for this board
+                </p>
+              ) : (
                 <button
                   type="button"
-                  onClick={onEnable}
+                  onClick={onEnablePush}
                   className="flex items-center gap-1.5 text-[11.5px] font-medium text-ink-soft hover:text-ink"
                 >
                   <Bell className="size-3.5" strokeWidth={2.2} />
-                  Enable desktop alerts
+                  Enable alerts
                 </button>
               )}
-              {permission === "denied" && (
-                <p
-                  className="flex items-center gap-1.5 text-[11.5px] text-ink-faint"
-                  title="Allow notifications for this site in your browser settings."
-                >
-                  <BellOff className="size-3.5" strokeWidth={2.2} />
-                  Desktop alerts are blocked in your browser
-                </p>
-              )}
             </div>
+          ) : (
+            permission !== "unsupported" && (
+              <div className="border-t border-line bg-[#fafafa] px-4 py-2.5">
+                {permission === "granted" && (
+                  <p className="flex items-center gap-1.5 text-[11.5px] font-medium text-emerald-700">
+                    <Check className="size-3.5" strokeWidth={2.4} />
+                    Desktop alerts on
+                  </p>
+                )}
+                {permission === "default" && (
+                  <button
+                    type="button"
+                    onClick={onEnable}
+                    className="flex items-center gap-1.5 text-[11.5px] font-medium text-ink-soft hover:text-ink"
+                  >
+                    <Bell className="size-3.5" strokeWidth={2.2} />
+                    Enable desktop alerts
+                  </button>
+                )}
+                {permission === "denied" && (
+                  <p
+                    className="flex items-center gap-1.5 text-[11.5px] text-ink-faint"
+                    title="Allow notifications for this site in your browser settings."
+                  >
+                    <BellOff className="size-3.5" strokeWidth={2.2} />
+                    Desktop alerts are blocked in your browser
+                  </p>
+                )}
+              </div>
+            )
           )}
         </div>
       )}

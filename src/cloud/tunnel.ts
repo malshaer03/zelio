@@ -72,6 +72,8 @@ export interface TunnelClient {
   stop(): void;
   /** A content-free board tick. The DO relays it; the phone refetches. */
   notifyChange(rev: number): void;
+  /** A content-free "a card moved" hint. Lost while offline; never queued. */
+  nudge(): void;
   /** Registers a one-time pairing code with the DO. False means not connected. */
   announcePair(code: string, expiresAt: number): boolean;
   connected(): boolean;
@@ -464,6 +466,10 @@ export function createTunnelClient(options: TunnelClientOptions): TunnelClient {
 
     notifyChange(rev) {
       send({ t: "rev", n: rev, at: now() });
+    },
+
+    nudge() {
+      send({ t: "nudge", at: now() });
     },
 
     announcePair(code, expiresAt) {

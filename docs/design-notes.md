@@ -394,6 +394,20 @@ The dwell throttle matters more here than in the panel: six fast reads would oth
 
 **Open.** Does ten survive a cold start on a large repo, or does the first turn after a week away need its own allowance? And once the pre-read lands, how many of the ten are actually evidence rather than orientation?
 
+## 27. The machine stays awake for a run, not for the board
+
+**Decision.** `--keep-awake` holds a `caffeinate -i -m` assertion while at least one run is live and drops it when the last one settles. The assertion is tied to the board's pid (`-w`), so a board that is killed outright cannot leave a machine awake, and the CLI stops it on SIGINT and SIGTERM. macOS only; on another platform the flag says it is ignored instead of pretending.
+
+**Why.** A run is a stream from a model provider, so idle sleep is what ends it: the process is suspended mid-turn and the socket is dead by the time the lid is open again. Retrying is the wrong repair — the work is not at fault — and the retry budget (§21) is two.
+
+**Why not hold it for the process's lifetime.** A board that is open all day is not a board that is working. An assertion held from start to exit keeps a laptop awake between runs, which is the setting people forget and then find in a bag at five percent. The count comes from the run manager, so the assertion exists exactly as long as the reason for it does.
+
+**What it does not do.** Closing the lid still sleeps the machine on Apple Silicon and no assertion changes that; this buys the walked-away-with-the-lid-open case, which is the daily one. Lid-closed work is `sudo pmset -a disablesleep 1` — machine-wide, persistent, reverted with `0`, and it drains a battery in a bag — or a board running on a host that does not sleep.
+
+**Why the display is left alone.** No `-d`: a run needs the machine, not the screen, and holding the display is what makes people believe caffeinate is expensive.
+
+**Open.** Opt-in or on by default on macOS? A flag nobody passes buys nothing, but a flag that is on by default is an assertion the person did not ask for.
+
 ## Open questions, collected
 
 1. Does the review inbox replace the board as the landing view?
