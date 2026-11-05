@@ -98,9 +98,8 @@ export function App() {
     void loadComments(selectedTicketId).catch(() => undefined);
   }, [boardTick, selectedTicketId, loadComments]);
 
-  const notifications = useNotifications(openTicket);
-
   const api = useMemo(() => createApi(token), [token]);
+  const notifications = useNotifications(openTicket, { canPush: remote, api });
   const dictation = useMemo<Dictation>(
     () => ({
       status: () => api.voice(),
@@ -536,9 +535,15 @@ export function App() {
                   items: notifications.items,
                   unread: notifications.unread,
                   permission: notifications.permission,
+                  canPush: remote,
+                  push: notifications.push,
+                  pushUnavailable: notifications.pushUnavailable,
+                  iosInstallRequired: notifications.iosInstallRequired,
                   onMarkAllRead: notifications.markAllRead,
                   onClear: notifications.clear,
                   onEnable: () => void notifications.enableWebNotifications(),
+                  onEnablePush: () => void notifications.enablePush(),
+                  onDisablePush: () => void notifications.disablePush(),
                   onSelect: openTicket,
                 }}
               />

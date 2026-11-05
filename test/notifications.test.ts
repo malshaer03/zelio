@@ -60,9 +60,15 @@ const noopNotifications = {
   items: [] as TicketNotification[],
   unread: 0,
   permission: "default" as const,
+  canPush: false,
+  push: null,
+  pushUnavailable: false,
+  iosInstallRequired: false,
   onMarkAllRead: () => undefined,
   onClear: () => undefined,
   onEnable: () => undefined,
+  onEnablePush: () => undefined,
+  onDisablePush: () => undefined,
   onSelect: () => undefined,
 };
 

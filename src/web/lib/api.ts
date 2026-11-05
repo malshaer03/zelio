@@ -99,6 +99,13 @@ export interface TokenTotals {
 }
 
 /** What an upload returns: enough to show the file and name it later. */
+/** What the phone sends to enable background alerts. No ticket content. */
+export interface PushSubscriptionBody {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  expirationTime?: number | null;
+}
+
 export interface UploadedAttachment {
   path: string;
   mimeType: string;
@@ -473,6 +480,49 @@ export function createApi(token: string) {
         capabilities: string[];
         build: string;
       };
+    },
+
+    /** The public VAPID key; 503 means this deployment has alerts turned off. */
+    async pushKey(): Promise<string> {
+      const response = await fetch("/api/push/key");
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          code?: string;
+        };
+        throw new BoardError(
+          body.error ?? `alerts unavailable (${response.status})`,
+          response.status,
+          { code: body.code ?? null },
+        );
+      }
+      return ((await response.json()) as { key: string }).key;
+    },
+
+    async subscribePush(subscription: PushSubscriptionBody): Promise<void> {
+      const response = await write("/api/push", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(subscription),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          code?: string;
+        };
+        throw new BoardError(
+          body.error ?? `alerts could not be enabled (${response.status})`,
+          response.status,
+          { code: body.code ?? null },
+        );
+      }
+    },
+
+    async unsubscribePush(): Promise<void> {
+      const response = await write("/api/push", { method: "DELETE" });
+      if (!response.ok) {
+        throw new BoardError(`alerts could not be disabled (${response.status})`, response.status);
+      }
     },
 
     async tickets(): Promise<Ticket[]> {

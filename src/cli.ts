@@ -394,7 +394,7 @@ const app = createApp({
   plannerThinking: options.plannerThinking,
   plannerToolBudget: options.plannerBudget,
   agentPath,
-  phone: { pair: () => relay?.pair() ?? null },
+  phone: { pair: () => relay?.pair() ?? null, nudge: () => relay?.nudge() },
   onLiveChange: () => relay?.notifyChange(db.revision()),
   // Warm the repo map while the person is still looking at the board, so the
   // first message does not pay for it.

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { toast } from "../components/ui/toast";
-import type { State, Ticket } from "./api";
+import { BoardError, type State, type Ticket } from "./api";
+import type { createApi } from "./api";
 import {
   addNotification,
   loadNotifications,
@@ -16,21 +17,36 @@ import {
   type TicketNotification,
 } from "./notifications";
 import {
+  needsIosInstall,
+  pushSubscriptionBody,
   readNotificationPermission,
+  readPushState,
   requestNotificationPermission,
   showWebNotification,
+  subscribeToPush,
+  unsubscribeFromPush,
   type NotificationPermissionState,
+  type PushState,
 } from "./web-notifications";
+
+type Api = ReturnType<typeof createApi>;
 
 export interface NotificationCenterState {
   items: TicketNotification[];
   unread: number;
   permission: NotificationPermissionState;
+  /** Separate from the browser permission: this is whether push is live. */
+  push: PushState | null;
+  /** The Worker has no VAPID keys, so the panel says so instead of failing. */
+  pushUnavailable: boolean;
+  iosInstallRequired: boolean;
   /** Called by the board when a card changes column. */
   notifyMove: (ticket: Ticket, from: State) => void;
   markAllRead: () => void;
   clear: () => void;
   enableWebNotifications: () => Promise<void>;
+  enablePush: () => Promise<void>;
+  disablePush: () => Promise<void>;
 }
 
 /**
@@ -40,11 +56,14 @@ export interface NotificationCenterState {
  */
 export function useNotifications(
   onOpenTicket: (ticketId: string) => void,
+  options: { canPush?: boolean; api?: Api } = {},
 ): NotificationCenterState {
   const [items, setItems] = useState<TicketNotification[]>(loadNotifications);
   const [permission, setPermission] = useState<NotificationPermissionState>(
     readNotificationPermission,
   );
+  const [push, setPush] = useState<PushState | null>(null);
+  const [pushUnavailable, setPushUnavailable] = useState(false);
 
   // The toast and the native notification are created from a snapshot callback;
   // it must always call the latest opener, without resubscribing.
@@ -52,6 +71,13 @@ export function useNotifications(
   useEffect(() => {
     openRef.current = onOpenTicket;
   }, [onOpenTicket]);
+
+  // Push and the local constructor are mutually exclusive for the same move:
+  // a subscribed phone already receives the background notification.
+  const pushRef = useRef(push);
+  useEffect(() => {
+    pushRef.current = push;
+  }, [push]);
 
   useEffect(() => {
     saveNotifications(items);
@@ -67,6 +93,27 @@ export function useNotifications(
       document.removeEventListener("visibilitychange", sync);
     };
   }, []);
+
+  useEffect(() => {
+    if (!options.canPush) {
+      setPush(null);
+      return;
+    }
+    let cancelled = false;
+    const sync = () => {
+      void readPushState().then((next) => {
+        if (!cancelled) setPush(next);
+      });
+    };
+    sync();
+    window.addEventListener("focus", sync);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", sync);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [options.canPush]);
 
   const notifyMove = useCallback((ticket: Ticket, from: State) => {
     const record = moveNotification(ticket, from);
@@ -89,10 +136,12 @@ export function useNotifications(
       },
     });
 
-    showWebNotification(record, () => {
-      setItems((current) => markRead(current, record.id));
-      openRef.current(record.ticketId);
-    });
+    if (pushRef.current !== "subscribed") {
+      showWebNotification(record, () => {
+        setItems((current) => markRead(current, record.id));
+        openRef.current(record.ticketId);
+      });
+    }
   }, []);
 
   const markAllRead = useCallback(() => {
@@ -120,13 +169,90 @@ export function useNotifications(
     }
   }, []);
 
+  const enablePush = useCallback(async () => {
+    if (!options.canPush || !options.api) return;
+
+    try {
+      const key = await options.api.pushKey();
+      const result = await subscribeToPush(key);
+      setPush(result.state);
+      setPermission(readNotificationPermission());
+
+      if (result.state === "denied") {
+        toast.add({
+          type: "warning",
+          title: "Alerts blocked",
+          description: "Allow notifications for this app in your browser settings.",
+        });
+        return;
+      }
+      if (result.state !== "subscribed" || !result.subscription) {
+        toast.add({
+          type: "warning",
+          title: "Alerts are unavailable",
+          description: "This browser cannot receive background notifications.",
+        });
+        return;
+      }
+
+      await options.api.subscribePush(pushSubscriptionBody(result.subscription));
+      toast.add({
+        type: "success",
+        title: "Alerts are on",
+        description: "You'll hear about a card move even when this app is closed.",
+      });
+    } catch (cause) {
+      if (cause instanceof BoardError && cause.status === 503) {
+        setPushUnavailable(true);
+        toast.add({
+          type: "warning",
+          title: "Alerts are unavailable",
+          description: "This board has not been configured for push notifications.",
+        });
+        return;
+      }
+      setPush("granted");
+      toast.add({
+        type: "warning",
+        title: "Alerts could not be enabled",
+        description: "Nothing was saved. Try again from this screen.",
+      });
+    }
+  }, [options.api, options.canPush]);
+
+  const disablePush = useCallback(async () => {
+    try {
+      await unsubscribeFromPush();
+      await options.api?.unsubscribePush();
+      toast.add({
+        type: "success",
+        title: "Alerts are off",
+        description: "This device will not receive background notifications.",
+      });
+    } catch {
+      toast.add({
+        type: "warning",
+        title: "Alerts could not be disabled",
+        description: "The browser subscription may still be active.",
+      });
+    } finally {
+      setPush(null);
+      setPermission(readNotificationPermission());
+    }
+  }, [options.api]);
+
   return {
     items,
     unread: unreadCount(items),
     permission,
+    push,
+    pushUnavailable,
+    iosInstallRequired: needsIosInstall(),
     notifyMove,
     markAllRead,
     clear,
     enableWebNotifications,
+    enablePush,
+    disablePush,
   };
 }

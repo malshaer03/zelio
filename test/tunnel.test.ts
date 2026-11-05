@@ -450,3 +450,19 @@ describe("tunnel transport", () => {
     client.stop();
   });
 });
+
+describe("background push nudges", () => {
+  it("sends one content-free frame next to the revision tick", () => {
+    const { app } = setup();
+    const { client, sockets } = tunnel(app);
+    client.start();
+    sockets[0]?.open();
+
+    client.nudge();
+
+    const frame = sockets[0]?.sent.find((item) => item.t === "nudge");
+    expect(frame).toMatchObject({ t: "nudge", at: expect.any(Number) });
+    expect(Object.keys(frame ?? {}).toSorted()).toEqual(["at", "t"]);
+    client.stop();
+  });
+});

@@ -625,6 +625,7 @@ describe("pairing route", () => {
           url: "https://api.test/#/pair?board=f9f4f4cd-9430-44fd-aa8a-e24a1949946d&code=code-1",
           expiresAt: new Date(0).toISOString(),
         }),
+        nudge: () => undefined,
       },
     });
 
@@ -644,7 +645,7 @@ describe("pairing route", () => {
       token,
       port: PORT,
       runtime: idleRuntime(),
-      phone: { pair: () => null },
+      phone: { pair: () => null, nudge: () => undefined },
     });
 
     const response = await post(app, "/api/cloud/pair", token, {});
