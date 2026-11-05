@@ -18,6 +18,7 @@ import {
 } from "./lib/api";
 import { isTextEntry } from "./lib/capture";
 import { cardsForColumn } from "./lib/move-motion";
+import { BoardModeProvider } from "./lib/board-mode";
 import { useBoard } from "./lib/use-board";
 import { useNotifications } from "./lib/use-notifications";
 import { usePage } from "./lib/use-page";
@@ -26,6 +27,7 @@ import type { Dictation } from "./lib/voice";
 import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
 import { NewTaskDialog, type TaskTurn } from "./components/new-task";
+import { OfflineBanner } from "./components/offline-banner";
 import { PairGate } from "./components/pair-gate";
 import { PairPhoneDialog } from "./components/pair-phone";
 import {
@@ -61,13 +63,21 @@ export function App() {
     unauthorized,
     remote,
     sessionChecked,
+    capabilities,
+    versionMismatch,
+    offline,
+    lastUpdated,
     tick: boardTick,
     turnStatus,
     runStatuses,
     comments,
     runRecords,
     loadComments,
+    addComment,
+    createTicket,
   } = useBoard(token);
+
+  const canWrite = !offline && (!remote || capabilities.includes("board:write"));
 
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
 
@@ -318,7 +328,7 @@ export function App() {
       // Sequential on purpose: creation order is the order the cards appear,
       // and each confirm is a separate write to the same database.
       // oxlint-disable-next-line no-await-in-loop
-      const ticket = await api.createTicket(card, attachments);
+      const ticket = await createTicket(card, attachments);
       // oxlint-disable-next-line no-await-in-loop
       await api.confirmTicket(ticket.id);
       created += 1;
@@ -389,7 +399,7 @@ export function App() {
       // Sequential on purpose: creation order is the order the cards appear,
       // and each confirm is a separate write to the same database.
       // oxlint-disable-next-line no-await-in-loop
-      const ticket = await api.createTicket(item.card);
+      const ticket = await createTicket(item.card);
       // oxlint-disable-next-line no-await-in-loop
       if (item.checked) await api.confirmTicket(ticket.id);
     }
@@ -443,6 +453,10 @@ export function App() {
    * says it moved, and a refusal lands here as a line rather than a revert.
    */
   const move = (ticketId: string, to: State) => {
+    if (offline) {
+      setMoveError("Writes are disabled while the Mac is offline.");
+      return;
+    }
     selfMoves.current.set(ticketId, to);
     setMoveError(null);
     void api.transition(ticketId, to).catch((cause: unknown) => {
@@ -479,173 +493,204 @@ export function App() {
   }
 
   return (
-    <div className="flex h-full min-h-0">
-      <Sidebar
-        page={page}
-        onNavigate={navigate}
-        connected={connected}
-        onPairPhone={() => setPairOpen(true)}
-      />
+    <BoardModeProvider
+      value={{
+        offline: Boolean(offline),
+        lastSeen: offline?.lastSeen ?? null,
+        lastUpdated,
+        versionMismatch,
+        canWrite,
+        remote,
+      }}
+    >
+      <div className="app-shell flex h-full min-h-0">
+        <Sidebar
+          page={page}
+          onNavigate={navigate}
+          connected={connected}
+          onPairPhone={() => setPairOpen(true)}
+        />
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {page === "board" && (
-          <>
-            <TopBar
-              connected={connected}
-              onSearch={() => setSearchOpen(true)}
-              onNewTask={() => setNewTaskOpen(true)}
-              notifications={{
-                items: notifications.items,
-                unread: notifications.unread,
-                permission: notifications.permission,
-                onMarkAllRead: notifications.markAllRead,
-                onClear: notifications.clear,
-                onEnable: () => void notifications.enableWebNotifications(),
-                onSelect: openTicket,
-              }}
-            />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <OfflineBanner
+            offline={Boolean(offline)}
+            liveDown={!connected}
+            lastSeen={offline?.lastSeen ?? null}
+            lastUpdated={lastUpdated}
+            versionMismatch={versionMismatch}
+          />
+          {lastUpdated && !offline ? (
+            <p className="border-b border-line/70 px-4 py-1 text-[11px] text-ink-faint">
+              Last updated {new Date(lastUpdated).toLocaleTimeString()}
+            </p>
+          ) : null}
+          {page === "board" && (
+            <>
+              <TopBar
+                connected={connected}
+                onSearch={() => setSearchOpen(true)}
+                onNewTask={() => setNewTaskOpen(true)}
+                notifications={{
+                  items: notifications.items,
+                  unread: notifications.unread,
+                  permission: notifications.permission,
+                  onMarkAllRead: notifications.markAllRead,
+                  onClear: notifications.clear,
+                  onEnable: () => void notifications.enableWebNotifications(),
+                  onSelect: openTicket,
+                }}
+              />
 
-            {(error || moveError) && (
-              <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-[13px] text-red-800">
-                {error ? `${error} — is the \`zelio\` process still running?` : moveError}
+              {(error || moveError) && (
+                <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-[13px] text-red-800">
+                  {error ? `${error} — is the \`zelio\` process still running?` : moveError}
+                </div>
+              )}
+
+              {/*
+               * The orchestrator is a sibling of the board, not an overlay: opening it
+               * narrows the columns and lets them scroll sideways, so nothing is ever
+               * hidden behind the panel while you are reading a ticket.
+               */}
+              <div className="flex min-h-0 flex-1 overflow-hidden">
+                <main className="board-columns flex min-h-0 min-w-0 flex-1 items-start gap-5 overflow-auto p-6">
+                  {byColumn.map(({ column, cards, incoming }) => (
+                    <Column
+                      key={column.id}
+                      column={column}
+                      cards={cards}
+                      incoming={incoming}
+                      runStatuses={runStatuses}
+                      runRecords={runRecords}
+                      comments={comments}
+                      onSelect={openTicket}
+                      onNewTask={() => setNewTaskOpen(true)}
+                      onMove={move}
+                      workflow={
+                        column.id === "in_progress" ? stageWorkflow("in_progress") : undefined
+                      }
+                      onEditWorkflow={
+                        column.id === "in_progress"
+                          ? () => setWorkflowStage("in_progress")
+                          : undefined
+                      }
+                    />
+                  ))}
+                </main>
+
+                {SHOW_ORCHESTRATOR &&
+                  (panelOpen ? (
+                    <PlanPanel
+                      messages={messages}
+                      plan={plan}
+                      busy={planning || turnStatus !== null}
+                      error={planError}
+                      repo={repo}
+                      status={turnStatus}
+                      onSend={send}
+                      onConfirm={confirm}
+                      onSavePlan={savePlan}
+                      onReset={reset}
+                      onMinimize={() => setPanelOpen(false)}
+                    />
+                  ) : (
+                    // Folded away, not gone. The rail is the way back, so hiding the
+                    // panel never costs a trip to the top bar.
+                    <button
+                      type="button"
+                      onClick={() => setPanelOpen(true)}
+                      className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+                      aria-label="Open orchestrator"
+                      aria-expanded={false}
+                      title="Open orchestrator"
+                    >
+                      <ChevronsLeft className="size-4" />
+                      <span className="rotate-180 text-[11.5px] font-medium tracking-wide [writing-mode:vertical-rl]">
+                        Orchestrator
+                      </span>
+                    </button>
+                  ))}
               </div>
-            )}
+            </>
+          )}
 
-            {/*
-             * The orchestrator is a sibling of the board, not an overlay: opening it
-             * narrows the columns and lets them scroll sideways, so nothing is ever
-             * hidden behind the panel while you are reading a ticket.
-             */}
-            <div className="flex min-h-0 flex-1 overflow-hidden">
-              <main className="flex min-h-0 min-w-0 flex-1 items-start gap-5 overflow-auto p-6">
-                {byColumn.map(({ column, cards, incoming }) => (
-                  <Column
-                    key={column.id}
-                    column={column}
-                    cards={cards}
-                    incoming={incoming}
-                    runStatuses={runStatuses}
-                    runRecords={runRecords}
-                    comments={comments}
-                    onSelect={openTicket}
-                    onNewTask={() => setNewTaskOpen(true)}
-                    onMove={move}
-                    workflow={
-                      column.id === "in_progress" ? stageWorkflow("in_progress") : undefined
-                    }
-                    onEditWorkflow={
-                      column.id === "in_progress"
-                        ? () => setWorkflowStage("in_progress")
-                        : undefined
-                    }
-                  />
-                ))}
-              </main>
+          {page === "projects" && (
+            <ProjectsPage repo={repo} onOpenBoard={() => navigate("board")} />
+          )}
+          {page === "workflows" && (
+            <WorkflowsPage
+              workflow={stageWorkflow("in_progress")}
+              onEdit={() => setWorkflowStage("in_progress")}
+            />
+          )}
+          {page === "insights" && <InsightsPage api={api} />}
+          {page === "integrations" && <IntegrationsPage />}
+          {page === "agents" && <AgentsPage api={api} />}
+          {page === "profile" && <ProfilePage />}
+          {page === "settings" && <SettingsPage />}
+        </div>
 
-              {SHOW_ORCHESTRATOR &&
-                (panelOpen ? (
-                  <PlanPanel
-                    messages={messages}
-                    plan={plan}
-                    busy={planning || turnStatus !== null}
-                    error={planError}
-                    repo={repo}
-                    status={turnStatus}
-                    onSend={send}
-                    onConfirm={confirm}
-                    onSavePlan={savePlan}
-                    onReset={reset}
-                    onMinimize={() => setPanelOpen(false)}
-                  />
-                ) : (
-                  // Folded away, not gone. The rail is the way back, so hiding the
-                  // panel never costs a trip to the top bar.
-                  <button
-                    type="button"
-                    onClick={() => setPanelOpen(true)}
-                    className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
-                    aria-label="Open orchestrator"
-                    aria-expanded={false}
-                    title="Open orchestrator"
-                  >
-                    <ChevronsLeft className="size-4" />
-                    <span className="rotate-180 text-[11.5px] font-medium tracking-wide [writing-mode:vertical-rl]">
-                      Orchestrator
-                    </span>
-                  </button>
-                ))}
-            </div>
-          </>
-        )}
+        {pairOpen && <PairPhoneDialog api={api} onClose={() => setPairOpen(false)} />}
 
-        {page === "projects" && <ProjectsPage repo={repo} onOpenBoard={() => navigate("board")} />}
-        {page === "workflows" && (
-          <WorkflowsPage
+        {newTaskOpen && (
+          <NewTaskDialog
+            busy={planning || turnStatus !== null}
+            status={turnStatus}
+            indexing={Boolean(repo?.indexing)}
             workflow={stageWorkflow("in_progress")}
-            onEdit={() => setWorkflowStage("in_progress")}
+            onStart={startTask}
+            onAnswer={answerTask}
+            onConfirm={confirmTask}
+            onUpload={async (file) => (await api.uploadImage(file)).path}
+            onForget={(paths) => api.deleteImages(paths)}
+            onDiscard={discardTask}
+            onClose={() => setNewTaskOpen(false)}
+            dictation={dictation}
           />
         )}
-        {page === "insights" && <InsightsPage api={api} />}
-        {page === "integrations" && <IntegrationsPage />}
-        {page === "agents" && <AgentsPage api={api} />}
-        {page === "profile" && <ProfilePage />}
-        {page === "settings" && <SettingsPage />}
+
+        {workflowStage && (
+          <WorkflowEditor
+            stage={workflowStage}
+            workflow={stageWorkflow(workflowStage)}
+            saved={hasWorkflow(stageWorkflow(workflowStage))}
+            onSave={(next) => saveWorkflow(workflowStage, next)}
+            onClose={() => setWorkflowStage(null)}
+          />
+        )}
+
+        {searchOpen && (
+          <SearchPalette
+            tickets={tickets}
+            onOpen={openTicket}
+            onClose={() => setSearchOpen(false)}
+          />
+        )}
+
+        {selectedTicket && (
+          <TicketDrawer
+            key={selectedTicket.id}
+            ticket={selectedTicket}
+            comments={comments[selectedTicket.id] ?? []}
+            run={runStatuses[selectedTicket.id]}
+            workflow={stageWorkflow("in_progress")}
+            runRecord={runRecords[selectedTicket.id]}
+            diff={ticketDiff}
+            profiles={profiles}
+            onComment={(text) => addComment(selectedTicket.id, text)}
+            onMove={(to) => move(selectedTicket.id, to)}
+            canWrite={canWrite}
+            onDelete={async () => {
+              // The delete removes the card from the board too; closing here means
+              // the drawer is gone even when the live connection is down.
+              const id = selectedTicket.id;
+              await api.deleteTicket(id);
+              setSelectedTicketId((current) => (current === id ? null : current));
+            }}
+            onClose={() => setSelectedTicketId(null)}
+          />
+        )}
       </div>
-
-      {pairOpen && <PairPhoneDialog api={api} onClose={() => setPairOpen(false)} />}
-
-      {newTaskOpen && (
-        <NewTaskDialog
-          busy={planning || turnStatus !== null}
-          status={turnStatus}
-          indexing={Boolean(repo?.indexing)}
-          workflow={stageWorkflow("in_progress")}
-          onStart={startTask}
-          onAnswer={answerTask}
-          onConfirm={confirmTask}
-          onUpload={async (file) => (await api.uploadImage(file)).path}
-          onForget={(paths) => api.deleteImages(paths)}
-          onDiscard={discardTask}
-          onClose={() => setNewTaskOpen(false)}
-          dictation={dictation}
-        />
-      )}
-
-      {workflowStage && (
-        <WorkflowEditor
-          stage={workflowStage}
-          workflow={stageWorkflow(workflowStage)}
-          saved={hasWorkflow(stageWorkflow(workflowStage))}
-          onSave={(next) => saveWorkflow(workflowStage, next)}
-          onClose={() => setWorkflowStage(null)}
-        />
-      )}
-
-      {searchOpen && (
-        <SearchPalette tickets={tickets} onOpen={openTicket} onClose={() => setSearchOpen(false)} />
-      )}
-
-      {selectedTicket && (
-        <TicketDrawer
-          key={selectedTicket.id}
-          ticket={selectedTicket}
-          comments={comments[selectedTicket.id] ?? []}
-          run={runStatuses[selectedTicket.id]}
-          workflow={stageWorkflow("in_progress")}
-          runRecord={runRecords[selectedTicket.id]}
-          diff={ticketDiff}
-          profiles={profiles}
-          onComment={(text) => api.comment(selectedTicket.id, text)}
-          onDelete={async () => {
-            // The delete removes the card from the board too; closing here means
-            // the drawer is gone even when the event stream is down.
-            const id = selectedTicket.id;
-            await api.deleteTicket(id);
-            setSelectedTicketId((current) => (current === id ? null : current));
-          }}
-          onClose={() => setSelectedTicketId(null)}
-        />
-      )}
-    </div>
+    </BoardModeProvider>
   );
 }

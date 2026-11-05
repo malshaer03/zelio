@@ -38,7 +38,7 @@ export function Sidebar({
   onPairPhone?: () => void;
 }) {
   return (
-    <aside className="h-full w-16 shrink-0 border-r border-line bg-surface">
+    <aside className="sidebar h-full w-16 shrink-0 border-r border-line bg-surface">
       <div className="flex h-full flex-col items-center py-4">
         <button
           type="button"

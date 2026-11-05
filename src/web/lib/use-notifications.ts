@@ -35,7 +35,7 @@ export interface NotificationCenterState {
 
 /**
  * The bell's memory. It is deliberately client-side: the moves come from the
- * board's SSE stream, and a notification is about what this person has seen,
+ * board's snapshots, and a notification is about what this person has seen,
  * not what the database knows.
  */
 export function useNotifications(
@@ -46,8 +46,8 @@ export function useNotifications(
     readNotificationPermission,
   );
 
-  // The toast and the native notification are created from an SSE callback;
-  // it must always call the latest opener, without reopening the stream.
+  // The toast and the native notification are created from a snapshot callback;
+  // it must always call the latest opener, without resubscribing.
   const openRef = useRef(onOpenTicket);
   useEffect(() => {
     openRef.current = onOpenTicket;

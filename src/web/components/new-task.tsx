@@ -21,6 +21,7 @@ import type {
 import { MAX_ATTACHMENTS, MAX_MESSAGE_CHARS } from "../../limits.js";
 import { hasWorkflow, type StageWorkflow } from "../../run/workflow.js";
 import { checkSpecGaps } from "../lib/api";
+import { useBoardMode } from "../lib/board-mode";
 import {
   IMAGE_ACCEPT,
   isTextEntry,
@@ -96,7 +97,7 @@ export function NewTaskDialog({
 }: {
   /** A turn is already in flight, so the wizard must not start a second one. */
   busy: boolean;
-  /** What the harness says the turn is doing, off the board's event stream. */
+  /** What the harness says the turn is doing, from the board snapshot. */
   status: TurnStatus | null;
   /** The repo map is being built: the one slow stretch the harness cannot report. */
   indexing: boolean;
@@ -152,7 +153,10 @@ export function NewTaskDialog({
   const question: PlanningQuestion | undefined = questions[at];
   const last = at >= questions.length - 1;
   const pick = question ? picks[question.id] : undefined;
-  const stuck = working || busy;
+  const { canWrite } = useBoardMode();
+  // Offline is treated like a busy planner: the draft stays, the writes do not
+  // start. Nothing is queued for later.
+  const stuck = working || busy || !canWrite;
 
   /** Where the turn landed, whatever door it came through. */
   const advance = (turn: TaskTurn, asked: number) => {
@@ -555,6 +559,11 @@ export function NewTaskDialog({
         </div>
 
         <footer className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-2.5">
+          {!canWrite ? (
+            <span className="text-[11.5px] text-amber-800">
+              Mac offline. The draft is kept; starting is disabled.
+            </span>
+          ) : null}
           {stage === "describe" && (
             <>
               <button

@@ -164,17 +164,24 @@ export class BoardError extends Error {
   /** "mac_offline" is the one the banner needs; other codes stay diagnostic. */
   code: string | null;
   lastSeen: string | null;
+  /** A timeout on a write: the board may or may not have applied it. */
+  unknownOutcome: boolean;
 
   constructor(
     message: string,
     status: number,
-    details: { code?: string | null; lastSeen?: string | null } = {},
+    details: {
+      code?: string | null;
+      lastSeen?: string | null;
+      unknownOutcome?: boolean;
+    } = {},
   ) {
     super(message);
     this.name = "BoardError";
     this.status = status;
     this.code = details.code ?? null;
     this.lastSeen = details.lastSeen ?? null;
+    this.unknownOutcome = details.unknownOutcome ?? false;
   }
 }
 
@@ -397,6 +404,45 @@ export function readComment(message: MessageEvent<string>): Comment | null {
   }
 }
 
+/** A key for one write, so a transport retry is one write, not two. */
+function idempotencyKey(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+/**
+ * Every mutation goes through here. The key is set once per call; a timeout is
+ * reported as an unknown outcome instead of being mistaken for a refusal.
+ */
+async function write(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  timeoutMs = 30_000,
+): Promise<Response> {
+  const next = new Headers(init.headers);
+  if (!next.has("idempotency-key")) next.set("idempotency-key", idempotencyKey());
+  const signal =
+    typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+      ? AbortSignal.timeout(timeoutMs)
+      : undefined;
+  try {
+    return await fetch(input, { ...init, headers: next, signal });
+  } catch (cause) {
+    if (
+      cause instanceof DOMException &&
+      (cause.name === "TimeoutError" || cause.name === "AbortError")
+    ) {
+      throw new BoardError(
+        "The write timed out. The board may or may not have applied it; check before retrying.",
+        0,
+        { unknownOutcome: true },
+      );
+    }
+    throw cause;
+  }
+}
+
 export function createApi(token: string) {
   // A phone has no shell token: the Worker authenticates its HttpOnly session
   // cookie and the tunnel principal carries the rest. An empty header is not
@@ -467,6 +513,15 @@ export function createApi(token: string) {
       };
     },
 
+    /** The Mac's build, compared with the DO hello to detect a stale Mac. */
+    async version(): Promise<{ version: string; protocol: number; build: string }> {
+      const response = await fetch("/api/version", { headers });
+      if (!response.ok) {
+        throw new BoardError(`version unavailable (${response.status})`, response.status);
+      }
+      return (await response.json()) as { version: string; protocol: number; build: string };
+    },
+
     /** The polling fallback: a revision, never ticket content. */
     async rev(): Promise<BoardRev> {
       const response = await fetch("/api/rev", { headers });
@@ -492,7 +547,7 @@ export function createApi(token: string) {
      * the browser needs no QR package; the token stays in this response.
      */
     async pairPhone(): Promise<{ url: string; expiresAt: string; qr: string }> {
-      const response = await fetch("/api/cloud/pair", { method: "POST", headers });
+      const response = await write("/api/cloud/pair", { method: "POST", headers });
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
         throw new BoardError(
@@ -572,7 +627,7 @@ export function createApi(token: string) {
      * the answer is what the server stored rather than what was sent.
      */
     async saveWorkflow(stage: WorkflowStage, workflow: StageWorkflow): Promise<StageWorkflow> {
-      const response = await fetch(`/api/workflows/${encodeURIComponent(stage)}`, {
+      const response = await write(`/api/workflows/${encodeURIComponent(stage)}`, {
         method: "PUT",
         headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify({ workflow }),
@@ -588,7 +643,7 @@ export function createApi(token: string) {
     },
 
     async updateProfile(name: string, patch: ProfilePatch): Promise<AgentProfile> {
-      const response = await fetch(`/api/profiles/${encodeURIComponent(name)}`, {
+      const response = await write(`/api/profiles/${encodeURIComponent(name)}`, {
         method: "PUT",
         headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify(patch),
@@ -605,7 +660,7 @@ export function createApi(token: string) {
 
     /** Puts every profile back to the four seeded rows. */
     async resetProfiles(): Promise<AgentProfile[]> {
-      const response = await fetch("/api/profiles/reset", { method: "POST", headers });
+      const response = await write("/api/profiles/reset", { method: "POST", headers });
       if (!response.ok) {
         throw new BoardError(`could not reset profiles (${response.status})`, response.status);
       }
@@ -627,7 +682,7 @@ export function createApi(token: string) {
 
     /** A person's message. Mentions are resolved by the server and may start an agent. */
     async comment(id: string, text: string): Promise<Comment> {
-      const response = await fetch(`/api/tickets/${encodeURIComponent(id)}/comments`, {
+      const response = await write(`/api/tickets/${encodeURIComponent(id)}/comments`, {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify({ text }),
@@ -644,7 +699,7 @@ export function createApi(token: string) {
      * `zelio/<id>` branch stay on disk, so the answer is the card that left.
      */
     async deleteTicket(id: string): Promise<Ticket> {
-      const response = await fetch(`/api/tickets/${encodeURIComponent(id)}`, {
+      const response = await write(`/api/tickets/${encodeURIComponent(id)}`, {
         method: "DELETE",
         headers,
       });
@@ -664,7 +719,7 @@ export function createApi(token: string) {
      * moved in the database.
      */
     async transition(id: string, to: State): Promise<Ticket> {
-      const response = await fetch(`/api/tickets/${encodeURIComponent(id)}/transition`, {
+      const response = await write(`/api/tickets/${encodeURIComponent(id)}/transition`, {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify({ to }),
@@ -694,7 +749,7 @@ export function createApi(token: string) {
 
     /** The one-time model fetch. Idempotent: a second call returns the status. */
     async prepareVoice(): Promise<VoiceStatus> {
-      const response = await fetch("/api/voice/prepare", { method: "POST", headers });
+      const response = await write("/api/voice/prepare", { method: "POST", headers });
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
         throw new BoardError(
@@ -707,7 +762,7 @@ export function createApi(token: string) {
 
     /** A recorded WAV in, whatever whisper heard out. Empty is a real answer. */
     async transcribe(wav: ArrayBuffer): Promise<string> {
-      const response = await fetch("/api/voice/transcribe", {
+      const response = await write("/api/voice/transcribe", {
         method: "POST",
         headers: { ...headers, "content-type": "audio/wav" },
         body: wav,
@@ -749,7 +804,7 @@ export function createApi(token: string) {
      */
     async uploadImage(file: File): Promise<UploadedAttachment> {
       const type = file.type || "image/png";
-      const response = await fetch("/api/attachments", {
+      const response = await write("/api/attachments", {
         method: "POST",
         headers: { ...headers, "content-type": type },
         body: file,
@@ -767,7 +822,7 @@ export function createApi(token: string) {
     /** Drops screenshots from a plan the person discarded. Best effort. */
     async deleteImages(paths: string[]): Promise<void> {
       if (paths.length === 0) return;
-      await fetch("/api/attachments", {
+      await write("/api/attachments", {
         method: "DELETE",
         headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify({ paths }),
@@ -780,14 +835,18 @@ export function createApi(token: string) {
      * anything runs.
      */
     async newTask(text: string, attachments: string[] = []): Promise<Conversation> {
-      const response = await fetch("/api/orchestrator/intent", {
-        method: "POST",
-        headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({
-          text: text.trim(),
-          ...(attachments.length > 0 ? { attachments } : {}),
-        }),
-      });
+      const response = await write(
+        "/api/orchestrator/intent",
+        {
+          method: "POST",
+          headers: { ...headers, "content-type": "application/json" },
+          body: JSON.stringify({
+            text: text.trim(),
+            ...(attachments.length > 0 ? { attachments } : {}),
+          }),
+        },
+        180_000,
+      );
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
         throw new BoardError(body.error ?? `capture failed (${response.status})`, response.status);
@@ -806,20 +865,24 @@ export function createApi(token: string) {
       conversationId?: string,
       attachments: string[] = [],
     ): Promise<Conversation> {
-      const response = await fetch("/api/orchestrator/messages", {
-        method: "POST",
-        headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({
-          text,
-          ...(answers && answers.length > 0 ? { answers } : {}),
-          // Omitted by the panel, which means "the chat on screen". A wizard
-          // sends its own session id so the turn lands there instead.
-          ...(conversationId ? { conversationId } : {}),
-          // Sent again on every wizard turn: the planner is a fresh process each
-          // time, and the screenshots are still the reference.
-          ...(attachments.length > 0 ? { attachments } : {}),
-        }),
-      });
+      const response = await write(
+        "/api/orchestrator/messages",
+        {
+          method: "POST",
+          headers: { ...headers, "content-type": "application/json" },
+          body: JSON.stringify({
+            text,
+            ...(answers && answers.length > 0 ? { answers } : {}),
+            // Omitted by the panel, which means "the chat on screen". A wizard
+            // sends its own session id so the turn lands there instead.
+            ...(conversationId ? { conversationId } : {}),
+            // Sent again on every wizard turn: the planner is a fresh process each
+            // time, and the screenshots are still the reference.
+            ...(attachments.length > 0 ? { attachments } : {}),
+          }),
+        },
+        180_000,
+      );
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
         throw new BoardError(body.error ?? `plan failed (${response.status})`, response.status);
@@ -829,7 +892,7 @@ export function createApi(token: string) {
 
     /** An edit made in the review sheet, so the next turn sees the person's wording. */
     async savePlan(cards: DraftCard[], conversationId?: string): Promise<Conversation> {
-      const response = await fetch("/api/orchestrator/plan", {
+      const response = await write("/api/orchestrator/plan", {
         method: "PUT",
         headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify({ cards, ...(conversationId ? { conversationId } : {}) }),
@@ -845,7 +908,7 @@ export function createApi(token: string) {
     },
 
     async newChat(): Promise<Conversation> {
-      const response = await fetch("/api/orchestrator/reset", { method: "POST", headers });
+      const response = await write("/api/orchestrator/reset", { method: "POST", headers });
       if (!response.ok) {
         throw new BoardError(`could not start a new chat (${response.status})`, response.status);
       }
@@ -857,7 +920,7 @@ export function createApi(token: string) {
       counts: { created: number; kept: number },
       conversationId?: string,
     ): Promise<Conversation> {
-      const response = await fetch("/api/orchestrator/confirmed", {
+      const response = await write("/api/orchestrator/confirmed", {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify({ ...counts, ...(conversationId ? { conversationId } : {}) }),
@@ -872,7 +935,7 @@ export function createApi(token: string) {
       card: SpecCandidate & { title: string },
       attachments: string[] = [],
     ): Promise<Ticket> {
-      const response = await fetch("/api/tickets", {
+      const response = await write("/api/tickets", {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify({ ...card, ...(attachments.length > 0 ? { attachments } : {}) }),
@@ -883,7 +946,7 @@ export function createApi(token: string) {
     },
 
     async confirmTicket(id: string): Promise<Ticket> {
-      const response = await fetch(`/api/tickets/${id}/confirm`, {
+      const response = await write(`/api/tickets/${id}/confirm`, {
         method: "POST",
         headers,
       });

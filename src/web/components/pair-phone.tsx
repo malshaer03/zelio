@@ -77,7 +77,7 @@ export function PairPhoneDialog({ api, onClose }: { api: Api; onClose: () => voi
               Pair your phone
             </h2>
             <p className="mt-1 text-[13px] leading-relaxed text-ink-soft">
-              Scan this with your phone camera. It opens the live board, read-only.
+              Scan this with your phone camera. It opens the same board, with the same actions.
             </p>
           </div>
           <button
@@ -129,7 +129,8 @@ export function PairPhoneDialog({ api, onClose }: { api: Api; onClose: () => voi
             ) : null}
 
             <p className="mt-4 text-[11px] leading-relaxed text-ink-faint">
-              The link contains a read-only board token and lasts 30 days. Don’t share it.
+              The code is one-time and lasts 10 minutes. The phone gets a revocable session, not
+              your shell token.
             </p>
           </>
         ) : (
