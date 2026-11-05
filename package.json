@@ -30,7 +30,7 @@
     "build:web": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
     "dev": "vite",
-    "start": "node dist/cli.js",
+    "start": "node dist/cli.js --keep-awake",
     "zelio:login": "node dist/cli.js login",
     "zelio:logout": "node dist/cli.js logout",
     "test": "vitest run",
