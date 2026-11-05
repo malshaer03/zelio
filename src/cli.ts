@@ -17,6 +17,7 @@ import {
 import { resolveConfig } from "./cloud/config.js";
 import { loadCredentials, rememberApiUrl } from "./cloud/credentials.js";
 import { pairCommand } from "./cloud/pair.js";
+import { watchPushNudges } from "./cloud/push-nudge.js";
 import { createBoardRelay } from "./cloud/relay.js";
 import { readHead } from "./repo/index.js";
 import { ZelioDb } from "./db/db.js";
@@ -394,7 +395,7 @@ const app = createApp({
   plannerThinking: options.plannerThinking,
   plannerToolBudget: options.plannerBudget,
   agentPath,
-  phone: { pair: () => relay?.pair() ?? null, nudge: () => relay?.nudge() },
+  phone: { pair: () => relay?.pair() ?? null },
   onLiveChange: () => relay?.notifyChange(db.revision()),
   // Warm the repo map while the person is still looking at the board, so the
   // first message does not pay for it.
@@ -436,6 +437,10 @@ relay = createBoardRelay({
 // Every board write bumps the persisted revision and ticks the phone. The
 // socket carries no content; the phone refetches the snapshot with its ETag.
 db.onChange(() => relay?.notifyChange(db.revision()));
+// One background alert per visible move, watched at the database so every
+// transition counts: the app's routes, the allocator, a stalled run's
+// escalation, and the merge watcher all end here.
+const stopPushNudges = watchPushNudges(db, () => relay?.nudge());
 presence.start();
 relay.start();
 
@@ -444,6 +449,7 @@ console.log(`  Board is local to this machine. Close it with Ctrl+C.\n`);
 if (options.open && !redirected) openBrowser(url);
 
 const shutdown = () => {
+  stopPushNudges();
   presence.stop();
   relay?.stop();
   db.close();

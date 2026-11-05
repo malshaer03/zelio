@@ -88,8 +88,6 @@ export interface SummaryRequest {
 /** The live tunnel, as the local Pair phone route sees it. */
 export interface PhonePairing {
   pair(): { url: string; expiresAt: string } | null;
-  /** One content-free hint per successful column change. Best effort. */
-  nudge(): void;
 }
 
 export interface AppOptions {
@@ -410,7 +408,6 @@ export function createApp({
         const current = db.getTicket(ticket.id);
         if (!current || current.state !== "queued") continue;
         const started = db.transition(ticket.id, "in_progress");
-        phone?.nudge();
         runs.start(started, worktree);
       } catch {
         // A ticket that cannot get a worktree stays queued rather than wearing
@@ -519,7 +516,6 @@ export function createApp({
     if (!reviewer && ticket.state !== "in_progress") {
       try {
         db.transition(ticket.id, "in_progress");
-        phone?.nudge();
       } catch (cause) {
         runs.cancel(ticket.id);
         note(
@@ -742,7 +738,6 @@ export function createApp({
       blocker_reason: to === "blocked" ? reason : null,
       blocker_unblock: to === "blocked" && unblock ? unblock : null,
     });
-    phone?.nudge();
     // The agent has said what happened, so the process can stop. The ticket is
     // already in its new state; this is not a user cancellation.
     runs.settle(id);
@@ -1113,7 +1108,6 @@ export function createApp({
     const queued = db.transition(confirmed.id, "queued", {
       profile: confirmed.profile ?? "developer",
     });
-    phone?.nudge();
     await scheduleTickets();
     return c.json({ ticket: db.getTicket(confirmed.id) ?? queued });
   });
@@ -1595,7 +1589,6 @@ export function createApp({
       blocker_reason: (body.blocker_reason as never) ?? null,
       blocker_unblock: (body.blocker_unblock as never) ?? null,
     });
-    phone?.nudge();
 
     // Cancel is a board action, so it also stops the process behind it. Review
     // and blocked mean the agent has said what happened, so its process stops
