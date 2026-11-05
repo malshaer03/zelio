@@ -6,17 +6,44 @@
 
   --color-canvas: #ffffff;
   --color-surface: #ffffff;
+  /* Nested panels: read-only fields, tab strips, inset rows. */
+  --color-sunken: #fafafa;
+  /* Hover fills, raised above the panel they sit on. */
+  --color-muted: #f5f5f5;
+  /* The pressed/active version of the same fill. */
+  --color-muted-strong: #f1f1f3;
+  /* The ticket panel's rail, one step off the canvas. */
+  --color-rail: #fbfbfb;
   --color-ink: #1e1e1e;
   --color-ink-soft: #6b7280;
   --color-ink-faint: #9ca3af;
+  /* A meta chip's icon, a touch darker than ink-faint. */
+  --color-ink-chip: #8a8a8a;
   --color-line: #ececec;
+  --color-line-soft: #ededed;
   --color-line-strong: #d9d9d9;
+  /* A switch that is off. */
+  --color-toggle-off: #d9d9d9;
+  /* Ink-filled buttons and tooltips: light on dark in Light, dark on light in Dark. */
+  --color-inverse: #1e1e1e;
+  --color-inverse-hover: #2a2c34;
+  --color-inverse-ink: #ffffff;
   /* The fill behind a picked option: chosen has to read before the border. */
   --color-picked: #f1f1f3;
 
   /* The board's one accent, used by New Task and anything that needs a verb. */
   --color-brand: #5046e4;
   --color-brand-hover: #453bd0;
+  /* Lavender washes for agent/workflow surfaces. */
+  --color-brand-wash: #f7f4ff;
+  --color-brand-wash-soft: #eef0ff;
+  --color-brand-wash-strong: #f5f0ff;
+  --color-brand-chip: #f0ebff;
+  --color-brand-avatar: #e9e3ff;
+  --color-brand-line: #ddd3ff;
+  --color-brand-mark: #6747f3;
+  --color-brand-link: #5b3df5;
+  --color-brand-dot: #6d4aff;
 
   --radius-card: 12px;
 }
@@ -36,6 +63,73 @@
   ::selection {
     background: #dfe7ff;
   }
+}
+
+/*
+ * Dark is a second value set for the same tokens, never a second stylesheet.
+ * Every panel reads `--color-*`, so flipping the attribute on <html> repaints
+ * the board, dialogs and gates without a reload. The Light values above stay
+ * exactly as they were.
+ */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --color-canvas: #141519;
+  --color-surface: #1b1d23;
+  --color-sunken: #202329;
+  --color-muted: #262a32;
+  --color-muted-strong: #2d323b;
+  --color-rail: #181a1f;
+  --color-ink: #e9ecf1;
+  --color-ink-soft: #a6adba;
+  --color-ink-faint: #7b8492;
+  --color-ink-chip: #8f98a5;
+  --color-line: #2a2f38;
+  --color-line-soft: #262b33;
+  --color-line-strong: #3a404b;
+  --color-toggle-off: #3a404b;
+  --color-inverse: #eceef2;
+  --color-inverse-hover: #ffffff;
+  --color-inverse-ink: #16171b;
+  --color-picked: #2d323b;
+
+  --color-brand: #6f66f5;
+  --color-brand-hover: #8079ff;
+  --color-brand-wash: #241f36;
+  --color-brand-wash-soft: #211e30;
+  --color-brand-wash-strong: #262039;
+  --color-brand-chip: #2b2542;
+  --color-brand-avatar: #2e2747;
+  --color-brand-line: #3c3260;
+  --color-brand-mark: #b3a6ff;
+  --color-brand-link: #b0a3ff;
+  --color-brand-dot: #9b8dff;
+
+  /*
+   * The semantic palette utilities (danger, warning, success) are used by
+   * dozens of small surfaces. Overriding their tokens here keeps every one of
+   * them readable on dark without a second class name in each component.
+   */
+  --color-red-50: #2a1c1e;
+  --color-red-200: #4d2a2d;
+  --color-red-400: #f87171;
+  --color-red-500: #f87171;
+  --color-red-600: #fca5a5;
+  --color-red-700: #fca5a5;
+  --color-red-800: #fecaca;
+  --color-amber-50: #2a2419;
+  --color-amber-200: #4d3d1f;
+  --color-amber-400: #fbbf24;
+  --color-amber-600: #fbbf24;
+  --color-amber-700: #f2cf8a;
+  --color-amber-800: #f2cf8a;
+  --color-emerald-500: #34d399;
+  --color-emerald-600: #6ee7b7;
+  --color-emerald-700: #6ee7b7;
+}
+
+[data-theme="dark"] ::selection {
+  background: #33406b;
 }
 
 /*
@@ -84,6 +178,55 @@
   --column-bg: #f5faf8;
   --tint: #f5faf8;
   --tint-line: #d8f0e4;
+  --pill-bg: #2b9767;
+  --pill-ink: #ffffff;
+}
+
+/*
+ * Column tints on dark: the same hue, pulled down to the panel's brightness,
+ * with the accent and pill lifted so the header still reads.
+ */
+[data-theme="dark"] [data-column] {
+  --accent: #a6adba;
+  --column-bg: #1b1d21;
+  --tint: #1b1d21;
+  --tint-line: #2a2f38;
+  --pill-bg: #3a404b;
+  --pill-ink: #e9ecf1;
+}
+
+[data-theme="dark"] [data-column="in_progress"] {
+  --accent: #a99bff;
+  --column-bg: #1c1a26;
+  --tint: #1c1a26;
+  --tint-line: #302b45;
+  --pill-bg: #6f66f5;
+  --pill-ink: #ffffff;
+}
+
+[data-theme="dark"] [data-column="blocked"] {
+  --accent: #f87171;
+  --column-bg: #241a1c;
+  --tint: #241a1c;
+  --tint-line: #4d2a2d;
+  --pill-bg: #dc2626;
+  --pill-ink: #ffffff;
+}
+
+[data-theme="dark"] [data-column="review"] {
+  --accent: #f0b34a;
+  --column-bg: #241f16;
+  --tint: #241f16;
+  --tint-line: #4a3a1c;
+  --pill-bg: #b45309;
+  --pill-ink: #ffffff;
+}
+
+[data-theme="dark"] [data-column="done"] {
+  --accent: #5fd3a0;
+  --column-bg: #17221d;
+  --tint: #17221d;
+  --tint-line: #24463a;
   --pill-bg: #2b9767;
   --pill-ink: #ffffff;
 }
