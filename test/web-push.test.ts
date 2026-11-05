@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createApi } from "../src/web/lib/api.js";
 import {
+  currentPushSubscription,
   isStandalonePwa,
   pushSubscriptionBody,
   readPushState,
+  resyncPushSubscription,
   subscribeToPush,
   unsubscribeFromPush,
 } from "../src/web/lib/web-notifications.js";
@@ -101,6 +103,43 @@ describe("phone push subscription", () => {
     vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (iPhone)", maxTouchPoints: 5 });
     vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
     expect(isStandalonePwa()).toBe(true);
+  });
+});
+
+describe("keeping the server in step with the browser", () => {
+  it("finds an existing subscription without prompting", async () => {
+    const fake = installPushGlobals({ permission: "granted", subscribed: true });
+    await expect(currentPushSubscription()).resolves.toBe(fake.subscription);
+    expect(fake.requestPermission).not.toHaveBeenCalled();
+  });
+
+  it("re-posts an existing subscription once and then stays quiet", async () => {
+    installPushGlobals({ permission: "granted", subscribed: true });
+    const subscribe = vi.fn(async () => undefined);
+
+    await expect(resyncPushSubscription(subscribe, null)).resolves.toBe(
+      "https://push.example.test/send/abc",
+    );
+    expect(subscribe).toHaveBeenCalledOnce();
+    expect(subscribe).toHaveBeenCalledWith({
+      endpoint: "https://push.example.test/send/abc",
+      keys: { p256dh: "AQID", auth: "BAU" },
+      expirationTime: null,
+    });
+
+    // The same endpoint on the next focus is already on the server.
+    await expect(
+      resyncPushSubscription(subscribe, "https://push.example.test/send/abc"),
+    ).resolves.toBe("https://push.example.test/send/abc");
+    expect(subscribe).toHaveBeenCalledOnce();
+  });
+
+  it("does nothing when the browser has no subscription", async () => {
+    installPushGlobals({ permission: "granted" });
+    const subscribe = vi.fn(async () => undefined);
+
+    await expect(resyncPushSubscription(subscribe, null)).resolves.toBeNull();
+    expect(subscribe).not.toHaveBeenCalled();
   });
 });
 

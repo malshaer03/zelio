@@ -22,6 +22,7 @@ import {
   readNotificationPermission,
   readPushState,
   requestNotificationPermission,
+  resyncPushSubscription,
   showWebNotification,
   subscribeToPush,
   unsubscribeFromPush,
@@ -64,6 +65,8 @@ export function useNotifications(
   );
   const [push, setPush] = useState<PushState | null>(null);
   const [pushUnavailable, setPushUnavailable] = useState(false);
+  /** The endpoint the server already knows, so focus does not rewrite it. */
+  const syncedEndpoint = useRef<string | null>(null);
 
   // The toast and the native notification are created from a snapshot callback;
   // it must always call the latest opener, without resubscribing.
@@ -100,10 +103,24 @@ export function useNotifications(
       return;
     }
     let cancelled = false;
+    const api = options.api;
     const sync = () => {
-      void readPushState().then((next) => {
-        if (!cancelled) setPush(next);
-      });
+      void (async () => {
+        const next = await readPushState();
+        if (cancelled) return;
+        setPush(next);
+        if (next !== "subscribed" || !api) return;
+        try {
+          const endpoint = await resyncPushSubscription(
+            (body) => api.subscribePush(body),
+            syncedEndpoint.current,
+          );
+          if (!cancelled) syncedEndpoint.current = endpoint;
+        } catch {
+          // The browser subscription is still the source of truth; the next
+          // focus retries. A revoked device is reported by the board itself.
+        }
+      })();
     };
     sync();
     window.addEventListener("focus", sync);
@@ -113,7 +130,7 @@ export function useNotifications(
       window.removeEventListener("focus", sync);
       document.removeEventListener("visibilitychange", sync);
     };
-  }, [options.canPush]);
+  }, [options.canPush, options.api]);
 
   const notifyMove = useCallback((ticket: Ticket, from: State) => {
     const record = moveNotification(ticket, from);
