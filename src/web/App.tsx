@@ -361,8 +361,10 @@ export function App() {
     // A read-only board cannot write, and the offline banner already says so:
     // this close must not add a second line about the same fact.
     if (!canWrite) return;
-    const failure = await keepTaskCards(keep, (card, attachments) =>
-      createTicket(card, attachments),
+    const failure = await keepTaskCards(
+      keep,
+      (card, attachments) => createTicket(card, attachments),
+      (outcome, session) => api.planConfirmed(outcome, session),
     );
     if (failure) setMoveError(failure);
   };

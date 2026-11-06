@@ -8,9 +8,25 @@ import type { DraftCard } from "../../orchestrator/types.js";
 export interface KeptTask {
   cards: DraftCard[] | Promise<DraftCard[]>;
   attachments: string[];
+  /**
+   * The new-task session these cards came from. A promise while the first turn
+   * is still landing: the close wins the race, the session id arrives with the
+   * turn, and the transcript still has to say what was kept.
+   */
+  session?: string | null | Promise<string | null>;
 }
 
 export type CreateTicket = (card: DraftCard, attachments: string[]) => Promise<unknown>;
+
+/**
+ * Tells the conversation what became of its plan: started, kept, or neither.
+ * The server appends the line and clears the draft, which is why a keep must
+ * call it too; otherwise the record keeps a plan for tickets that already exist.
+ */
+export type ConfirmKept = (
+  outcome: { created: number; kept: number },
+  session: string,
+) => Promise<unknown>;
 
 /**
  * Keeps what a closed wizard reached as draft tickets: one card per ticket,
@@ -21,10 +37,14 @@ export type CreateTicket = (card: DraftCard, attachments: string[]) => Promise<u
  * message, returned so the board's own error line can carry it. Whatever was
  * created before the failure stays, because a partial keep is still the
  * person's work and deleting it would be the opposite of keeping.
+ *
+ * The transcript line is best-effort: the tickets exist whether or not the
+ * conversation row can be updated, and a failed line must not hide that.
  */
 export async function keepTaskCards(
   keep: KeptTask | undefined,
   create: CreateTicket,
+  confirm?: ConfirmKept,
 ): Promise<string | null> {
   if (!keep) return null;
 
@@ -35,15 +55,32 @@ export async function keepTaskCards(
     return null;
   }
 
+  let created = 0;
+  let failure: string | null = null;
   for (const card of cards) {
     try {
       // Sequential on purpose: creation order is the order the cards appear,
       // and each keep is a separate write to the same database.
       // oxlint-disable-next-line no-await-in-loop
       await create(card, keep.attachments);
+      created += 1;
     } catch (cause) {
-      return cause instanceof Error ? cause.message : "could not keep those cards";
+      failure = cause instanceof Error ? cause.message : "could not keep those cards";
+      break;
     }
   }
-  return null;
+
+  if (created > 0) {
+    let session: string | null = null;
+    try {
+      session = (await keep.session) ?? null;
+    } catch {
+      // The turn failed before it produced an id; the drafts still stand.
+      session = null;
+    }
+    // `created: 0` is the whole point of a keep: no card started.
+    if (session) await confirm?.({ created: 0, kept: created }, session).catch(() => undefined);
+  }
+
+  return failure;
 }

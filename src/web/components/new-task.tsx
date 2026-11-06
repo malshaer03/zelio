@@ -190,9 +190,18 @@ export function NewTaskDialog({
     const keep: KeptTask | undefined = settling.current
       ? undefined
       : pending
-        ? { cards: pending.then((turn) => turn?.plan?.cards ?? []), attachments: uploaded.current }
+        ? {
+            cards: pending.then((turn) => turn?.plan?.cards ?? []),
+            // The first turn may still be landing, and its session id is the
+            // receipt the board needs to write "Kept N as drafts".
+            // The turn can fail; a rejected session promise would be an
+            // unhandled rejection when the keep never gets far enough to await
+            // it. Null means "no id", which the keeper already handles.
+            session: pending.then((turn) => turn?.id ?? null).catch(() => null),
+            attachments: uploaded.current,
+          }
         : stage === "review" && cards.length > 0
-          ? { cards, attachments: uploaded.current }
+          ? { cards, attachments: uploaded.current, session }
           : undefined;
     onClose(keep);
   };

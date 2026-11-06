@@ -355,6 +355,50 @@ describe("keeping a closed wizard's cards as drafts", () => {
     expect(created).toEqual(["Weekly digests", "Weekly digests"]);
   });
 
+  it("tells the session the cards were kept, not started", async () => {
+    const confirm = vi.fn(async () => undefined);
+    const failure = await keepTaskCards(
+      { cards: [card(), card({ id: "c2" })], attachments: [], session: "session-1" },
+      async () => undefined,
+      confirm,
+    );
+
+    expect(failure).toBeNull();
+    expect(confirm).toHaveBeenCalledWith({ created: 0, kept: 2 }, "session-1");
+  });
+
+  it("waits for a session id that is still landing with the first turn", async () => {
+    const session = deferred<string | null>();
+    const confirm = vi.fn(async () => undefined);
+    const keeping = keepTaskCards(
+      { cards: [card()], attachments: [], session: session.promise },
+      async () => undefined,
+      confirm,
+    );
+
+    expect(confirm).not.toHaveBeenCalled();
+    session.resolve("session-2");
+    expect(await keeping).toBeNull();
+    expect(confirm).toHaveBeenCalledWith({ created: 0, kept: 1 }, "session-2");
+  });
+
+  it("keeps the tickets even when the transcript line cannot be written", async () => {
+    const created: string[] = [];
+    const failure = await keepTaskCards(
+      { cards: [card()], attachments: [], session: "session-3" },
+      async (item) => {
+        created.push(item.title);
+      },
+      async () => {
+        throw new Error("could not close the plan (500)");
+      },
+    );
+
+    // The ticket exists; the conversation row is the only casualty.
+    expect(failure).toBeNull();
+    expect(created).toEqual(["Weekly digests"]);
+  });
+
   it("waits for a turn that was still in flight", async () => {
     const turn = deferred<DraftCard[]>();
     const created: string[] = [];
@@ -370,16 +414,20 @@ describe("keeping a closed wizard's cards as drafts", () => {
 
   it("keeps the tickets already created and reports the server's message", async () => {
     const created: string[] = [];
+    const confirm = vi.fn(async () => undefined);
     const failure = await keepTaskCards(
-      { cards: [card(), card({ id: "c2" })], attachments: [] },
+      { cards: [card(), card({ id: "c2" })], attachments: [], session: "session-4" },
       async (item) => {
         if (item.id === "c2") throw new Error("could not create ticket (500)");
         created.push(item.title);
       },
+      confirm,
     );
 
     expect(created).toEqual(["Weekly digests"]);
     expect(failure).toBe("could not create ticket (500)");
+    // A partial keep is still a keep, and the receipt names the real count.
+    expect(confirm).toHaveBeenCalledWith({ created: 0, kept: 1 }, "session-4");
   });
 
   it("says nothing when there was nothing to keep", async () => {
