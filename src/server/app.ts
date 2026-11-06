@@ -57,8 +57,10 @@ import { PiRpcRuntime } from "../run/pi-rpc.js";
 import type { RetroReviewer } from "../run/retro.js";
 import {
   buildCommentPrompt,
+  buildConflictPrompt,
   buildReviewPrompt,
   COMMENT_AGENT_PROMPT,
+  CONFLICT_AGENT_PROMPT,
   REVIEW_AGENT_PROMPT,
 } from "../run/prompt.js";
 import { listAgentModels } from "../run/models.js";
@@ -406,12 +408,53 @@ export function createApp({
   // process is alive, and the only question is whether GitHub finished the
   // step the person owns. The watcher moves the card and drops the checkout;
   // it never merges, so `main` still only changes by a human's hand.
+  //
+  // A pull request that no longer merges is the one case the board repairs: it
+  // starts one run in the ticket's own worktree, which merges main and pushes.
+  // The card stays in Review, and the runner never merges the PR or rebases.
   const mergeWatcher = new MergeWatcher({
     db,
     root,
     ghCommand,
     intervalMs: mergePollMs,
     isBusy: (ticketId) => runs.isRunning(ticketId),
+    resolveConflict: async (ticket, conflict) => {
+      // A repair is a run like any other: it waits for a slot rather than
+      // overfilling the board. `null` asks the watcher to try on a later pass.
+      if (runs.isRunning(ticket.id) || runs.runningCount() >= maxConcurrentRuns) return null;
+
+      let worktree: Worktree;
+      try {
+        worktree = await ensureWorktree(root, ticket.id);
+      } catch {
+        return null;
+      }
+      // Git took a moment; the person may have moved the card since.
+      const current = db.getTicket(ticket.id);
+      if (!current || current.state !== "review") return null;
+
+      let status: RunStatus;
+      try {
+        status = runs.start(current, worktree, 1, {
+          prompt: buildConflictPrompt(current, {
+            branch: conflict.baseBranch,
+            baseRefOid: conflict.baseRefOid,
+            headRefOid: conflict.headRefOid,
+          }),
+          profile: "developer",
+          systemPrompt: CONFLICT_AGENT_PROMPT,
+          label: "Resolving a merge conflict",
+          // One attempt per main commit, and the card is not In Progress.
+          retry: false,
+          source: "conflict",
+          outsideStage: true,
+        });
+      } catch {
+        return null;
+      }
+      if (status.phase !== "running") return null;
+      return runs.whenSettled(current.id);
+    },
   });
   if (mergePollMs !== 0) mergeWatcher.start();
 
