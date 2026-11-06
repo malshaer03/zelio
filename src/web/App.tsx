@@ -17,6 +17,7 @@ import {
   type State,
 } from "./lib/api";
 import { isTextEntry } from "./lib/capture";
+import { keepTaskCards, type KeptTask } from "./lib/keep-task";
 import { cardsForColumn } from "./lib/move-motion";
 import { BoardModeProvider } from "./lib/board-mode";
 import { useBoard } from "./lib/use-board";
@@ -348,6 +349,26 @@ export function App() {
     await api.savePlan([], session);
   };
 
+  /**
+   * A wizard that closes keeps what it reached: one draft ticket per card,
+   * unconfirmed, so nothing is queued and no run appears. A close while the
+   * planner was still drafting hands over the turn instead of its cards, and
+   * those tickets appear when the turn lands. A failed keep is a board-level
+   * fact — the dialog is already gone — so it lands on the same red line as a
+   * refused move, and the tickets written before it stay.
+   */
+  const keepTask = async (keep: KeptTask | undefined) => {
+    // A read-only board cannot write, and the offline banner already says so:
+    // this close must not add a second line about the same fact.
+    if (!canWrite) return;
+    const failure = await keepTaskCards(
+      keep,
+      (card, attachments) => createTicket(card, attachments),
+      (outcome, session) => api.planConfirmed(outcome, session),
+    );
+    if (failure) setMoveError(failure);
+  };
+
   // ⌘K reaches the palette from every page, including while a text field has
   // focus: it is a shortcut, not a character, and the projects field no longer
   // claims it.
@@ -654,7 +675,10 @@ export function App() {
             onUpload={async (file) => (await api.uploadImage(file)).path}
             onForget={(paths) => api.deleteImages(paths)}
             onDiscard={discardTask}
-            onClose={() => setNewTaskOpen(false)}
+            onClose={(keep) => {
+              setNewTaskOpen(false);
+              void keepTask(keep);
+            }}
             dictation={dictation}
           />
         )}
