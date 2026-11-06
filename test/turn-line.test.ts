@@ -199,6 +199,34 @@ describe("the action trace", () => {
   });
 });
 
+// The scroller the ticket names: the list inside the actions fold.
+const scroller = () => {
+  const list = document.querySelector<HTMLOListElement>("details[data-actions] > ol");
+  if (!list) throw new Error("the action trace is not on the page");
+  return list;
+};
+
+// happy-dom does no layout, so the box the browser would measure is stated
+// plainly: this is where the trace overflows, and by how much.
+const measure = (list: HTMLOListElement, scrollHeight: number, clientHeight: number) => {
+  Object.defineProperty(list, "scrollHeight", { value: scrollHeight, configurable: true });
+  Object.defineProperty(list, "clientHeight", { value: clientHeight, configurable: true });
+};
+
+// Where the person's own scrolling reaches the component: the position, then
+// the scroll event a real wheel or trackpad would fire.
+const scrollTo = (list: HTMLOListElement, top: number) => {
+  list.scrollTop = top;
+  act(() => {
+    list.dispatchEvent(new Event("scroll"));
+  });
+};
+
+const rows = (n: number) =>
+  Array.from({ length: n }, (_, index) =>
+    action({ id: `a${index + 1}`, detail: `pnpm test --run ${index + 1}`, startedAt: 0 }),
+  );
+
 describe("the action trace while a run updates", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -220,34 +248,6 @@ describe("the action trace while a run updates", () => {
       root.render(createElement(ActionList, { actions }));
     });
   };
-
-  // The scroller the ticket names: the list inside the actions fold.
-  const scroller = () => {
-    const list = document.querySelector<HTMLOListElement>("details[data-actions] > ol");
-    if (!list) throw new Error("the action trace is not on the page");
-    return list;
-  };
-
-  // happy-dom does no layout, so the box the browser would measure is stated
-  // plainly: this is where the trace overflows, and by how much.
-  const measure = (list: HTMLOListElement, scrollHeight: number, clientHeight: number) => {
-    Object.defineProperty(list, "scrollHeight", { value: scrollHeight, configurable: true });
-    Object.defineProperty(list, "clientHeight", { value: clientHeight, configurable: true });
-  };
-
-  // Where the person's own scrolling reaches the component: the position, then
-  // the scroll event a real wheel or trackpad would fire.
-  const scrollTo = (list: HTMLOListElement, top: number) => {
-    list.scrollTop = top;
-    act(() => {
-      list.dispatchEvent(new Event("scroll"));
-    });
-  };
-
-  const rows = (n: number) =>
-    Array.from({ length: n }, (_, index) =>
-      action({ id: `a${index + 1}`, detail: `pnpm test --run ${index + 1}`, startedAt: 0 }),
-    );
 
   it("keeps the newest row in view as actions are appended", () => {
     mount(rows(5));
