@@ -241,21 +241,27 @@ export function App() {
     return saved;
   };
 
-  // Proposals are not board state: they are read when Workflows opens, and
-  // applying one is the write that keeps the page and the stage in step.
+  // Proposals are not board state: the manager writes one after a run ends, so
+  // a page that is already open has to ask again. Poll while Workflows is the
+  // visible page; applying or dismissing filters the list locally.
   useEffect(() => {
     if (!token || page !== "workflows") return;
     let live = true;
-    api
-      .workflowSuggestions("in_progress")
-      .then((loaded) => {
-        if (live) setSuggestions(loaded);
-      })
-      .catch(() => {
-        // A missing proposal list is an empty one; the editor still works.
-      });
+    const load = () => {
+      api
+        .workflowSuggestions("in_progress")
+        .then((loaded) => {
+          if (live) setSuggestions(loaded);
+        })
+        .catch(() => {
+          // A missing proposal list is an empty one; the editor still works.
+        });
+    };
+    load();
+    const timer = window.setInterval(load, 5_000);
     return () => {
       live = false;
+      window.clearInterval(timer);
     };
   }, [api, token, page]);
 
