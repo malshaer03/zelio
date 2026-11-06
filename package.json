@@ -34,6 +34,8 @@
     "zelio:login": "node dist/cli.js login",
     "zelio:logout": "node dist/cli.js logout",
     "test": "vitest run",
+    "test:fast": "vitest run --project fast",
+    "test:integration": "vitest run --project integration",
     "test:changed": "vitest run --changed --passWithNoTests",
     "verify:ui": "node scripts/verify-ui.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",

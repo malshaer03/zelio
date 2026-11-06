@@ -7,19 +7,26 @@ Run the smallest thing that proves the change.
 ```bash
 pnpm exec vitest run test/<the-test>.test.ts   # while iterating
 pnpm test:changed                              # tests affected by local changes
-pnpm test                                      # full suite, once before handoff
+pnpm test:fast                                 # in-memory routes and UI: seconds
+pnpm test:integration                          # git repos, processes, sockets
+pnpm test                                      # both, once before handoff
 ```
 
-The full suite runs files in parallel (Vitest's default). It drives real git
-repositories, worktrees, child processes, and 10ms polling windows. Waits use
-`vi.waitFor` with wall-clock timeouts and retries, so parallel files that starve
-the event loop still settle. Keep it that way: fixed-iteration polling loops
-shrink under load and flake.
+`test:fast` is the loop: in-memory routes and pure UI, about ten seconds. The
+integration files drive real git repositories, worktrees, child processes, and
+10ms polling windows — two minutes, and the only tier that breaks without a type
+error. They are listed in `vitest.config.ts`; a test that spawns a process or
+opens a port belongs there.
 
-Budget roughly 70–80 seconds for `pnpm test` once, not after every edit. If you
-are changing one area, run its test file directly: the UI-only files finish in
-milliseconds, while `agent-run`, `worktree`, and `merge-watch` are the slow
-integration files.
+Every wait is `vi.waitFor` with a wall-clock timeout and retries, so parallel
+files that starve the event loop still settle. Keep it that way: fixed-iteration
+polling loops shrink under load and flake, and no budget may be shorter than
+15 seconds — `vi.waitFor` defaults to one, which a loaded machine cannot promise
+a real run.
+
+GitHub Actions runs `pnpm check` on every pull request. That run is the arbiter,
+so budget roughly two minutes for `pnpm test` once before handoff, not after
+every edit.
 
 ## UI verification
 
