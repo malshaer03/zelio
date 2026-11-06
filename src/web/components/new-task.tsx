@@ -480,7 +480,15 @@ export function NewTaskDialog({
           </button>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        <div
+          className={cn(
+            "min-h-0 flex-1 overflow-y-auto px-4 py-3",
+            // The effort list opens upward into this space. An empty description
+            // would otherwise leave the dialog too short to show all seven rows
+            // without clipping the top of the list.
+            stage === "describe" && "min-h-[200px]",
+          )}
+        >
           {stage === "describe" && (
             <form
               onSubmit={(event) => {
@@ -700,9 +708,12 @@ export function NewTaskDialog({
               >
                 Quick
               </button>
-              <Hint>
+              {/* The footer is a row of controls, not a legend: Enter already
+                  starts the turn from inside the box, so the one line nobody
+                  can guess — the newline — is the only one worth spelling out. */}
+              <Hint className="whitespace-nowrap">
                 <CornerDownLeft className="size-3.5" />
-                Enter to start · Shift+Enter for a new line
+                Shift+Enter for a new line
               </Hint>
             </>
           )}
@@ -800,8 +811,12 @@ function heading(stage: WizardStage, cards: number): string {
   }
 }
 
-function Hint({ children }: { children: ReactNode }) {
-  return <span className="flex items-center gap-1.5 text-[11.5px] text-ink-faint">{children}</span>;
+function Hint({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <span className={cn("flex items-center gap-1.5 text-[11.5px] text-ink-faint", className)}>
+      {children}
+    </span>
+  );
 }
 
 /**
