@@ -103,7 +103,7 @@ function usage(): string {
     "  --root <dir>   repo the board belongs to (default: cwd)",
     "  --harness <cmd>  agent command to run (default: ZELIO_HARNESS or pi)",
     "  --planner-thinking <level>  planner thinking (default: high)",
-    "  --planner-budget <n>  tool calls a planning turn may make (default: 10; 0 turns it off)",
+    "  --planner-budget <n>  tool calls a planning turn may make (panel 10, new task 30; 0 off)",
     "  --demo         fill the board with sample tickets (dev only)",
     "  --keep-awake   keep the Mac awake while runs are live (macOS; closing the lid still",
     "                 sleeps the machine)",
