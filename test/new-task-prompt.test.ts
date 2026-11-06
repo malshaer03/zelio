@@ -91,6 +91,7 @@ describe("what the wizard's planner must not inherit", () => {
     expect(NEW_TASK_PROMPT).toContain("There is no earlier conversation");
     // The card is still due this turn, but only after the repo has been read.
     expect(NEW_TASK_PROMPT).toContain("Read first, then draft in this turn");
+    expect(NEW_TASK_PROMPT).toContain("Match the reading to the change");
     expect(NEW_TASK_PROMPT).not.toContain("Draft now, in this turn");
     // Work that already exists must not come back as a new card.
     expect(NEW_TASK_PROMPT).toContain("<board>");

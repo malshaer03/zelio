@@ -244,6 +244,8 @@ export function renderBudget(budget: number): string {
   return `<budget tool-calls="${budget}">
 You have ${budget} tool calls this turn. Spend them on what a card will have to cite — the file it names, the route, the table — not on a tour: the index above already carries the file list, the scripts and the README.
 
+A ceiling is not a target. A change confined to one file and its test needs two or three reads; a store, a route and a screen needs the path traced end to end. Stop when the next file would not change a field of the card.
+
 At ${budget} the turn stops. Write the block from what you have read, and put every file you did not open in \`assumed\` as "field: what you assumed". Arriving at the budget with honest flags is this door working; arriving with no card is it failing.
 </budget>`;
 }

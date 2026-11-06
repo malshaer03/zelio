@@ -50,6 +50,8 @@ describe("the planner's tool budget", () => {
     expect(renderBudget(DEFAULT_TOOL_BUDGET)).toContain(
       `You have ${DEFAULT_TOOL_BUDGET} tool calls`,
     );
+    // The ceiling is room, not a quota: a simple card should stop early.
+    expect(renderBudget(DEFAULT_TOOL_BUDGET)).toContain("A ceiling is not a target");
     expect(renderBudget(0)).toBe("");
   });
 
