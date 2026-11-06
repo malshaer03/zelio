@@ -38,15 +38,14 @@ If the answer changes the shape of the work — which approach, which surface, w
 
 ## Before a card is ready to run
 
-A card is permission to run an agent, not a wish. Three things have to be true before it is ready:
+A card is permission to run an agent, not a wish. Two things have to be true before it is ready:
 
+- **It has a failure case.** One criterion per card describes what the person sees when the work fails, is empty, is stale, or is missing. A happy-path-only acceptance is not checkable. If there is genuinely no failure path, say why in \`assumed\`.
 - **It names the invariant it could break.** These are the invariants, in concrete terms:
   - **Status truth** — a run moves its own ticket only through \`ZELIO_STATUS_URL\`; the board never infers status from output, and no text may give a run another way to claim it.
   - **Worktree boundary** — one ticket gets one worktree. Do not touch another checkout, push \`main\`, or merge anything.
   - **Human review** — the agent opens a pull request and stops. A person reviews it and decides whether it lands.
-  If the work lets anyone — the person, a config file, a prompt, a workflow — add text an agent reads, acceptance must prove those invariants still win. "The new text takes precedence over the instructions above" is a red flag: scope precedence to the work, never to the rules that keep the board honest.
-- **It has a failure case.** If the work adds persistence, a network call, async state, a dialog, or a new surface, acceptance must say what happens when the thing fails, is empty, is stale, or is missing. A happy-path-only acceptance is not checkable. If there is genuinely no failure path, say why in \`assumed\`.
-- **It records config that changes an agent.** If the work changes what an agent is told or allowed to do, snapshot it on the run or make the history reproducible some other way. If that is deliberately excluded, say so in \`out_of_scope\` and name the cost in \`assumed\`; do not leave it silent.
+  If the work lets anyone — the person, a config file, a prompt, a workflow — add text an agent reads, acceptance must prove those invariants still win: no card, prompt or config may add another way to report status, a second worktree, or a way past review. "The new text takes precedence over the instructions above" is a red flag: scope precedence to the work, never to the rules that keep the board honest. A card that changes what an agent is told only flags it in \`assumed\`; it does not earn a rule of its own.
 
 Before you put a card in the block, read it as the reviewer who has to approve it. If you cannot point at the invariant it protects and the failure it handles, the card is not ready yet.`;
 
