@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { crossesPanel, watchPushNudges } from "../src/cloud/push-nudge.js";
+import {
+  crossesPanel,
+  nudgeTitle,
+  watchPushNudges,
+  type PushNudge,
+} from "../src/cloud/push-nudge.js";
 import { ZelioDb } from "../src/db/db.js";
 import { STATES } from "../src/db/lifecycle.js";
 import { isColumnMove } from "../src/web/lib/notifications.js";
@@ -27,6 +32,46 @@ describe("panel crossings", () => {
 });
 
 describe("watchPushNudges", () => {
+  it("says which ticket moved and where from and to", () => {
+    const db = new ZelioDb(":memory:");
+    const ticket = newTicket(db, "Move me");
+    db.confirmTicket(ticket);
+    db.transition(ticket, "queued", { profile: "developer" });
+
+    const moves: PushNudge[] = [];
+    watchPushNudges(db, (move) => moves.push(move));
+
+    db.transition(ticket, "in_progress");
+    db.transition(ticket, "review");
+    expect(moves).toHaveLength(2);
+    expect(moves[0]).toEqual({ title: "Move me", from: "queued", to: "in_progress" });
+    expect(moves[1]).toEqual({ title: "Move me", from: "in_progress", to: "review" });
+  });
+
+  it("clips a long title to one line and leaves a 60-character one alone", () => {
+    const db = new ZelioDb(":memory:");
+    const long = newTicket(db, "L".repeat(61));
+    const exact = newTicket(db, "E".repeat(60));
+    const moves: PushNudge[] = [];
+    watchPushNudges(db, (move) => moves.push(move));
+
+    for (const ticket of [long, exact]) {
+      db.confirmTicket(ticket);
+      db.transition(ticket, "queued", { profile: "developer" });
+    }
+    // proposed → todo → queued stays in the To Do panel: no nudge either time.
+    expect(moves).toEqual([]);
+
+    for (const ticket of [long, exact]) db.transition(ticket, "in_progress");
+    expect(moves.map((move) => move.title)).toEqual([`${"L".repeat(59)}…`, "E".repeat(60)]);
+  });
+
+  it("nudgeTitle keeps 60 characters and clips 61", () => {
+    expect(nudgeTitle("A".repeat(60))).toBe("A".repeat(60));
+    expect(nudgeTitle("A".repeat(61))).toBe(`${"A".repeat(59)}…`);
+    expect(nudgeTitle("A".repeat(61))).toHaveLength(60);
+  });
+
   it("nudges only when a card crosses a panel", () => {
     const db = new ZelioDb(":memory:");
     const ticket = newTicket(db);

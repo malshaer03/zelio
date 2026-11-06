@@ -452,17 +452,25 @@ describe("tunnel transport", () => {
 });
 
 describe("background push nudges", () => {
-  it("sends one content-free frame next to the revision tick", () => {
+  it("sends one frame naming the ticket and both states, next to the revision tick", () => {
     const { app } = setup();
     const { client, sockets } = tunnel(app);
     client.start();
     sockets[0]?.open();
 
-    client.nudge();
+    client.nudge({ title: "Move me", from: "in_progress", to: "review" });
 
     const frame = sockets[0]?.sent.find((item) => item.t === "nudge");
-    expect(frame).toMatchObject({ t: "nudge", at: expect.any(Number) });
-    expect(Object.keys(frame ?? {}).toSorted()).toEqual(["at", "t"]);
+    expect(frame).toEqual({
+      t: "nudge",
+      at: expect.any(Number),
+      title: "Move me",
+      from: "in_progress",
+      to: "review",
+    });
+    // The old keys survive: a cloud that ignores title/from/to still sends
+    // today's notification.
+    expect(Object.keys(frame ?? {}).toSorted()).toEqual(["at", "from", "t", "title", "to"]);
     client.stop();
   });
 });

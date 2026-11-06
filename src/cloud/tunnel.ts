@@ -1,6 +1,7 @@
 import WebSocket from "ws";
 
 import { markTunnelRequest, tunnelAllows, tunnelPathname } from "../server/principal.js";
+import type { PushNudge } from "./push-nudge.js";
 
 /**
  * The Mac side of the tunnel.
@@ -72,8 +73,12 @@ export interface TunnelClient {
   stop(): void;
   /** A content-free board tick. The DO relays it; the phone refetches. */
   notifyChange(rev: number): void;
-  /** A content-free "a card moved" hint. Lost while offline; never queued. */
-  nudge(): void;
+  /**
+   * "A card moved" for background push: the ticket's title plus the state it
+   * left and the state it entered. The title is already clipped to one line.
+   * Lost while offline; never queued.
+   */
+  nudge(move: PushNudge): void;
   /** Registers a one-time pairing code with the DO. False means not connected. */
   announcePair(code: string, expiresAt: number): boolean;
   connected(): boolean;
@@ -468,8 +473,10 @@ export function createTunnelClient(options: TunnelClientOptions): TunnelClient {
       send({ t: "rev", n: rev, at: now() });
     },
 
-    nudge() {
-      send({ t: "nudge", at: now() });
+    nudge(move) {
+      // The old keys stay first and whole: a cloud that predates this frame
+      // ignores the new ones and still sends today's notification.
+      send({ t: "nudge", at: now(), title: move.title, from: move.from, to: move.to });
     },
 
     announcePair(code, expiresAt) {
