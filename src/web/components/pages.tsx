@@ -22,7 +22,7 @@ import {
 import { hasWorkflow, WORKFLOW_STAGES, type StageWorkflow } from "../../run/workflow.js";
 import type { AgentProfile, RepoStatus, createApi } from "../lib/api";
 import { THINKING_LEVELS } from "../../run/thinking.js";
-import { cn } from "../lib/utils";
+import { cn, formatRunCost } from "../lib/utils";
 
 /** The level's id is what saves; the label and dot are only the closed state. */
 function thinkingLabel(level: string): string {
@@ -284,11 +284,12 @@ export function ProjectsPage({
 
 export function InsightsPage({ api }: { api: ReturnType<typeof createApi> }) {
   /**
-   * The token tile is the one number this page measures today. A failed read
-   * leaves it at "—" with the reason beside it: a board that is unreachable
-   * must not look like a board that spent nothing.
+   * The spend tile is the one number this page measures today: what every run
+   * on this board cost, in dollars. A failed read leaves it at "—" with the
+   * reason beside it: a board that is unreachable must not look like a board
+   * that spent nothing.
    */
-  const [tokens, setTokens] = useState<number | null>(null);
+  const [spend, setSpend] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -297,12 +298,12 @@ export function InsightsPage({ api }: { api: ReturnType<typeof createApi> }) {
       .metrics()
       .then((metrics) => {
         if (!live) return;
-        setTokens(metrics.tokens.total);
+        setSpend(metrics.cost);
         setError(null);
       })
       .catch((cause: unknown) => {
         if (!live) return;
-        setTokens(null);
+        setSpend(null);
         setError(cause instanceof Error ? cause.message : "could not load insights");
       });
     return () => {
@@ -314,11 +315,7 @@ export function InsightsPage({ api }: { api: ReturnType<typeof createApi> }) {
     ["Planner p50", "Median turn", "—"],
     ["Planner p90", "Slow turn", "—"],
     ["Runs", "Recent tickets", "—"],
-    [
-      "Tokens",
-      "Input and output, summed over runs",
-      tokens === null ? "—" : tokens.toLocaleString(),
-    ],
+    ["Spend", "Dollars, summed over runs", spend === null ? "—" : formatRunCost(spend)],
   ];
 
   return (

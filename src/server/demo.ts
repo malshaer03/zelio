@@ -76,6 +76,7 @@ export function seedDemoBoard(db: ZelioDb): void {
     type: "done",
     text: "Backoff and the dead-letter table are in. Tests cover the 500 path.",
   });
+  pricedRun(db, webhooks.id, { tokens: 18_400, cost: 1.25 });
 
   // Done, merged.
   const readme = db.createTicket(
@@ -91,6 +92,7 @@ export function seedDemoBoard(db: ZelioDb): void {
   db.transition(readme.id, "in_progress");
   db.transition(readme.id, "review");
   db.transition(readme.id, "done");
+  pricedRun(db, readme.id, { tokens: 9_200, cost: 0.48 });
 
   // Todo, confirmed and waiting for a slot.
   const shortcuts = db.createTicket(
@@ -102,6 +104,7 @@ export function seedDemoBoard(db: ZelioDb): void {
     ),
   );
   db.confirmTicket(shortcuts.id);
+  pricedRun(db, shortcuts.id, { tokens: 7_800, cost: 0.21 });
 
   const columns = db.createTicket(
     spec(
@@ -112,6 +115,10 @@ export function seedDemoBoard(db: ZelioDb): void {
     ),
   );
   db.confirmTicket(columns.id);
+  // Two runs on one card, so the board's summed spend has something honest to
+  // add up (0.30 + 0.12) without pretending a demo agent is still working.
+  pricedRun(db, columns.id, { tokens: 12_400, cost: 0.3 });
+  pricedRun(db, columns.id, { tokens: 5_600, cost: 0.12 });
 
   // Draft: spec incomplete, so the gate refuses it. Exactly what a half-written
   // `+ Add Task` card looks like.
@@ -121,4 +128,22 @@ export function seedDemoBoard(db: ZelioDb): void {
   });
 
   db.createTicket({ title: "Add email digests" });
+}
+
+/**
+ * A finished run with a price. Demo data is the only surface where a board can
+ * be looked at with real numbers, so the spend tiles have a number to show.
+ */
+function pricedRun(db: ZelioDb, ticketId: string, usage: { tokens: number; cost: number }): void {
+  const run = db.startAgentRun(ticketId);
+  db.finishAgentRun(run.id, {
+    state: "completed",
+    exit_code: 0,
+    git_status: "",
+    git_diff: null,
+    error: null,
+    input_tokens: usage.tokens,
+    output_tokens: 0,
+    cost: usage.cost,
+  });
 }

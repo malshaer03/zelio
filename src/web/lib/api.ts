@@ -89,6 +89,8 @@ export interface AgentRunRecord {
   error: string | null;
   input_tokens: number | null;
   output_tokens: number | null;
+  /** What the harness priced the run at. Null means it reported no price. */
+  cost: number | null;
 }
 
 /** The Insights tile's one real number, plus the run counts it is made of. */
@@ -197,6 +199,8 @@ export interface Snapshot {
   rev: number;
   tickets: Ticket[];
   runs: Record<string, AgentRunRecord | null>;
+  /** Every ticket's summed spend across its runs, keyed by ticket id. */
+  costs: Record<string, number>;
   turnStatus: TurnStatus | null;
   runStatuses: RunStatus[];
   serverTime: string;
@@ -320,8 +324,13 @@ function readRunWorkflow(value: unknown): WorkflowRunSummary | undefined {
   };
 }
 
-/** A live token total, accepted only when both halves are finite numbers. */
-function readRunTokens(value: unknown): { input: number; output: number } | undefined {
+/**
+ * A live usage total, accepted only when both token halves are finite numbers.
+ * The cost is optional and null when the harness priced nothing.
+ */
+function readRunTokens(
+  value: unknown,
+): { input: number; output: number; cost: number | null } | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const body = value as Record<string, unknown>;
   if (
@@ -332,7 +341,11 @@ function readRunTokens(value: unknown): { input: number; output: number } | unde
   ) {
     return undefined;
   }
-  return { input: body.input, output: body.output };
+  const cost =
+    typeof body.cost === "number" && Number.isFinite(body.cost) && body.cost >= 0
+      ? body.cost
+      : null;
+  return { input: body.input, output: body.output, cost };
 }
 
 export function readRunStatus(message: MessageEvent<string>): RunStatus | null {
@@ -651,23 +664,29 @@ export function createApi(token: string) {
      * once so a card can show its run's duration and cost unopened, and again
      * when a run finishes so the numbers are the finished ones.
      */
-    async latestRuns(): Promise<Record<string, AgentRunRecord | null>> {
+    async latestRuns(): Promise<{
+      runs: Record<string, AgentRunRecord | null>;
+      costs: Record<string, number>;
+    }> {
       const response = await fetch("/api/runs/latest", { headers });
       if (!response.ok)
         throw new BoardError(`could not load the runs (${response.status})`, response.status);
-      return ((await response.json()) as { runs: Record<string, AgentRunRecord | null> }).runs;
+      return (await response.json()) as {
+        runs: Record<string, AgentRunRecord | null>;
+        costs: Record<string, number>;
+      };
     },
 
     /**
-     * What the board has measured. The token total is the only tile Insights
-     * fills in today; the rest of the payload is unchanged.
+     * What the board has measured. Spend is the only tile Insights fills in
+     * today; the token total stays in the payload for any other reader.
      */
-    async metrics(): Promise<{ tokens: TokenTotals }> {
+    async metrics(): Promise<{ tokens: TokenTotals; cost: number | null }> {
       const response = await fetch("/api/metrics", { headers });
       if (!response.ok) {
         throw new BoardError(`could not load insights (${response.status})`, response.status);
       }
-      return (await response.json()) as { tokens: TokenTotals };
+      return (await response.json()) as { tokens: TokenTotals; cost: number | null };
     },
 
     /** The latest run diff, split into files with counts for the changes card. */

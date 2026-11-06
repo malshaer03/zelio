@@ -9,7 +9,7 @@ import {
   type State,
   type Ticket,
 } from "../lib/api";
-import { cn } from "../lib/utils";
+import { cn, formatRunCost } from "../lib/utils";
 import { RunActivity } from "./run-activity";
 import { Card } from "./ui/card";
 
@@ -93,7 +93,9 @@ function useRunClock(live: boolean): number {
 interface RunFacts {
   /** What the timer chip says on hover. */
   duration: string;
-  /** What the token chip says on hover. */
+  /** What the cost chip says: the ticket's whole spend, in dollars. */
+  cost: string;
+  /** The latest run's token columns, kept for any reader that still wants them. */
   tokens: string;
 }
 
@@ -103,13 +105,19 @@ interface RunFacts {
  * the latest stored row, so a finished run keeps its numbers after a reload.
  *
  * A missing number is never shown as zero: no run is "No run yet", a run the
- * harness reported no usage for is "Tokens not reported", and a stored run
- * with no end is "duration unknown".
+ * harness reported no usage for is "Tokens not reported", a run the harness
+ * priced nothing for is "Cost not reported", and a stored run with no end is
+ * "duration unknown".
+ *
+ * `totalCost` is the ticket's spend summed over every run it has. The card is
+ * about the ticket, so that is what its cost chip says; the stored row answers
+ * only when the board has not sent a total yet.
  */
 export function runFacts(
   run: RunStatus | undefined,
   record: AgentRunRecord | undefined,
   now = Date.now(),
+  totalCost: number | null = null,
 ): RunFacts {
   const live = run?.phase === "running";
   // A record from an earlier attempt must not answer for the attempt in flight.
@@ -144,13 +152,26 @@ export function runFacts(
     tokens = "No run yet";
   }
 
-  return { duration, tokens };
+  let cost: string;
+  const reported = totalCost ?? (live ? run.tokens?.cost : stored?.cost);
+  if (typeof reported === "number") {
+    cost = formatRunCost(reported);
+  } else if (live) {
+    cost = "Cost not reported yet";
+  } else if (stored || run) {
+    cost = "Cost not reported";
+  } else {
+    cost = "No run yet";
+  }
+
+  return { duration, tokens, cost };
 }
 
 export function TicketCard({
   ticket,
   run,
   runRecord,
+  runCost,
   comments = [],
   onOpen,
   onMove,
@@ -159,6 +180,8 @@ export function TicketCard({
   run?: RunStatus;
   /** The ticket's latest stored run, read board-wide, so the chips need no click. */
   runRecord?: AgentRunRecord | null;
+  /** The ticket's spend summed over every run it has, read board-wide. */
+  runCost?: number | null;
   comments?: Comment[];
   onOpen?: () => void;
   onMove?: (to: State) => void;
@@ -168,7 +191,7 @@ export function TicketCard({
   const blocked = ticket.state === "blocked" && Boolean(ticket.blocker_reason);
   const live = run?.phase === "running";
   const now = useRunClock(Boolean(live));
-  const facts = runFacts(run, runRecord ?? undefined, now);
+  const facts = runFacts(run, runRecord ?? undefined, now, runCost ?? null);
 
   return (
     <Card
@@ -199,7 +222,7 @@ export function TicketCard({
         <MetaChip title={facts.duration} chip="timer">
           <Timer className="size-[18px]" strokeWidth={1.8} />
         </MetaChip>
-        <MetaChip title={facts.tokens} chip="tokens">
+        <MetaChip title={facts.cost} chip="cost">
           <Coins className="size-[18px]" strokeWidth={1.8} />
         </MetaChip>
         <MetaChip title={`Created ${createdLabel(ticket.created_at)}`} chip="created">
