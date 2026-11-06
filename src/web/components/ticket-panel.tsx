@@ -284,6 +284,8 @@ export interface TicketPanelProps {
   canDelete?: boolean;
   /** Tests can choose the first rail tab. */
   initialRail?: RailTab;
+  /** Where a manager suggestion goes to be applied. Absent in tests. */
+  onOpenWorkflows?: () => void;
 }
 
 /**
@@ -339,6 +341,7 @@ export function TicketPanel({
   canDelete = true,
   onClose,
   initialRail,
+  onOpenWorkflows,
 }: TicketPanelProps) {
   const column = columnForState(ticket.state);
   const [rail, setRail] = useState<RailTab>(
@@ -460,6 +463,7 @@ export function TicketPanel({
           canWrite={canWrite}
           canDelete={canDelete}
           ticket={ticket}
+          onOpenWorkflows={onOpenWorkflows}
         />
       </div>
     </div>
@@ -1046,6 +1050,7 @@ function TicketRail({
   canWrite = true,
   canDelete = true,
   ticket,
+  onOpenWorkflows,
 }: {
   rail: RailTab;
   onRail: (rail: RailTab) => void;
@@ -1060,6 +1065,7 @@ function TicketRail({
   canWrite?: boolean;
   canDelete?: boolean;
   ticket: Ticket;
+  onOpenWorkflows?: () => void;
 }) {
   const conversationCount = comments.filter(isConversation).length;
   const activityCount = comments.length - conversationCount;
@@ -1141,7 +1147,12 @@ function TicketRail({
               />
             )}
             {rail === "activity" && (
-              <ActivityRail comments={comments} run={run} runRecord={runRecord} />
+              <ActivityRail
+                comments={comments}
+                run={run}
+                runRecord={runRecord}
+                onOpenWorkflows={onOpenWorkflows}
+              />
             )}
             {rail === "spec" && (
               <div className="px-4 py-4">
@@ -1405,10 +1416,12 @@ function ActivityRail({
   comments,
   run,
   runRecord,
+  onOpenWorkflows,
 }: {
   comments: Comment[];
   run?: RunStatus;
   runRecord?: AgentRunRecord | null;
+  onOpenWorkflows?: () => void;
 }) {
   const events = comments.filter((comment) => !isConversation(comment));
   const cost = runCost(run, runRecord);
@@ -1432,9 +1445,26 @@ function ActivityRail({
         {events.length === 0 ? (
           <p className="px-1 py-6 text-center text-[12px] text-ink-faint">No activity yet.</p>
         ) : (
-          events.map((comment) => (
-            <CommentPreview key={comment.id} comment={comment} compact={false} />
-          ))
+          events.map((comment) => {
+            // The manager's proposal is a pointer, not config: the button is
+            // the only action here, and it goes to the place that owns it.
+            const suggestion =
+              comment.author === "manager" && comment.text.startsWith("Workflow suggestion");
+            return (
+              <div key={comment.id}>
+                <CommentPreview comment={comment} compact={false} />
+                {suggestion && onOpenWorkflows && (
+                  <button
+                    type="button"
+                    onClick={onOpenWorkflows}
+                    className="mt-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] font-medium text-ink-soft hover:bg-muted"
+                  >
+                    View in Workflows
+                  </button>
+                )}
+              </div>
+            );
+          })
         )}
       </section>
     </div>

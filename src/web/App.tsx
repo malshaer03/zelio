@@ -740,6 +740,10 @@ export function App() {
               setSelectedTicketId((current) => (current === id ? null : current));
             }}
             onClose={() => setSelectedTicketId(null)}
+            onOpenWorkflows={() => {
+              setSelectedTicketId(null);
+              navigate("workflows");
+            }}
           />
         )}
       </div>
