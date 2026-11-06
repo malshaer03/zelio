@@ -12,6 +12,13 @@ import type {
 import { attachmentPaths } from "../attachments.js";
 import type { RepoIndex } from "../repo/index.js";
 import { PROFILES, type AgentProfile, type ProfilePatch } from "../run/profiles.js";
+import {
+  asMaxAgents,
+  asPlannerThinking,
+  DEFAULT_MAX_AGENTS,
+  DEFAULT_PLANNER_THINKING,
+  type BoardSettings,
+} from "../run/settings.js";
 import { parseThinkingLevel } from "../run/thinking.js";
 import {
   emptyWorkflow,
@@ -1465,6 +1472,45 @@ export class ZelioDb {
       cards: Number(row.cards),
       started_at: String(row.started_at),
     }));
+  }
+
+  /**
+   * The board-wide knobs, with typed defaults. A malformed stored value falls
+   * back instead of taking the board down; the API refuses malformed writes.
+   */
+  getBoardSettings(): BoardSettings {
+    const maxAgents = this.metaValue("max_agents");
+    const plannerThinking = this.metaValue("planner_thinking");
+    return {
+      maxAgents: asMaxAgents(maxAgents) ?? DEFAULT_MAX_AGENTS,
+      plannerThinking: asPlannerThinking(plannerThinking) ?? DEFAULT_PLANNER_THINKING,
+    };
+  }
+
+  setBoardSettings(patch: Partial<BoardSettings>): BoardSettings {
+    if (patch.maxAgents !== undefined) {
+      this.writeMeta("max_agents", String(patch.maxAgents));
+    }
+    if (patch.plannerThinking !== undefined) {
+      this.writeMeta("planner_thinking", patch.plannerThinking);
+    }
+    return this.getBoardSettings();
+  }
+
+  private metaValue(key: string): string | null {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as
+      | { value?: unknown }
+      | undefined;
+    return typeof row?.value === "string" ? row.value : null;
+  }
+
+  private writeMeta(key: string, value: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO meta (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .run(key, value);
   }
 
   /**

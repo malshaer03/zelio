@@ -23,7 +23,13 @@ import {
 } from "lucide-react";
 
 import { hasWorkflow, WORKFLOW_STAGES, type StageWorkflow } from "../../run/workflow.js";
-import type { AgentProfile, RepoStatus, WorkflowSuggestion, createApi } from "../lib/api";
+import type {
+  AgentProfile,
+  BoardSettings,
+  RepoStatus,
+  WorkflowSuggestion,
+  createApi,
+} from "../lib/api";
 import { THINKING_LEVELS } from "../../run/thinking.js";
 import { useTheme, type Theme } from "../lib/theme";
 import { cn, formatRunCost } from "../lib/utils";
@@ -1065,20 +1071,43 @@ const THEME_OPTIONS: {
   },
 ];
 
-export function SettingsPage() {
+export function SettingsPage({
+  api,
+  settings,
+  onSettings,
+}: {
+  api: ReturnType<typeof createApi>;
+  settings: BoardSettings | null;
+  onSettings: (settings: BoardSettings) => void;
+}) {
   const [theme, setTheme] = useTheme();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async (patch: Partial<BoardSettings>) => {
+    setSaving(true);
+    setError(null);
+    try {
+      onSettings(await api.saveSettings(patch));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "could not save settings");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <PageShell
       eyebrow="Settings"
       title="Board settings"
-      description="Theme, notifications, run limits, and the one destructive action that needs a terminal."
+      description="Theme, notifications, planner effort, run limits, and the one destructive action that needs a terminal."
     >
       <div className="rounded-xl border border-warning-line bg-warning-soft px-4 py-3 text-[12.5px] text-warning-ink">
-        The notification and run controls are a preview. The theme is saved on this device; the rest
-        stays local to this page.
+        Theme is saved on this device. Planner effort and run limits are saved on the board; the
+        notification controls are still a preview.
       </div>
 
+      {error && <p className="mt-3 text-[12px] text-danger-ink">{error}</p>}
       <div className="mt-4 space-y-4">
         <section className="rounded-2xl border border-line bg-surface p-5" data-settings-theme="">
           <h2 className="text-[14px] font-semibold text-ink">Theme</h2>
@@ -1142,12 +1171,58 @@ export function SettingsPage() {
           </div>
         </section>
 
+        <section className="rounded-2xl border border-line bg-surface p-5" data-settings-planner="">
+          <h2 className="text-[14px] font-semibold text-ink">Planner</h2>
+          <p className="mt-1 text-[12.5px] text-ink-soft">
+            The default effort for planning turns. A new-task capture can override it for that
+            description without changing this.
+          </p>
+          <label className="mt-4 flex items-center justify-between gap-4">
+            <span className="text-[12.5px] text-ink-soft">Thinking</span>
+            <select
+              value={settings?.plannerThinking ?? "high"}
+              disabled={saving}
+              onChange={(event) =>
+                void save({
+                  plannerThinking: event.currentTarget.value as BoardSettings["plannerThinking"],
+                })
+              }
+              aria-label="Planner thinking"
+              className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12.5px] font-medium text-ink disabled:opacity-40"
+            >
+              {THINKING_LEVELS.map((level) => (
+                <option key={level} value={level}>
+                  {thinkingLabel(level)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </section>
+
         <section className="rounded-2xl border border-line bg-surface p-5">
           <h2 className="text-[14px] font-semibold text-ink">Agent runs</h2>
+          <p className="mt-1 text-[12.5px] text-ink-soft">
+            Board-wide. Applies to the next allocation; agents already running are not stopped.
+          </p>
+          <label className="mt-4 flex items-center justify-between gap-4">
+            <span className="text-[12.5px] text-ink-soft">Concurrent runs</span>
+            <select
+              value={settings?.maxAgents ?? 2}
+              disabled={saving}
+              onChange={(event) => void save({ maxAgents: Number(event.currentTarget.value) })}
+              aria-label="Concurrent runs"
+              className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12.5px] font-medium text-ink disabled:opacity-40"
+            >
+              {[2, 3, 4, 5, 6].map((count) => (
+                <option key={count} value={count}>
+                  {count}
+                </option>
+              ))}
+            </select>
+          </label>
           <dl className="mt-4 divide-y divide-line">
             {[
               ["Harness", "pi"],
-              ["Concurrent runs", "2"],
               ["Retry a stalled run", "Once, in the same worktree"],
             ].map(([label, value]) => (
               <div key={label} className="flex items-center justify-between gap-4 py-2.5">

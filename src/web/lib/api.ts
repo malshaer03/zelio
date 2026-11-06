@@ -3,12 +3,15 @@ import type { DiffFile, DiffSummary } from "../../run/diff.js";
 import type { Conversation, DraftCard, PlanAnswer, TurnStatus } from "../../orchestrator/types.js";
 import type { ActionState, AgentAction, RunStatus } from "../../run/types.js";
 import type { StageWorkflow, WorkflowRunSummary, WorkflowStage } from "../../run/workflow.js";
+import type { BoardSettings } from "../../run/settings.js";
+import type { ThinkingLevel } from "../../run/thinking.js";
 import type { VoiceStatus } from "../../voice/whisper.js";
 
 export type {
   ActionState,
   AgentAction,
   AgentProfile,
+  BoardSettings,
   DiffFile,
   DiffSummary,
   RunStatus,
@@ -721,6 +724,30 @@ export function createApi(token: string) {
       return ((await response.json()) as { profiles: AgentProfile[] }).profiles;
     },
 
+    /** Board-scoped settings: allocator ceiling and planner default thinking. */
+    async settings(): Promise<BoardSettings> {
+      const response = await fetch("/api/settings", { headers });
+      if (!response.ok)
+        throw new BoardError(`could not load settings (${response.status})`, response.status);
+      return ((await response.json()) as { settings: BoardSettings }).settings;
+    },
+
+    async saveSettings(patch: Partial<BoardSettings>): Promise<BoardSettings> {
+      const response = await write("/api/settings", {
+        method: "PUT",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not save settings (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { settings: BoardSettings }).settings;
+    },
+
     /** The standing instructions saved per stage. A missing stage is the empty one. */
     async workflows(): Promise<Partial<Record<WorkflowStage, StageWorkflow>>> {
       const response = await fetch("/api/workflows", { headers });
@@ -989,7 +1016,11 @@ export function createApi(token: string) {
      * planner, so the card it returns still has to pass the spec gate before
      * anything runs.
      */
-    async newTask(text: string, attachments: string[] = []): Promise<Conversation> {
+    async newTask(
+      text: string,
+      attachments: string[] = [],
+      thinking?: ThinkingLevel,
+    ): Promise<Conversation> {
       const response = await write(
         "/api/orchestrator/intent",
         {
@@ -998,6 +1029,7 @@ export function createApi(token: string) {
           body: JSON.stringify({
             text: text.trim(),
             ...(attachments.length > 0 ? { attachments } : {}),
+            ...(thinking ? { thinking } : {}),
           }),
         },
         180_000,
@@ -1019,6 +1051,7 @@ export function createApi(token: string) {
       answers?: PlanAnswer[],
       conversationId?: string,
       attachments: string[] = [],
+      thinking?: ThinkingLevel,
     ): Promise<Conversation> {
       const response = await write(
         "/api/orchestrator/messages",
@@ -1034,6 +1067,7 @@ export function createApi(token: string) {
             // Sent again on every wizard turn: the planner is a fresh process each
             // time, and the screenshots are still the reference.
             ...(attachments.length > 0 ? { attachments } : {}),
+            ...(thinking ? { thinking } : {}),
           }),
         },
         180_000,

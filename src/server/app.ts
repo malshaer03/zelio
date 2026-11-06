@@ -72,6 +72,7 @@ import {
 } from "../run/prompt.js";
 import { listAgentModels } from "../run/models.js";
 import { profileFor, type ProfilePatch } from "../run/profiles.js";
+import { asMaxAgents, asPlannerThinking, type BoardSettings } from "../run/settings.js";
 import { parseThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "../run/thinking.js";
 import type { AgentRuntime, RunStatus } from "../run/types.js";
 import {
@@ -278,6 +279,12 @@ function asAnswers(value: unknown): PlanAnswer[] {
   return answers;
 }
 
+/** Absent is `undefined`; present but invalid is `null`, so a route can refuse it. */
+function asThinking(value: unknown): ThinkingLevel | null | undefined {
+  if (value === undefined) return undefined;
+  return typeof value === "string" ? (parseThinkingLevel(value) ?? null) : null;
+}
+
 /**
  * An answer is resolved against the questions the person was actually looking
  * at. The model sees the same lines in their turn, but the cards get the record
@@ -353,7 +360,12 @@ export function createApp({
   const build = buildOption?.trim() || process.env.ZELIO_BUILD_HASH?.trim() || "dev";
   const voice = voiceOverride ?? createVoice();
   const root = repoRoot ?? process.cwd();
-  const maxConcurrentRuns = maxRunning ?? 2;
+  // Config, not a constant: the person can raise the ceiling while the board
+  // runs. An explicit option (tests, a future CLI flag) still wins.
+  const maxConcurrentRuns = () => maxRunning ?? db.getBoardSettings().maxAgents;
+  // Likewise for the planner: a CLI flag beats the saved choice; the saved
+  // choice beats the runtime's env/default.
+  const plannerThinkingForTurn = () => plannerThinking ?? db.getBoardSettings().plannerThinking;
   const prepareOverride = prepare ?? prepareTicket;
 
   // One planning run at a time. Two in flight would cost twice and race on
@@ -444,7 +456,7 @@ export function createApp({
     resolveConflict: async (ticket, conflict) => {
       // A repair is a run like any other: it waits for a slot rather than
       // overfilling the board. `null` asks the watcher to try on a later pass.
-      if (runs.isRunning(ticket.id) || runs.runningCount() >= maxConcurrentRuns) return null;
+      if (runs.isRunning(ticket.id) || runs.runningCount() >= maxConcurrentRuns()) return null;
 
       let worktree: Worktree;
       try {
@@ -588,7 +600,7 @@ export function createApp({
 
     const queued = db.listTickets().filter((ticket) => ticket.state === "queued");
     for (const ticket of queued) {
-      if (runs.runningCount() >= maxConcurrentRuns) return;
+      if (runs.runningCount() >= maxConcurrentRuns()) return;
       if (runs.isRunning(ticket.id)) continue;
       try {
         // Slots are filled in board order; parallel checkout creation would make
@@ -643,7 +655,7 @@ export function createApp({
       note(`@${name} is already working on this ticket; the mention is saved as a comment.`);
       return;
     }
-    if (runs.runningCount() >= maxConcurrentRuns) {
+    if (runs.runningCount() >= maxConcurrentRuns()) {
       note(`All agent slots are busy; @${name} has not started yet.`);
       return;
     }
@@ -753,6 +765,7 @@ export function createApp({
       onStats?: (stats: TurnStats) => void,
       attachments: string[] = [],
       images: AttachmentImage[] = [],
+      thinking?: ThinkingLevel,
     ) =>
       runOrchestrator({
         repoRoot: root,
@@ -767,7 +780,7 @@ export function createApp({
         attachments,
         images,
         command: harness,
-        thinking: plannerThinking,
+        thinking: thinking ?? plannerThinkingForTurn(),
         budget: plannerToolBudget,
         // The planner and the run it writes for must agree on what "done" means;
         // otherwise every ticket it drafts asks for a check the run will skip.
@@ -794,7 +807,7 @@ export function createApp({
             priorSummary: request.priorSummary,
             command: harness,
             timeoutMs: summaryTimeoutMs,
-            thinking: plannerThinking,
+            thinking: plannerThinkingForTurn(),
             onStatus: request.onStatus,
           }));
 
@@ -890,6 +903,37 @@ export function createApp({
   });
 
   app.get("/api/health", (c) => c.json({ ok: true, columns: BOARD_COLUMNS }));
+
+  /**
+   * Board-scoped settings. They are read by the server on every allocation and
+   * planner turn, so a save takes effect without a restart.
+   */
+  app.get("/api/settings", (c) => c.json({ settings: db.getBoardSettings() }));
+
+  app.put("/api/settings", async (c) => {
+    const body = await c.req
+      .json<{ maxAgents?: unknown; plannerThinking?: unknown }>()
+      .catch(() => ({}) as { maxAgents?: unknown; plannerThinking?: unknown });
+
+    const patch: Partial<BoardSettings> = {};
+    if (body.maxAgents !== undefined) {
+      const maxAgents = asMaxAgents(body.maxAgents);
+      if (maxAgents === null) return c.json({ error: "maxAgents must be 2 through 6" }, 400);
+      patch.maxAgents = maxAgents;
+    }
+    if (body.plannerThinking !== undefined) {
+      const chosen = asPlannerThinking(body.plannerThinking);
+      if (!chosen) return c.json({ error: "unknown thinking level" }, 400);
+      patch.plannerThinking = chosen;
+    }
+    if (Object.keys(patch).length === 0) return c.json({ error: "nothing to save" }, 400);
+
+    const settings = db.setBoardSettings(patch);
+    // Raising the cap should start queued work now, not at the next unrelated
+    // event. Lowering it never kills a run; it only stops new ones.
+    if (patch.maxAgents !== undefined) void scheduleTickets();
+    return c.json({ settings });
+  });
 
   /**
    * The agent's own door to the board. It is authenticated by a per-run ticket
@@ -1489,6 +1533,11 @@ export function createApp({
       conversationId?: string;
       /** Screenshots the person attached, relative to the repo root. */
       attachments?: string[];
+      /**
+       * This turn's planner thinking, when the door let the person choose it.
+       * Absent means the board setting, then the CLI/env default.
+       */
+      thinking?: ThinkingLevel;
     } = {},
   ): Promise<Conversation> => {
     // Read before the turn takes the lock: a screenshot that vanished is this
@@ -1645,6 +1694,7 @@ export function createApp({
         },
         attachments,
         images,
+        options.thinking,
       );
       // Card identity is the server's, not the model's: the draft it just wrote
       // has to line up with the draft a person may already be editing.
@@ -1686,6 +1736,7 @@ export function createApp({
         answers?: unknown;
         conversationId?: unknown;
         attachments?: unknown;
+        thinking?: unknown;
       }>()
       .catch(
         () =>
@@ -1694,11 +1745,14 @@ export function createApp({
             answers?: unknown;
             conversationId?: unknown;
             attachments?: unknown;
+            thinking?: unknown;
           },
       );
     const text = typeof body.text === "string" ? body.text.trim() : "";
+    const thinking = asThinking(body.thinking);
 
     if (!text) return c.json({ error: "text is required" }, 400);
+    if (thinking === null) return c.json({ error: "unknown thinking level" }, 400);
     if (text.length > MAX_MESSAGE_CHARS) return c.json({ error: "message too long" }, 400);
     const attachments = attachmentPaths(body.attachments);
     if (!attachments) return c.json({ error: "those screenshots are not the board's" }, 400);
@@ -1709,6 +1763,7 @@ export function createApp({
           answers: asAnswers(body.answers),
           conversationId: asConversationId(body.conversationId),
           attachments,
+          thinking: thinking ?? undefined,
         }),
       });
     } catch (cause) {
@@ -1724,11 +1779,13 @@ export function createApp({
    */
   app.post("/api/orchestrator/intent", async (c) => {
     const body = await c.req
-      .json<{ text?: unknown; attachments?: unknown }>()
-      .catch(() => ({}) as { text?: unknown; attachments?: unknown });
+      .json<{ text?: unknown; attachments?: unknown; thinking?: unknown }>()
+      .catch(() => ({}) as { text?: unknown; attachments?: unknown; thinking?: unknown });
     const text = typeof body.text === "string" ? body.text.trim() : "";
+    const thinking = asThinking(body.thinking);
 
     if (!text) return c.json({ error: "a description is required" }, 400);
+    if (thinking === null) return c.json({ error: "unknown thinking level" }, 400);
     if (text.length > MAX_MESSAGE_CHARS) {
       return c.json({ error: "that description is too long" }, 400);
     }
@@ -1746,6 +1803,7 @@ export function createApp({
           mode: "new-task",
           conversationId: session.id,
           attachments,
+          thinking: thinking ?? undefined,
         }),
       });
     } catch (cause) {
@@ -1837,7 +1895,7 @@ export function createApp({
         );
       }
       if (runs.isRunning(id)) throw new RunAlreadyActiveError(id);
-      if (runs.runningCount() >= maxConcurrentRuns) {
+      if (runs.runningCount() >= maxConcurrentRuns()) {
         return c.json({ error: "all agent slots are busy; queue the ticket instead" }, 409);
       }
       worktree = await ensureWorktree(root, id);

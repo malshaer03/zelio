@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { SettingsPage } from "../src/web/components/pages.js";
+import type { createApi } from "../src/web/lib/api.js";
 import {
   applyTheme,
   initTheme,
@@ -75,10 +76,21 @@ describe("the saved theme", () => {
   });
 });
 
+const settingsPage = () =>
+  renderToStaticMarkup(
+    createElement(SettingsPage, {
+      api: {
+        saveSettings: async () => ({ maxAgents: 2, plannerThinking: "high" }),
+      } as unknown as ReturnType<typeof createApi>,
+      settings: { maxAgents: 2, plannerThinking: "high" },
+      onSettings: () => undefined,
+    }),
+  );
+
 describe("the Settings theme section", () => {
   it("offers exactly Light and Dark, with the current one marked", () => {
     localStorage.setItem(THEME_STORAGE_KEY, "dark");
-    const html = renderToStaticMarkup(createElement(SettingsPage));
+    const html = settingsPage();
 
     expect((html.match(/role="radio"/g) ?? []).length).toBe(2);
     expect(html).toContain('data-theme-option="light"');
@@ -95,7 +107,7 @@ describe("the Settings theme section", () => {
 
   it("marks Light when nothing valid was saved", () => {
     localStorage.setItem(THEME_STORAGE_KEY, "nonsense");
-    const html = renderToStaticMarkup(createElement(SettingsPage));
+    const html = settingsPage();
     const light = html.match(/<button[^>]*data-theme-option="light"[^>]*>/)?.[0] ?? "";
     const dark = html.match(/<button[^>]*data-theme-option="dark"[^>]*>/)?.[0] ?? "";
     expect(light).toContain('aria-checked="true"');

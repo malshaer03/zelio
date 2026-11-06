@@ -19,6 +19,7 @@ import type {
   TurnStatus,
 } from "../../orchestrator/types.js";
 import { MAX_ATTACHMENTS, MAX_MESSAGE_CHARS } from "../../limits.js";
+import type { ThinkingLevel } from "../../run/thinking.js";
 import { hasWorkflow, type StageWorkflow } from "../../run/workflow.js";
 import { checkSpecGaps } from "../lib/api";
 import { useBoardMode } from "../lib/board-mode";
@@ -34,6 +35,7 @@ import {
 import { isCoarsePointer } from "../lib/pointer";
 import { cn } from "../lib/utils";
 import type { Dictation } from "../lib/voice";
+import { ThinkingSlider } from "./thinking-slider";
 import { ActionList, TurnLine } from "./turn-line";
 import { VoiceButton } from "./voice-button";
 
@@ -88,6 +90,7 @@ export function NewTaskDialog({
   status,
   indexing,
   workflow,
+  defaultThinking = "high",
   onStart,
   onAnswer,
   onConfirm,
@@ -105,13 +108,16 @@ export function NewTaskDialog({
   indexing: boolean;
   /** The In Progress workflow the confirmed cards will run under. */
   workflow?: StageWorkflow;
+  /** The board's saved planner thinking, used as this capture's starting point. */
+  defaultThinking?: ThinkingLevel;
   /** One description in; the planner's first turn back, in its own session. */
-  onStart: (text: string, attachments: string[]) => Promise<TaskTurn>;
+  onStart: (text: string, attachments: string[], thinking: ThinkingLevel) => Promise<TaskTurn>;
   onAnswer: (
     session: string,
     text: string,
     answers: PlanAnswer[],
     attachments: string[],
+    thinking: ThinkingLevel,
   ) => Promise<TaskTurn>;
   onConfirm: (
     session: string,
@@ -130,6 +136,9 @@ export function NewTaskDialog({
 }) {
   const [stage, setStage] = useState<WizardStage>("describe");
   const [text, setText] = useState("");
+  // Capture-scoped, not a board default: the person can spend more or less on
+  // this one description without changing what the next wizard starts with.
+  const [thinking, setThinking] = useState<ThinkingLevel>(defaultThinking);
   /**
    * The conversation these turns belong to. It is not the panel's chat: the
    * questions this wizard asks never show up in the orchestrator transcript,
@@ -265,7 +274,7 @@ export function NewTaskDialog({
     setWorking(true);
     setLocal(null);
     try {
-      advance(await onStart(said, await uploadShots()), 0);
+      advance(await onStart(said, await uploadShots(), thinking), 0);
     } catch (cause) {
       setLocal(message(cause, "the planner could not start"));
     } finally {
@@ -285,7 +294,7 @@ export function NewTaskDialog({
     setLocal(null);
     try {
       const attachments = await uploadShots();
-      const first = await onStart(said, attachments);
+      const first = await onStart(said, attachments, thinking);
       const asked = first.plan?.questions ?? [];
       const recommendations = recommendedAnswers(asked);
       const turn =
@@ -295,6 +304,7 @@ export function NewTaskDialog({
               recommendations.text,
               recommendations.answers,
               uploaded.current,
+              thinking,
             )
           : first;
       const quickCards = turn.plan?.cards?.length ? turn.plan.cards : (first.plan?.cards ?? []);
@@ -321,7 +331,10 @@ export function NewTaskDialog({
     setWorking(true);
     setLocal(null);
     try {
-      advance(await onAnswer(session, payload.text, payload.answers, uploaded.current), round + 1);
+      advance(
+        await onAnswer(session, payload.text, payload.answers, uploaded.current, thinking),
+        round + 1,
+      );
     } catch (cause) {
       setLocal(message(cause, "the planner could not take that answer"));
     } finally {
@@ -635,6 +648,14 @@ export function NewTaskDialog({
               Mac offline. The draft is kept; starting is disabled.
             </span>
           ) : null}
+          {(stage === "describe" || stage === "questions") && (
+            <ThinkingSlider
+              value={thinking}
+              defaultValue={defaultThinking}
+              onChange={setThinking}
+              disabled={stuck}
+            />
+          )}
           {stage === "describe" && (
             <>
               <button

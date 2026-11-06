@@ -59,6 +59,19 @@ function post(app: ReturnType<typeof createApp>, path: string, token: string, bo
   });
 }
 
+function put(app: ReturnType<typeof createApp>, path: string, token: string, body: unknown) {
+  return app.request(`http://${HOST}${path}`, {
+    method: "PUT",
+    headers: {
+      host: HOST,
+      origin: ORIGIN,
+      "x-zelio-token": token,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+}
+
 function spec(title: string): NewTicket {
   return {
     title,
@@ -227,5 +240,43 @@ describe("allocating ticket runs", () => {
     // Drain the two still-active runs so the test leaves no unfinished work.
     await transition(app, token, second.id, { to: "cancelled" });
     await transition(app, token, fourth.id, { to: "cancelled" });
+    // Four worktrees and a queue under parallel files need more than the
+    // default 30s before the wait itself becomes the failure.
+  }, 60_000);
+
+  it("starts queued work when the saved cap is raised", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const control = controlledRuntime();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot: repo(),
+      runtime: control.runtime,
+      mergePollMs: 0,
+    });
+
+    const cards = ["One", "Two", "Three"].map((name) => ticket(db, name));
+    for (const card of cards) {
+      // oxlint-disable-next-line no-await-in-loop
+      await confirm(app, token, card.id);
+    }
+    expect(control.spawned).toHaveLength(2);
+    expect(db.getTicket(cards[2]!.id)?.state).toBe("queued");
+
+    // The save itself asks the allocator for another pass; no unrelated event
+    // is needed to start the card that was waiting on the old ceiling.
+    expect((await put(app, "/api/settings", token, { maxAgents: 3 })).status).toBe(200);
+    await waitFor(
+      () => db.getTicket(cards[2]!.id)?.state === "in_progress",
+      "the queued card to start after the cap rose",
+    );
+    expect(control.spawned).toHaveLength(3);
+
+    for (const card of cards) {
+      // oxlint-disable-next-line no-await-in-loop
+      await transition(app, token, card.id, { to: "cancelled" });
+    }
   });
 });

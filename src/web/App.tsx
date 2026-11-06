@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronsLeft } from "lucide-react";
 import type { ChatMessage, DraftCard, Plan, PlanAnswer } from "../orchestrator/types.js";
+import type { ThinkingLevel } from "../run/thinking.js";
 import {
   emptyWorkflow,
   hasWorkflow,
@@ -12,6 +13,7 @@ import {
   createApi,
   readToken,
   type AgentProfile,
+  type BoardSettings,
   type DiffSummary,
   type RepoStatus,
   type State,
@@ -127,6 +129,8 @@ export function App() {
   const [workflows, setWorkflows] = useState<Partial<Record<WorkflowStage, StageWorkflow>>>({});
   /** Manager proposals waiting for a person, newest first. */
   const [suggestions, setSuggestions] = useState<WorkflowSuggestion[]>([]);
+  /** Board-scoped settings; absent until the first read lands. */
+  const [settings, setSettings] = useState<BoardSettings | null>(null);
   const [workflowStage, setWorkflowStage] = useState<WorkflowStage | null>(null);
 
   useEffect(() => {
@@ -219,6 +223,24 @@ export function App() {
       })
       .catch(() => {
         // An empty map is the board default; saving surfaces the real error.
+      });
+    return () => {
+      live = false;
+    };
+  }, [api, token]);
+
+  // Settings are read once; the Settings page writes through the same slot, so
+  // the next wizard opens with the saved planner default.
+  useEffect(() => {
+    if (!token) return;
+    let live = true;
+    api
+      .settings()
+      .then((loaded) => {
+        if (live) setSettings(loaded);
+      })
+      .catch(() => {
+        // Defaults on the server still apply; the page shows the failure.
       });
     return () => {
       live = false;
@@ -346,8 +368,12 @@ export function App() {
    * the panel. Drafting a ticket is not a conversation with the orchestrator,
    * and the chat the person left has to look untouched when they come back.
    */
-  const startTask = async (text: string, attachments: string[]): Promise<TaskTurn> => {
-    const conversation = await api.newTask(text, attachments);
+  const startTask = async (
+    text: string,
+    attachments: string[],
+    thinking: ThinkingLevel,
+  ): Promise<TaskTurn> => {
+    const conversation = await api.newTask(text, attachments, thinking);
     return { id: conversation.id, plan: conversation.plan };
   };
 
@@ -356,8 +382,9 @@ export function App() {
     text: string,
     answers: PlanAnswer[],
     attachments: string[],
+    thinking: ThinkingLevel,
   ): Promise<TaskTurn> => {
-    const conversation = await api.send(text, answers, session, attachments);
+    const conversation = await api.send(text, answers, session, attachments, thinking);
     return { id: conversation.id, plan: conversation.plan };
   };
 
@@ -681,7 +708,9 @@ export function App() {
           {page === "integrations" && <IntegrationsPage />}
           {page === "agents" && <AgentsPage api={api} />}
           {page === "profile" && <ProfilePage />}
-          {page === "settings" && <SettingsPage />}
+          {page === "settings" && (
+            <SettingsPage api={api} settings={settings} onSettings={setSettings} />
+          )}
         </div>
 
         <MobileNav page={page} onNavigate={navigate} onSearch={() => setSearchOpen(true)} />
@@ -694,6 +723,7 @@ export function App() {
             status={turnStatus}
             indexing={Boolean(repo?.indexing)}
             workflow={stageWorkflow("in_progress")}
+            defaultThinking={settings?.plannerThinking ?? "high"}
             onStart={startTask}
             onAnswer={answerTask}
             onConfirm={confirmTask}
