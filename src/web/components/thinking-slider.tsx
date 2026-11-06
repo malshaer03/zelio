@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, RotateCcw } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 
 import { THINKING_LEVELS, type ThinkingLevel } from "../../run/thinking.js";
 import { cn } from "../lib/utils";
@@ -7,11 +7,16 @@ import { cn } from "../lib/utils";
 const label = (level: ThinkingLevel): string => level.charAt(0).toUpperCase() + level.slice(1);
 
 /**
- * A Codex-shaped effort control: one chip, a small panel, a slider.
+ * A Codex-shaped effort control: one chip, a short list of levels.
  *
  * This is the planner's effort for the turns of one capture, not the run's.
- * The run reads its own profile; mixing the two would make a slider here look
+ * The run reads its own profile; mixing the two would make a control here look
  * like it changes the developer's thinking, which it does not.
+ *
+ * The levels are a list, not a slider: seven steps is few enough to name, and a
+ * named row is a target the person can hit without reading a scale. The list
+ * opens upward because the chip sits on the dialog's footer, where anything
+ * below it would be clipped.
  */
 export function ThinkingSlider({
   value,
@@ -29,10 +34,8 @@ export function ThinkingSlider({
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  const index = Math.max(0, THINKING_LEVELS.indexOf(value));
-  const last = THINKING_LEVELS.length - 1;
 
-  // A panel that stays open while the dialog scrolls under it is a stray card.
+  // A list that stays open while the dialog scrolls under it is a stray card.
   // Close on an outside press and on Escape, the two ways a popover should go.
   useEffect(() => {
     if (!open) return;
@@ -50,13 +53,19 @@ export function ThinkingSlider({
     };
   }, [open]);
 
+  /** A choice is one call and one close: the list is the last thing it affects. */
+  const choose = (level: ThinkingLevel) => {
+    onChange(level);
+    setOpen(false);
+  };
+
   return (
     <div ref={root} className={cn("relative", className)}>
       <button
         type="button"
         disabled={disabled}
         onClick={() => setOpen((current) => !current)}
-        aria-haspopup="dialog"
+        aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Planner effort: ${label(value)}`}
         data-thinking={value}
@@ -69,48 +78,45 @@ export function ThinkingSlider({
 
       {open && (
         <div
-          role="dialog"
+          role="menu"
           aria-label="Planner effort"
-          className="absolute bottom-full right-0 z-30 mb-2 w-64 rounded-xl border border-line bg-surface p-3 shadow-xl"
+          // Opens upward from the chip it belongs to, and scrolls instead of
+          // growing past the dialog's top edge.
+          className="absolute bottom-full left-0 z-30 mb-1.5 max-h-60 w-40 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-[0_12px_30px_-16px_rgb(0_0_0_/_0.35)]"
         >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold tracking-wide text-ink-faint uppercase">
-              Planner effort
-            </span>
-            <button
-              type="button"
-              onClick={() => onChange(defaultValue)}
-              aria-label="Reset to the board default"
-              title={`Reset to ${label(defaultValue)}`}
-              className="grid size-6 place-items-center rounded-md text-ink-faint hover:bg-picked hover:text-ink"
-            >
-              <RotateCcw className="size-3.5" />
-            </button>
-          </div>
+          {THINKING_LEVELS.map((level) => {
+            const picked = level === value;
+            return (
+              <button
+                key={level}
+                type="button"
+                role="menuitemradio"
+                aria-checked={picked}
+                onClick={() => choose(level)}
+                className={cn(
+                  "flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[12.5px] transition-colors",
+                  picked
+                    ? "bg-picked font-medium text-ink"
+                    : "text-ink-soft hover:bg-muted hover:text-ink",
+                )}
+              >
+                {label(level)}
+                {picked && <Check className="size-3.5 text-ink-soft" strokeWidth={2} />}
+              </button>
+            );
+          })}
 
-          <p className="mt-2 text-center text-[16px] font-semibold text-ink">{label(value)}</p>
-          <p className="text-center text-[11px] text-ink-faint">for this capture&apos;s turns</p>
+          <div role="separator" className="my-1 border-t border-line" />
 
-          <input
-            type="range"
-            min={0}
-            max={last}
-            step={1}
-            value={index}
-            aria-label="Planner effort"
-            onChange={(event) =>
-              onChange(THINKING_LEVELS[Number(event.currentTarget.value)] ?? defaultValue)
-            }
-            className="mt-3 w-full accent-ink"
-          />
-          <div className="mt-1 flex justify-between text-[10px] text-ink-faint">
-            <span>{label(THINKING_LEVELS[0]!)}</span>
-            <span>{label(THINKING_LEVELS[last]!)}</span>
-          </div>
-
-          <p className="mt-2 border-t border-line pt-2 text-[10.5px] leading-snug text-ink-faint">
-            Planning only. The ticket runs with its own profile.
-          </p>
+          {/* The board's saved default is the way back; naming it says what it is. */}
+          <button
+            type="button"
+            aria-label={`Reset to ${label(defaultValue)}`}
+            onClick={() => choose(defaultValue)}
+            className="flex w-full items-center rounded-md px-2 py-1 text-left text-[12px] text-ink-faint transition-colors hover:bg-muted hover:text-ink-soft"
+          >
+            Reset to {label(defaultValue)}
+          </button>
         </div>
       )}
     </div>
