@@ -2,10 +2,11 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TurnStatus } from "../src/orchestrator/types.js";
-import type { AgentAction } from "../src/run/types.js";
+import type { AgentAction, RunStatus } from "../src/run/types.js";
+import { RunActivity } from "../src/web/components/run-activity.js";
 import { ActionList, TurnLine } from "../src/web/components/turn-line.js";
 
 const status = (over: Partial<TurnStatus> = {}): TurnStatus => ({
@@ -49,6 +50,39 @@ describe("the line itself", () => {
     // The harness has not started yet, so its last label would be a lie.
     expect(html).toContain("Indexing the repo");
     expect(html).not.toContain("Reading src/server/app.ts");
+  });
+
+  it("reads the same elapsed text as a finished run for the same span", () => {
+    vi.useFakeTimers();
+    try {
+      const now = new Date("2024-01-01T00:00:00Z").getTime();
+      vi.setSystemTime(now);
+      const spans = [45_000, 125_000, 3_725_000];
+
+      for (const span of spans) {
+        const live = renderToStaticMarkup(
+          createElement(TurnLine, { status: status({ startedAt: now - span }) }),
+        );
+        const run: RunStatus = {
+          ticketId: "T-123",
+          runId: "run1",
+          label: "Reading src/server/app.ts",
+          tool: "read",
+          startedAt: now - span,
+          endedAt: now,
+          phase: "done",
+        };
+        const finished = renderToStaticMarkup(createElement(RunActivity, { run }));
+
+        // A run does not change format when it stops: the live line and the
+        // finished line say the same thing about the same span.
+        const elapsedOf = (html: string) => html.match(/· (\d+[hms][^<]*)</)?.[1];
+        expect(elapsedOf(live)).toBeDefined();
+        expect(elapsedOf(live)).toBe(elapsedOf(finished));
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

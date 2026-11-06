@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, Loader2, Square, TriangleAlert } from "lucide-react";
 
 import type { RunStatus } from "../lib/api";
-import { cn, formatRunCost } from "../lib/utils";
+import { cn, formatElapsed, formatRunCost } from "../lib/utils";
 import { ActionList, TurnLine } from "./turn-line";
 
 function useNow(intervalMs: number): number {
@@ -24,7 +24,9 @@ export function RunActivity({ run }: { run: RunStatus }) {
   // A finished run is a fact, not a clock. The server stamps `endedAt`, so
   // remounting this line tomorrow still shows the same duration.
   const endedAt = run.endedAt ?? (live ? now : run.startedAt);
-  const seconds = Math.max(0, Math.round((endedAt - run.startedAt) / 1000));
+  // The same text the live line renders: a run does not change format when it
+  // stops, only stops moving.
+  const elapsed = formatElapsed(endedAt - run.startedAt);
   const Icon = live
     ? Loader2
     : run.phase === "failed"
@@ -73,7 +75,7 @@ export function RunActivity({ run }: { run: RunStatus }) {
           · {formatRunCost(run.tokens.cost)}
         </span>
       )}
-      <span className="shrink-0 tabular-nums text-ink-faint">· {seconds}s</span>
+      <span className="shrink-0 tabular-nums text-ink-faint">· {elapsed}</span>
     </p>
   );
 }

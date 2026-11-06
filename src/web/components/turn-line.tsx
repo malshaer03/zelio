@@ -16,7 +16,7 @@ import {
 import type { TurnStatus } from "../../orchestrator/types.js";
 import { failedTests } from "../../run/actions.js";
 import type { AgentAction } from "../../run/types.js";
-import { cn } from "../lib/utils.js";
+import { cn, formatElapsed } from "../lib/utils.js";
 
 /**
  * One vocabulary for every agent the person watches.
@@ -55,7 +55,9 @@ export function TurnLine({ status, indexing }: { status: TurnStatus | null; inde
   const now = useNow(1000);
   // The server stamps the turn, so a window that joins one late still counts
   // from the turn's start instead of restarting the clock at 0.
-  const seconds = Math.max(0, Math.round((now - (status?.startedAt ?? mountedAt)) / 1000));
+  // The same text a finished run keeps, so the line does not change shape the
+  // moment the run stops.
+  const elapsed = formatElapsed(now - (status?.startedAt ?? mountedAt));
 
   // Indexing is the one phase the server can prove, because it owns the flag.
   // Everything else is a tool event or the honest gap between them.
@@ -79,7 +81,7 @@ export function TurnLine({ status, indexing }: { status: TurnStatus | null; inde
     <p className="flex items-center gap-2 text-[12.5px] text-ink-faint" aria-live="polite">
       <StatusIcon tool={indexing ? "index" : (status?.tool ?? null)} />
       <span className="shimmer-text truncate">{shown}</span>
-      <span className="shrink-0 tabular-nums">· {seconds}s</span>
+      <span className="shrink-0 tabular-nums">· {elapsed}</span>
     </p>
   );
 }

@@ -1392,6 +1392,53 @@ describe("run activity on the board", () => {
     expect(readRunStatus(event)?.endedAt).toBe(61_000);
   });
 
+  it("shows a run's elapsed time in seconds, minutes and hours without padding", () => {
+    const startedAt = Date.now() - 60 * 60_000;
+    const htmlFor = (elapsedMs: number) =>
+      renderToStaticMarkup(
+        createElement(RunActivity, {
+          run: {
+            ticketId: "T-123",
+            runId: "run1",
+            label: "Run finished",
+            tool: null,
+            startedAt,
+            endedAt: startedAt + elapsedMs,
+            phase: "done",
+          },
+        }),
+      );
+
+    expect(htmlFor(45_000)).toContain("· 45s");
+    expect(htmlFor(125_000)).toContain("· 2m 5s");
+    expect(htmlFor(125_000)).not.toContain("02m");
+    expect(htmlFor(125_000)).not.toContain("05s");
+    expect(htmlFor(3_725_000)).toContain("· 1h 2m 5s");
+    expect(htmlFor(65_000)).toContain("· 1m 5s");
+  });
+
+  it("reads a backwards clock as 0s rather than a negative duration", () => {
+    const startedAt = Date.now();
+    const html = renderToStaticMarkup(
+      createElement(RunActivity, {
+        run: {
+          ticketId: "T-123",
+          runId: "run1",
+          label: "Run finished",
+          tool: null,
+          startedAt,
+          // Clock skew: the stamp on the end is older than the start.
+          endedAt: startedAt - 5_000,
+          phase: "done",
+        },
+      }),
+    );
+
+    expect(html).toContain("· 0s");
+    expect(html).not.toContain("-0s");
+    expect(html).not.toMatch(/·\s*[-\u2212]/);
+  });
+
   it("freezes a finished run's duration instead of counting after it ended", () => {
     const endedAt = Date.now() - 60_000;
     const startedAt = endedAt - 125_000;
@@ -1410,7 +1457,33 @@ describe("run activity on the board", () => {
     );
 
     expect(html).toContain("Run finished");
-    expect(html).toContain("· 125s");
+    expect(html).toContain("· 2m 5s");
+  });
+
+  it("keeps a finished run frozen at its endedAt while a newer run is live", () => {
+    vi.useFakeTimers();
+    try {
+      const now = new Date("2024-01-01T00:00:00Z").getTime();
+      vi.setSystemTime(now);
+      const finished = {
+        ticketId: "T-123",
+        runId: "run1",
+        label: "Run finished",
+        tool: null,
+        startedAt: now - 45_000,
+        endedAt: now,
+        phase: "done" as const,
+      };
+      const render = () => renderToStaticMarkup(createElement(RunActivity, { run: finished }));
+
+      expect(render()).toContain("· 45s");
+      // An hour later the finished run still reports the span it really took,
+      // even though a newer run would by now be live beside it.
+      vi.setSystemTime(now + 60 * 60_000);
+      expect(render()).toContain("· 45s");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows the live label without calling it ticket status", () => {
