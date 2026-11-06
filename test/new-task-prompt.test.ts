@@ -32,8 +32,11 @@ describe("what both planners share", () => {
     expect(TICKET_RULES).toContain("It names the invariant it could break");
     expect(TICKET_RULES).toContain("It has a failure case");
     // Snapshotting a run's system prompt was a third check that left the output
-    // contract: a card that changes what an agent is told flags it in `assumed`.
+    // contract: a card that changes what an agent is told names it in `assumed`
+    // and still owes the invariant proof in acceptance.
     expect(TICKET_RULES).not.toContain("It records config that changes an agent");
+    expect(TICKET_RULES).toContain("names the change in `assumed`");
+    expect(TICKET_RULES).toContain("does not skip acceptance either");
 
     // The example is part of the contract too: it must model the failure path,
     // not just the successful click.
