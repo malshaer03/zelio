@@ -98,8 +98,8 @@ export function NotificationBell({
         aria-haspopup="dialog"
         aria-expanded={open}
         className={cn(
-          "relative grid size-9 place-items-center rounded-lg text-ink-soft transition-colors hover:bg-[#f4f4f4] hover:text-ink",
-          open && "bg-[#f4f4f4] text-ink",
+          "relative grid size-9 place-items-center rounded-lg text-ink-soft transition-colors hover:bg-muted hover:text-ink",
+          open && "bg-muted text-ink",
         )}
       >
         <Bell className="size-[18px]" strokeWidth={1.8} />
@@ -132,7 +132,7 @@ export function NotificationBell({
                 type="button"
                 onClick={onClear}
                 title="Clear notifications"
-                className="flex items-center gap-1 rounded-md px-1.5 py-1 text-[11.5px] font-medium text-ink-faint hover:bg-[#f5f5f5] hover:text-ink-soft"
+                className="flex items-center gap-1 rounded-md px-1.5 py-1 text-[11.5px] font-medium text-ink-faint hover:bg-muted hover:text-ink-soft"
               >
                 <Trash2 className="size-3.5" strokeWidth={2} />
                 Clear
@@ -157,9 +157,9 @@ export function NotificationBell({
                     <button
                       type="button"
                       onClick={() => select(item)}
-                      className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-[#fafafa]"
+                      className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-muted"
                     >
-                      <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-[#f4f4f5] text-ink-soft">
+                      <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-ink-soft">
                         <Icon className="size-4" strokeWidth={2} />
                       </span>
                       <span className="min-w-0 flex-1">
@@ -186,7 +186,7 @@ export function NotificationBell({
           )}
 
           {canPush ? (
-            <div className="border-t border-line bg-[#fafafa] px-4 py-2.5">
+            <div className="border-t border-line bg-sunken px-4 py-2.5">
               {iosInstallRequired && push !== "subscribed" ? (
                 <p className="flex items-start gap-1.5 text-[11.5px] leading-relaxed text-ink-faint">
                   <Bell className="mt-0.5 size-3.5 shrink-0" strokeWidth={2.2} />
@@ -194,7 +194,7 @@ export function NotificationBell({
                 </p>
               ) : push === "subscribed" ? (
                 <div className="flex items-center justify-between gap-3">
-                  <p className="flex items-center gap-1.5 text-[11.5px] font-medium text-emerald-700">
+                  <p className="flex items-center gap-1.5 text-[11.5px] font-medium text-success-ink">
                     <Check className="size-3.5" strokeWidth={2.4} />
                     Alerts are on
                   </p>
@@ -241,9 +241,9 @@ export function NotificationBell({
             </div>
           ) : (
             permission !== "unsupported" && (
-              <div className="border-t border-line bg-[#fafafa] px-4 py-2.5">
+              <div className="border-t border-line bg-sunken px-4 py-2.5">
                 {permission === "granted" && (
-                  <p className="flex items-center gap-1.5 text-[11.5px] font-medium text-emerald-700">
+                  <p className="flex items-center gap-1.5 text-[11.5px] font-medium text-success-ink">
                     <Check className="size-3.5" strokeWidth={2.4} />
                     Desktop alerts on
                   </p>

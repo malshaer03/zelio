@@ -552,7 +552,7 @@ export function App() {
               />
 
               {(error || moveError) && (
-                <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-[13px] text-red-800">
+                <div className="border-b border-danger-line bg-danger-soft px-4 py-2 text-[13px] text-danger-ink">
                   {error ? `${error} — is the \`zelio\` process still running?` : moveError}
                 </div>
               )}
@@ -610,7 +610,7 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => setPanelOpen(true)}
-                      className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+                      className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-picked hover:text-ink"
                       aria-label="Open orchestrator"
                       aria-expanded={false}
                       title="Open orchestrator"

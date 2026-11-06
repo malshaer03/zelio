@@ -264,9 +264,9 @@ describe("the ticket timeline", () => {
 
     expect(blocker).toContain("Blocker");
     expect(blocker).toContain("Needs you");
-    expect(blocker).toContain("bg-red-50/80");
+    expect(blocker).toContain("bg-danger-soft");
     expect(decision).toContain("Decision");
-    expect(decision).toContain("bg-blue-50/70");
+    expect(decision).toContain("bg-info-soft");
     expect(decision).not.toContain("Needs you");
   });
 });

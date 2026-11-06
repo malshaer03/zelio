@@ -50,7 +50,7 @@ function ColumnMenu({
         aria-expanded={open}
         title={custom ? "Edit this column's workflow" : "Set up this column's workflow"}
         className={cn(
-          "relative grid size-7 place-items-center rounded-md transition-colors hover:bg-white/70 hover:text-ink-soft",
+          "relative grid size-7 place-items-center rounded-md transition-colors hover:bg-surface/70 hover:text-ink-soft",
           custom ? "accent-text" : "text-ink-faint/70",
         )}
       >
@@ -72,7 +72,7 @@ function ColumnMenu({
               setOpen(false);
               onEditWorkflow();
             }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[12.5px] font-medium text-ink-soft hover:bg-[#f5f5f7] hover:text-ink"
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[12.5px] font-medium text-ink-soft hover:bg-muted hover:text-ink"
           >
             <NotebookPen className="size-4 text-ink-faint" strokeWidth={1.8} />
             Edit workflow

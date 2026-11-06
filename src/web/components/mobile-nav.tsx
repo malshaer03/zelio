@@ -38,7 +38,7 @@ export function MobileNav({
       aria-label="Primary"
       className="fixed inset-x-0 bottom-0 z-40 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:hidden"
     >
-      <div className="mx-auto flex max-w-md items-center justify-around rounded-[26px] border border-white/70 bg-[#f7f7f9]/92 p-1.5 shadow-[0_12px_36px_-10px_rgb(16_18_25_/_0.28)] backdrop-blur-xl">
+      <div className="mx-auto flex max-w-md items-center justify-around rounded-[26px] border border-line bg-sunken/92 p-1.5 shadow-[0_12px_36px_-10px_rgb(16_18_25_/_0.28)] backdrop-blur-xl">
         {ITEMS.map((item) => (
           <MobileTab
             key={item.id}
@@ -73,7 +73,7 @@ function MobileTab({
       aria-current={active ? "page" : undefined}
       className={cn(
         "flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-[20px] px-1 py-1.5 transition-colors",
-        active ? "bg-white text-brand shadow-sm" : "text-ink-faint hover:text-ink-soft",
+        active ? "bg-surface text-brand-soft-ink shadow-sm" : "text-ink-faint hover:text-ink-soft",
       )}
     >
       <Icon className="size-[20px]" strokeWidth={active ? 2.4 : 1.9} />

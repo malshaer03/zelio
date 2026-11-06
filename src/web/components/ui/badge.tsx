@@ -12,8 +12,8 @@ const badge = cva(
         accent: "border-transparent accent-bg text-white",
         soft: "border-[var(--tint-line)] bg-[var(--tint)] accent-text",
         outline: "border-line-strong bg-transparent text-ink-soft",
-        danger: "border-red-200 bg-red-50 text-red-700",
-        warning: "border-amber-200 bg-amber-50 text-amber-800",
+        danger: "border-danger-line bg-danger-soft text-danger-ink",
+        warning: "border-warning-line bg-warning-soft text-warning-ink",
       },
       size: {
         sm: "px-2 py-0.5 text-[12px]",

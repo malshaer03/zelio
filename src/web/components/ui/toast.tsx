@@ -134,10 +134,10 @@ function ToastClose({
 }
 
 const TOAST_ICONS: Record<string, { icon: LucideIcon; className: string }> = {
-  success: { icon: CircleCheck, className: "text-emerald-600" },
+  success: { icon: CircleCheck, className: "text-success-ink" },
   info: { icon: Info, className: "text-ink-soft" },
-  warning: { icon: TriangleAlert, className: "text-amber-600" },
-  error: { icon: OctagonX, className: "text-red-600" },
+  warning: { icon: TriangleAlert, className: "text-warning-ink" },
+  error: { icon: OctagonX, className: "text-danger-ink" },
   loading: { icon: Loader2, className: "animate-spin text-ink-soft" },
 };
 

@@ -91,7 +91,7 @@ export function CommentComposer({
               }}
               className={cn(
                 "flex w-full items-center gap-2 px-3 py-2 text-left text-[12.5px] transition-colors",
-                index === active ? "bg-[#f5f5f5] text-ink" : "text-ink-soft hover:bg-[#fafafa]",
+                index === active ? "bg-muted text-ink" : "text-ink-soft hover:bg-muted",
               )}
             >
               <AtSign className="size-3.5 shrink-0 text-ink-faint" />
@@ -102,7 +102,7 @@ export function CommentComposer({
         </div>
       )}
 
-      <div className="rounded-xl border border-line bg-white transition-colors focus-within:border-line-strong">
+      <div className="rounded-xl border border-line bg-surface transition-colors focus-within:border-line-strong">
         <textarea
           ref={field}
           rows={2}
@@ -153,7 +153,7 @@ export function CommentComposer({
           <button
             type="submit"
             disabled={busy || !text.trim() || !canWrite}
-            className="ml-auto flex items-center gap-1.5 rounded-lg bg-ink px-2.5 py-1.5 text-[12px] font-medium text-white transition-opacity disabled:opacity-30"
+            className="ml-auto flex items-center gap-1.5 rounded-lg bg-ink px-2.5 py-1.5 text-[12px] font-medium text-canvas transition-opacity disabled:opacity-30"
           >
             <Send className="size-3.5" strokeWidth={2} />
             {busy ? "Sending…" : "Send"}
@@ -162,11 +162,11 @@ export function CommentComposer({
       </div>
 
       {!canWrite ? (
-        <p className="mt-1.5 text-[11.5px] text-amber-800">
+        <p className="mt-1.5 text-[11.5px] text-warning-ink">
           The Mac is offline. This draft is kept; sending is disabled until it returns.
         </p>
       ) : null}
-      {error && <p className="mt-1.5 text-[11.5px] text-red-700">{error}</p>}
+      {error && <p className="mt-1.5 text-[11.5px] text-danger-ink">{error}</p>}
     </form>
   );
 }
