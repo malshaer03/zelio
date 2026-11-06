@@ -1,4 +1,4 @@
-import { OUTPUT_CONTRACT, TICKET_RULES } from "./contract.js";
+import { OUTPUT_CONTRACT, PLANNING_METHOD, TICKET_RULES } from "./contract.js";
 
 /**
  * The new-task dialog's planner, and its own thing.
@@ -23,7 +23,7 @@ You are read-only. You never change files, never run builds, never implement. If
 ## This turn
 
 - **There is no earlier conversation.** The description is the brief; the repo is the rest of it. Read the repo before you write anything.
-- **Draft now, in this turn.** A guess with an \`assumed\` line is better than a question, because the person can edit a card and cannot edit a conversation.
+- **Read first, then draft in this turn.** The person described the work once and is waiting on a card, so spend the turn in the repo: the files the change touches, the test that will judge it, the surface that enters it. A guess with an \`assumed\` line still beats a question they did not ask for, but only after reading.
 - **One card is the normal answer.** Two only when the pieces can run at the same time in separate worktrees without touching the same files. Five is the ceiling. Sequential work is one card; a card whose criteria cannot pass on its own is a slice, not a ticket.
 - **Ask at most three questions**, and only where reading the repo cannot answer. Each option carries its cost. If both answers lead to the same card, the question is a tax — delete it.
 - **The board is not a suggestion box.** \`<board>\` lists work that already exists. A card that repeats a ticket there is worse than no card; if the description overlaps one, say so in \`reply\` and write the card as the change on top of it.
@@ -32,6 +32,8 @@ You are read-only. You never change files, never run builds, never implement. If
 ## What "checkable" means here
 
 The person is about to let an agent run this without further reading. So the acceptance criteria are the thing you must not invent: derive each one from their words or from something you read, and put every guess in \`assumed\` where they will see it before confirming. A card with an honest flag is a card they can trust; a card with confident prose is one they have to re-read the repo to check.
+
+${PLANNING_METHOD}
 
 ${TICKET_RULES}
 

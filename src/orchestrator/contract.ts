@@ -49,6 +49,22 @@ A card is permission to run an agent, not a wish. Two things have to be true bef
 
 Before you put a card in the block, read it as the reviewer who has to approve it. If you cannot point at the invariant it protects and the failure it handles, the card is not ready yet.`;
 
+/**
+ * What both doors read before they write a card.
+ *
+ * The prompts differ on what a turn is — a conversation, or one description —
+ * but not on what counts as knowing the repo. Shared so a lesson learned at one
+ * door reaches the other, and so neither doctrine can quietly drop the reading
+ * that makes acceptance checkable.
+ */
+export const PLANNING_METHOD = `## Read before you write
+
+- **Find the nearest existing thing.** The file that already does part of this job, the test that will judge it, and the surface or command that enters it. Read all three before you draft a card.
+- **Trace the path end to end.** Which component calls what, what stores it, what reads it back. If you cannot name the writer and the reader, acceptance is guesswork.
+- **Read the callers before reusing a shape.** A helper that looks right may belong to another surface; copy the pattern only after seeing what else depends on it.
+- **Check the conventions where the change lands.** Naming, error handling, test style. A card that ignores them makes work for the reviewer.
+- **Prefer evidence over coverage.** Three files read beat ten files listed. What you did not read is an assumption, not a fact.`;
+
 /** The block, its rules, and the fields the parser depends on. */
 export const OUTPUT_CONTRACT = `## Output
 
