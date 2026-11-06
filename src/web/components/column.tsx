@@ -88,9 +88,6 @@ export function Column({
   cards,
   incoming = 0,
   runStatuses,
-  runRecords = {},
-  runCosts = {},
-  comments,
   onSelect,
   onNewTask,
   onMove,
@@ -102,10 +99,14 @@ export function Column({
   /** Cards still shrinking in another column on their way here. */
   incoming?: number;
   runStatuses: Record<string, RunStatus>;
-  /** Each card's latest stored run, so its chips need no click to be read. */
+  /**
+   * The board still hands these per-ticket run facts down. No card reads them
+   * now that the meta chips are gone; they are accepted so the board keeps one
+   * shape for the column and the ticket panel.
+   */
   runRecords?: Record<string, AgentRunRecord | null>;
-  /** Each ticket's spend summed over its runs, so the cost chip needs no click. */
   runCosts?: Record<string, number>;
+  /** The board's typed timelines, kept in the column's contract though no card reads them. */
   comments: Record<string, Comment[]>;
   onSelect: (ticketId: string) => void;
   onNewTask: () => void;
@@ -167,9 +168,6 @@ export function Column({
             <TicketCard
               ticket={ticket}
               run={runStatuses[ticket.id]}
-              runRecord={runRecords[ticket.id]}
-              runCost={runCosts[ticket.id]}
-              comments={comments[ticket.id]}
               onOpen={() => onSelect(ticket.id)}
               onMove={(to) => onMove(ticket.id, to)}
             />
