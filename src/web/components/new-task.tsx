@@ -138,6 +138,12 @@ export function NewTaskDialog({
   const [working, setWorking] = useState(false);
   const [local, setLocal] = useState<string | null>(null);
   /**
+   * The answer to someone who tried to leave while a turn was in flight. It is
+   * not an error: the dialog is doing exactly what they asked for and telling
+   * them why it cannot stop yet.
+   */
+  const [refusal, setRefusal] = useState<string | null>(null);
+  /**
    * Pasted, dropped or picked screenshots, held as blob URLs until the turn is
    * sent. Nothing is uploaded before then: a dialog someone closes without a
    * description must not leave files behind.
@@ -158,6 +164,25 @@ export function NewTaskDialog({
   // Offline is treated like a busy planner: the draft stays, the writes do not
   // start. Nothing is queued for later.
   const stuck = working || busy || !canWrite;
+  /**
+   * A turn in flight owns the dialog. There is no abort on the server, so
+   * closing here would drop a draft the person is waiting for; the lock lifts
+   * on its own when the turn lands or fails. Offline is not a turn: nothing is
+   * running, so Escape still closes.
+   */
+  const locked = working || busy;
+  // The refusal belongs to the lock: once the turn lands the slot goes back to
+  // whatever the last turn actually said.
+  const refusalLine = locked ? refusal : null;
+
+  /** Escape, the backdrop and the X share one door, and it can refuse. */
+  const attemptClose = () => {
+    if (locked) {
+      setRefusal("Still drafting — this closes when the planner is done.");
+      return;
+    }
+    onClose();
+  };
 
   /** Where the turn landed, whatever door it came through. */
   const advance = (turn: TaskTurn, asked: number) => {
@@ -312,7 +337,7 @@ export function NewTaskDialog({
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        attemptClose();
         return;
       }
       if (stage !== "questions" || !question || stuck) return;
@@ -346,7 +371,7 @@ export function NewTaskDialog({
         // A click on the backdrop is the same door as Escape and the close
         // button. Checking the target keeps a drag that began inside the card
         // from closing it when the pointer happens to leave the panel.
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) attemptClose();
       }}
       onDragOver={(event) => {
         if (stage !== "describe" || !event.dataTransfer.types.includes("Files")) return;
@@ -390,7 +415,7 @@ export function NewTaskDialog({
           )}
           <button
             type="button"
-            onClick={onClose}
+            onClick={attemptClose}
             className="ml-auto grid size-7 place-items-center rounded-md text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
             aria-label="Close new task"
           >
@@ -553,9 +578,9 @@ export function NewTaskDialog({
             </div>
           )}
 
-          {local && (
+          {(refusalLine ?? local) && (
             <p className="mt-2 rounded-md border border-red-200 bg-red-50 px-2.5 py-2 text-[12.5px] text-red-800">
-              {local}
+              {refusalLine ?? local}
             </p>
           )}
         </div>
