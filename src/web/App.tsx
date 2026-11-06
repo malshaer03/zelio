@@ -362,15 +362,20 @@ export function App() {
   };
 
   /** Confirming is permission to run, exactly as it is in the drafts dialog. */
-  const confirmTask = async (session: string, cards: DraftCard[], attachments: string[]) => {
+  const confirmTask = async (
+    session: string,
+    cards: DraftCard[],
+    attachments: string[],
+    options: { quick?: boolean } = {},
+  ) => {
     let created = 0;
     for (const card of cards) {
       // Sequential on purpose: creation order is the order the cards appear,
       // and each confirm is a separate write to the same database.
       // oxlint-disable-next-line no-await-in-loop
-      const ticket = await createTicket(card, attachments);
+      const ticket = await createTicket(card, attachments, options);
       // oxlint-disable-next-line no-await-in-loop
-      await api.confirmTicket(ticket.id);
+      await api.confirmTicket(ticket.id, options);
       created += 1;
     }
     await api.planConfirmed({ created, kept: 0 }, session);

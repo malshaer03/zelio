@@ -43,6 +43,13 @@ export interface Ticket extends SpecFields {
   blocker_kind: "decision" | "needs_human" | null;
   blocker_reason: string | null;
   blocker_unblock: string | null;
+  /**
+   * Quick tickets may enter Todo with a gapped spec: a prepare pass fills the
+   * missing fields before the allocator is allowed to queue them.
+   */
+  quick?: boolean;
+  /** Why the last prepare pass left this ticket parked in Todo, or null. */
+  prepare_error?: string | null;
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;
@@ -160,6 +167,8 @@ const MIGRATIONS: readonly string[] = [
     blocker_kind  TEXT,
     blocker_reason TEXT,
     blocker_unblock TEXT,
+    quick         INTEGER NOT NULL DEFAULT 0,
+    prepare_error TEXT,
     created_at    TEXT NOT NULL,
     updated_at    TEXT NOT NULL,
     confirmed_at  TEXT
@@ -401,6 +410,8 @@ function toTicket(row: Row): Ticket {
     blocker_kind: (row.blocker_kind ?? null) as Ticket["blocker_kind"],
     blocker_reason: row.blocker_reason === null ? null : String(row.blocker_reason),
     blocker_unblock: row.blocker_unblock === null ? null : String(row.blocker_unblock),
+    quick: Number(row.quick) === 1,
+    prepare_error: row.prepare_error === null ? null : String(row.prepare_error),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
     confirmed_at: row.confirmed_at === null ? null : String(row.confirmed_at),
@@ -514,6 +525,8 @@ export interface NewTicket {
   attachments?: string[];
   state?: State;
   profile?: string | null;
+  /** A quick ticket may be parked in Todo until its spec is complete. */
+  quick?: boolean;
 }
 
 /**
@@ -553,6 +566,8 @@ export class ZelioDb {
     // Databases created before these columns existed still have to open. The
     // guard makes the ALTER idempotent: SQLite has no ADD COLUMN IF NOT EXISTS.
     this.ensureColumn("tickets", "attachments", "TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("tickets", "quick", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("tickets", "prepare_error", "TEXT");
     this.ensureColumn("conversations", "summary", "TEXT");
     this.ensureColumn("conversations", "summary_from", "TEXT");
     this.ensureColumn("conversations", "kind", "TEXT NOT NULL DEFAULT 'panel'");
@@ -755,6 +770,8 @@ export class ZelioDb {
       blocker_kind: null,
       blocker_reason: null,
       blocker_unblock: null,
+      quick: input.quick === true,
+      prepare_error: null,
       created_at: now,
       updated_at: now,
       confirmed_at: state === "todo" ? now : null,
@@ -763,8 +780,9 @@ export class ZelioDb {
     this.db
       .prepare(
         `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, attachments,
-           state, profile, blocker_kind, blocker_reason, blocker_unblock, created_at, updated_at, confirmed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           state, profile, blocker_kind, blocker_reason, blocker_unblock, quick, prepare_error,
+           created_at, updated_at, confirmed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         ticket.id,
@@ -779,6 +797,8 @@ export class ZelioDb {
         null,
         null,
         null,
+        ticket.quick ? 1 : 0,
+        null,
         ticket.created_at,
         ticket.updated_at,
         ticket.confirmed_at,
@@ -792,14 +812,14 @@ export class ZelioDb {
    * Confirm a proposed card. The spec gate is enforced here so no path — API,
    * CLI, or agent — can put an unchecked ticket on the board.
    */
-  confirmTicket(id: string): Ticket {
+  confirmTicket(id: string, options: { allowIncomplete?: boolean } = {}): Ticket {
     const ticket = this.getTicket(id);
     if (!ticket) throw new TransitionError("proposed", "todo", `no ticket ${id}`);
     if (!canTransition(ticket.state, "todo")) {
       throw new TransitionError(ticket.state, "todo", describeRefusal(ticket.state, "todo"));
     }
     const spec = checkSpec(ticket);
-    if (!spec.ok) {
+    if (!spec.ok && !options.allowIncomplete) {
       throw new TransitionError(
         ticket.state,
         "todo",
@@ -807,6 +827,65 @@ export class ZelioDb {
       );
     }
     return this.setState(id, "todo", { confirmed_at: new Date().toISOString() });
+  }
+
+  /** Marks a ticket as quick, so a parked spec is picked up by the allocator. */
+  markQuick(id: string): Ticket | null {
+    const ticket = this.getTicket(id);
+    if (!ticket || ticket.quick) return ticket;
+    const now = new Date().toISOString();
+    this.db.prepare("UPDATE tickets SET quick = 1, updated_at = ? WHERE id = ?").run(now, id);
+    const next = { ...ticket, quick: true, updated_at: now };
+    this.emit({ type: "ticket_updated", ticket: next });
+    return next;
+  }
+
+  /**
+   * Fills spec fields without moving the card. The prepare pass uses it while
+   * the ticket is parked in Todo; existing text is never overwritten by a blank.
+   */
+  updateSpec(id: string, patch: Partial<SpecFields>, clearPrepareError = true): Ticket | null {
+    const ticket = this.getTicket(id);
+    if (!ticket) return null;
+    const now = new Date().toISOString();
+    const next: Ticket = {
+      ...ticket,
+      goal: patch.goal?.trim() || ticket.goal,
+      out_of_scope: patch.out_of_scope?.trim() || ticket.out_of_scope,
+      acceptance: patch.acceptance?.trim() || ticket.acceptance,
+      likely_files: patch.likely_files?.length ? patch.likely_files : ticket.likely_files,
+      prepare_error: clearPrepareError ? null : ticket.prepare_error,
+      updated_at: now,
+    };
+    this.db
+      .prepare(
+        `UPDATE tickets SET goal = ?, out_of_scope = ?, acceptance = ?, likely_files = ?,
+           prepare_error = ?, updated_at = ? WHERE id = ?`,
+      )
+      .run(
+        next.goal,
+        next.out_of_scope,
+        next.acceptance,
+        JSON.stringify(next.likely_files),
+        next.prepare_error ?? null,
+        next.updated_at,
+        id,
+      );
+    this.emit({ type: "ticket_updated", ticket: next });
+    return next;
+  }
+
+  /** The prepare pass failed; keep the reason on the card for the next pass and the person. */
+  setPrepareError(id: string, error: string | null): Ticket | null {
+    const ticket = this.getTicket(id);
+    if (!ticket) return null;
+    const now = new Date().toISOString();
+    const next = { ...ticket, prepare_error: error, updated_at: now };
+    this.db
+      .prepare("UPDATE tickets SET prepare_error = ?, updated_at = ? WHERE id = ?")
+      .run(error, now, id);
+    this.emit({ type: "ticket_updated", ticket: next });
+    return next;
   }
 
   transition(id: string, to: State, extra: Partial<Ticket> = {}): Ticket {
