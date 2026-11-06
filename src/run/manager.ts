@@ -627,6 +627,7 @@ export class RunManager {
     }
     if (facts.prUrl && facts.prUrl !== active.emittedPrUrl) {
       active.emittedPrUrl = facts.prUrl;
+      this.db.setPullRequest(ticketId, facts.prUrl);
       this.db.addComment({
         ticket_id: ticketId,
         type: "system",

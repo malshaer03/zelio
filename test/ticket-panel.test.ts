@@ -151,6 +151,13 @@ describe("the ticket surface", () => {
     expect(html).not.toContain('role="tablist"');
   });
 
+  it("links the pull request stored on the ticket, without a system comment", () => {
+    const url = "https://github.com/malshaer03/zelio-cloud/pull/3";
+    const html = panel({ ticketPatch: { pr_url: url } });
+
+    expect(html).toContain(`href="${url}"`);
+  });
+
   it("keeps comments and activity in separate rail streams", () => {
     const comments = [
       comment({ text: "Looks good to me." }),

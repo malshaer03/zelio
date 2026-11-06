@@ -521,6 +521,7 @@ describe("starting a ticket", () => {
     const prComment = comments.find((comment) => comment.author === "github");
     expect(prComment).toMatchObject({ type: "system", author: "github" });
     expect(prComment?.text).toContain("https://github.com/example/repo/pull/9");
+    expect(db.getTicket(ticket.id)?.pr_url).toBe("https://github.com/example/repo/pull/9");
     // The run finishing does not move the card: only the agent may do that.
     expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
     expect(body.worktree.path).toContain(ticket.id);
