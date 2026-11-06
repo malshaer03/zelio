@@ -162,10 +162,11 @@ export interface SummaryOptions {
 export const SUMMARY_TIMEOUT_MS = 30_000;
 
 // Read-only tools only. `bash`, `edit` and `write` are absent on purpose: a
-// planner that can run commands is a planner that can "just fix it". The two
-// web tools come from `web.ts`, shipped as a pi extension: looking something up
-// is a read, and pi has no web tool of its own.
-const TOOLS = "read,grep,find,ls,web_search,web_fetch";
+// planner that can run commands is a planner that can "just fix it". The web
+// and explore tools come from `web.ts`, shipped as a pi extension: looking
+// something up is a read, the repo scout is a read one level down, and pi has
+// neither of its own.
+const TOOLS = "read,grep,find,ls,web_search,web_fetch,explore";
 
 /** The compiled extension beside this file; a source run (tests) has no dist. */
 const EXTENSION = new URL("./web.js", import.meta.url);

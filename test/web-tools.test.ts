@@ -58,13 +58,21 @@ describe("search results", () => {
 });
 
 describe("the tools the planner gets", () => {
-  it("can read the web and nothing else", () => {
-    expect(tools.map((tool) => tool.name)).toEqual(["web_fetch", "web_search"]);
+  it("can read the web and the repo, and nothing else", () => {
+    expect(tools.map((tool) => tool.name)).toEqual(["web_fetch", "web_search", "explore"]);
+    const required: Record<string, string[]> = {
+      web_fetch: ["url"],
+      web_search: ["query"],
+      explore: ["question"],
+    };
     for (const tool of tools) {
-      expect((tool.parameters as { required: string[] }).required).toEqual(
-        tool.name === "web_fetch" ? ["url"] : ["query"],
-      );
+      expect((tool.parameters as { required: string[] }).required).toEqual(required[tool.name]);
     }
+  });
+
+  it("refuses a scout question that is empty, instead of spending a process on it", async () => {
+    const explore = tools.find((tool) => tool.name === "explore")!;
+    await expect(explore.execute("t", { question: "  " })).rejects.toThrow(/question/);
   });
 
   it("refuses a private address, so the planner cannot read the local board", async () => {
