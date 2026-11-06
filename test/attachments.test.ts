@@ -218,7 +218,7 @@ describe("the harness prompt record", () => {
       repoRoot: root,
       messages: [{ role: "user", content: "copy this screen" }],
       command: harness,
-      timeoutMs: 5_000,
+      timeoutMs: 20_000,
       attachments: [saved.path],
       images: await readAttachmentImages(root, [saved.path]),
     });

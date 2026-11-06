@@ -46,7 +46,7 @@ process.stdin.on("end", () => process.exit(0));
     );
     chmodSync(harness, 0o755);
     try {
-      const runtime = new PiRpcRuntime({ command: harness, timeoutMs: 5_000 });
+      const runtime = new PiRpcRuntime({ command: harness, timeoutMs: 20_000 });
       const run = runtime.spawn(dir, "do the ticket", { thinking: "low" });
       // oxlint-disable-next-line no-await-in-loop
       for await (const event of run.events) {

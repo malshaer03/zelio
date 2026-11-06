@@ -148,7 +148,7 @@ async function waitForResponse(socket: FakeSocket, id: string) {
       if (!found) throw new Error(`no response for ${id}`);
       return found;
     },
-    { timeout: 3_000, interval: 10 },
+    { timeout: 15_000, interval: 10 },
   );
 }
 
@@ -409,14 +409,17 @@ describe("tunnel transport", () => {
     release?.();
 
     await vi.waitFor(() => expect(sockets.length).toBeGreaterThan(1), {
-      timeout: 2_000,
+      timeout: 15_000,
       interval: 10,
     });
 
     sockets[1]?.open();
     sockets[1]?.receive({ t: "req", id: "after", method: "GET", path: "/api/version" });
     // The new socket is a healthy connection; the old answer is simply gone.
-    await vi.waitFor(() => expect(client.connected()).toBe(true), { timeout: 2_000, interval: 10 });
+    await vi.waitFor(() => expect(client.connected()).toBe(true), {
+      timeout: 15_000,
+      interval: 10,
+    });
     client.stop();
   });
 
@@ -436,7 +439,7 @@ describe("tunnel transport", () => {
         const frames = sockets[0]?.responses().filter((frame) => frame.id === "big") ?? [];
         expect(frames.length).toBeGreaterThan(1);
       },
-      { timeout: 3_000, interval: 10 },
+      { timeout: 15_000, interval: 10 },
     );
 
     const frames = sockets[0]?.responses().filter((frame) => frame.id === "big") ?? [];

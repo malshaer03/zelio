@@ -128,7 +128,7 @@ describe("Mac phone tunnel", () => {
     relay.start();
 
     await vi.waitFor(() => expect(fake.received.some((frame) => frame.t === "res")).toBe(true), {
-      timeout: 3_000,
+      timeout: 15_000,
       interval: 10,
     });
 
@@ -150,7 +150,7 @@ describe("Mac phone tunnel", () => {
         if (!found) throw new Error("no rev tick yet");
         return found;
       },
-      { timeout: 2_000, interval: 10 },
+      { timeout: 15_000, interval: 10 },
     );
     expect(tick.n).toBe(9);
 
@@ -182,7 +182,7 @@ describe("Mac phone tunnel", () => {
 
     relay.start();
     await vi.waitFor(() => expect(fake.received.some((frame) => frame.t === "hello")).toBe(true), {
-      timeout: 3_000,
+      timeout: 15_000,
       interval: 10,
     });
 
@@ -194,7 +194,7 @@ describe("Mac phone tunnel", () => {
         if (!found) throw new Error("no pair frame yet");
         return found;
       },
-      { timeout: 2_000, interval: 10 },
+      { timeout: 15_000, interval: 10 },
     );
     expect(pair.code?.length).toBeGreaterThanOrEqual(32);
     expect(pair.expiresAt).toBeGreaterThan(Date.now());

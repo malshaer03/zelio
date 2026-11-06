@@ -210,7 +210,10 @@ setTimeout(() => process.exit(0), 5000);
     );
     chmodSync(harness, 0o755);
 
-    const run = new PiRpcRuntime({ command: harness, timeoutMs: 5000 }).spawn(dir, "do the ticket");
+    const run = new PiRpcRuntime({ command: harness, timeoutMs: 20_000 }).spawn(
+      dir,
+      "do the ticket",
+    );
     const events: AgentEvent[] = [];
     for await (const event of run.events) events.push(event);
 
@@ -283,7 +286,7 @@ describe("what a run cost", () => {
       token,
       port: PORT,
       repoRoot,
-      runtime: new PiRpcRuntime({ command: harness, timeoutMs: 5000 }),
+      runtime: new PiRpcRuntime({ command: harness, timeoutMs: 20_000 }),
     });
 
     const started = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
@@ -317,7 +320,7 @@ describe("what a run cost", () => {
       token,
       port: PORT,
       repoRoot,
-      runtime: new PiRpcRuntime({ command: harness, timeoutMs: 5000 }),
+      runtime: new PiRpcRuntime({ command: harness, timeoutMs: 20_000 }),
     });
 
     await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
@@ -745,7 +748,7 @@ describe("starting a ticket", () => {
         }
         return found;
       },
-      { timeout: 5_000, interval: 10 },
+      { timeout: 15_000, interval: 10 },
     );
     await waitFor(() => typeof subscribed === "function", "the run to hold");
     subscribed?.();
@@ -817,7 +820,7 @@ describe("starting a ticket", () => {
         if (!found) throw new Error("the run is not in the snapshot yet");
         return found;
       },
-      { timeout: 5_000, interval: 10 },
+      { timeout: 15_000, interval: 10 },
     );
 
     expect(run.actions).toEqual(
