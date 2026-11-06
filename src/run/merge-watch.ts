@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import type { Ticket, ZelioDb } from "../db/db.js";
+import { readMergeCommit, worktreeHead } from "./diff.js";
+import type { AgentAction, RunStatus } from "./types.js";
 import { removeWorktree, worktreePath } from "./worktree.js";
 
 /**
@@ -11,7 +13,7 @@ import { removeWorktree, worktreePath } from "./worktree.js";
  * request on GitHub. So the board reads that one fact back, and reconciles the
  * card with it — `review` is only true while a diff is actually waiting.
  *
- * Two outcomes and nothing else:
+ * The outcomes:
  *
  * - **merged** — `done`, the checkout goes, the branch stays. The card stops
  *   pretending the ticket is still someone's job without a person clicking.
@@ -20,9 +22,15 @@ import { removeWorktree, worktreePath } from "./worktree.js";
  *   leaving it would fill the review column with cards that can never leave it.
  *
  * This is a read-only observer. It asks `gh` about the ticket's own branch, and
- * only the two facts it needs come back: the pull request's state and URL. It
- * never merges, never pushes, never touches the local base branch, and it never
- * deletes `zelio/T-<id>`, so the branch still explains what the ticket did.
+ * only the facts it needs come back. It never merges, never pushes, never
+ * touches the local base branch, and it never deletes `zelio/T-<id>`, so the
+ * branch still explains what the ticket did.
+ *
+ * One outcome is not read-only: a pull request that no longer merges into main
+ * is a conflict the board can hand to an agent in the ticket's own worktree. It
+ * starts one run per main commit, records what happened from the run's own
+ * trace, and leaves the card in Review either way. It never rebases, never
+ * force-pushes, and never merges the pull request itself.
  */
 
 const exec = promisify(execFile);
@@ -36,9 +44,21 @@ export type PullRequestState = "OPEN" | "CLOSED" | "MERGED";
 export interface PullRequest {
   state: PullRequestState;
   url: string | null;
+  /** GitHub's answer to "does this still merge?"; null when it did not say. */
+  mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN" | null;
+  /** The coarser status GitHub gives alongside `mergeable`. */
+  mergeStateStatus: string | null;
+  /** The base commit the answer was computed against, so one attempt is enough. */
+  baseRefOid: string | null;
+  /** The head commit GitHub saw, so the board can name what it is repairing. */
+  headRefOid: string | null;
 }
 
 const STATES = new Set(["OPEN", "CLOSED", "MERGED"]);
+
+/** A `gh` field that may be absent; an empty string is the same as missing. */
+const asText = (value: unknown): string | null =>
+  typeof value === "string" && value ? value : null;
 
 /**
  * What `gh` thinks of the checkout's pull request. Everything that is not a
@@ -52,27 +72,118 @@ const STATES = new Set(["OPEN", "CLOSED", "MERGED"]);
  */
 export async function readPullRequest(path: string, ghCommand = "gh"): Promise<PullRequest | null> {
   try {
-    const { stdout } = await exec(ghCommand, ["pr", "view", "--json", "state,url,mergedAt"], {
-      cwd: path,
-      timeout: GH_TIMEOUT_MS,
-    });
+    const { stdout } = await exec(
+      ghCommand,
+      [
+        "pr",
+        "view",
+        "--json",
+        "state,url,mergedAt,mergeable,mergeStateStatus,baseRefOid,headRefOid",
+      ],
+      {
+        cwd: path,
+        timeout: GH_TIMEOUT_MS,
+      },
+    );
     const parsed = JSON.parse(String(stdout)) as {
       state?: unknown;
       url?: unknown;
       mergedAt?: unknown;
+      mergeable?: unknown;
+      mergeStateStatus?: unknown;
+      baseRefOid?: unknown;
+      headRefOid?: unknown;
     };
     const mergedAt =
       typeof parsed.mergedAt === "string" && parsed.mergedAt ? parsed.mergedAt : null;
     const reported = typeof parsed.state === "string" ? parsed.state.toUpperCase() : "";
     const state = mergedAt ? "MERGED" : reported;
     if (!STATES.has(state)) return null;
+    const mergeable =
+      parsed.mergeable === "MERGEABLE" ||
+      parsed.mergeable === "CONFLICTING" ||
+      parsed.mergeable === "UNKNOWN"
+        ? parsed.mergeable
+        : null;
     return {
       state: state as PullRequestState,
-      url: typeof parsed.url === "string" && parsed.url ? parsed.url : null,
+      url: asText(parsed.url),
+      mergeable,
+      mergeStateStatus: asText(parsed.mergeStateStatus),
+      baseRefOid: asText(parsed.baseRefOid),
+      headRefOid: asText(parsed.headRefOid),
     };
   } catch {
     return null;
   }
+}
+
+/**
+ * GitHub says a conflict two ways; either is enough to hand the branch to an
+ * agent. `UNKNOWN` is not a conflict: it means GitHub has not computed the
+ * answer yet, and starting a run on a guess would spend a ticket's time on a
+ * problem that may not exist.
+ */
+export function hasMergeConflict(pr: PullRequest): boolean {
+  return pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY";
+}
+
+/** What the board knows when it hands a conflicted branch to a run. */
+export interface ConflictRunContext {
+  baseRefOid: string | null;
+  baseBranch: string;
+  /** The branch head before the run; a push has to move past it. */
+  startHead: string | null;
+  headRefOid: string | null;
+}
+
+/**
+ * Starts the resolution in the ticket's own worktree and resolves when that run
+ * has settled, with the trace it left. `null` means the board could not start
+ * now (no free slot, no checkout) and the next pass may try again.
+ */
+export type ConflictResolver = (
+  ticket: Ticket,
+  context: ConflictRunContext,
+) => Promise<RunStatus | null>;
+
+/**
+ * What the resolution run actually did, in the words of its own trace: the
+ * files it opened and the commands it ran. This is a decision the board writes
+ * for the person, so it never asks the agent to describe itself.
+ */
+export function conflictDigest(actions: AgentAction[]): string {
+  const read: string[] = [];
+  const edited: string[] = [];
+  const commands: string[] = [];
+  const seen = new Set<string>();
+  const add = (target: string[], value: string): void => {
+    const detail = value.trim();
+    if (!detail) return;
+    const key = `${target === commands ? "ran" : "touched"}:${detail}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    target.push(detail);
+  };
+
+  for (const action of actions.slice(-12)) {
+    const tool = action.tool ?? "";
+    if (tool === "read" || tool === "grep" || tool === "find" || tool === "ls") {
+      add(read, action.detail || action.label);
+    } else if (tool === "edit" || tool === "write") {
+      add(edited, action.detail || action.label);
+    } else if (tool === "bash") {
+      add(commands, action.detail || action.label);
+    }
+  }
+
+  const parts: string[] = [];
+  if (read.length > 0) parts.push(`read ${read.join(", ")}`);
+  if (edited.length > 0) parts.push(`edited ${edited.join(", ")}`);
+  if (commands.length > 0)
+    parts.push(`ran ${commands.map((command) => `\`${command}\``).join(", ")}`);
+  if (parts.length === 0) return "The conflict run left no tool calls in its trace.";
+  return `What the conflict run did, from its own trace: it ${parts.join("; it ")}.`;
 }
 
 export interface MergeWatcherOptions {
@@ -88,6 +199,12 @@ export interface MergeWatcherOptions {
    * for the next tick instead.
    */
   isBusy?: (ticketId: string) => boolean;
+  /**
+   * How the board repairs a pull request that no longer merges. Absent means
+   * this watcher only observes, which is what tests and a board without a run
+   * manager use.
+   */
+  resolveConflict?: ConflictResolver;
 }
 
 /**
@@ -102,8 +219,18 @@ export class MergeWatcher {
   private readonly ghCommand: string;
   private readonly intervalMs: number;
   private readonly isBusy: (ticketId: string) => boolean;
+  private readonly resolveConflict?: ConflictResolver;
   private polling: Promise<void> | null = null;
   private timer?: NodeJS.Timeout;
+  /**
+   * The base commit each ticket's conflict was last handed to a run for. One
+   * attempt per main commit is the rule: a resolution that failed must not be
+   * retried against the same main, and a poll must not start a second run for a
+   * conflict that is already being repaired.
+   */
+  private readonly attemptedBase = new Map<string, string>();
+  /** Tickets with a resolution run in flight, before `isBusy` can see it. */
+  private readonly resolving = new Set<string>();
   /**
    * Tickets seen closed on the previous pass. Deleting a card is destructive, so
    * one observation is not enough: GitHub can report `CLOSED` for a moment
@@ -118,12 +245,14 @@ export class MergeWatcher {
     ghCommand = "gh",
     intervalMs = MERGE_POLL_MS,
     isBusy = () => false,
+    resolveConflict,
   }: MergeWatcherOptions) {
     this.db = db;
     this.root = root;
     this.ghCommand = ghCommand;
     this.intervalMs = intervalMs;
     this.isBusy = isBusy;
+    this.resolveConflict = resolveConflict;
   }
 
   /** Starts the background poll. Unref'd, so a board does not pin the process. */
@@ -194,8 +323,19 @@ export class MergeWatcher {
       return;
     }
     this.closedOnce.delete(ticket.id);
-    if (pr.state !== "MERGED") return;
+    if (pr.state === "MERGED") {
+      await this.finish(current, pr);
+      return;
+    }
+    if (pr.state !== "OPEN") return;
 
+    // A pull request that still merges is the normal case: nothing to repair.
+    if (!hasMergeConflict(pr)) return;
+    this.repair(current, pr, path);
+  }
+
+  /** The merge already happened on GitHub; the card says so and the checkout goes. */
+  private async finish(ticket: Ticket, pr: PullRequest): Promise<void> {
     try {
       this.db.transition(ticket.id, "done");
     } catch {
@@ -214,6 +354,108 @@ export class MergeWatcher {
     // The merge is the review, so the checkout has served its purpose. The
     // branch stays: removing it would erase what actually landed.
     await removeWorktree(this.root, ticket.id).catch(() => false);
+  }
+
+  /**
+   * Hand a conflicted branch to an agent, once per main commit. The pass does
+   * not wait for the run: a repair takes minutes, and the rest of the review
+   * column still has to be observed meanwhile. The run's ending is reconciled
+   * by the promise below, not by a later poll.
+   */
+  private repair(ticket: Ticket, pr: PullRequest, path: string): void {
+    const resolve = this.resolveConflict;
+    if (!resolve) return;
+    if (this.resolving.has(ticket.id) || this.isBusy(ticket.id)) return;
+
+    const base = pr.baseRefOid ?? "";
+    if (this.attemptedBase.get(ticket.id) === base) return;
+
+    this.resolving.add(ticket.id);
+    const startHead = worktreeHead(path);
+    void this.resolveConflictRun(resolve, ticket, pr, path, startHead)
+      .catch(() => {})
+      .finally(() => {
+        this.resolving.delete(ticket.id);
+      });
+  }
+
+  private async resolveConflictRun(
+    resolve: ConflictResolver,
+    ticket: Ticket,
+    pr: PullRequest,
+    path: string,
+    startHead: string | null,
+  ): Promise<void> {
+    const base = pr.baseRefOid ?? "";
+    let settled: RunStatus | null;
+    try {
+      settled = await resolve(ticket, {
+        baseRefOid: pr.baseRefOid,
+        baseBranch: "main",
+        startHead,
+        headRefOid: pr.headRefOid,
+      });
+    } catch {
+      // A run that could not start is not a failed resolution: leave the base
+      // unclaimed so a later pass can try when the board has room.
+      return;
+    }
+    // `null` is "not now" — the card keeps waiting for a free slot.
+    if (!settled) return;
+
+    // The attempt is spent whether it worked or not. A second run against the
+    // same main commit would pay twice for the same conflict.
+    this.attemptedBase.set(ticket.id, base);
+
+    this.note(
+      ticket.id,
+      `Main moved and the pull request now has a merge conflict. Resolving it in the ticket's own worktree.`,
+    );
+
+    // The person may have moved the card while the run worked; a repair never
+    // overrules them.
+    const current = this.db.getTicket(ticket.id);
+    if (!current || current.state !== "review") return;
+
+    const facts = await readMergeCommit(path, startHead);
+    const fixed = facts.moved && facts.merge && facts.pushed && facts.conflicts.length === 0;
+
+    // The run's own trace is the record of what it did, whether or not the
+    // merge landed.
+    this.db.addComment({
+      ticket_id: ticket.id,
+      type: "decision",
+      author: "zelio",
+      text: conflictDigest(settled.actions ?? []),
+    });
+
+    if (fixed) {
+      this.note(
+        ticket.id,
+        `Merge conflict resolved: main is now merged into the ticket branch at ${
+          facts.head?.slice(0, 7) ?? "a new commit"
+        } and the branch is pushed. The card stays in Review.`,
+      );
+      return;
+    }
+
+    const reason =
+      facts.conflicts.length > 0
+        ? `git still reports ${facts.conflicts.length} unmerged ${facts.conflicts.length === 1 ? "path" : "paths"}`
+        : !facts.moved
+          ? "the branch did not move"
+          : !facts.merge
+            ? "the branch has no merge commit"
+            : "the merge was not pushed";
+    this.note(
+      ticket.id,
+      `The merge conflict is still open: ${reason}. The card is back in Review, and the board will not try this main commit again.`,
+    );
+  }
+
+  /** One board event, in the board's own voice. */
+  private note(ticketId: string, text: string): void {
+    this.db.addComment({ ticket_id: ticketId, type: "system", author: "zelio", text });
   }
 
   /**

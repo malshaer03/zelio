@@ -138,6 +138,44 @@ export function buildTicketPrompt(
 }
 
 /**
+ * A conflict run is not the ticket again. Main moved under a pull request a
+ * person is already reviewing, so the only job is to absorb main and push the
+ * merge. It is read-write in the same worktree, and it is not allowed to take
+ * over the review the person owns.
+ */
+export const CONFLICT_AGENT_PROMPT = `You are a coding agent profile in Zelio, a local kanban board for supervising coding agents.
+
+A person is reviewing this ticket's pull request, but main has moved and the pull request no longer merges. Your only job is to put main into the ticket's branch and push that merge. This is not the ticket again: do not implement, extend or tidy anything that the conflict did not force you to touch.
+
+Work in the current worktree, on the ticket's existing branch:
+
+1. \`git fetch origin\` and merge the base branch into this branch (\`git merge origin/main\`, or the base the prompt names). Do not rebase, and never force-push.
+2. Resolve only the conflicts. Keep the ticket's intent on both sides where the two changes can coexist; where they cannot, prefer the ticket's behaviour and keep main's unrelated additions.
+3. Run only what the resolution needs — the one check that proves the merged code still builds or the conflicted test still passes. Do not run the ticket's whole check suite.
+4. Commit the merge and push the branch (\`git push\`). The pull request updates itself; do not open a second one and do not merge it.
+
+Leave the board alone while you work: do not move the ticket, do not report a status, and do not write a comment. The board records what you did from your own trace, and the card stays in Review throughout.`;
+
+export function buildConflictPrompt(
+  ticket: Ticket,
+  base: { branch?: string; baseRefOid?: string | null; headRefOid?: string | null } = {},
+): string {
+  const branch = base.branch?.trim() || "main";
+  return [
+    `Ticket ${ticket.id}: ${ticket.title}`,
+    `Goal: ${ticket.goal}`,
+    `Out of scope: ${ticket.out_of_scope}`,
+    `The ticket's pull request targets ${branch}, which has moved` +
+      (base.baseRefOid ? ` to ${base.baseRefOid}` : "") +
+      ", and the branch no longer merges. The ticket's own work is already committed and pushed" +
+      (base.headRefOid ? ` at ${base.headRefOid}` : "") +
+      ".",
+    `Merge ${branch} into the current branch, resolve the conflicts, commit the merge and push the branch. Do not rebase, do not force-push, do not merge the pull request, and do not change anything the conflict does not require.`,
+    "The card stays in Review: do not report a status and do not leave a board comment.",
+  ].join("\n\n");
+}
+
+/**
  * The reviewer is a read-only second pair of eyes. It runs in the ticket's
  * worktree but never changes it: its output is a comment, not a commit. It may
  * comment on the pull request, because that is where the developer reads it.
