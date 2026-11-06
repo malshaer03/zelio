@@ -222,9 +222,13 @@ const scrollTo = (list: HTMLOListElement, top: number) => {
   });
 };
 
-const rows = (n: number) =>
+const rows = (n: number, prefix = "a") =>
   Array.from({ length: n }, (_, index) =>
-    action({ id: `a${index + 1}`, detail: `pnpm test --run ${index + 1}`, startedAt: 0 }),
+    action({
+      id: `${prefix}${index + 1}`,
+      detail: `pnpm test --run ${index + 1}`,
+      startedAt: 0,
+    }),
   );
 
 describe("the action trace while a run updates", () => {
@@ -263,6 +267,26 @@ describe("the action trace while a run updates", () => {
     measure(list, 460, 120);
     mount(rows(7));
     expect(list.scrollTop).toBe(460);
+  });
+
+  it("keeps following after the trace reaches its row cap", () => {
+    // The trace keeps the last twelve rows. Once it is full the count stops
+    // changing, while the rows underneath keep rolling; depending on the length
+    // alone stopped the scroll exactly then.
+    mount(rows(12));
+    const list = scroller();
+    measure(list, 900, 120);
+
+    // A full trace replaces its tail without growing: same length, new array.
+    list.scrollTop = 0;
+    mount(rows(12));
+    expect(list.scrollTop).toBe(900);
+
+    // The next rollover keeps the tail in view too.
+    list.scrollTop = 0;
+    measure(list, 940, 120);
+    mount(rows(12, "b"));
+    expect(list.scrollTop).toBe(940);
   });
 
   it("stops following when scrolled up and resumes at the bottom", () => {

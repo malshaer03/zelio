@@ -107,6 +107,11 @@ export function ActionList({ actions }: { actions?: AgentAction[] }) {
   // A live trace is read at its tail. Each new row lands at the bottom, so the
   // newest call stays in view without the person chasing it — but only while
   // they are at the bottom: a trace they scrolled up to read stays put.
+  //
+  // The dependency is the array, not its length: the trace keeps the last
+  // `MAX_ACTIONS` rows, so once the cap is reached the count never changes
+  // again while the rows underneath it do. Depending on the length stopped
+  // following exactly when a long run needed it most.
   useEffect(() => {
     const trace = list.current;
     // A closed fold is not on screen, and a trace too short to overflow has
@@ -115,7 +120,7 @@ export function ActionList({ actions }: { actions?: AgentAction[] }) {
     if (trace.scrollHeight <= trace.clientHeight) return;
     if (!following.current) return;
     trace.scrollTop = trace.scrollHeight;
-  }, [count, open]);
+  }, [actions, open]);
 
   if (!actions || count === 0) return null;
 
