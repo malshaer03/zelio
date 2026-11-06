@@ -22,6 +22,7 @@ import { MAX_ATTACHMENTS, MAX_MESSAGE_CHARS } from "../../limits.js";
 import { hasWorkflow, type StageWorkflow } from "../../run/workflow.js";
 import { checkSpecGaps } from "../lib/api";
 import { useBoardMode } from "../lib/board-mode";
+import type { KeptTask } from "../lib/keep-task";
 import {
   IMAGE_ACCEPT,
   isTextEntry,
@@ -118,7 +119,11 @@ export function NewTaskDialog({
   onUpload: (file: File) => Promise<string>;
   /** Drops screenshots a discarded plan never used. Best effort. */
   onForget?: (paths: string[]) => Promise<void>;
-  onClose: () => void;
+  /**
+   * The way out, carrying whatever the wizard reached so the board can keep it
+   * as drafts. Nothing on the plan means nothing to keep.
+   */
+  onClose: (keep?: KeptTask) => void;
   /** Local dictation. Words land in the field; they never start the turn. */
   dictation: Dictation;
 }) {
@@ -138,11 +143,18 @@ export function NewTaskDialog({
   const [working, setWorking] = useState(false);
   const [local, setLocal] = useState<string | null>(null);
   /**
-   * The answer to someone who tried to leave while a turn was in flight. It is
-   * not an error: the dialog is doing exactly what they asked for and telling
-   * them why it cannot stop yet.
+   * The cards a turn still in flight will land on. A close cannot stop the
+   * turn — there is no abort on the server — so it hands this promise to the
+   * board instead of dropping what the person already paid for.
    */
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const flight = useRef<Promise<TaskTurn> | null>(null);
+  /**
+   * A confirm or discard is already writing. Keeping the cards on top of that
+   * would either duplicate them or resurrect the ones just dropped.
+   */
+  const settling = useRef(false);
+  /** The dialog has been dismissed; a landing turn must not draw into it. */
+  const closed = useRef(false);
   /**
    * Pasted, dropped or picked screenshots, held as blob URLs until the turn is
    * sent. Nothing is uploaded before then: a dialog someone closes without a
@@ -164,24 +176,25 @@ export function NewTaskDialog({
   // Offline is treated like a busy planner: the draft stays, the writes do not
   // start. Nothing is queued for later.
   const stuck = working || busy || !canWrite;
-  /**
-   * A turn in flight owns the dialog. There is no abort on the server, so
-   * closing here would drop a draft the person is waiting for; the lock lifts
-   * on its own when the turn lands or fails. Offline is not a turn: nothing is
-   * running, so Escape still closes.
-   */
-  const locked = working || busy;
-  // The refusal belongs to the lock: once the turn lands the slot goes back to
-  // whatever the last turn actually said.
-  const refusalLine = locked ? refusal : null;
 
-  /** Escape, the backdrop and the X share one door, and it can refuse. */
+  /**
+   * Escape, the backdrop and the X share one door, and it never refuses: the
+   * dialog closes at once. What it reached is kept as drafts — the card on the
+   * review screen, or the promise of a turn that is still in flight — because a
+   * plan the person already paid for should not be thrown away by a keystroke.
+   * A close before any card was reached keeps nothing.
+   */
   const attemptClose = () => {
-    if (locked) {
-      setRefusal("Still drafting — this closes when the planner is done.");
-      return;
-    }
-    onClose();
+    closed.current = true;
+    const pending = flight.current;
+    const keep: KeptTask | undefined = settling.current
+      ? undefined
+      : pending
+        ? { cards: pending.then((turn) => turn?.plan?.cards ?? []), attachments: uploaded.current }
+        : stage === "review" && cards.length > 0
+          ? { cards, attachments: uploaded.current }
+          : undefined;
+    onClose(keep);
   };
 
   /** Where the turn landed, whatever door it came through. */
@@ -258,12 +271,18 @@ export function NewTaskDialog({
     if (!said || stuck) return;
     setWorking(true);
     setLocal(null);
+    // Registered before the first await so a close that lands mid-upload still
+    // knows a turn is being prepared, and still keeps what it lands on.
+    const turn = (async () => onStart(said, await uploadShots()))();
+    flight.current = turn;
     try {
-      advance(await onStart(said, await uploadShots()), 0);
+      const landed = await turn;
+      if (!closed.current) advance(landed, 0);
     } catch (cause) {
-      setLocal(message(cause, "the planner could not start"));
+      if (!closed.current) setLocal(message(cause, "the planner could not start"));
     } finally {
-      setWorking(false);
+      flight.current = null;
+      if (!closed.current) setWorking(false);
     }
   };
 
@@ -276,12 +295,16 @@ export function NewTaskDialog({
       : picksPayload(questions, picks);
     setWorking(true);
     setLocal(null);
+    const turn = onAnswer(session, payload.text, payload.answers, uploaded.current);
+    flight.current = turn;
     try {
-      advance(await onAnswer(session, payload.text, payload.answers, uploaded.current), round + 1);
+      const landed = await turn;
+      if (!closed.current) advance(landed, round + 1);
     } catch (cause) {
-      setLocal(message(cause, "the planner could not take that answer"));
+      if (!closed.current) setLocal(message(cause, "the planner could not take that answer"));
     } finally {
-      setWorking(false);
+      flight.current = null;
+      if (!closed.current) setWorking(false);
     }
   };
 
@@ -289,22 +312,27 @@ export function NewTaskDialog({
     if (stuck || !session) return;
     setWorking(true);
     setLocal(null);
+    // The cards are being written here; a close in the middle must not keep a
+    // second copy of them.
+    settling.current = true;
     try {
       await onConfirm(session, cards, uploaded.current);
-      onClose();
+      if (!closed.current) attemptClose();
     } catch (cause) {
-      setLocal(message(cause, "could not create those tickets"));
+      settling.current = false;
+      if (!closed.current) setLocal(message(cause, "could not create those tickets"));
     } finally {
-      setWorking(false);
+      if (!closed.current) setWorking(false);
     }
   };
 
   const discard = async () => {
     if (working || !session) {
-      onClose();
+      attemptClose();
       return;
     }
     setWorking(true);
+    settling.current = true;
     try {
       await onDiscard(session, cards);
     } catch {
@@ -313,8 +341,8 @@ export function NewTaskDialog({
     } finally {
       // Nothing on the board points at these files, and the person said no.
       if (uploaded.current.length > 0) void onForget?.(uploaded.current).catch(() => undefined);
-      setWorking(false);
-      onClose();
+      if (!closed.current) setWorking(false);
+      if (!closed.current) attemptClose();
     }
   };
 
@@ -578,9 +606,9 @@ export function NewTaskDialog({
             </div>
           )}
 
-          {(refusalLine ?? local) && (
+          {local && (
             <p className="mt-2 rounded-md border border-red-200 bg-red-50 px-2.5 py-2 text-[12.5px] text-red-800">
-              {refusalLine ?? local}
+              {local}
             </p>
           )}
         </div>
