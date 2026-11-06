@@ -6,6 +6,9 @@
 
   --color-canvas: #ffffff;
   --color-surface: #ffffff;
+  /* Page sections and hover fills sit one step away from the surface. */
+  --color-sunken: #fafafa;
+  --color-muted: #f5f5f5;
   --color-ink: #1e1e1e;
   --color-ink-soft: #6b7280;
   --color-ink-faint: #9ca3af;
@@ -17,8 +20,112 @@
   /* The board's one accent, used by New Task and anything that needs a verb. */
   --color-brand: #5046e4;
   --color-brand-hover: #453bd0;
+  /* Lavender fills (drafts, review notes) get their own ink for dark mode. */
+  --color-brand-soft: #f5f0ff;
+  --color-brand-soft-ink: #6747f3;
+
+  /* Typed-event and status tones, so a red panel is not a white panel at night. */
+  --color-danger-soft: #fef2f2;
+  --color-danger-line: #fecaca;
+  --color-danger-ink: #b91c1c;
+  --color-warning-soft: #fffbeb;
+  --color-warning-line: #fde68a;
+  --color-warning-ink: #92400e;
+  --color-success-soft: #ecfdf5;
+  --color-success-line: #a7f3d0;
+  --color-success-ink: #047857;
+  --color-info-soft: #eff6ff;
+  --color-info-line: #bfdbfe;
+  --color-info-ink: #1e40af;
 
   --radius-card: 12px;
+}
+
+/*
+ * Dark is a palette swap, not a second stylesheet: every surface, line, ink
+ * and status tone resolves through the same variables the light board uses.
+ * data-theme is set on <html> before React paints (see lib/theme.ts).
+ */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --color-canvas: #0f1013;
+  --color-surface: #181a1f;
+  --color-sunken: #131418;
+  --color-muted: #22242b;
+  --color-ink: #f1f2f4;
+  --color-ink-soft: #a8abb4;
+  --color-ink-faint: #7c808c;
+  --color-line: #2a2c33;
+  --color-line-strong: #3d404a;
+  --color-picked: #2a2c34;
+
+  --color-brand: #5046e4;
+  --color-brand-hover: #453bd0;
+  --color-brand-soft: #282248;
+  --color-brand-soft-ink: #b9adff;
+
+  --color-danger-soft: #2a1619;
+  --color-danger-line: #5a2b31;
+  --color-danger-ink: #fca5a5;
+  --color-warning-soft: #2a2112;
+  --color-warning-line: #5a471d;
+  --color-warning-ink: #fcd34d;
+  --color-success-soft: #11241c;
+  --color-success-line: #23503c;
+  --color-success-ink: #6ee7b7;
+  --color-info-soft: #141f30;
+  --color-info-line: #29415e;
+  --color-info-ink: #93c5fd;
+}
+
+/*
+ * The columns keep their own accents, but the tinted fills and pills cannot
+ * stay pale at night. The accent ink brightens so the count still reads on the
+ * darker shell.
+ */
+[data-theme="dark"] [data-column] {
+  --accent: #9ca3af;
+  --column-bg: #17181d;
+  --tint: #1b1c22;
+  --tint-line: #2c2e36;
+  --pill-bg: #2e3038;
+  --pill-ink: #f1f2f4;
+}
+
+[data-theme="dark"] [data-column="in_progress"] {
+  --accent: #b8a9ff;
+  --column-bg: #191727;
+  --tint: #1c1a2b;
+  --tint-line: #302b4a;
+  --pill-bg: #5b47e8;
+  --pill-ink: #ffffff;
+}
+
+[data-theme="dark"] [data-column="blocked"] {
+  --accent: #f87171;
+  --column-bg: #241618;
+  --tint: #2a171a;
+  --tint-line: #4a252b;
+  --pill-bg: #dc2626;
+  --pill-ink: #ffffff;
+}
+
+[data-theme="dark"] [data-column="review"] {
+  --accent: #fbbf24;
+  --column-bg: #262013;
+  --tint: #2b2415;
+  --tint-line: #55421c;
+  --pill-bg: #b45309;
+  --pill-ink: #ffffff;
+}
+
+[data-theme="dark"] [data-column="done"] {
+  --accent: #4ade80;
+  --column-bg: #12211b;
+  --tint: #14261e;
+  --tint-line: #244b39;
+  --pill-bg: #2b9767;
+  --pill-ink: #ffffff;
 }
 
 @layer base {
@@ -35,6 +142,11 @@
 
   ::selection {
     background: #dfe7ff;
+  }
+
+  [data-theme="dark"] ::selection {
+    background: #35305c;
+    color: #f1f2f4;
   }
 }
 
