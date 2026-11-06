@@ -59,6 +59,7 @@ import {
 } from "../run/manager.js";
 import { MergeWatcher } from "../run/merge-watch.js";
 import { parseUnifiedDiff } from "../run/diff.js";
+import { pullRequestUrlIn } from "../run/pull-request.js";
 import { hasMentionInstruction, mentionedProfiles } from "../run/mentions.js";
 import { PiRpcRuntime } from "../run/pi-rpc.js";
 import type { RetroReviewer } from "../run/retro.js";
@@ -608,16 +609,28 @@ export function createApp({
   }
 
   /**
-   * The board records a PR as a system comment when the run observes it. That
-   * URL is the reviewer's only reliable way to comment on the right PR.
+   * The PR's URL, as the ticket stores it. An agent that opened the PR outside
+   * the ticket worktree reports it in a done comment, so a board written before
+   * `pr_url` existed still has a readable answer in its timeline.
    */
   function latestPullRequestUrl(ticketId: string): string | null {
+    const stored = db.getTicket(ticketId)?.pr_url;
+    if (stored) return stored;
     for (const comment of db.listComments(ticketId).toReversed()) {
-      if (comment.type !== "system") continue;
-      const match = comment.text.match(/(?:Pull request opened:|PR:)\s*(https?:\/\/\S+)/);
-      if (match?.[1]) return match[1];
+      if (comment.type !== "system" && comment.type !== "done") continue;
+      const url = pullRequestUrlIn(comment.text);
+      if (url) return url;
     }
     return null;
+  }
+
+  /**
+   * A PR URL is a fact whether the manager observed it or a person typed it.
+   * Recording it on the ticket is what the drawer and the reviewer read.
+   */
+  function notePullRequest(ticketId: string, text: string): void {
+    const url = pullRequestUrlIn(text);
+    if (url) db.setPullRequest(ticketId, url);
   }
 
   /**
@@ -971,6 +984,7 @@ export function createApp({
       author: "agent",
       blocker_kind: type === "blocker" ? blockerKind : null,
     });
+    notePullRequest(id, text);
     return c.json({ comment }, 201);
   });
 
@@ -1182,6 +1196,7 @@ export function createApp({
       author: "user",
       text,
     });
+    notePullRequest(id, text);
     await startMentionRun(ticket, comment);
     return c.json({ comment }, 201);
   });

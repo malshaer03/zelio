@@ -50,6 +50,13 @@ export interface Ticket extends SpecFields {
   quick?: boolean;
   /** Why the last prepare pass left this ticket parked in Todo, or null. */
   prepare_error?: string | null;
+  /**
+   * The pull request this ticket opened, when the board has seen one. A run
+   * that opened it on the ticket branch fills this in; an agent's done comment
+   * that reports a URL fills it too, because a PR opened elsewhere is still a
+   * fact about this ticket.
+   */
+  pr_url?: string | null;
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;
@@ -169,6 +176,7 @@ const MIGRATIONS: readonly string[] = [
     blocker_unblock TEXT,
     quick         INTEGER NOT NULL DEFAULT 0,
     prepare_error TEXT,
+    pr_url        TEXT,
     created_at    TEXT NOT NULL,
     updated_at    TEXT NOT NULL,
     confirmed_at  TEXT
@@ -412,6 +420,7 @@ function toTicket(row: Row): Ticket {
     blocker_unblock: row.blocker_unblock === null ? null : String(row.blocker_unblock),
     quick: Number(row.quick) === 1,
     prepare_error: row.prepare_error === null ? null : String(row.prepare_error),
+    pr_url: row.pr_url === null || row.pr_url === undefined ? null : String(row.pr_url),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
     confirmed_at: row.confirmed_at === null ? null : String(row.confirmed_at),
@@ -568,6 +577,7 @@ export class ZelioDb {
     this.ensureColumn("tickets", "attachments", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("tickets", "quick", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("tickets", "prepare_error", "TEXT");
+    this.ensureColumn("tickets", "pr_url", "TEXT");
     this.ensureColumn("conversations", "summary", "TEXT");
     this.ensureColumn("conversations", "summary_from", "TEXT");
     this.ensureColumn("conversations", "kind", "TEXT NOT NULL DEFAULT 'panel'");
@@ -772,6 +782,7 @@ export class ZelioDb {
       blocker_unblock: null,
       quick: input.quick === true,
       prepare_error: null,
+      pr_url: null,
       created_at: now,
       updated_at: now,
       confirmed_at: state === "todo" ? now : null,
@@ -884,6 +895,21 @@ export class ZelioDb {
     this.db
       .prepare("UPDATE tickets SET prepare_error = ?, updated_at = ? WHERE id = ?")
       .run(error, now, id);
+    this.emit({ type: "ticket_updated", ticket: next });
+    return next;
+  }
+
+  /**
+   * A PR is a fact about the ticket, not a line in its chat. Storing it lets the
+   * drawer, the reviewer prompt and the merge watcher read one URL instead of
+   * each of them parsing comments.
+   */
+  setPullRequest(id: string, url: string | null): Ticket | null {
+    const ticket = this.getTicket(id);
+    if (!ticket || (ticket.pr_url ?? null) === url) return ticket;
+    const now = new Date().toISOString();
+    const next = { ...ticket, pr_url: url, updated_at: now };
+    this.db.prepare("UPDATE tickets SET pr_url = ?, updated_at = ? WHERE id = ?").run(url, now, id);
     this.emit({ type: "ticket_updated", ticket: next });
     return next;
   }

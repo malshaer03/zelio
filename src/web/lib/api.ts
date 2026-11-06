@@ -73,6 +73,8 @@ export interface Ticket {
   quick?: boolean;
   /** Why the last prepare pass failed, or null. */
   prepare_error?: string | null;
+  /** The pull request this ticket opened, when the board has seen one. */
+  pr_url?: string | null;
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;
