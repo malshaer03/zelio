@@ -470,7 +470,7 @@ db.onChange(() => relay?.notifyChange(db.revision()));
 // One background alert per visible move, watched at the database so every
 // transition counts: the app's routes, the allocator, a stalled run's
 // escalation, and the merge watcher all end here.
-const stopPushNudges = watchPushNudges(db, () => relay?.nudge());
+const stopPushNudges = watchPushNudges(db, (move) => relay?.nudge(move));
 presence.start();
 relay.start();
 

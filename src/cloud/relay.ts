@@ -5,6 +5,7 @@ import { loadOrCreateTunnelSecret, readBoardState } from "./board.js";
 import { accessTokenFor } from "./command.js";
 import { DEFAULT_API_URL, resolveConfig, type CloudConfig } from "./config.js";
 import { defaultCredentialsPath, loadCredentials } from "./credentials.js";
+import type { PushNudge } from "./push-nudge.js";
 import { createTunnelClient, dialWebSocket, type TunnelClient } from "./tunnel.js";
 
 /**
@@ -49,8 +50,8 @@ export interface BoardRelay {
   pair(): { url: string; expiresAt: string } | null;
   /** A content-free board tick. The DO relays it to every phone socket. */
   notifyChange(rev: number): void;
-  /** A content-free "a card moved" hint for background push. */
-  nudge(): void;
+  /** A "a card moved" hint for background push: title, from-state and to-state. */
+  nudge(move: PushNudge): void;
 }
 
 const NO_BOARD_RETRY_MS = 2_000;
@@ -172,8 +173,8 @@ export function createBoardRelay(options: BoardRelayOptions): BoardRelay {
       client?.notifyChange(rev);
     },
 
-    nudge() {
-      client?.nudge();
+    nudge(move) {
+      client?.nudge(move);
     },
 
     pair() {
