@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 
 import { canTransition } from "../../db/lifecycle.js";
+import { pullRequestUrlIn } from "../../run/pull-request.js";
 import { hasWorkflow, type StageWorkflow } from "../../run/workflow.js";
 import type {
   AgentProfile,
@@ -265,11 +266,14 @@ const CONVERSATION_TYPES = new Set<Comment["type"]>(["comment", "review"]);
 
 const isConversation = (comment: Comment) => CONVERSATION_TYPES.has(comment.type);
 
-function pullRequestUrl(comments: Comment[]): string | null {
+function pullRequestUrl(ticket: Ticket, comments: Comment[]): string | null {
+  if (ticket.pr_url) return ticket.pr_url;
+  // Old boards stored the fact only in the timeline: the manager's system
+  // comment, or the done comment an agent reports its PR in.
   for (const comment of comments.toReversed()) {
-    if (comment.type !== "system") continue;
-    const match = comment.text.match(/(?:Pull request opened:|PR:)\s*(https?:\/\/\S+)/);
-    if (match?.[1]) return match[1];
+    if (comment.type !== "system" && comment.type !== "done") continue;
+    const url = pullRequestUrlIn(comment.text);
+    if (url) return url;
   }
   return null;
 }
@@ -367,7 +371,7 @@ export function TicketPanel({
   );
   const [diffOpen, setDiffOpen] = useState(false);
   const [diffPath, setDiffPath] = useState<string | null>(null);
-  const prUrl = pullRequestUrl(comments);
+  const prUrl = pullRequestUrl(ticket, comments);
 
   const openDiff = (path?: string) => {
     if (!diff || diff.files.length === 0) return;
@@ -502,7 +506,7 @@ function Overview({
   workflow?: StageWorkflow;
   onOpenDiff: () => void;
 }) {
-  const prUrl = pullRequestUrl(comments);
+  const prUrl = pullRequestUrl(ticket, comments);
   const predicted = ticket.likely_files.length;
   const cost = runCost(run, runRecord);
   // The run's own copy wins: an edit made after it started must not rewrite the

@@ -112,6 +112,19 @@ describe("comments from the person", () => {
     );
   });
 
+  it("records the pull request a comment names on the ticket", async () => {
+    const { app, db, token } = setup();
+    const ticket = seed(db);
+    const url = "https://github.com/malshaer03/zelio-cloud/pull/3";
+
+    const response = await request(app, `/api/tickets/${ticket.id}/comments`, token, {
+      text: `Opened it as PR: ${url}`,
+    });
+
+    expect(response.status).toBe(201);
+    expect(db.getTicket(ticket.id)?.pr_url).toBe(url);
+  });
+
   it("explains that a mention cannot start from Todo", async () => {
     const { app, db, token } = setup();
     const ticket = seed(db);
@@ -188,10 +201,65 @@ describe("comments from the person", () => {
 
       // The run settles asynchronously after the request returns. Closing the
       // database first leaves its finish path writing to a closed handle.
-      await vi.waitFor(() => {
-        const run = db.latestAgentRun(ticket.id);
-        if (run?.state === "running") throw new Error("the reviewer run is still in flight");
+      await vi.waitFor(
+        () => {
+          const run = db.latestAgentRun(ticket.id);
+          if (!run || run.state === "running")
+            throw new Error("the reviewer run is still in flight");
+        },
+        { timeout: 15_000, interval: 10 },
+      );
+    } finally {
+      db.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("gives the reviewer a pull request only a done comment names", async () => {
+    const root = gitRepo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const { calls, runtime } = recordingRuntime();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot: root,
+      runtime,
+      mergePollMs: 0,
+    });
+
+    try {
+      const ticket = seed(db);
+      db.transition(ticket.id, "queued", { profile: "developer" });
+      await ensureWorktree(root, ticket.id);
+      db.transition(ticket.id, "in_progress");
+      db.transition(ticket.id, "review");
+      // An agent that opened the PR outside the ticket worktree reports it here,
+      // and no system comment exists for the manager to have written.
+      db.addComment({
+        ticket_id: ticket.id,
+        type: "done",
+        author: "agent",
+        text: "Implemented it; PR: https://github.com/malshaer03/zelio-cloud/pull/3",
       });
+
+      const response = await request(app, `/api/tickets/${ticket.id}/comments`, token, {
+        text: "@reviewer look at the pull request",
+      });
+
+      expect(response.status).toBe(201);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.prompt).toContain("https://github.com/malshaer03/zelio-cloud/pull/3");
+
+      await vi.waitFor(
+        () => {
+          const run = db.latestAgentRun(ticket.id);
+          if (!run || run.state === "running")
+            throw new Error("the reviewer run is still in flight");
+        },
+        { timeout: 15_000, interval: 10 },
+      );
     } finally {
       db.close();
       rmSync(root, { recursive: true, force: true });

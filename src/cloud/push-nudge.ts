@@ -25,11 +25,33 @@ export function crossesPanel(from: State, to: State): boolean {
   return Boolean(before && after && before !== after);
 }
 
+/** How much of a title travels with a nudge. A notification shows one line. */
+export const NUDGE_TITLE_CHARS = 60;
+
+/**
+ * What a nudge says: which ticket moved and where from and to. The title is
+ * the only ticket content that leaves the machine, clipped to one line, so the
+ * notification can name the card instead of saying "a card moved".
+ */
+export interface PushNudge {
+  title: string;
+  from: State;
+  to: State;
+}
+
+/** 61 characters become 60 ending in an ellipsis; 60 are left alone. */
+export function nudgeTitle(title: string): string {
+  return title.length > NUDGE_TITLE_CHARS ? `${title.slice(0, NUDGE_TITLE_CHARS - 1)}…` : title;
+}
+
 /**
  * One background alert per visible move, watched at the database rather than
  * at the handful of routes that happen to move a card. A run that stalls and
  * escalates to Blocked, a merge watcher that completes a ticket, an allocator
  * that starts the next one: all of them land here.
+ *
+ * Each nudge carries the ticket's title, clipped to one line, and the state it
+ * left and the state it entered. Nothing else leaves the machine.
  *
  * The map is seeded from the board so a restart does not replay the cards that
  * were already where they are. A new card is not a move either: the person who
@@ -37,7 +59,7 @@ export function crossesPanel(from: State, to: State): boolean {
  */
 export function watchPushNudges(
   db: Pick<ZelioDb, "listTickets" | "onChange">,
-  nudge: () => void,
+  nudge: (move: PushNudge) => void,
 ): () => void {
   const states = new Map(db.listTickets().map((ticket) => [ticket.id, ticket.state]));
 
@@ -51,7 +73,10 @@ export function watchPushNudges(
 
     const from = states.get(event.ticket.id);
     states.set(event.ticket.id, event.ticket.state);
-    if (from === undefined || from === event.ticket.state) return;
-    if (crossesPanel(from, event.ticket.state)) nudge();
+    const to = event.ticket.state;
+    if (from === undefined || from === to) return;
+    if (crossesPanel(from, to)) {
+      nudge({ title: nudgeTitle(event.ticket.title), from, to });
+    }
   });
 }
