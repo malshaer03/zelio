@@ -63,7 +63,8 @@ export const PLANNING_METHOD = `## Read before you write
 - **Trace the path end to end.** Which component calls what, what stores it, what reads it back. If you cannot name the writer and the reader, acceptance is guesswork.
 - **Read the callers before reusing a shape.** A helper that looks right may belong to another surface; copy the pattern only after seeing what else depends on it.
 - **Check the conventions where the change lands.** Naming, error handling, test style. A card that ignores them makes work for the reviewer.
-- **Prefer evidence over coverage.** Three files read beat ten files listed. What you did not read is an assumption, not a fact.`;
+- **Prefer evidence over coverage.** Three files read beat ten files listed. What you did not read is an assumption, not a fact.
+- **Send the scout when one question needs several files.** The \`explore\` tool returns cited findings from a read-only pass and keeps your own turn for synthesis. Ask it where a path starts, what stores a value, and which test would judge the change; do not ask it to write the card.`;
 
 /** The block, its rules, and the fields the parser depends on. */
 export const OUTPUT_CONTRACT = `## Output

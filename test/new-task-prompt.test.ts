@@ -29,6 +29,7 @@ describe("what both planners share", () => {
     }
     expect(PLANNING_METHOD).toContain("Find the nearest existing thing");
     expect(PLANNING_METHOD).toContain("Trace the path end to end");
+    expect(PLANNING_METHOD).toContain("`explore`");
   });
 
   it("keeps the exclusion rule in one place, not two", () => {

@@ -1,16 +1,17 @@
 /**
- * The planner's window on the web, as a pi extension.
+ * The planner's extra tools, shipped as a pi extension.
  *
- * pi has no web tool of its own: its built-ins are read, bash, edit, write,
- * grep, find and ls. So looking something up has to be a tool we ship. It is
- * deliberately two small read-only verbs — fetch a URL, and search what can be
- * searched without an API key — rather than `bash` with `curl`, because the
- * planner must never gain a shell.
+ * Two kinds, both read-only. pi has no web tool of its own — its built-ins are
+ * read, bash, edit, write, grep, find and ls — so looking something up has to be
+ * a tool we ship: fetch a URL, and search what can be searched without an API
+ * key. The third is a repo scout: a second read-only pi that answers one
+ * question with cited paths, so the planner's own context stays on synthesis.
  *
- * Everything here is untrusted input: a page can say anything. The planner is
- * kept read-only and has no tool that acts on the repo, so the worst a page can
- * do is steer a card, which a person then reads before it runs.
+ * Everything here is untrusted input. A page can say anything, and so can the
+ * scout. The planner is kept read-only and has no tool that acts on the repo, so
+ * the worst either can do is steer a card, which a person reads before it runs.
  */
+import { scoutRepo } from "./explore.js";
 
 /** Only these two schemes, and never a private address. */
 const ALLOWED = /^https?:\/\//i;
@@ -326,6 +327,32 @@ export const tools: ToolDef[] = [
           : `Results for "${query}":\n\n${formatHits(hits, limit)}`,
         { hits: hits.slice(0, limit) },
       );
+    },
+  } satisfies ToolDef,
+  {
+    name: "explore",
+    label: "Explore the repo",
+    description:
+      "Send a read-only scout to answer one question about this repository: where a feature lives, what test covers it, how a value is stored. Use it when one answer needs several reads; it returns findings with path:line citations. It cannot change anything, run a shell, or see the board.",
+    parameters: {
+      type: "object",
+      properties: {
+        question: { type: "string", description: "What to find, in one sentence." },
+        paths: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional files or directories to start from.",
+        },
+      },
+      required: ["question"],
+    },
+    async execute(_id, params, signal) {
+      const question = String(params.question ?? "").trim();
+      if (!question) throw new Error("question is required");
+      const rawPaths = Array.isArray(params.paths) ? params.paths : [];
+      const paths = rawPaths.filter((path): path is string => typeof path === "string");
+      const answer = await scoutRepo({ question, paths, signal });
+      return text(answer);
     },
   } satisfies ToolDef,
 ];
