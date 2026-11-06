@@ -85,8 +85,9 @@ interface ActiveRun {
   actions: AgentAction[];
   /** The tail of the call that is running, kept only to explain a failure. */
   actionOutput: string;
-  /** Null until the harness reports usage; zeros are a real report. */
-  tokens: { input: number; output: number } | null;
+  /** Null until the harness reports usage; zeros are a real report, and a
+   * reported cost of null means the harness priced nothing. */
+  tokens: { input: number; output: number; cost: number | null } | null;
   /** Set while the current total is waiting to be published. */
   tokenTimer?: NodeJS.Timeout;
 }
@@ -562,7 +563,7 @@ export class RunManager {
   private publishTokens(ticketId: string, runId: string, active: ActiveRun): void {
     active.tokenTimer = undefined;
     if (!active.tokens) return;
-    this.db.updateAgentRunTokens(runId, active.tokens);
+    this.db.updateAgentRunTokens(runId, active.tokens, active.tokens.cost);
     this.update(ticketId, active, { tokens: active.tokens });
   }
 
@@ -632,7 +633,7 @@ export class RunManager {
     gitStatus: string | null,
     gitDiff: string | null,
     error: string | null,
-    tokens: { input: number; output: number } | null = null,
+    tokens: { input: number; output: number; cost: number | null } | null = null,
   ): void {
     this.db.finishAgentRun(runId, {
       state,
@@ -642,6 +643,7 @@ export class RunManager {
       error,
       input_tokens: tokens?.input ?? null,
       output_tokens: tokens?.output ?? null,
+      cost: tokens?.cost ?? null,
     });
   }
 
@@ -701,6 +703,13 @@ export class RunManager {
           active.tokens = {
             input: (active.tokens?.input ?? 0) + event.input,
             output: (active.tokens?.output ?? 0) + event.output,
+            // A harness that reports no price on one message must not erase the
+            // prices it did report: silence is null, and null plus a number is
+            // that number.
+            cost:
+              event.cost === null
+                ? (active.tokens?.cost ?? null)
+                : (active.tokens?.cost ?? 0) + event.cost,
           };
           // Publish on a timer instead of per message: one report is a turn,
           // not a number a person needs to see change mid-sentence.

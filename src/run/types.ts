@@ -9,9 +9,10 @@ export type AgentEvent =
   | { type: "tool_end"; tool: string; isError: boolean }
   /**
    * What one completed message cost, as the harness reported it. A run with no
-   * usage records no event at all; nothing is estimated from prompt size.
+   * usage records no event at all; nothing is estimated from prompt size. The
+   * cost is null when the harness reported tokens without a price.
    */
-  | { type: "usage"; input: number; output: number }
+  | { type: "usage"; input: number; output: number; cost: number | null }
   | { type: "settled" }
   | { type: "exit"; code: number | null; stderr: string; timedOut: boolean; spawnError?: boolean };
 
@@ -107,10 +108,12 @@ export interface RunStatus {
   actions?: AgentAction[];
   error?: string | null;
   /**
-   * Tokens the harness has reported so far, refreshed while the run is in
-   * flight. Absent until the first report: a missing count is not zero.
+   * Usage the harness has reported so far, refreshed while the run is in
+   * flight. Absent until the first report: a missing count is not zero. The
+   * cost rides along with the tokens because it is reported by the same
+   * message, and is null when the harness priced nothing.
    */
-  tokens?: { input: number; output: number };
+  tokens?: { input: number; output: number; cost?: number | null };
   /**
    * The workflow this run was started with, snapshotted. Present only when the
    * person had configured one, so a board with no workflow looks exactly like

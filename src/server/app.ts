@@ -839,6 +839,8 @@ export function createApp({
         rev,
         tickets: db.listTickets(),
         runs: db.latestAgentRuns(),
+        // The card chip shows a ticket's whole spend, not only its latest run's.
+        costs: db.ticketCostTotals(),
         turnStatus,
         runStatuses: runs.listStatuses(),
         serverTime: new Date().toISOString(),
@@ -1003,9 +1005,10 @@ export function createApp({
       panel: summariseTurns(forDoor("panel")),
       task: summariseTurns(forDoor("task")),
       newTask: summariseTurns(forMode("new-task")),
-      // The one aggregate on Insights that is read from runs rather than turns.
-      // Existing fields keep their shape; this is an addition, not a change.
+      // The two aggregates on Insights that are read from runs rather than
+      // turns. Existing fields keep their shape; these are additions.
       tokens: db.tokenTotals(),
+      cost: db.costTotal(),
       recent: turns.slice(0, 20),
     });
   });
@@ -1017,7 +1020,9 @@ export function createApp({
    * column from this, so a card can say how long its last run took and what it
    * cost without anyone opening its timeline first.
    */
-  app.get("/api/runs/latest", (c) => c.json({ runs: db.latestAgentRuns() }));
+  app.get("/api/runs/latest", (c) =>
+    c.json({ runs: db.latestAgentRuns(), costs: db.ticketCostTotals() }),
+  );
 
   app.get("/api/tickets/:id", (c) => {
     const ticket = db.getTicket(c.req.param("id"));

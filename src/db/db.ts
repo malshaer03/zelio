@@ -89,6 +89,11 @@ export interface AgentRunRecord {
   input_tokens: number | null;
   output_tokens: number | null;
   /**
+   * What the harness said the run cost, in dollars. Null when it reported no
+   * price at all, which is not the same as a free run.
+   */
+  cost: number | null;
+  /**
    * The stage workflow this run started with, if one was configured. Snapshot,
    * not a join: editing the workflow later must not rewrite what an earlier run
    * was told.
@@ -197,7 +202,8 @@ const MIGRATIONS: readonly string[] = [
     git_diff    TEXT,
     error       TEXT,
     input_tokens  INTEGER,
-    output_tokens INTEGER
+    output_tokens INTEGER,
+    cost          REAL
   );
 
   CREATE INDEX IF NOT EXISTS idx_agent_runs_ticket
@@ -403,6 +409,7 @@ function toAgentRun(row: Row): AgentRunRecord {
       row.output_tokens === null || row.output_tokens === undefined
         ? null
         : Number(row.output_tokens),
+    cost: row.cost === null || row.cost === undefined ? null : Number(row.cost),
     attempt: Number(row.attempt) || 1,
     workflow_stage: parseWorkflowStage(row.workflow_stage),
     workflow: parseWorkflow(row.workflow),
@@ -514,6 +521,7 @@ export class ZelioDb {
     this.ensureColumn("agent_runs", "attempt", "INTEGER NOT NULL DEFAULT 1");
     this.ensureColumn("agent_runs", "input_tokens", "INTEGER");
     this.ensureColumn("agent_runs", "output_tokens", "INTEGER");
+    this.ensureColumn("agent_runs", "cost", "REAL");
     this.ensureColumn("agent_runs", "session_id", "TEXT");
     this.ensureColumn("agent_runs", "resume_count", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("agent_runs", "profile", "TEXT");
@@ -1048,6 +1056,7 @@ export class ZelioDb {
       error: null,
       input_tokens: null,
       output_tokens: null,
+      cost: null,
       workflow_stage: workflow ? (snapshot?.stage ?? null) : null,
       workflow,
       session_id: session.id ?? null,
@@ -1060,9 +1069,9 @@ export class ZelioDb {
     this.db
       .prepare(
         `INSERT INTO agent_runs (id, ticket_id, attempt, state, started_at, ended_at, exit_code,
-           git_status, git_diff, error, input_tokens, output_tokens, workflow_stage, workflow,
+           git_status, git_diff, error, input_tokens, output_tokens, cost, workflow_stage, workflow,
            session_id, resume_count, profile)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         run.id,
@@ -1070,6 +1079,7 @@ export class ZelioDb {
         run.attempt,
         run.state,
         run.started_at,
+        null,
         null,
         null,
         null,
@@ -1096,12 +1106,13 @@ export class ZelioDb {
       error: string | null;
       input_tokens?: number | null;
       output_tokens?: number | null;
+      cost?: number | null;
     },
   ): AgentRunRecord | null {
     this.db
       .prepare(
         `UPDATE agent_runs SET state = ?, ended_at = ?, exit_code = ?, git_status = ?,
-           git_diff = ?, error = ?, input_tokens = ?, output_tokens = ? WHERE id = ?`,
+           git_diff = ?, error = ?, input_tokens = ?, output_tokens = ?, cost = ? WHERE id = ?`,
       )
       .run(
         input.state,
@@ -1112,6 +1123,7 @@ export class ZelioDb {
         input.error,
         input.input_tokens ?? null,
         input.output_tokens ?? null,
+        input.cost ?? null,
         id,
       );
     return this.getAgentRun(id);
@@ -1121,12 +1133,16 @@ export class ZelioDb {
    * A live total, written while the run is still going. It only touches a run
    * that is still `running`: a finish must be the last word on its own row.
    */
-  updateAgentRunTokens(id: string, tokens: { input: number; output: number }): void {
+  updateAgentRunTokens(
+    id: string,
+    tokens: { input: number; output: number },
+    cost: number | null = null,
+  ): void {
     this.db
       .prepare(
-        "UPDATE agent_runs SET input_tokens = ?, output_tokens = ? WHERE id = ? AND state = 'running'",
+        "UPDATE agent_runs SET input_tokens = ?, output_tokens = ?, cost = ? WHERE id = ? AND state = 'running'",
       )
-      .run(tokens.input, tokens.output, id);
+      .run(tokens.input, tokens.output, cost, id);
   }
 
   /**
@@ -1198,9 +1214,42 @@ export class ZelioDb {
   }
 
   /**
-   * The board-wide token total the Insights tile reads. Null never becomes a
-   * guessed number: rows without usage are simply absent from the sum, and a
-   * board with no runs at all totals zero.
+   * What each ticket's runs cost in total, keyed by ticket id. A ticket whose
+   * runs reported no price is absent rather than zero, so the card can say
+   * "Cost not reported" instead of "$0.00".
+   */
+  ticketCostTotals(): Record<string, number> {
+    const rows = this.db
+      .prepare(
+        `SELECT ticket_id, SUM(cost) AS cost FROM agent_runs
+         WHERE cost IS NOT NULL GROUP BY ticket_id`,
+      )
+      .all() as { ticket_id: string; cost: number }[];
+    const totals: Record<string, number> = {};
+    for (const row of rows) totals[String(row.ticket_id)] = Number(row.cost);
+    return totals;
+  }
+
+  /** One ticket's summed spend across every run it has, or null if none priced it. */
+  ticketCost(ticketId: string): number | null {
+    const row = this.db
+      .prepare("SELECT SUM(cost) AS cost FROM agent_runs WHERE ticket_id = ? AND cost IS NOT NULL")
+      .get(ticketId) as { cost: number | null } | undefined;
+    return row?.cost === null || row?.cost === undefined ? null : Number(row.cost);
+  }
+
+  /** The board-wide spend behind the Insights tile. Null when no run priced itself. */
+  costTotal(): number | null {
+    const row = this.db
+      .prepare("SELECT SUM(cost) AS cost FROM agent_runs WHERE cost IS NOT NULL")
+      .get() as { cost: number | null } | undefined;
+    return row?.cost === null || row?.cost === undefined ? null : Number(row.cost);
+  }
+
+  /**
+   * The board-wide token total, kept for callers that still want it. Null never
+   * becomes a guessed number: rows without usage are simply absent from the
+   * sum, and a board with no runs at all totals zero.
    */
   tokenTotals(): { input: number; output: number; total: number } {
     const row = this.db

@@ -240,7 +240,10 @@ setTimeout(() => process.exit(0), 5000);
   });
 });
 
-function usageHarness(dir: string, records: { input: number; output: number }[]): string {
+function usageHarness(
+  dir: string,
+  records: { input: number; output: number; cost?: number }[],
+): string {
   const harness = join(dir, "usage-harness.mjs");
   writeFileSync(
     harness,
@@ -248,10 +251,12 @@ function usageHarness(dir: string, records: { input: number; output: number }[])
 const emit = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
 process.stdin.once("data", () => {
 ${records
-  .map(
-    (record) =>
-      `  emit({ type: "message_end", message: { usage: { input: ${record.input}, output: ${record.output} } } });`,
-  )
+  .map((record) => {
+    const usage = `input: ${record.input}, output: ${record.output}${
+      record.cost === undefined ? "" : `, cost: ${record.cost}`
+    }`;
+    return `  emit({ type: "message_end", message: { usage: { ${usage} } } });`;
+  })
   .join("\n")}
   emit({ type: "agent_settled" });
 });
@@ -328,9 +333,57 @@ describe("what a run cost", () => {
     // only `input` made a long run look almost free.
     expect(
       readUsage({ input: 100, output: 5, cacheRead: 500, cacheWrite: 20, totalTokens: 625 }),
-    ).toEqual({ input: 620, output: 5 });
-    expect(readUsage({ input_tokens: 7, output_tokens: 3 })).toEqual({ input: 7, output: 3 });
+    ).toEqual({ input: 620, output: 5, cost: null });
+    expect(readUsage({ input_tokens: 7, output_tokens: 3 })).toEqual({
+      input: 7,
+      output: 3,
+      cost: null,
+    });
     expect(readUsage({})).toBeNull();
+  });
+
+  it("reads the cost pi reports on message.usage as a number, or null when it is missing", () => {
+    // A priced message keeps its dollars; a message that only counted tokens
+    // must not read as a free run.
+    expect(readUsage({ input: 100, output: 5, cost: 0.3 })).toEqual({
+      input: 100,
+      output: 5,
+      cost: 0.3,
+    });
+    expect(readUsage({ input_tokens: 7, output_tokens: 3 })).toEqual({
+      input: 7,
+      output: 3,
+      cost: null,
+    });
+  });
+
+  it("sums a ticket's spend over every run, and stays null when none was priced", () => {
+    const db = new ZelioDb(":memory:");
+    const ticket = queued(db);
+    for (const cost of [0.3, 0.12]) {
+      const run = db.startAgentRun(ticket.id);
+      db.finishAgentRun(run.id, {
+        state: "completed",
+        exit_code: 0,
+        git_status: null,
+        git_diff: null,
+        error: null,
+        cost,
+      });
+    }
+    expect(db.ticketCost(ticket.id)).toBe(0.42);
+
+    const unpriced = queued(db);
+    const run = db.startAgentRun(unpriced.id);
+    db.finishAgentRun(run.id, {
+      state: "completed",
+      exit_code: 0,
+      git_status: null,
+      git_diff: null,
+      error: null,
+    });
+    // No price is not a price of zero.
+    expect(db.ticketCost(unpriced.id)).toBeNull();
   });
 
   it("publishes and stores the live total while the run is still going", async () => {
@@ -351,7 +404,7 @@ describe("what a run cost", () => {
             release();
           },
           events: (async function* () {
-            yield { type: "usage", input: 120, output: 30 };
+            yield { type: "usage", input: 120, output: 30, cost: null };
             await gate;
             yield { type: "settled" };
             yield { type: "exit", code: 0, stderr: "", timedOut: false };
@@ -1193,7 +1246,7 @@ describe("run activity on the board", () => {
       }),
     });
 
-    expect(readRunStatus(event)?.tokens).toEqual({ input: 1162, output: 2 });
+    expect(readRunStatus(event)?.tokens).toEqual({ input: 1162, output: 2, cost: null });
   });
 
   it("ignores a half-written token total instead of showing a wrong number", () => {
@@ -1213,7 +1266,7 @@ describe("run activity on the board", () => {
     expect(readRunStatus(event)?.tokens).toBeUndefined();
   });
 
-  it("puts the token total on the card, not only inside the ticket", () => {
+  it("puts the run's own cost on the card, not only inside the ticket", () => {
     const html = renderToStaticMarkup(
       createElement(RunActivity, {
         run: {
@@ -1223,13 +1276,32 @@ describe("run activity on the board", () => {
           tool: "read",
           startedAt: Date.now(),
           phase: "running",
-          tokens: { input: 1162, output: 2 },
+          tokens: { input: 1162, output: 2, cost: 0.42 },
         },
       }),
     );
 
-    expect(html).toContain("1.2k tok");
-    expect(html).toContain('data-run-tokens="1164"');
+    expect(html).toContain("$0.42");
+    expect(html).toContain('data-run-cost="0.42"');
+  });
+
+  it("says a run's cost was never reported instead of printing $0.00", () => {
+    const html = renderToStaticMarkup(
+      createElement(RunActivity, {
+        run: {
+          ticketId: "T-123",
+          runId: "run-1",
+          label: "Reading src/server/app.ts",
+          tool: "read",
+          startedAt: Date.now(),
+          phase: "done",
+          tokens: { input: 1162, output: 2, cost: null },
+        },
+      }),
+    );
+
+    expect(html).toContain("Cost not reported");
+    expect(html).not.toContain("$0.00");
   });
 
   it("reads the last terminal lines from the event stream", () => {
