@@ -188,10 +188,16 @@ describe("comments from the person", () => {
 
       // The run settles asynchronously after the request returns. Closing the
       // database first leaves its finish path writing to a closed handle.
-      await vi.waitFor(() => {
-        const run = db.latestAgentRun(ticket.id);
-        if (run?.state === "running") throw new Error("the reviewer run is still in flight");
-      });
+      // Fifteen seconds, like every wait in a file that drives a process:
+      // `vi.waitFor` defaults to one second, which a loaded machine cannot
+      // promise a real run.
+      await vi.waitFor(
+        () => {
+          const run = db.latestAgentRun(ticket.id);
+          if (run?.state === "running") throw new Error("the reviewer run is still in flight");
+        },
+        { timeout: 15_000, interval: 10 },
+      );
     } finally {
       db.close();
       rmSync(root, { recursive: true, force: true });

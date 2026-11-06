@@ -100,7 +100,7 @@ describe("quick tickets", () => {
       () => {
         expect(db.getTicket(ticket.id)?.state).toBe("queued");
       },
-      { timeout: 5_000, interval: 10 },
+      { timeout: 15_000, interval: 10 },
     );
     const prepared = db.getTicket(ticket.id)!;
     expect(prepared.goal).not.toBe("");
@@ -155,7 +155,7 @@ describe("quick tickets", () => {
       () => {
         expect(db.getTicket(ticket.id)?.state).toBe("queued");
       },
-      { timeout: 5_000, interval: 10 },
+      { timeout: 15_000, interval: 10 },
     );
     expect(seen.at(-1)).toContain("(prepare)");
     expect(db.getTicket(ticket.id)?.goal).toBe("The prepared outcome.");
@@ -196,7 +196,7 @@ describe("quick tickets", () => {
       () => {
         expect(db.getTicket(ticket.id)?.prepare_error).toContain("planner went away");
       },
-      { timeout: 5_000, interval: 10 },
+      { timeout: 15_000, interval: 10 },
     );
     expect(db.getTicket(ticket.id)?.state).toBe("todo");
 
@@ -208,7 +208,7 @@ describe("quick tickets", () => {
       () => {
         expect(db.getTicket(ticket.id)?.state).toBe("queued");
       },
-      { timeout: 5_000, interval: 10 },
+      { timeout: 15_000, interval: 10 },
     );
     expect(db.getTicket(ticket.id)?.prepare_error).toBeNull();
   });

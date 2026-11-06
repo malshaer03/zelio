@@ -402,7 +402,7 @@ describe("turn status", () => {
         }
         return body.turnStatus;
       },
-      { timeout: 5_000, interval: 10 },
+      { timeout: 15_000, interval: 10 },
     );
 
     // The planner's trace is on the same status, so the wizard and the panel
@@ -424,7 +424,7 @@ describe("turn status", () => {
         const body = await snapshot();
         if (body.turnStatus !== null) throw new Error("the turn status has not cleared yet");
       },
-      { timeout: 5_000, interval: 10 },
+      { timeout: 15_000, interval: 10 },
     );
   });
 });

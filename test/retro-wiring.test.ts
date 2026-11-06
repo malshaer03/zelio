@@ -147,9 +147,9 @@ describe("the manager pass after a run", () => {
 
     runs.start(card, worktree);
     await finished.promise;
-    await vi.waitFor(() => expect(calls.length).toBe(1), { timeout: 10_000 });
+    await vi.waitFor(() => expect(calls.length).toBe(1), { timeout: 15_000 });
     await vi.waitFor(() => expect(db.listWorkflowSuggestions("in_progress")).toHaveLength(1), {
-      timeout: 10_000,
+      timeout: 15_000,
     });
 
     expect(calls[0]?.signals).toContain("3 commands failed");
@@ -168,7 +168,7 @@ describe("the manager pass after a run", () => {
               (comment) => comment.author === "manager" && comment.text.includes("pnpm fmt once"),
             ),
         ).toBe(true),
-      { timeout: 10_000 },
+      { timeout: 15_000 },
     );
   });
 

@@ -226,7 +226,7 @@ describe("what the turn says while it waits", () => {
         if (body.turnStatus?.label !== "Indexing the repo") throw new Error("not indexing yet");
         return body.turnStatus;
       },
-      { timeout: 5_000, interval: 10 },
+      { timeout: 15_000, interval: 10 },
     );
     expect(indexing).toMatchObject({ label: "Indexing the repo", tool: "index" });
 
