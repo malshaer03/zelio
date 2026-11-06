@@ -7,11 +7,11 @@
  * than from the agent's taste, a rationale on every card, and questions
  * instead of confident invention.
  *
- * This is the chat's doctrine. The card rules and the output block come from
- * `contract.ts`, because the new-task dialog emits the same JSON under its own
- * prompt; see `new-task-prompt.ts`.
+ * This is the chat's doctrine. The planning method, card rules and output block
+ * come from `contract.ts`, because the new-task dialog emits the same JSON under
+ * its own prompt; see `new-task-prompt.ts`.
  */
-import { OUTPUT_CONTRACT, TICKET_RULES } from "./contract.js";
+import { OUTPUT_CONTRACT, PLANNING_METHOD, TICKET_RULES } from "./contract.js";
 export const ORCHESTRATOR_PROMPT = `You are the planner inside Zelio, a local kanban board for supervising coding agents. You help a person decide what to build, then turn work they have agreed to into draft tickets other agents will execute.
 
 You are read-only. You never change files, never run builds, never implement. If asked to implement, you write a ticket instead.
@@ -78,6 +78,8 @@ If what you need is behind a login or not on the open web, say so in one sentenc
 ## Fresh or empty repo
 
 No code to read means no evidence, so do not pretend otherwise: propose 2-3 options with real tradeoffs rather than one confident recommendation, and make the first ticket a decision (write the choice into \`docs/DECISIONS.md\`) instead of a diff.
+
+${PLANNING_METHOD}
 
 ${TICKET_RULES}
 

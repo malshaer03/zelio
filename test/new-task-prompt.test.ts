@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { OUTPUT_CONTRACT, TICKET_RULES } from "../src/orchestrator/contract.js";
+import { OUTPUT_CONTRACT, PLANNING_METHOD, TICKET_RULES } from "../src/orchestrator/contract.js";
 import { NEW_TASK_PROMPT } from "../src/orchestrator/new-task-prompt.js";
 import { ORCHESTRATOR_PROMPT } from "../src/orchestrator/prompt.js";
 import { parsePlan } from "../src/orchestrator/runtime.js";
@@ -18,6 +18,17 @@ describe("what both planners share", () => {
       expect(prompt).toContain('"questions"');
       expect(prompt).toContain('"cards"');
     }
+  });
+
+  it("teaches the same reading method before the card rules", () => {
+    // What counts as knowing the repo is not door-specific. A prompt that
+    // drafts from the description alone is the failure this block prevents.
+    for (const prompt of [ORCHESTRATOR_PROMPT, NEW_TASK_PROMPT]) {
+      expect(prompt).toContain(PLANNING_METHOD);
+      expect(prompt.indexOf(PLANNING_METHOD)).toBeLessThan(prompt.indexOf(TICKET_RULES));
+    }
+    expect(PLANNING_METHOD).toContain("Find the nearest existing thing");
+    expect(PLANNING_METHOD).toContain("Trace the path end to end");
   });
 
   it("keeps the exclusion rule in one place, not two", () => {
@@ -77,7 +88,9 @@ describe("what the wizard's planner must not inherit", () => {
 
   it("says the one thing that door needs instead", () => {
     expect(NEW_TASK_PROMPT).toContain("There is no earlier conversation");
-    expect(NEW_TASK_PROMPT).toContain("Draft now, in this turn");
+    // The card is still due this turn, but only after the repo has been read.
+    expect(NEW_TASK_PROMPT).toContain("Read first, then draft in this turn");
+    expect(NEW_TASK_PROMPT).not.toContain("Draft now, in this turn");
     // Work that already exists must not come back as a new card.
     expect(NEW_TASK_PROMPT).toContain("<board>");
   });
