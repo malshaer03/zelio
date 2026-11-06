@@ -40,6 +40,7 @@ function record(patch: Partial<AgentRunRecord> = {}): AgentRunRecord {
     error: null,
     input_tokens: 12_345,
     output_tokens: 410,
+    cost: null,
     ...patch,
   };
 }
@@ -60,8 +61,11 @@ function card(
   patch: Partial<Ticket> = {},
   run?: RunStatus,
   runRecord?: AgentRunRecord | null,
+  runCost?: number | null,
 ): string {
-  return renderToStaticMarkup(createElement(TicketCard, { ticket: ticket(patch), run, runRecord }));
+  return renderToStaticMarkup(
+    createElement(TicketCard, { ticket: ticket(patch), run, runRecord, runCost }),
+  );
 }
 
 /** The hover text of one chip, so the assertion is about what the hover says. */
@@ -75,11 +79,25 @@ describe("the card's chips", () => {
     expect(chipTitle(card({ profile: null }), "assignee")).toBe("Unassigned");
   });
 
-  it("shows the latest stored run's duration and tokens", () => {
-    const html = card({ state: "done" }, undefined, record());
+  it("shows the latest stored run's duration and the ticket's summed cost", () => {
+    const html = card({ state: "done" }, undefined, record(), 0.42);
 
     expect(chipTitle(html, "timer")).toBe("1m 24s");
-    expect(chipTitle(html, "tokens")).toBe("12.3k in · 410 out");
+    expect(chipTitle(html, "cost")).toBe("$0.42");
+  });
+
+  it("sums a ticket's runs into one dollar chip", () => {
+    // The two runs cost 0.30 and 0.12; the chip reads the total, not the last.
+    const html = card({ state: "done" }, undefined, record({ cost: 0.12 }), 0.3 + 0.12);
+
+    expect(chipTitle(html, "cost")).toBe("$0.42");
+  });
+
+  it("says cost was never reported rather than printing $0.00", () => {
+    const html = card({ state: "done" }, undefined, record({ cost: null }), null);
+
+    expect(chipTitle(html, "cost")).toBe("Cost not reported");
+    expect(html).not.toContain("$0.00");
   });
 
   it("keeps the created-date chip and wraps the row in a narrow column", () => {
@@ -93,9 +111,9 @@ describe("the card's chips", () => {
     const html = card();
 
     expect(chipTitle(html, "timer")).toBe("No run yet");
-    expect(chipTitle(html, "tokens")).toBe("No run yet");
+    expect(chipTitle(html, "cost")).toBe("No run yet");
     expect(html).not.toContain("0s");
-    expect(html).not.toContain("0 tokens");
+    expect(html).not.toContain("$0.00");
   });
 
   it("reads a run whose end was never stamped as an unknown duration", () => {
@@ -106,7 +124,7 @@ describe("the card's chips", () => {
     );
 
     expect(chipTitle(html, "timer")).toBe("duration unknown");
-    expect(chipTitle(html, "tokens")).toBe("Tokens not reported");
+    expect(chipTitle(html, "cost")).toBe("Cost not reported");
   });
 
   it("says the harness reported no usage rather than zero tokens", () => {
@@ -116,7 +134,11 @@ describe("the card's chips", () => {
       record({ input_tokens: null, output_tokens: null }),
     );
 
-    expect(chipTitle(html, "tokens")).toBe("Tokens not reported");
+    // The token columns are still read (and still written); the card shows cost.
+    expect(runFacts(undefined, record({ input_tokens: null, output_tokens: null })).tokens).toBe(
+      "Tokens not reported",
+    );
+    expect(chipTitle(html, "cost")).toBe("Cost not reported");
   });
 });
 
@@ -140,14 +162,16 @@ describe("a live run's chips", () => {
     const facts = runFacts(run, record(), startedAt + 1000);
     expect(facts.duration).toBe("1s");
     expect(facts.tokens).toBe("Tokens not reported yet");
+    expect(facts.cost).toBe("Cost not reported yet");
   });
 
   it("shows the finished numbers once the stored row catches up", () => {
     const finished = live({ phase: "done", endedAt: startedAt + 84_000 });
 
-    expect(runFacts(finished, record(), startedAt + 120_000)).toEqual({
+    expect(runFacts(finished, record({ cost: 0.3 }), startedAt + 120_000)).toEqual({
       duration: "1m 24s",
       tokens: "12.3k in · 410 out",
+      cost: "$0.30",
     });
   });
 
@@ -175,6 +199,7 @@ describe("a live run's chips", () => {
     });
 
     expect(runFacts(run, stored, startedAt + 1000).tokens).toBe("Tokens not reported yet");
+    expect(runFacts(run, stored, startedAt + 1000).cost).toBe("Cost not reported yet");
   });
 
   it("falls back to the status when no stored row has arrived yet", () => {

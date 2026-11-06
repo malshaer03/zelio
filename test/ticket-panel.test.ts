@@ -61,6 +61,7 @@ function runRecord(patch: Partial<AgentRunRecord> = {}): AgentRunRecord {
     error: null,
     input_tokens: 120,
     output_tokens: 30,
+    cost: 0.3,
     ...patch,
   };
 }
@@ -275,29 +276,29 @@ describe("the ticket surface", () => {
   it("shows what the stored run cost beside its state and timing", () => {
     const html = panel({ storedRun: runRecord() });
 
-    expect(html).toContain('data-ticket-tokens=""');
-    expect(html).toContain("120 in · 30 out");
+    expect(html).toContain('data-ticket-cost=""');
+    expect(html).toContain("$0.30");
     expect(html).toContain("completed");
   });
 
-  it("shows a dash, not zero, when the run reported no tokens", () => {
+  it("says cost was not reported rather than showing $0.00", () => {
     const html = panel({
-      storedRun: runRecord({ input_tokens: null, output_tokens: null }),
+      storedRun: runRecord({ cost: null }),
     });
 
-    expect(html).toContain("— in · — out");
-    expect(html).not.toContain("0 in · 0 out");
+    expect(html).toContain("Cost not reported");
+    expect(html).not.toContain("$0.00");
   });
 
-  it("shows the live total while a run goes, not the stale stored row", () => {
+  it("shows the live run's cost while it goes, not the stale stored row", () => {
     const html = panel({
-      currentRun: run({ tokens: { input: 2_000, output: 50 } }),
-      storedRun: runRecord({ input_tokens: 120, output_tokens: 30 }),
+      currentRun: run({ tokens: { input: 2_000, output: 50, cost: 0.5 } }),
+      storedRun: runRecord({ cost: 0.3 }),
     });
 
-    expect(html).toContain("2,000 in · 50 out");
-    expect(html).toContain('data-tokens-live="true"');
-    expect(html).not.toContain("120 in · 30 out");
+    expect(html).toContain("$0.50");
+    expect(html).toContain('data-cost-live="true"');
+    expect(html).not.toContain("$0.30");
   });
 
   it("offers one comment field in the comments rail", () => {

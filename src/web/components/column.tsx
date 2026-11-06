@@ -89,6 +89,7 @@ export function Column({
   incoming = 0,
   runStatuses,
   runRecords = {},
+  runCosts = {},
   comments,
   onSelect,
   onNewTask,
@@ -103,6 +104,8 @@ export function Column({
   runStatuses: Record<string, RunStatus>;
   /** Each card's latest stored run, so its chips need no click to be read. */
   runRecords?: Record<string, AgentRunRecord | null>;
+  /** Each ticket's spend summed over its runs, so the cost chip needs no click. */
+  runCosts?: Record<string, number>;
   comments: Record<string, Comment[]>;
   onSelect: (ticketId: string) => void;
   onNewTask: () => void;
@@ -165,6 +168,7 @@ export function Column({
               ticket={ticket}
               run={runStatuses[ticket.id]}
               runRecord={runRecords[ticket.id]}
+              runCost={runCosts[ticket.id]}
               comments={comments[ticket.id]}
               onOpen={() => onSelect(ticket.id)}
               onMove={(to) => onMove(ticket.id, to)}

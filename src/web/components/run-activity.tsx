@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, Loader2, Square, TriangleAlert } from "lucide-react";
 
 import type { RunStatus } from "../lib/api";
-import { cn } from "../lib/utils";
+import { cn, formatRunCost } from "../lib/utils";
 import { ActionList, TurnLine } from "./turn-line";
 
 function useNow(intervalMs: number): number {
@@ -63,22 +63,19 @@ export function RunActivity({ run }: { run: RunStatus }) {
       {run.tokens && (
         <span
           className="shrink-0 tabular-nums text-ink-faint"
-          data-run-tokens={run.tokens.input + run.tokens.output}
-          title={`${run.tokens.input.toLocaleString()} in · ${run.tokens.output.toLocaleString()} out`}
+          data-run-cost={run.tokens.cost ?? "none"}
+          title={
+            typeof run.tokens.cost === "number"
+              ? `This run's own spend: ${formatRunCost(run.tokens.cost)}`
+              : "The harness reported no cost for this run"
+          }
         >
-          · {compactTokens(run.tokens.input + run.tokens.output)} tok
+          · {formatRunCost(run.tokens.cost)}
         </span>
       )}
       <span className="shrink-0 tabular-nums text-ink-faint">· {seconds}s</span>
     </p>
   );
-}
-
-/** A card is narrow; thousands are enough to see the size, not the exact bill. */
-function compactTokens(value: number): string {
-  if (value < 1_000) return String(value);
-  const thousands = value / 1_000;
-  return `${thousands < 10 ? thousands.toFixed(1).replace(/\.0$/, "") : Math.round(thousands)}k`;
 }
 
 /**

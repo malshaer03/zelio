@@ -57,6 +57,8 @@ export function useBoard(token: string) {
   const [comments, setComments] = useState<Record<string, Comment[]>>({});
   /** The latest stored run per ticket, so the panel can show what it cost. */
   const [runRecords, setRunRecords] = useState<Record<string, AgentRunRecord | null>>({});
+  /** Each ticket's spend summed over all of its runs, for the card chip. */
+  const [runCosts, setRunCosts] = useState<Record<string, number>>({});
   /** Bumped after every applied snapshot; the panel refetches its open ticket. */
   const [tick, setTick] = useState(0);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
@@ -128,6 +130,7 @@ export function useBoard(token: string) {
           animate: !reducedMotion,
         });
         setRunRecords(snapshot.runs ?? {});
+        setRunCosts(snapshot.costs ?? {});
         setTurnStatus(snapshot.turnStatus ?? null);
         setRunStatuses(
           Object.fromEntries((snapshot.runStatuses ?? []).map((run) => [run.ticketId, run])),
@@ -506,6 +509,7 @@ export function useBoard(token: string) {
     runStatuses,
     comments,
     runRecords,
+    runCosts,
     loadComments,
     addComment,
     createTicket,

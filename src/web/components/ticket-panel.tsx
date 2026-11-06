@@ -32,7 +32,7 @@ import type {
   State,
   Ticket,
 } from "../lib/api";
-import { cn } from "../lib/utils";
+import { cn, formatRunCost } from "../lib/utils";
 import { CommentComposer } from "./comment-composer";
 import { columnForState } from "./columns";
 import { RunTrace } from "./run-activity";
@@ -485,7 +485,7 @@ function Overview({
 }) {
   const prUrl = pullRequestUrl(comments);
   const predicted = ticket.likely_files.length;
-  const tokens = runTokens(run, runRecord);
+  const cost = runCost(run, runRecord);
   // The run's own copy wins: an edit made after it started must not rewrite the
   // instructions the agent actually read.
   const active = run?.workflow;
@@ -535,12 +535,13 @@ function Overview({
                 ? "finished"
                 : "not started"}
         </Fact>
-        <Fact label="Tokens">
+        <Fact label="Cost">
           <span
-            data-ticket-tokens=""
-            data-tokens-live={run?.phase === "running" ? "true" : undefined}
+            data-ticket-cost=""
+            data-cost-live={run?.phase === "running" ? "true" : undefined}
+            title={`What this run's own messages cost. The board total is on the card.`}
           >
-            {formatTokens(tokens.input)} in · {formatTokens(tokens.output)} out
+            {formatRunCost(cost)}
           </span>
         </Fact>
         <Fact label="Files">
@@ -1410,7 +1411,7 @@ function ActivityRail({
   runRecord?: AgentRunRecord | null;
 }) {
   const events = comments.filter((comment) => !isConversation(comment));
-  const tokens = runTokens(run, runRecord);
+  const cost = runCost(run, runRecord);
   return (
     <div className="space-y-4 px-4 py-4">
       <section>
@@ -1421,8 +1422,8 @@ function ActivityRail({
         </div>
         <div className="mt-2 rounded-lg border border-line bg-white p-2.5">
           <RunTrace key={run?.runId || "no-run"} run={run} />
-          <p className="mt-1.5 text-[11px] text-ink-faint tabular-nums" data-run-tokens="">
-            Tokens · {formatTokens(tokens.input)} in · {formatTokens(tokens.output)} out
+          <p className="mt-1.5 text-[11px] text-ink-faint tabular-nums" data-run-cost="">
+            Cost · {formatRunCost(cost)}
           </p>
         </div>
       </section>
@@ -1451,21 +1452,17 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** A missing count is shown as a dash, never as zero. */
-function formatTokens(value: number | null | undefined): string {
-  return typeof value === "number" ? value.toLocaleString() : "—";
-}
-
 /**
- * The live total wins while a run is going, because the stored row is only as
- * fresh as its last write. Once the run ends, the row is the record.
+ * The live cost wins while a run is going, because the stored row is only as
+ * fresh as its last write. Once the run ends, the row is the record. This is
+ * one run's own spend; the ticket-wide sum lives on its card.
  */
-function runTokens(
+function runCost(
   run: RunStatus | undefined,
   runRecord: AgentRunRecord | null | undefined,
-): { input: number | null | undefined; output: number | null | undefined } {
-  if (run?.tokens) return run.tokens;
-  return { input: runRecord?.input_tokens, output: runRecord?.output_tokens };
+): number | null {
+  if (run?.tokens) return run.tokens.cost ?? null;
+  return runRecord?.cost ?? null;
 }
 
 function shortDate(iso: string): string {
