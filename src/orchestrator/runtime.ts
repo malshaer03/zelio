@@ -172,7 +172,7 @@ const EXTENSION = new URL("./web.js", import.meta.url);
 export const MAX_CARDS = 7;
 
 /**
- * How many tool calls a planning turn gets by default.
+ * How many tool calls a panel turn gets.
  *
  * Ten, because the measured number was 17 and 32 at 2-3s per round, and nothing
  * in the turn told the planner it was spending anything. Six or seven reads plus
@@ -180,6 +180,16 @@ export const MAX_CARDS = 7;
  * looking around. Short enough that the turn has a ceiling instead of a timeout.
  */
 export const DEFAULT_TOOL_BUDGET = 10;
+
+/**
+ * The new-task door gets more room.
+ *
+ * A chat can read a little, ask, and read again next turn. The wizard has one
+ * description and one turn, so every file that matters has to be read now:
+ * three to five reads plus the tests is not looking around, it is the minimum
+ * evidence a checkable card needs.
+ */
+export const DEFAULT_NEW_TASK_TOOL_BUDGET = 30;
 
 /** Extra tool calls a stopped turn may make before the process is killed. */
 const BUDGET_OVERTUN = 3;
@@ -202,6 +212,23 @@ export function resolveToolBudget(
     );
   }
   return budget;
+}
+
+/**
+ * The door decides the ceiling.
+ *
+ * An explicit budget (a CLI flag, or a test) wins for both doors. Otherwise each
+ * door reads its own env var and falls back to its own default, so raising the
+ * wizard's room does not also raise the chat's.
+ */
+export function resolvePlannerBudget(mode: PlanMode | undefined, configured?: number): number {
+  if (configured !== undefined) return configured;
+  const newTask = mode === "new-task";
+  return resolveToolBudget(
+    newTask ? process.env.ZELIO_NEW_TASK_BUDGET : process.env.ZELIO_PLANNER_BUDGET,
+    newTask ? "ZELIO_NEW_TASK_BUDGET" : "ZELIO_PLANNER_BUDGET",
+    newTask ? DEFAULT_NEW_TASK_TOOL_BUDGET : DEFAULT_TOOL_BUDGET,
+  );
 }
 
 /**
@@ -871,13 +898,7 @@ export async function summarizeConversation(options: SummaryOptions): Promise<st
 }
 
 export async function runOrchestrator(options: RunOptions): Promise<Plan> {
-  const budget =
-    options.budget ??
-    resolveToolBudget(
-      process.env.ZELIO_PLANNER_BUDGET,
-      "ZELIO_PLANNER_BUDGET",
-      DEFAULT_TOOL_BUDGET,
-    );
+  const budget = resolvePlannerBudget(options.mode, options.budget);
 
   const text = await runHarness({
     repoRoot: options.repoRoot,

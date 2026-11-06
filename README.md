@@ -89,7 +89,7 @@ A profile is a harness, a model, a system prompt, a tool scope, and a thinking l
 
 Thinking is part of the profile: `developer` and `tester` run at `low`, `reviewer` at `high`, and `assistant` at `low`. The planner stays at `high`, because the spec is the product; override it with `--planner-thinking` or `ZELIO_PLANNER_THINKING`. On a model with no real `medium` level — DeepSeek Flash maps it to nothing — pi clamps upward to `high`, so `low` is the step below high that actually exists.
 
-A planning turn also gets a scope, not just a level: ten tool calls, said in the prompt and enforced by stopping the turn, at which point the planner writes the card from what it read and flags the rest in `assumed`. Override it with `--planner-budget` or `ZELIO_PLANNER_BUDGET`; zero turns it off.
+A planning turn also gets a scope, not just a level: the panel gets ten tool calls, the new-task dialog thirty, because a chat can read across turns and the wizard cannot. The number is said in the prompt and enforced by stopping the turn, at which point the planner writes the card from what it read and flags the rest in `assumed`. Override both with `--planner-budget`, or tune each door with `ZELIO_PLANNER_BUDGET` and `ZELIO_NEW_TASK_BUDGET`; zero turns it off.
 
 Instances spawn on demand rather than idling. Concurrency is capped, because spawning is cheap and running in parallel is not:
 

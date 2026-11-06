@@ -1,12 +1,14 @@
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
 import {
   buildPrompt,
+  DEFAULT_NEW_TASK_TOOL_BUDGET,
   DEFAULT_TOOL_BUDGET,
   hasPlanBlock,
   renderBudget,
+  resolvePlannerBudget,
   resolveToolBudget,
   runOrchestrator,
 } from "../src/orchestrator/runtime.js";
@@ -73,6 +75,24 @@ describe("the planner's tool budget", () => {
     expect(() => resolveToolBudget("ten", "ZELIO_PLANNER_BUDGET", 10)).toThrow(/whole number/);
     expect(() => resolveToolBudget("-1", "ZELIO_PLANNER_BUDGET", 10)).toThrow(/whole number/);
     expect(() => resolveToolBudget("2.5", "ZELIO_PLANNER_BUDGET", 10)).toThrow(/whole number/);
+  });
+
+  it("gives the wizard more room, and keeps the doors' budgets independent", () => {
+    // The chat can read across turns; the wizard cannot.
+    expect(resolvePlannerBudget(undefined)).toBe(DEFAULT_TOOL_BUDGET);
+    expect(resolvePlannerBudget("new-task")).toBe(DEFAULT_NEW_TASK_TOOL_BUDGET);
+    // An explicit budget (CLI flag or test) still wins for both.
+    expect(resolvePlannerBudget(undefined, 4)).toBe(4);
+    expect(resolvePlannerBudget("new-task", 4)).toBe(4);
+
+    vi.stubEnv("ZELIO_PLANNER_BUDGET", "5");
+    vi.stubEnv("ZELIO_NEW_TASK_BUDGET", "40");
+    try {
+      expect(resolvePlannerBudget(undefined)).toBe(5);
+      expect(resolvePlannerBudget("new-task")).toBe(40);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("knows a usable block from prose that only looks like one", () => {
