@@ -54,6 +54,7 @@ import { MergeWatcher } from "../run/merge-watch.js";
 import { parseUnifiedDiff } from "../run/diff.js";
 import { hasMentionInstruction, mentionedProfiles } from "../run/mentions.js";
 import { PiRpcRuntime } from "../run/pi-rpc.js";
+import type { RetroReviewer } from "../run/retro.js";
 import {
   buildCommentPrompt,
   buildReviewPrompt,
@@ -123,6 +124,11 @@ export interface AppOptions {
   summaryTimeoutMs?: number;
   /** Injected in tests so ticket runs do not spawn a subprocess. */
   runtime?: AgentRuntime;
+  /**
+   * The separate manager pass that proposes workflow notes from a finished
+   * run's evidence. Absent in tests and when the person turns it off.
+   */
+  retro?: RetroReviewer;
   /** Backstop for a ticket run. Defaults to 30 minutes. */
   runTimeoutMs?: number;
   /** How many ticket agents may write to the repo at once. Defaults to 2. */
@@ -301,6 +307,7 @@ export function createApp({
   summaryTimeoutMs,
   runtime,
   runTimeoutMs,
+  retro,
   maxRunning,
   agentPath,
   ghCommand,
@@ -383,6 +390,7 @@ export function createApp({
     retryPolicy,
     tokenPublishMs,
     root,
+    retro,
   );
 
   // A restart empties the run map, so any ticket that was mid-run comes back
@@ -946,6 +954,29 @@ export function createApp({
       ]),
     );
     return c.json({ workflows });
+  });
+
+  /**
+   * Pending manager proposals. They are evidence beside the workflow, never the
+   * workflow itself: the person applies one or refuses it, and either way the
+   * row keeps what was proposed.
+   */
+  app.get("/api/workflows/suggestions", (c) => {
+    const stage = c.req.query("stage") ?? "in_progress";
+    if (!isWorkflowStage(stage)) return c.json({ error: `no such stage: ${stage}` }, 400);
+    return c.json({ suggestions: db.listWorkflowSuggestions(stage) });
+  });
+
+  app.post("/api/workflows/suggestions/:id/apply", (c) => {
+    const applied = db.applyWorkflowSuggestion(c.req.param("id"));
+    if (!applied) return c.json({ error: "no such pending suggestion" }, 404);
+    return c.json(applied);
+  });
+
+  app.post("/api/workflows/suggestions/:id/dismiss", (c) => {
+    const dismissed = db.dismissWorkflowSuggestion(c.req.param("id"));
+    if (!dismissed) return c.json({ error: "no such pending suggestion" }, 404);
+    return c.json({ suggestion: dismissed });
   });
 
   app.put("/api/workflows/:stage", async (c) => {

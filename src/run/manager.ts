@@ -25,6 +25,7 @@ import {
   withExtraInstructions,
 } from "./prompt.js";
 import { profileFor } from "./profiles.js";
+import { wasteSignals, type RetroReviewer } from "./retro.js";
 import type { AgentAction, AgentRun, AgentRuntime, RunStatus } from "./types.js";
 import {
   buildRunSystemPrompt,
@@ -175,6 +176,11 @@ export class RunManager {
     private readonly tokenPublishMs = TOKEN_PUBLISH_MS,
     /** The checkout the board runs in, so a screenshot path resolves from a worktree. */
     private readonly repoRoot = process.cwd(),
+    /**
+     * A separate manager pass that reads a finished run's evidence. Optional:
+     * tests and a board without a harness must not spawn one.
+     */
+    private readonly retro?: RetroReviewer,
   ) {
     this.retry = { ...DEFAULT_RETRY, ...retry };
   }
@@ -647,6 +653,46 @@ export class RunManager {
     });
   }
 
+  /**
+   * Ask the separate manager pass whether this run's evidence argues for a
+   * better standing instruction. Gated by deterministic waste signals so a
+   * clean run costs nothing; the result is a proposal, never a workflow edit.
+   */
+  private reviewRun(
+    ticketId: string,
+    state: RunStatus["phase"],
+    attempt: number,
+    actions: AgentAction[],
+    durationMs: number,
+  ): void {
+    if (!this.retro) return;
+    const signals = wasteSignals(actions, durationMs);
+    if (signals.length === 0) return;
+
+    const record = this.db.latestAgentRun(ticketId);
+    const workflow = record?.workflow ?? emptyWorkflow();
+    void this.retro({
+      ticketId,
+      state,
+      attempt,
+      durationMs,
+      actions,
+      workflow,
+      signals,
+    })
+      .then((result) => {
+        if (!result) return;
+        this.db.addWorkflowSuggestion({
+          stage: record?.workflow_stage ?? "in_progress",
+          ticket_id: ticketId,
+          evidence: result.evidence.length > 0 ? result.evidence : signals,
+          notes: result.notes,
+        });
+      })
+      // A manager that fails is a missing suggestion, not a failed run.
+      .catch(() => {});
+  }
+
   private async execute(
     ticketId: string,
     worktree: Worktree,
@@ -826,6 +872,16 @@ export class RunManager {
     };
     this.statuses.set(ticketId, final);
     this.onStatus(final);
+
+    // The run is over, so the manager pass can read its trail without holding
+    // the slot or the card. It never blocks the finish and never moves a card.
+    this.reviewRun(
+      ticketId,
+      final.phase,
+      attempt,
+      final.actions ?? [],
+      Math.max(0, (final.endedAt ?? Date.now()) - active.status.startedAt),
+    );
 
     if (decision === "escalate") this.escalate(ticketId, attempt);
   }

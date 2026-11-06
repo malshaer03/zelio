@@ -20,6 +20,7 @@ import { pairCommand } from "./cloud/pair.js";
 import { watchPushNudges } from "./cloud/push-nudge.js";
 import { createBoardRelay } from "./cloud/relay.js";
 import { readHead } from "./repo/index.js";
+import { reviewRunWithManager } from "./run/retro.js";
 import { ZelioDb } from "./db/db.js";
 import { summariseTurns } from "./metrics.js";
 import { createApp } from "./server/app.js";
@@ -412,6 +413,15 @@ const app = createApp({
   plannerThinking: options.plannerThinking,
   plannerToolBudget: options.plannerBudget,
   agentPath,
+  // A finished run gets one read-only manager pass when it shows waste. Off
+  // with ZELIO_RETRO=off; absent in tests, which must spawn nothing extra.
+  retro:
+    process.env.ZELIO_RETRO === "off"
+      ? undefined
+      : (input) =>
+          reviewRunWithManager(input, {
+            command: options.harness ?? process.env.ZELIO_HARNESS ?? "pi",
+          }),
   phone: { pair: () => relay?.pair() ?? null },
   onLiveChange: () => relay?.notifyChange(db.revision()),
   onRunsChange: keepAwake

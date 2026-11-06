@@ -15,6 +15,7 @@ import {
   type DiffSummary,
   type RepoStatus,
   type State,
+  type WorkflowSuggestion,
 } from "./lib/api";
 import { isTextEntry } from "./lib/capture";
 import { cardsForColumn } from "./lib/move-motion";
@@ -124,6 +125,8 @@ export function App() {
   const [moveError, setMoveError] = useState<string | null>(null);
   /** Standing instructions, keyed by stage. An empty object means board defaults. */
   const [workflows, setWorkflows] = useState<Partial<Record<WorkflowStage, StageWorkflow>>>({});
+  /** Manager proposals waiting for a person, newest first. */
+  const [suggestions, setSuggestions] = useState<WorkflowSuggestion[]>([]);
   const [workflowStage, setWorkflowStage] = useState<WorkflowStage | null>(null);
 
   useEffect(() => {
@@ -236,6 +239,35 @@ export function App() {
     const saved = await api.saveWorkflow(stage, next);
     setWorkflows((current) => ({ ...current, [stage]: saved }));
     return saved;
+  };
+
+  // Proposals are not board state: they are read when Workflows opens, and
+  // applying one is the write that keeps the page and the stage in step.
+  useEffect(() => {
+    if (!token || page !== "workflows") return;
+    let live = true;
+    api
+      .workflowSuggestions("in_progress")
+      .then((loaded) => {
+        if (live) setSuggestions(loaded);
+      })
+      .catch(() => {
+        // A missing proposal list is an empty one; the editor still works.
+      });
+    return () => {
+      live = false;
+    };
+  }, [api, token, page]);
+
+  const applySuggestion = async (suggestion: WorkflowSuggestion): Promise<void> => {
+    const applied = await api.applyWorkflowSuggestion(suggestion.id);
+    setWorkflows((current) => ({ ...current, [suggestion.stage]: applied.workflow }));
+    setSuggestions((current) => current.filter((entry) => entry.id !== suggestion.id));
+  };
+
+  const dismissSuggestion = async (suggestion: WorkflowSuggestion): Promise<void> => {
+    await api.dismissWorkflowSuggestion(suggestion.id);
+    setSuggestions((current) => current.filter((entry) => entry.id !== suggestion.id));
   };
 
   // The repo map is built at startup, and rebuilt when a turn finds the commit
@@ -628,6 +660,9 @@ export function App() {
           {page === "workflows" && (
             <WorkflowsPage
               workflow={stageWorkflow("in_progress")}
+              suggestions={suggestions}
+              onApply={applySuggestion}
+              onDismiss={dismissSuggestion}
               onEdit={() => setWorkflowStage("in_progress")}
             />
           )}

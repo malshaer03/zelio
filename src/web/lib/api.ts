@@ -26,6 +26,18 @@ export interface ProfilePatch {
   extraPrompt?: string;
 }
 
+/** A manager's pending proposal for a stage's notes. */
+export interface WorkflowSuggestion {
+  id: string;
+  stage: WorkflowStage;
+  ticket_id: string;
+  evidence: string[];
+  notes: string;
+  created_at: string;
+  applied_at: string | null;
+  dismissed_at: string | null;
+}
+
 /** What a harness listed, or why it could not. */
 export interface AgentModelList {
   harness: string;
@@ -733,6 +745,52 @@ export function createApi(token: string) {
         );
       }
       return ((await response.json()) as { workflow: StageWorkflow }).workflow;
+    },
+
+    /** Pending manager proposals for one stage. */
+    async workflowSuggestions(stage: WorkflowStage): Promise<WorkflowSuggestion[]> {
+      const response = await fetch(
+        `/api/workflows/suggestions?stage=${encodeURIComponent(stage)}`,
+        { headers },
+      );
+      if (!response.ok)
+        throw new BoardError(
+          `could not load workflow suggestions (${response.status})`,
+          response.status,
+        );
+      return ((await response.json()) as { suggestions: WorkflowSuggestion[] }).suggestions;
+    },
+
+    /** Applies the proposal's notes. Checks and ask-first stay as they are. */
+    async applyWorkflowSuggestion(
+      id: string,
+    ): Promise<{ workflow: StageWorkflow; suggestion: WorkflowSuggestion }> {
+      const response = await write(`/api/workflows/suggestions/${encodeURIComponent(id)}/apply`, {
+        method: "POST",
+        headers,
+      });
+      if (!response.ok)
+        throw new BoardError(
+          `could not apply that suggestion (${response.status})`,
+          response.status,
+        );
+      return (await response.json()) as {
+        workflow: StageWorkflow;
+        suggestion: WorkflowSuggestion;
+      };
+    },
+
+    async dismissWorkflowSuggestion(id: string): Promise<WorkflowSuggestion> {
+      const response = await write(`/api/workflows/suggestions/${encodeURIComponent(id)}/dismiss`, {
+        method: "POST",
+        headers,
+      });
+      if (!response.ok)
+        throw new BoardError(
+          `could not dismiss that suggestion (${response.status})`,
+          response.status,
+        );
+      return ((await response.json()) as { suggestion: WorkflowSuggestion }).suggestion;
     },
 
     async updateProfile(name: string, patch: ProfilePatch): Promise<AgentProfile> {
