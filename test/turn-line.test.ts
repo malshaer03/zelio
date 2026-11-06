@@ -30,6 +30,9 @@ const action = (over: Partial<AgentAction> = {}): AgentAction => ({
 const line = (over: Partial<TurnStatus> | null = {}) =>
   renderToStaticMarkup(createElement(TurnLine, { status: over === null ? null : status(over) }));
 
+/** The `· 1h 2m 5s` tail of a rendered line, whichever component wrote it. */
+const elapsedOf = (html: string) => html.match(/· (\d+[hms][^<]*)</)?.[1];
+
 describe("the line itself", () => {
   it("says what the tool is doing and how long the turn has run", () => {
     const html = line();
@@ -76,7 +79,6 @@ describe("the line itself", () => {
 
         // A run does not change format when it stops: the live line and the
         // finished line say the same thing about the same span.
-        const elapsedOf = (html: string) => html.match(/· (\d+[hms][^<]*)</)?.[1];
         expect(elapsedOf(live)).toBeDefined();
         expect(elapsedOf(live)).toBe(elapsedOf(finished));
       }
