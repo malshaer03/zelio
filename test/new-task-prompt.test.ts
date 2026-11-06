@@ -28,10 +28,12 @@ describe("what both planners share", () => {
 
   it("makes the non-negotiables part of what makes a card ready", () => {
     // The root cause of a bad PR is usually a card that only describes the
-    // happy path. Both doors share these three checks, so neither can omit them.
+    // happy path. Both doors share these two checks, so neither can omit them.
     expect(TICKET_RULES).toContain("It names the invariant it could break");
     expect(TICKET_RULES).toContain("It has a failure case");
-    expect(TICKET_RULES).toContain("It records config that changes an agent");
+    // Snapshotting a run's system prompt was a third check that left the output
+    // contract: a card that changes what an agent is told flags it in `assumed`.
+    expect(TICKET_RULES).not.toContain("It records config that changes an agent");
 
     // The example is part of the contract too: it must model the failure path,
     // not just the successful click.
