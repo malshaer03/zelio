@@ -81,9 +81,11 @@ interface RpcRecord {
  * cached run looked nearly free. Input here is every token the model was sent,
  * which also makes input + output match pi's own `totalTokens`.
  *
- * The cost is whatever the harness says it spent. A usage object that carries
- * tokens but no cost is `cost: null`, not zero: a harness that does not price
- * its own messages must not look free.
+ * The cost is whatever the harness says it spent. pi reports a priced message as
+ * `cost: { input, output, cacheRead, cacheWrite, total }`, while older harnesses
+ * put one number on `cost`; both are read. A usage object that carries tokens
+ * but no cost is `cost: null`, not zero: a harness that does not price its own
+ * messages must not look free.
  */
 export function readUsage(
   usage: unknown,
@@ -99,7 +101,18 @@ export function readUsage(
   };
   const input = count("input", "input_tokens", "inputTokens");
   const output = count("output", "output_tokens", "outputTokens");
-  const cost = count("cost", "cost_usd", "totalCost", "total_cost", "total_cost_usd") ?? null;
+  // pi 1.4 nests the dollars under `cost.total`, so the flat lookup finds no
+  // number there; reading only `cost` reported every real run as unpriced.
+  const costField = fields.cost;
+  const nestedTotal =
+    costField && typeof costField === "object"
+      ? (costField as Record<string, unknown>).total
+      : undefined;
+  const cost =
+    count("cost", "cost_usd", "totalCost", "total_cost", "total_cost_usd") ??
+    (typeof nestedTotal === "number" && Number.isFinite(nestedTotal) && nestedTotal >= 0
+      ? nestedTotal
+      : null);
   if (input === undefined && output === undefined && cost === null) return null;
   const cacheRead = count("cacheRead", "cache_read", "cacheReadTokens", "cache_read_tokens") ?? 0;
   const cacheWrite =

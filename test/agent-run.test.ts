@@ -342,7 +342,7 @@ describe("what a run cost", () => {
     expect(readUsage({})).toBeNull();
   });
 
-  it("reads the cost pi reports on message.usage as a number, or null when it is missing", () => {
+  it("reads the cost pi reports on message.usage, flat or nested, or null when missing", () => {
     // A priced message keeps its dollars; a message that only counted tokens
     // must not read as a free run.
     expect(readUsage({ input: 100, output: 5, cost: 0.3 })).toEqual({
@@ -350,6 +350,14 @@ describe("what a run cost", () => {
       output: 5,
       cost: 0.3,
     });
+    // pi 1.4 sends the breakdown object; its total is the dollars to keep.
+    expect(
+      readUsage({
+        input: 100,
+        output: 5,
+        cost: { input: 0.1, output: 0.2, cacheRead: 0.05, cacheWrite: 0, total: 0.35 },
+      }),
+    ).toEqual({ input: 100, output: 5, cost: 0.35 });
     expect(readUsage({ input_tokens: 7, output_tokens: 3 })).toEqual({
       input: 7,
       output: 3,
