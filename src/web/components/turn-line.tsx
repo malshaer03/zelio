@@ -98,10 +98,28 @@ export function ActionList({ actions }: { actions?: AgentAction[] }) {
   // with extra steps. State rather than the `open` attribute, so a status event
   // arriving every second does not reopen a fold the person just closed.
   const [open, setOpen] = useState(true);
-  if (!actions || actions.length === 0) return null;
+  const list = useRef<HTMLOListElement>(null);
+  // Following is a person's intent, not a mode: it starts on, survives every
+  // row the run appends, and ends the moment they scroll up to read something.
+  const following = useRef(true);
+  const count = actions?.length ?? 0;
+
+  // A live trace is read at its tail. Each new row lands at the bottom, so the
+  // newest call stays in view without the person chasing it — but only while
+  // they are at the bottom: a trace they scrolled up to read stays put.
+  useEffect(() => {
+    const trace = list.current;
+    // A closed fold is not on screen, and a trace too short to overflow has
+    // nowhere to scroll: neither should move the page or record a position.
+    if (!trace || !open) return;
+    if (trace.scrollHeight <= trace.clientHeight) return;
+    if (!following.current) return;
+    trace.scrollTop = trace.scrollHeight;
+  }, [count, open]);
+
+  if (!actions || count === 0) return null;
 
   const latest = actions.at(-1)!;
-  const count = actions.length;
 
   return (
     <details
@@ -116,7 +134,16 @@ export function ActionList({ actions }: { actions?: AgentAction[] }) {
           {`${count} action${count === 1 ? "" : "s"} · ${latest.detail || latest.label}`}
         </span>
       </summary>
-      <ol className="mt-1 max-h-56 space-y-0.5 overflow-y-auto border-l border-line pl-2">
+      <ol
+        ref={list}
+        className="mt-1 max-h-56 space-y-0.5 overflow-y-auto border-l border-line pl-2"
+        onScroll={(event) => {
+          const trace = event.currentTarget;
+          // Landing on the bottom row — by hand, or by the effect above — is
+          // what turns following back on; anywhere else turns it off.
+          following.current = trace.scrollHeight - trace.scrollTop - trace.clientHeight <= 1;
+        }}
+      >
         {actions.map((action) => (
           <ActionRow key={action.id} action={action} />
         ))}

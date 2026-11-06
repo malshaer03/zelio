@@ -1,6 +1,8 @@
-import { createElement } from "react";
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { TurnStatus } from "../src/orchestrator/types.js";
 import type { AgentAction } from "../src/run/types.js";
@@ -194,5 +196,129 @@ describe("the action trace", () => {
 
     expect(html).toContain("FAIL");
     expect(html).not.toContain("data-test-failed");
+  });
+});
+
+describe("the action trace while a run updates", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  const mount = (actions: AgentAction[]) => {
+    act(() => {
+      root.render(createElement(ActionList, { actions }));
+    });
+  };
+
+  // The scroller the ticket names: the list inside the actions fold.
+  const scroller = () => {
+    const list = document.querySelector<HTMLOListElement>("details[data-actions] > ol");
+    if (!list) throw new Error("the action trace is not on the page");
+    return list;
+  };
+
+  // happy-dom does no layout, so the box the browser would measure is stated
+  // plainly: this is where the trace overflows, and by how much.
+  const measure = (list: HTMLOListElement, scrollHeight: number, clientHeight: number) => {
+    Object.defineProperty(list, "scrollHeight", { value: scrollHeight, configurable: true });
+    Object.defineProperty(list, "clientHeight", { value: clientHeight, configurable: true });
+  };
+
+  // Where the person's own scrolling reaches the component: the position, then
+  // the scroll event a real wheel or trackpad would fire.
+  const scrollTo = (list: HTMLOListElement, top: number) => {
+    list.scrollTop = top;
+    act(() => {
+      list.dispatchEvent(new Event("scroll"));
+    });
+  };
+
+  const rows = (n: number) =>
+    Array.from({ length: n }, (_, index) =>
+      action({ id: `a${index + 1}`, detail: `pnpm test --run ${index + 1}`, startedAt: 0 }),
+    );
+
+  it("keeps the newest row in view as actions are appended", () => {
+    mount(rows(5));
+    const list = scroller();
+    measure(list, 400, 120);
+
+    mount(rows(6));
+
+    // The list was scrolled to its end, which is where the newest row sits.
+    expect(list.scrollTop).toBe(list.scrollHeight);
+    expect(list.scrollTop).toBe(400);
+
+    measure(list, 460, 120);
+    mount(rows(7));
+    expect(list.scrollTop).toBe(460);
+  });
+
+  it("stops following when scrolled up and resumes at the bottom", () => {
+    mount(rows(5));
+    const list = scroller();
+    measure(list, 400, 120);
+
+    // Reading the tail is following; a new row still lands in view.
+    scrollTo(list, 280);
+    mount(rows(6));
+    expect(list.scrollTop).toBe(400);
+
+    // Scrolling up is the person saying "hold still".
+    scrollTo(list, 60);
+    measure(list, 440, 120);
+    mount(rows(7));
+    expect(list.scrollTop).toBe(60);
+
+    // Back at the bottom, the trace follows again.
+    scrollTo(list, 320);
+    measure(list, 480, 120);
+    mount(rows(8));
+    expect(list.scrollTop).toBe(480);
+  });
+
+  it("leaves a trace too short to overflow exactly where it is", () => {
+    mount(rows(2));
+    const list = scroller();
+    measure(list, 80, 120);
+
+    mount(rows(3));
+
+    // Nothing to follow: no scroll position is invented for a list that fits.
+    expect(list.scrollTop).toBe(0);
+  });
+
+  it("leaves a fold the person closed alone", () => {
+    mount(rows(5));
+    const list = scroller();
+    measure(list, 400, 120);
+    // Following first, so closing — not a missing position — is what stops it.
+    mount(rows(6));
+    expect(list.scrollTop).toBe(400);
+
+    const fold = document.querySelector<HTMLDetailsElement>("details[data-actions]");
+    if (!fold) throw new Error("the actions fold is not on the page");
+    act(() => {
+      fold.open = false;
+      fold.dispatchEvent(new Event("toggle"));
+    });
+    list.scrollTop = 0;
+
+    measure(list, 460, 120);
+    mount(rows(7));
+
+    // A closed fold is not on screen, so there is nothing to scroll.
+    expect(list.scrollTop).toBe(0);
   });
 });
