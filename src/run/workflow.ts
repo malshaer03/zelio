@@ -162,6 +162,174 @@ export function workflowSummary(stage: WorkflowStage, workflow: StageWorkflow): 
 const bullets = (values: string[]): string => values.map((value) => `- ${value}`).join("\n");
 
 /**
+ * First words that make a line a command rather than prose. Deliberately a
+ * short, boring list: the point is to notice the commands a person actually
+ * types in notes (`pnpm test:changed`), not to parse a shell.
+ */
+const COMMAND_RUNNERS = new Set([
+  "pnpm",
+  "npm",
+  "npx",
+  "yarn",
+  "bun",
+  "bunx",
+  "node",
+  "deno",
+  "cargo",
+  "python",
+  "python3",
+  "pip",
+  "pytest",
+  "vitest",
+  "jest",
+  "tsc",
+  "eslint",
+  "prettier",
+  "biome",
+  "ruff",
+  "mypy",
+  "playwright",
+  "turbo",
+  "make",
+]);
+
+const RUNNER_PATTERN = new RegExp(`\\b(?:${[...COMMAND_RUNNERS].join("|")})\\b`, "i");
+
+/** A line that says not to run something is not a command the run must run. */
+const NEGATED_LINE = /^\s*(?:do not|don't|never|avoid)\b/i;
+
+const normaliseCommand = (value: string): string => value.replace(/\s+/g, " ").trim().toLowerCase();
+
+/** Strips markdown noise and trailing punctuation from a candidate command. */
+function commandCandidate(raw: string): string {
+  const cleaned = raw
+    .replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "")
+    .replace(/\*\*/g, "")
+    .trim()
+    .replace(/[.,;:!?]+$/, "")
+    .trim();
+  if (!cleaned) return "";
+  const tokens = cleaned.split(/\s+/);
+  // `CHROMIUM_BIN=/path pnpm verify:ui` is still a pnpm command.
+  while (tokens[0] && /^[\w.-]+=\S*$/.test(tokens[0])) tokens.shift();
+  if (!tokens[0] || !COMMAND_RUNNERS.has(tokens[0].toLowerCase())) return "";
+  return tokens.join(" ");
+}
+
+/**
+ * Commands the person wrote in their notes. Inline code is taken literally;
+ * a bare line counts from its first runner word onward, so trailing prose is
+ * harmless when the result is compared to a configured command.
+ */
+function notedCommands(notes: string): string[] {
+  const found = new Set<string>();
+  for (const line of notes.split(/\r?\n/)) {
+    if (!line.trim() || NEGATED_LINE.test(line)) continue;
+    const spans = line.match(/`[^`\n]+`/g) ?? [];
+    if (spans.length > 0) {
+      for (const span of spans) {
+        const command = commandCandidate(span.slice(1, -1));
+        if (command) found.add(command);
+      }
+      continue;
+    }
+    // A bare line can hold two commands: "Run pnpm a. Then pnpm b."
+    for (const sentence of line.split(/[.;!?]\s+/)) {
+      if (NEGATED_LINE.test(sentence)) continue;
+      const match = RUNNER_PATTERN.exec(sentence);
+      if (!match) continue;
+      const command = commandCandidate(sentence.slice(match.index));
+      if (command) found.add(command);
+    }
+  }
+  return [...found];
+}
+
+/** Whether a configured check already covers the command a note names. */
+function checkCovers(command: string, checks: WorkflowCheck[]): boolean {
+  const noted = normaliseCommand(command);
+  return checks.some((check) => {
+    const configured = normaliseCommand(check.command);
+    // The note may be a sentence around the command, or narrower than it.
+    return noted === configured || noted.includes(configured) || configured.includes(noted);
+  });
+}
+
+/**
+ * A workflow says done twice and the two copies disagree: the notes name a
+ * command no check covers, or ticket checks are allowed while no check is
+ * configured at all. Both prompt surfaces have to say so out loud.
+ */
+interface CheckConflict {
+  /** Noted commands that no configured check covers. */
+  noted: string[];
+  /** The workflow configures no checks at all. */
+  empty: boolean;
+}
+
+function findCheckConflict(workflow: StageWorkflow): CheckConflict | null {
+  const empty = workflow.checks.length === 0;
+  const noted = notedCommands(workflow.notes).filter(
+    (command) => !checkCovers(command, workflow.checks),
+  );
+  if (noted.length > 0) return { noted, empty };
+  if (empty && workflow.allowTicketChecks) return { noted, empty };
+  return null;
+}
+
+const commandList = (commands: string[]): string =>
+  commands.map((command) => `\`${command}\``).join(", ");
+
+/** The run prompt's single conflict-and-resolution line. */
+function runConflictLine(conflict: CheckConflict, allowTicketChecks: boolean): string {
+  const parts: string[] = [];
+  if (conflict.empty) {
+    parts.push(
+      allowTicketChecks
+        ? "No configured check defines done; ticket acceptance may name focused checks."
+        : "No configured check defines done, so ticket acceptance must not require checks.",
+    );
+  } else {
+    parts.push(`The notes name ${commandList(conflict.noted)}, which no configured check covers.`);
+    if (!allowTicketChecks) parts.push("Ticket acceptance must use only the configured checks.");
+  }
+  if (conflict.noted.length > 0) {
+    parts.push(
+      "Workflow-noted commands still run when applicable and are recorded as workflow-required; follow the applicable one and do not treat it as ticket acceptance.",
+    );
+  } else {
+    parts.push(
+      "Workflow-noted commands still run when applicable and are recorded as workflow-required.",
+    );
+  }
+  return `**Conflict and resolution:** ${parts.join(" ")}`;
+}
+
+/** The planner's single conflict line. The planner can only flag, not run. */
+function briefConflictLine(conflict: CheckConflict, allowTicketChecks: boolean): string {
+  const parts: string[] = [];
+  if (conflict.empty) {
+    parts.push(
+      allowTicketChecks
+        ? "No configured check defines done; ticket acceptance may name focused checks."
+        : "No configured check defines done, so ticket acceptance must not require checks.",
+    );
+  } else {
+    parts.push(`The notes name ${commandList(conflict.noted)}, which no configured check covers.`);
+    if (!allowTicketChecks) parts.push("Ticket acceptance must use only the configured checks.");
+  }
+  parts.push(
+    conflict.noted.length > 0
+      ? "Workflow-noted commands still run when applicable and are recorded as workflow-required."
+      : "Workflow-noted commands still run when applicable.",
+  );
+  parts.push(
+    "Flag the conflict in `assumed`; do not add the workflow-noted command to ticket acceptance.",
+  );
+  return `**Conflict:** ${parts.join(" ")}`;
+}
+
+/**
  * The section appended to the agent's system prompt.
  *
  * The person's text comes before the board rules on purpose: the last
@@ -185,6 +353,8 @@ export function renderWorkflowSection(stage: WorkflowStage, workflow: StageWorkf
         'Post a `decision` comment that begins with "Skipped", names the check, and says it is not in this workflow. That comment is how the person sees the difference at review.',
       ].join(" ");
 
+  const conflict = findCheckConflict(workflow);
+
   const parts = [
     `## The person's ${label} workflow`,
     "",
@@ -196,6 +366,8 @@ export function renderWorkflowSection(stage: WorkflowStage, workflow: StageWorkf
     "",
     checkRule,
   ];
+
+  if (conflict) parts.push("", runConflictLine(conflict, workflow.allowTicketChecks));
 
   if (workflow.notes.trim()) {
     parts.push("", "### How I work", "", workflow.notes.trim());
@@ -256,6 +428,8 @@ export function renderWorkflowBrief(workflow: StageWorkflow): string {
     ? "You may include a check outside this list when the ticket needs it."
     : "Acceptance must use only these commands. Do not ask for a check outside this list.";
 
+  const conflict = findCheckConflict(workflow);
+
   const parts = [
     `<workflow stage="In Progress" ticket-checks="${workflow.allowTicketChecks ? "allowed" : "not-allowed"}">`,
     "The person configured how developer runs work in this repo.",
@@ -264,6 +438,7 @@ export function renderWorkflowBrief(workflow: StageWorkflow): string {
     checks,
     rule,
   ];
+  if (conflict) parts.push(briefConflictLine(conflict, workflow.allowTicketChecks));
   if (workflow.notes.trim()) {
     const notes = workflow.notes.trim();
     parts.push("", "How they work:", notes.length > 600 ? `${notes.slice(0, 599)}…` : notes);

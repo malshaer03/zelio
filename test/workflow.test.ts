@@ -15,6 +15,7 @@ import {
   emptyWorkflow,
   normaliseWorkflow,
   renderWorkflowBrief,
+  renderWorkflowSection,
   type StageWorkflow,
 } from "../src/run/workflow.js";
 import { createApp } from "../src/server/app.js";
@@ -169,6 +170,70 @@ describe("the workflow's run prompt", () => {
     );
     expect(prompt).toContain("<workflow");
     expect(prompt).toContain("unit: `pnpm exec vitest run`");
+  });
+});
+
+describe("a workflow that says done twice, differently", () => {
+  const notesWithCommand = "Run pnpm test:changed once before handoff.";
+  const emptyChecks = (over: Partial<StageWorkflow> = {}) =>
+    sample({ checks: [], notes: notesWithCommand, askFirst: [], ...over });
+
+  it("tells the run what to do when ticket checks are not allowed", () => {
+    const section = renderWorkflowSection("in_progress", emptyChecks({ allowTicketChecks: false }));
+
+    expect(section.match(/\*\*Conflict/g)).toHaveLength(1);
+    expect(section).toContain("ticket acceptance must not require checks");
+    expect(section).toContain("Workflow-noted commands still run when applicable");
+    expect(section).toContain("recorded as workflow-required");
+    expect(section).toContain("follow the applicable one");
+    expect(section).toContain("do not treat it as ticket acceptance");
+  });
+
+  it("tells the run what to do when ticket checks are allowed", () => {
+    const section = renderWorkflowSection("in_progress", emptyChecks({ allowTicketChecks: true }));
+
+    expect(section.match(/\*\*Conflict/g)).toHaveLength(1);
+    expect(section).toContain("No configured check defines done");
+    expect(section).toContain("ticket acceptance may name focused checks");
+    expect(section).toContain("Workflow-noted commands still run when applicable");
+    expect(section).toContain("do not treat it as ticket acceptance");
+  });
+
+  it("tells the planner to flag the conflict instead of widening acceptance", () => {
+    const strict = renderWorkflowBrief(emptyChecks({ allowTicketChecks: false }));
+    expect(strict.match(/\*\*Conflict/g)).toHaveLength(1);
+    expect(strict).toContain("ticket acceptance must not require checks");
+    expect(strict).toContain("recorded as workflow-required");
+    expect(strict).toContain("`assumed`");
+    expect(strict).toContain("do not add the workflow-noted command to ticket acceptance");
+
+    const allowed = renderWorkflowBrief(emptyChecks({ allowTicketChecks: true }));
+    expect(allowed.match(/\*\*Conflict/g)).toHaveLength(1);
+    expect(allowed).toContain("No configured check defines done");
+    expect(allowed).toContain("ticket acceptance may name focused checks");
+    expect(allowed).toContain("`assumed`");
+    expect(allowed).toContain("do not add the workflow-noted command to ticket acceptance");
+  });
+
+  it("stays quiet when the checks already cover the notes", () => {
+    const covered = sample({ notes: "Run `pnpm exec vitest run` before handoff." });
+
+    expect(renderWorkflowSection("in_progress", covered)).not.toContain("Conflict");
+    expect(renderWorkflowBrief(covered)).not.toContain("Conflict");
+  });
+
+  it("flags a noted command that configured checks do not cover", () => {
+    const uncovered = sample({ notes: "Run `pnpm test:changed` before handoff." });
+
+    expect(renderWorkflowSection("in_progress", uncovered)).toContain("pnpm test:changed");
+    expect(renderWorkflowBrief(uncovered)).toContain("which no configured check covers");
+  });
+
+  it("renders nothing at all for an empty workflow", () => {
+    const empty = emptyWorkflow();
+
+    expect(renderWorkflowBrief(empty)).toBe("");
+    expect(renderWorkflowSection("in_progress", empty)).toBe("");
   });
 });
 
