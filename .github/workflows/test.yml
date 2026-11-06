@@ -1,0 +1,43 @@
+# The whole gate on a clean machine: formatting, lint, types, and every test —
+# including the ones that drive real git repositories, which is where a change
+# to worktrees or a run lifecycle actually breaks. The suite is flaky on a
+# machine that is also running agents, so a runner with nothing else on it is
+# the arbiter; the local loop only has to cover the files it touched.
+
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: check out the repository
+        uses: actions/checkout@v4
+
+      # Reads `packageManager` from package.json, so the runner and a laptop run
+      # the same pnpm.
+      - name: install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: install node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: format, lint, types, tests
+        run: pnpm check
