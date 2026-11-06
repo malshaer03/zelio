@@ -682,12 +682,33 @@ export class RunManager {
     })
       .then((result) => {
         if (!result) return;
-        this.db.addWorkflowSuggestion({
+        const evidence = result.evidence.length > 0 ? result.evidence : signals;
+        const suggestion = this.db.addWorkflowSuggestion({
           stage: record?.workflow_stage ?? "in_progress",
           ticket_id: ticketId,
-          evidence: result.evidence.length > 0 ? result.evidence : signals,
+          evidence,
           notes: result.notes,
         });
+        // The suggestion lives beside the workflow, but the person meets it
+        // where they review the run. The comment is the pointer; applying still
+        // happens in Workflows, so a system message cannot rewrite config.
+        if (suggestion) {
+          this.db.addComment({
+            ticket_id: ticketId,
+            type: "system",
+            author: "manager",
+            text: [
+              "Workflow suggestion for In Progress",
+              "",
+              result.notes,
+              "",
+              "Why:",
+              ...evidence.map((line) => `- ${line}`),
+              "",
+              "Apply or dismiss it in Workflows.",
+            ].join("\n"),
+          });
+        }
       })
       // A manager that fails is a missing suggestion, not a failed run.
       .catch(() => {});

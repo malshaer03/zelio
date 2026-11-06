@@ -157,6 +157,19 @@ describe("the manager pass after a run", () => {
     expect(suggestion?.ticket_id).toBe(card.id);
     expect(suggestion?.notes).toBe("Run pnpm fmt once, before lint.");
     expect(suggestion?.evidence).toEqual(["oxfmt failed 3 times"]);
+
+    // The person meets it in the ticket's own timeline too, not only in config.
+    await vi.waitFor(
+      () =>
+        expect(
+          db
+            .listComments(card.id)
+            .some(
+              (comment) => comment.author === "manager" && comment.text.includes("pnpm fmt once"),
+            ),
+        ).toBe(true),
+      { timeout: 10_000 },
+    );
   });
 
   it("does not call the manager for a clean run", async () => {
