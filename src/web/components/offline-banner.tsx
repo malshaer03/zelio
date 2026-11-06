@@ -35,7 +35,7 @@ export function OfflineBanner({
     <div
       role="status"
       aria-live="polite"
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-amber-200 bg-amber-50 px-4 py-2 text-[12.5px] text-amber-900"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-warning-line bg-warning-soft px-4 py-2 text-[12.5px] text-warning-ink"
     >
       {!offline && liveDown ? (
         <span className="flex items-center gap-1.5 font-medium">
@@ -51,7 +51,7 @@ export function OfflineBanner({
             {seen ? `Mac offline since ${seen}` : "Mac offline"}
           </span>
           <span>Showing last data. Board writes are disabled until it returns.</span>
-          {updated ? <span className="text-amber-800/80">Last updated {updated}</span> : null}
+          {updated ? <span className="text-warning-ink">Last updated {updated}</span> : null}
         </>
       ) : null}
 

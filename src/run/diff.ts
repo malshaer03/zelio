@@ -124,6 +124,57 @@ export async function commitAttempt(path: string, message: string): Promise<bool
   }
 }
 
+/**
+ * What a conflict-resolution run actually produced, read from git rather than
+ * from anything the agent said. "Resolved" is a claim; a pushed merge commit is
+ * evidence, and it is the only thing the board is willing to call a fix.
+ */
+export interface MergeCommitFacts {
+  /** The current head, or null when the checkout cannot answer. */
+  head: string | null;
+  /** True when HEAD moved off the commit the board saw before the run. */
+  moved: boolean;
+  /** True when HEAD has more than one parent, i.e. it is a merge commit. */
+  merge: boolean;
+  /** True when the ticket branch's upstream is exactly HEAD. */
+  pushed: boolean;
+  /** Paths git still reports as unmerged. */
+  conflicts: string[];
+}
+
+/**
+ * The pushed merge commit the resolution had to leave behind. Each question is
+ * a separate git call that fails quietly: a checkout git cannot read is a run
+ * that resolved nothing, not an error the person needs to see.
+ */
+export async function readMergeCommit(
+  path: string,
+  since: string | null,
+): Promise<MergeCommitFacts> {
+  const head = await git(path, ["rev-parse", "HEAD"])
+    .then((value) => value.trim() || null)
+    .catch(() => null);
+
+  if (!head) return { head: null, moved: false, merge: false, pushed: false, conflicts: [] };
+
+  const [parents, upstream, conflicts] = await Promise.all([
+    git(path, ["rev-list", "--parents", "-n", "1", "HEAD"]).catch(() => ""),
+    git(path, ["rev-parse", "@{upstream}"]).catch(() => ""),
+    git(path, ["diff", "--name-only", "--diff-filter=U"]).catch(() => ""),
+  ]);
+
+  return {
+    head,
+    moved: since === null ? true : head !== since,
+    merge: parents.trim().split(/\s+/).length > 2,
+    pushed: upstream.trim() === head,
+    conflicts: conflicts
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean),
+  };
+}
+
 /** What the agent left behind, captured after the process is gone. */
 export async function captureWorktree(
   path: string,

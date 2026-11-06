@@ -84,26 +84,26 @@ export function PairPhoneDialog({ api, onClose }: { api: Api; onClose: () => voi
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="grid size-8 shrink-0 place-items-center rounded-lg text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+            className="grid size-8 shrink-0 place-items-center rounded-lg text-ink-faint hover:bg-picked hover:text-ink"
           >
             <X className="size-4" />
           </button>
         </div>
 
         {error ? (
-          <p className="mt-6 text-[13px] leading-relaxed text-red-700">{error}</p>
+          <p className="mt-6 text-[13px] leading-relaxed text-danger-ink">{error}</p>
         ) : link ? (
           <>
             <img
               src={link.qr}
               alt="QR code for the phone board"
-              className="mx-auto mt-6 aspect-square w-full rounded-xl border border-line bg-white p-2"
+              className="mx-auto mt-6 aspect-square w-full rounded-xl border border-line bg-surface p-2"
             />
 
             <button
               type="button"
               onClick={() => void copy()}
-              className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg border border-line bg-white px-3 py-2 text-[13px] font-medium text-ink-soft hover:border-ink-faint hover:text-ink"
+              className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-[13px] font-medium text-ink-soft hover:border-ink-faint hover:text-ink"
             >
               <Copy className="size-3.5" />
               {copied ? "Copied" : "Copy link"}
@@ -111,20 +111,20 @@ export function PairPhoneDialog({ api, onClose }: { api: Api; onClose: () => voi
 
             {copyFailed ? (
               <>
-                <p className="mt-2 text-[11px] text-red-700">
+                <p className="mt-2 text-[11px] text-danger-ink">
                   Could not copy. Select the link below and copy it manually.
                 </p>
-                <code className="mt-1 block select-all break-all rounded-lg border border-line bg-white px-3 py-2 text-[11px] leading-snug text-ink-soft">
+                <code className="mt-1 block select-all break-all rounded-lg border border-line bg-surface px-3 py-2 text-[11px] leading-snug text-ink-soft">
                   {link.url}
                 </code>
               </>
             ) : null}
 
             {isLoopback(link.url) ? (
-              <p className="mt-4 text-[12px] leading-relaxed text-amber-700">
+              <p className="mt-4 text-[12px] leading-relaxed text-warning-ink">
                 This link only works on this Mac. Set{" "}
-                <code className="rounded bg-[#f1f1f3] px-1 py-0.5 text-[11px]">ZELIO_API_URL</code>{" "}
-                to a LAN or deployed API URL before starting zelio for a real phone.
+                <code className="rounded bg-picked px-1 py-0.5 text-[11px]">ZELIO_API_URL</code> to
+                a LAN or deployed API URL before starting zelio for a real phone.
               </p>
             ) : null}
 

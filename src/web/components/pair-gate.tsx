@@ -84,7 +84,7 @@ export function PairGate({ expired }: { expired: boolean }) {
   return (
     <div className="grid h-full place-items-center p-6">
       <div className="w-full max-w-md rounded-2xl border border-line bg-surface p-6 text-center">
-        <div className="mx-auto grid size-12 place-items-center rounded-full bg-[#f1f1f3] text-ink-soft">
+        <div className="mx-auto grid size-12 place-items-center rounded-full bg-picked text-ink-soft">
           <Smartphone className="size-5" />
         </div>
         <h1 className="mt-4 text-[18px] font-semibold text-ink">{title}</h1>
@@ -94,7 +94,7 @@ export function PairGate({ expired }: { expired: boolean }) {
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="mt-5 w-full rounded-md border border-line bg-white px-3 py-2 text-[14px] font-medium text-ink"
+            className="mt-5 w-full rounded-md border border-line bg-surface px-3 py-2 text-[14px] font-medium text-ink"
           >
             Try again
           </button>

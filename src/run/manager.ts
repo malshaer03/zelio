@@ -25,6 +25,7 @@ import {
   withExtraInstructions,
 } from "./prompt.js";
 import { profileFor } from "./profiles.js";
+import { wasteSignals, type RetroReviewer } from "./retro.js";
 import type { AgentAction, AgentRun, AgentRuntime, RunStatus } from "./types.js";
 import {
   buildRunSystemPrompt,
@@ -56,7 +57,13 @@ export interface RunJob {
   /** A comment run should not silently retry with the ticket's original brief. */
   retry?: boolean;
   /** A ticket retry rebuilds its prompt; a comment retry keeps the same ask. */
-  source?: "ticket" | "comment";
+  source?: "ticket" | "comment" | "conflict";
+  /**
+   * A run outside In Progress — a conflict resolution started from Review —
+   * takes no stage workflow, because that workflow was written for the ticket's
+   * own implementation, not for this repair.
+   */
+  outsideStage?: boolean;
   /**
    * The harness session to reopen. Present only on a resume: the job then
    * continues a conversation instead of starting one, and its prompt is the
@@ -159,6 +166,12 @@ const stallReason = (exitCode: number | null): string =>
 export class RunManager {
   private readonly active = new Map<string, ActiveRun>();
   private readonly statuses = new Map<string, RunStatus>();
+  /**
+   * Callers waiting for the ticket's current run to end. A conflict resolution
+   * is started from a background pass that has to reconcile its own outcome, so
+   * it needs the run's ending and the trace the run left behind.
+   */
+  private readonly settleWaiters = new Map<string, Set<(status: RunStatus) => void>>();
   /** Stall timestamps, oldest first, for the breaker. */
   private readonly stalls: number[] = [];
   private readonly retry: RetryPolicy;
@@ -175,6 +188,11 @@ export class RunManager {
     private readonly tokenPublishMs = TOKEN_PUBLISH_MS,
     /** The checkout the board runs in, so a screenshot path resolves from a worktree. */
     private readonly repoRoot = process.cwd(),
+    /**
+     * A separate manager pass that reads a finished run's evidence. Optional:
+     * tests and a board without a harness must not spawn one.
+     */
+    private readonly retro?: RetroReviewer,
   ) {
     this.retry = { ...DEFAULT_RETRY, ...retry };
   }
@@ -186,6 +204,27 @@ export class RunManager {
 
   isRunning(ticketId: string): boolean {
     return this.active.has(ticketId);
+  }
+
+  /**
+   * Resolves when the ticket's current run has ended, with the status it ended
+   * on. Registered immediately after `start`, so the waiter can never miss the
+   * run it is about. A retry carries the waiter onto the next attempt, because
+   * that is still the same ticket settling.
+   */
+  whenSettled(ticketId: string): Promise<RunStatus> {
+    return new Promise<RunStatus>((resolve) => {
+      const waiters = this.settleWaiters.get(ticketId) ?? new Set<(status: RunStatus) => void>();
+      waiters.add(resolve);
+      this.settleWaiters.set(ticketId, waiters);
+    });
+  }
+
+  private wakeSettleWaiters(ticketId: string, status: RunStatus): void {
+    const waiters = this.settleWaiters.get(ticketId);
+    if (!waiters) return;
+    this.settleWaiters.delete(ticketId);
+    for (const waiter of waiters) waiter(status);
   }
 
   runningCount(): number {
@@ -369,11 +408,13 @@ export class RunManager {
 
     // The workflow belongs to the stage, not to the ticket. Every writer run in
     // In Progress gets it: a first start, a retry, an unblock, a send-back, and
-    // a mention. A reviewer is read-only and keeps its own prompt.
+    // a mention. A reviewer is read-only and keeps its own prompt, and a
+    // conflict repair started from Review is not the ticket's implementation.
     const stage: WorkflowStage = "in_progress";
-    const workflow: StageWorkflow = profile.touchesRepo
-      ? this.db.getStageWorkflow(stage)
-      : emptyWorkflow();
+    const workflow: StageWorkflow =
+      profile.touchesRepo && !resolvedJob.outsideStage
+        ? this.db.getStageWorkflow(stage)
+        : emptyWorkflow();
     const snapshot = hasWorkflow(workflow) ? { stage, workflow } : null;
 
     // The row carries the conversation, not just the attempt: a resume is given
@@ -600,6 +641,9 @@ export class RunManager {
     worktree: Worktree,
     active: ActiveRun,
   ): Promise<void> {
+    // A conflict repair commits a merge, not the ticket's work: "Committed …"
+    // and "Pull request opened …" would describe a PR that already existed.
+    if (active.job.outsideStage) return;
     try {
       const facts = await captureRunFacts(worktree.path, active.startHead, this.ghCommand);
       this.recordFacts(ticketId, facts, active);
@@ -645,6 +689,67 @@ export class RunManager {
       output_tokens: tokens?.output ?? null,
       cost: tokens?.cost ?? null,
     });
+  }
+
+  /**
+   * Ask the separate manager pass whether this run's evidence argues for a
+   * better standing instruction. Gated by deterministic waste signals so a
+   * clean run costs nothing; the result is a proposal, never a workflow edit.
+   */
+  private reviewRun(
+    ticketId: string,
+    state: RunStatus["phase"],
+    attempt: number,
+    actions: AgentAction[],
+    durationMs: number,
+  ): void {
+    if (!this.retro) return;
+    const signals = wasteSignals(actions, durationMs);
+    if (signals.length === 0) return;
+
+    const record = this.db.latestAgentRun(ticketId);
+    const workflow = record?.workflow ?? emptyWorkflow();
+    void this.retro({
+      ticketId,
+      state,
+      attempt,
+      durationMs,
+      actions,
+      workflow,
+      signals,
+    })
+      .then((result) => {
+        if (!result) return;
+        const evidence = result.evidence.length > 0 ? result.evidence : signals;
+        const suggestion = this.db.addWorkflowSuggestion({
+          stage: record?.workflow_stage ?? "in_progress",
+          ticket_id: ticketId,
+          evidence,
+          notes: result.notes,
+        });
+        // The suggestion lives beside the workflow, but the person meets it
+        // where they review the run. The comment is the pointer; applying still
+        // happens in Workflows, so a system message cannot rewrite config.
+        if (suggestion) {
+          this.db.addComment({
+            ticket_id: ticketId,
+            type: "system",
+            author: "manager",
+            text: [
+              "Workflow suggestion for In Progress",
+              "",
+              result.notes,
+              "",
+              "Why:",
+              ...evidence.map((line) => `- ${line}`),
+              "",
+              "Apply or dismiss it in Workflows.",
+            ].join("\n"),
+          });
+        }
+      })
+      // A manager that fails is a missing suggestion, not a failed run.
+      .catch(() => {});
   }
 
   private async execute(
@@ -826,6 +931,22 @@ export class RunManager {
     };
     this.statuses.set(ticketId, final);
     this.onStatus(final);
+    // The run is over and its trace is final. Anything waiting on this ticket's
+    // run — a conflict repair reconciling its own outcome — is told now.
+    this.wakeSettleWaiters(ticketId, final);
+
+    // The run is over, so the manager pass can read its trail without holding
+    // the slot or the card. It never blocks the finish and never moves a card.
+    // A conflict repair is not In Progress work, so it proposes nothing there.
+    if (!active.job.outsideStage) {
+      this.reviewRun(
+        ticketId,
+        final.phase,
+        attempt,
+        final.actions ?? [],
+        Math.max(0, (final.endedAt ?? Date.now()) - active.status.startedAt),
+      );
+    }
 
     if (decision === "escalate") this.escalate(ticketId, attempt);
   }

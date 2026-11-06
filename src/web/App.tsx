@@ -15,6 +15,7 @@ import {
   type DiffSummary,
   type RepoStatus,
   type State,
+  type WorkflowSuggestion,
 } from "./lib/api";
 import { isTextEntry } from "./lib/capture";
 import { cardsForColumn } from "./lib/move-motion";
@@ -124,6 +125,8 @@ export function App() {
   const [moveError, setMoveError] = useState<string | null>(null);
   /** Standing instructions, keyed by stage. An empty object means board defaults. */
   const [workflows, setWorkflows] = useState<Partial<Record<WorkflowStage, StageWorkflow>>>({});
+  /** Manager proposals waiting for a person, newest first. */
+  const [suggestions, setSuggestions] = useState<WorkflowSuggestion[]>([]);
   const [workflowStage, setWorkflowStage] = useState<WorkflowStage | null>(null);
 
   useEffect(() => {
@@ -236,6 +239,41 @@ export function App() {
     const saved = await api.saveWorkflow(stage, next);
     setWorkflows((current) => ({ ...current, [stage]: saved }));
     return saved;
+  };
+
+  // Proposals are not board state: the manager writes one after a run ends, so
+  // a page that is already open has to ask again. Poll while Workflows is the
+  // visible page; applying or dismissing filters the list locally.
+  useEffect(() => {
+    if (!token || page !== "workflows") return;
+    let live = true;
+    const load = () => {
+      api
+        .workflowSuggestions("in_progress")
+        .then((loaded) => {
+          if (live) setSuggestions(loaded);
+        })
+        .catch(() => {
+          // A missing proposal list is an empty one; the editor still works.
+        });
+    };
+    load();
+    const timer = window.setInterval(load, 5_000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [api, token, page]);
+
+  const applySuggestion = async (suggestion: WorkflowSuggestion): Promise<void> => {
+    const applied = await api.applyWorkflowSuggestion(suggestion.id);
+    setWorkflows((current) => ({ ...current, [suggestion.stage]: applied.workflow }));
+    setSuggestions((current) => current.filter((entry) => entry.id !== suggestion.id));
+  };
+
+  const dismissSuggestion = async (suggestion: WorkflowSuggestion): Promise<void> => {
+    await api.dismissWorkflowSuggestion(suggestion.id);
+    setSuggestions((current) => current.filter((entry) => entry.id !== suggestion.id));
   };
 
   // The repo map is built at startup, and rebuilt when a turn finds the commit
@@ -552,7 +590,7 @@ export function App() {
               />
 
               {(error || moveError) && (
-                <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-[13px] text-red-800">
+                <div className="border-b border-danger-line bg-danger-soft px-4 py-2 text-[13px] text-danger-ink">
                   {error ? `${error} — is the \`zelio\` process still running?` : moveError}
                 </div>
               )}
@@ -610,7 +648,7 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => setPanelOpen(true)}
-                      className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-[#f1f1f3] hover:text-ink"
+                      className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-picked hover:text-ink"
                       aria-label="Open orchestrator"
                       aria-expanded={false}
                       title="Open orchestrator"
@@ -628,6 +666,9 @@ export function App() {
           {page === "workflows" && (
             <WorkflowsPage
               workflow={stageWorkflow("in_progress")}
+              suggestions={suggestions}
+              onApply={applySuggestion}
+              onDismiss={dismissSuggestion}
               onEdit={() => setWorkflowStage("in_progress")}
             />
           )}
@@ -699,6 +740,10 @@ export function App() {
               setSelectedTicketId((current) => (current === id ? null : current));
             }}
             onClose={() => setSelectedTicketId(null)}
+            onOpenWorkflows={() => {
+              setSelectedTicketId(null);
+              navigate("workflows");
+            }}
           />
         )}
       </div>

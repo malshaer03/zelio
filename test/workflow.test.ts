@@ -225,6 +225,65 @@ describe("the workflow API", () => {
     const body = (await listed.json()) as { workflows: { in_progress: StageWorkflow } };
     expect(body.workflows.in_progress).toEqual(emptyWorkflow());
   });
+
+  it("lists a manager proposal, applies its notes, and refuses it once applied", async () => {
+    const { app, db, token } = setup();
+    db.setStageWorkflow("in_progress", sample());
+    const suggestion = db.addWorkflowSuggestion({
+      stage: "in_progress",
+      ticket_id: "T-1",
+      evidence: ["oxfmt failed twice"],
+      notes: "Run pnpm fmt once.",
+    })!;
+
+    const listed = await request(app, "/api/workflows/suggestions?stage=in_progress", token);
+    expect(listed.status).toBe(200);
+    const body = (await listed.json()) as { suggestions: { notes: string }[] };
+    expect(body.suggestions.map((entry) => entry.notes)).toEqual(["Run pnpm fmt once."]);
+
+    const applied = await request(
+      app,
+      `/api/workflows/suggestions/${suggestion.id}/apply`,
+      token,
+      "POST",
+    );
+    expect(applied.status).toBe(200);
+    const result = (await applied.json()) as { workflow: StageWorkflow };
+    expect(result.workflow.notes).toBe("Run pnpm fmt once.");
+    // Checks are the person's, not the proposal's.
+    expect(result.workflow.checks).toEqual(sample().checks);
+
+    const again = await request(
+      app,
+      `/api/workflows/suggestions/${suggestion.id}/apply`,
+      token,
+      "POST",
+    );
+    expect(again.status).toBe(404);
+  });
+
+  it("dismisses a proposal without changing the saved workflow", async () => {
+    const { app, db, token } = setup();
+    db.setStageWorkflow("in_progress", sample());
+    const suggestion = db.addWorkflowSuggestion({
+      stage: "in_progress",
+      ticket_id: "T-1",
+      evidence: [],
+      notes: "Different notes.",
+    })!;
+
+    const dismissed = await request(
+      app,
+      `/api/workflows/suggestions/${suggestion.id}/dismiss`,
+      token,
+      "POST",
+    );
+    expect(dismissed.status).toBe(200);
+
+    const listed = await request(app, "/api/workflows", token);
+    const body = (await listed.json()) as { workflows: { in_progress: StageWorkflow } };
+    expect(body.workflows.in_progress.notes).toBe(sample().notes);
+  });
 });
 
 describe("a run started from In Progress", () => {
@@ -306,7 +365,13 @@ describe("the board's workflow entry point", () => {
 
   it("shows the saved workflow on the Workflows page", () => {
     const custom = renderToStaticMarkup(
-      createElement(WorkflowsPage, { workflow: sample(), onEdit: () => undefined }),
+      createElement(WorkflowsPage, {
+        workflow: sample(),
+        suggestions: [],
+        onApply: async () => undefined,
+        onDismiss: async () => undefined,
+        onEdit: () => undefined,
+      }),
     );
     expect(custom).toContain("unit");
     expect(custom).toContain("pnpm exec vitest run");
@@ -314,10 +379,45 @@ describe("the board's workflow entry point", () => {
     expect(custom).toContain("A check fails twice.");
 
     const blank = renderToStaticMarkup(
-      createElement(WorkflowsPage, { workflow: emptyWorkflow(), onEdit: () => undefined }),
+      createElement(WorkflowsPage, {
+        workflow: emptyWorkflow(),
+        suggestions: [],
+        onApply: async () => undefined,
+        onDismiss: async () => undefined,
+        onEdit: () => undefined,
+      }),
     );
     expect(blank).toContain("Set up workflow");
     expect(blank).toContain("Board defaults");
+  });
+
+  it("shows a manager suggestion with its evidence and proposed notes", () => {
+    const html = renderToStaticMarkup(
+      createElement(WorkflowsPage, {
+        workflow: sample(),
+        suggestions: [
+          {
+            id: "s1",
+            stage: "in_progress",
+            ticket_id: "T-9f20d955",
+            evidence: ["oxfmt failed twice"],
+            notes: "Run pnpm fmt once, before lint.",
+            created_at: "2026-11-06T18:00:00.000Z",
+            applied_at: null,
+            dismissed_at: null,
+          },
+        ],
+        onApply: async () => undefined,
+        onDismiss: async () => undefined,
+        onEdit: () => undefined,
+      }),
+    );
+
+    expect(html).toContain("Manager suggestions");
+    expect(html).toContain("oxfmt failed twice");
+    expect(html).toContain("Run pnpm fmt once, before lint.");
+    expect(html).toContain("Apply notes");
+    expect(html).toContain("Dismiss");
   });
 
   it("shows the applied workflow and a skipped check on the ticket", () => {

@@ -158,7 +158,7 @@ export function SearchPalette({
                     }}
                     className={cn(
                       "flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5",
-                      selected ? "bg-[#f1f1f3]" : "hover:bg-[#f7f7f7]",
+                      selected ? "bg-picked" : "hover:bg-muted",
                     )}
                   >
                     <ArrowRight className="size-4 shrink-0 text-ink-faint" strokeWidth={1.8} />

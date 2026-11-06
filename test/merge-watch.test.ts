@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ZelioDb, type Ticket } from "../src/db/db.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
+import type { AgentEvent, AgentRun, AgentRuntime } from "../src/run/types.js";
 import { ensureWorktree, worktreePath } from "../src/run/worktree.js";
 
 /**
@@ -45,6 +46,16 @@ function repo(): string {
   writeFileSync(join(dir, "README.md"), "a repo\n");
   git(dir, "add", ".");
   git(dir, "commit", "-qm", "init");
+  return dir;
+}
+
+/** A repo with a real origin, because a resolution has to be able to push. */
+function repoWithOrigin(): string {
+  const dir = repo();
+  const origin = tempDir("zelio-merge-origin-");
+  git(origin, "init", "-q", "--bare");
+  git(dir, "remote", "add", "origin", origin);
+  git(dir, "push", "-q", "-u", "origin", "main");
   return dir;
 }
 
@@ -122,7 +133,7 @@ async function waitFor(check: () => boolean, label: string): Promise<void> {
   );
 }
 
-function board(root: string, ghCommand: string) {
+function board(root: string, ghCommand: string, runtime?: AgentRuntime) {
   const db = new ZelioDb(":memory:");
   const token = generateToken();
   const app = createApp({
@@ -132,6 +143,7 @@ function board(root: string, ghCommand: string) {
     repoRoot: root,
     ghCommand,
     mergePollMs: GH_INTERVAL_MS,
+    ...(runtime ? { runtime } : {}),
   });
   return { db, app, token };
 }
@@ -303,5 +315,200 @@ describe("a pull request closed without a merge", () => {
 
     expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
     expect(existsSync(join(path, ".git"))).toBe(true);
+  });
+});
+
+/**
+ * The board repairs a conflicted review card itself, once per main commit. The
+ * fake `gh` only starts answering CONFLICTING once `.gh-base` exists, so the
+ * test can set up the ticket's pushed work and main moving first.
+ */
+function conflictWhenReady(): string {
+  return `if [ ! -f .gh-base ]; then
+  printf '%s\\n' '{"state":"OPEN","url":"https://github.com/example/repo/pull/12","mergeable":"UNKNOWN","mergeStateStatus":"UNKNOWN","baseRefOid":"","headRefOid":""}'
+  exit 0
+fi
+base=$(cat .gh-base)
+printf '{"state":"OPEN","url":"https://github.com/example/repo/pull/12","mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","baseRefOid":"%s","headRefOid":"deadbeef"}\\n' "$base"`;
+}
+
+/** The ticket's own work: committed and pushed, as it would be when reviewed. */
+function ticketWork(root: string, ticketId: string): string {
+  const path = worktreePath(root, ticketId);
+  writeFileSync(join(path, "README.md"), "ticket change\n");
+  git(path, "add", "README.md");
+  git(path, "commit", "-qm", "feat: ticket change");
+  git(path, "push", "-q", "-u", "origin", "HEAD");
+  return path;
+}
+
+/** Main moves under the pull request, which is what makes the branch conflict. */
+function moveMain(root: string, content = "main moved\n"): string {
+  writeFileSync(join(root, "README.md"), content);
+  git(root, "add", "README.md");
+  git(root, "commit", "-qm", "main: move");
+  git(root, "push", "-q", "origin", "main");
+  return git(root, "rev-parse", "HEAD").trim();
+}
+
+/** A runtime that records where it ran and what it was asked, then does the merge. */
+function fakeRuntime(work?: (cwd: string) => void) {
+  const spawns: { cwd: string; prompt: string }[] = [];
+  const runtime: AgentRuntime = {
+    spawn(cwd: string, prompt: string): AgentRun {
+      spawns.push({ cwd, prompt });
+      return {
+        aborted: false,
+        abort() {},
+        events: (async function* (): AsyncGenerator<AgentEvent> {
+          yield {
+            type: "tool_start",
+            tool: "read",
+            args: { path: "README.md" },
+            label: "Reading README.md",
+          };
+          yield { type: "tool_end", tool: "read", isError: false };
+          work?.(cwd);
+          yield {
+            type: "tool_start",
+            tool: "bash",
+            args: { command: "git merge main" },
+            label: "Running git merge main",
+          };
+          yield { type: "tool_end", tool: "bash", isError: false };
+          yield { type: "settled" };
+          yield { type: "exit", code: 0, stderr: "", timedOut: false };
+        })(),
+      };
+    },
+  };
+  return { runtime, spawns };
+}
+
+/** Merge main in the ticket's worktree, resolve the one conflict and push. */
+function resolveConflict(cwd: string): void {
+  try {
+    git(cwd, "merge", "main");
+  } catch {
+    // The conflict is the point.
+  }
+  writeFileSync(join(cwd, "README.md"), "ticket change\nmain moved\n");
+  git(cwd, "add", "README.md");
+  git(cwd, "commit", "-qm", "merge main into the ticket branch");
+  git(cwd, "push", "-q", "origin", "HEAD");
+}
+
+describe("a pull request that no longer merges", () => {
+  it("starts one run in the ticket's worktree and records the detection once", async () => {
+    const root = repoWithOrigin();
+    const gh = fakeGh(conflictWhenReady());
+    const { runtime, spawns } = fakeRuntime();
+    const { db } = board(root, gh.command, runtime);
+    const ticket = await inReview(db, root);
+    const path = ticketWork(root, ticket.id);
+    const base = moveMain(root);
+    writeFileSync(join(path, ".gh-base"), `${base}\n`);
+
+    const comments = () => db.listComments(ticket.id);
+    await waitFor(
+      () => comments().some((entry) => /merge conflict/i.test(entry.text)),
+      "the conflict to be noticed",
+    );
+
+    expect(spawns).toHaveLength(1);
+    expect(spawns[0]?.cwd).toBe(path);
+    // The prompt names the main commit the board saw, so the run has a target.
+    expect(spawns[0]?.prompt).toContain(base);
+    expect(spawns[0]?.prompt).toContain("git merge".replace("git ", ""));
+
+    // The run that did nothing settles as a still-open conflict.
+    await waitFor(
+      () => comments().some((entry) => /still open/i.test(entry.text)),
+      "the failed resolution to be recorded",
+    );
+
+    // Polls continue, but the same baseRefOid is not a second attempt.
+    await new Promise((resolve) => setTimeout(resolve, GH_INTERVAL_MS * 5));
+    expect(spawns).toHaveLength(1);
+    expect(comments().filter((entry) => /now has a merge conflict/i.test(entry.text))).toHaveLength(
+      1,
+    );
+    expect(db.getTicket(ticket.id)?.state).toBe("review");
+  });
+
+  it("records the run's own trace and the push when the merge lands", async () => {
+    const root = repoWithOrigin();
+    const gh = fakeGh(conflictWhenReady());
+    const { runtime, spawns } = fakeRuntime(resolveConflict);
+    const { db } = board(root, gh.command, runtime);
+    const ticket = await inReview(db, root);
+    const path = ticketWork(root, ticket.id);
+    const base = moveMain(root);
+    writeFileSync(join(path, ".gh-base"), `${base}\n`);
+
+    await waitFor(
+      () =>
+        db
+          .listComments(ticket.id)
+          .some((entry) => entry.type === "system" && /resolved/i.test(entry.text)),
+      "the resolution to be recorded",
+    );
+
+    const comments = db.listComments(ticket.id);
+    const decisions = comments.filter((entry) => entry.type === "decision");
+    expect(decisions).toHaveLength(1);
+    // The digest is the run's trace, not a sentence the agent wrote.
+    expect(decisions[0]?.text).toContain("README.md");
+    expect(decisions[0]?.text).toContain("git merge main");
+
+    const detected = comments.findIndex((entry) => /merge conflict/i.test(entry.text));
+    const decision = comments.indexOf(decisions[0]!);
+    const resolved = comments.findIndex(
+      (entry) => entry.type === "system" && /resolved/i.test(entry.text),
+    );
+    expect(detected).toBeGreaterThanOrEqual(0);
+    expect(decision).toBeGreaterThan(detected);
+    expect(resolved).toBeGreaterThan(decision);
+
+    // The card stays where the person is reviewing it.
+    expect(db.getTicket(ticket.id)?.state).toBe("review");
+    expect(existsSync(join(path, ".git"))).toBe(true);
+    // A pushed merge commit, not a rebase: the branch has main as a parent.
+    expect(git(path, "rev-list", "--parents", "-n", "1", "HEAD").trim().split(/\s+/)).toHaveLength(
+      3,
+    );
+    expect(spawns).toHaveLength(1);
+  });
+
+  it("records the still-open conflict and waits for main to move again", async () => {
+    const root = repoWithOrigin();
+    const gh = fakeGh(conflictWhenReady());
+    const { runtime, spawns } = fakeRuntime();
+    const { db } = board(root, gh.command, runtime);
+    const ticket = await inReview(db, root);
+    const path = ticketWork(root, ticket.id);
+    const base = moveMain(root);
+    writeFileSync(join(path, ".gh-base"), `${base}\n`);
+
+    await waitFor(
+      () => db.listComments(ticket.id).some((entry) => /still open/i.test(entry.text)),
+      "the failed resolution to be recorded",
+    );
+
+    const comments = db.listComments(ticket.id);
+    // Nothing claims a fix: no system comment says the conflict was resolved.
+    expect(comments.some((entry) => /resolved/i.test(entry.text))).toBe(false);
+    expect(comments.filter((entry) => entry.type === "decision")).toHaveLength(1);
+    expect(db.getTicket(ticket.id)?.state).toBe("review");
+
+    // Same main commit: still one run, however many polls go by.
+    await new Promise((resolve) => setTimeout(resolve, GH_INTERVAL_MS * 5));
+    expect(spawns).toHaveLength(1);
+
+    // Main moves again, so the next attempt is allowed.
+    const next = moveMain(root, "main moved again\n");
+    writeFileSync(join(path, ".gh-base"), `${next}\n`);
+    await waitFor(() => spawns.length >= 2, "a new attempt once main moved");
+    expect(spawns[1]?.cwd).toBe(path);
   });
 });

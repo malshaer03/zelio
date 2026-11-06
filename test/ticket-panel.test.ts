@@ -114,6 +114,7 @@ function panel({
   storedRun,
   rail = "comments",
   changes,
+  openWorkflows,
 }: {
   ticketPatch?: Partial<Ticket>;
   comments?: Comment[];
@@ -121,6 +122,7 @@ function panel({
   storedRun?: AgentRunRecord | null;
   rail?: "comments" | "activity" | "spec" | "settings";
   changes?: DiffSummary | null;
+  openWorkflows?: () => void;
 } = {}) {
   return renderToStaticMarkup(
     createElement(TicketPanel, {
@@ -131,6 +133,7 @@ function panel({
       diff: changes,
       onClose: () => undefined,
       initialRail: rail,
+      onOpenWorkflows: openWorkflows,
     }),
   );
 }
@@ -349,6 +352,42 @@ const tick = (ms: number) => {
     vi.advanceTimersByTime(ms);
   });
 };
+
+describe("a manager suggestion in the timeline", () => {
+  it("points at the workflow instead of pretending to apply it", () => {
+    const html = panel({
+      rail: "activity",
+      comments: [
+        comment({
+          id: "s1",
+          type: "system",
+          author: "manager",
+          text: "Workflow suggestion for In Progress\n\nRun fmt once.",
+        }),
+      ],
+      openWorkflows: () => undefined,
+    });
+
+    expect(html).toContain("View in Workflows");
+    expect(html).not.toContain("Apply notes");
+  });
+
+  it("hides the shortcut when the panel has nowhere to navigate", () => {
+    const html = panel({
+      rail: "activity",
+      comments: [
+        comment({
+          id: "s1",
+          type: "system",
+          author: "manager",
+          text: "Workflow suggestion for In Progress\n\nRun fmt once.",
+        }),
+      ],
+    });
+
+    expect(html).not.toContain("View in Workflows");
+  });
+});
 
 describe("the Changes card diff preview", () => {
   let container: HTMLDivElement;

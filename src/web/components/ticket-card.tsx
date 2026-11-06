@@ -66,7 +66,7 @@ export function TicketCard({
                 onMove("review");
               }}
               title="Nothing is running on this card. The worktree and its diff are still here."
-              className="mt-2 rounded-md border border-line-strong/70 bg-white px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-[#f5f5f5] hover:text-ink"
+              className="mt-2 rounded-md border border-line-strong/70 bg-surface px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-muted hover:text-ink"
             >
               Move to review
             </button>
@@ -75,7 +75,7 @@ export function TicketCard({
       )}
 
       {blocked && (
-        <p className="mt-3 line-clamp-2 rounded-md bg-red-50 px-2.5 py-1.5 text-[12px] leading-snug text-red-700">
+        <p className="mt-3 line-clamp-2 rounded-md bg-danger-soft px-2.5 py-1.5 text-[12px] leading-snug text-danger-ink">
           {ticket.blocker_kind === "needs_human" ? "Needs you: " : "Question: "}
           {ticket.blocker_reason}
         </p>

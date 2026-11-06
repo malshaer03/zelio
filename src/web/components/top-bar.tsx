@@ -34,11 +34,11 @@ export function TopBar({
           onClick={onSearch}
           title="Search tickets (⌘K)"
           aria-label="Search tickets"
-          className="hidden h-10 items-center gap-2 rounded-lg border border-line bg-[#f7f7f7] px-3 text-[13px] text-ink-soft transition-colors hover:bg-[#f1f1f3] md:flex"
+          className="hidden h-10 items-center gap-2 rounded-lg border border-line bg-muted px-3 text-[13px] text-ink-soft transition-colors hover:bg-picked md:flex"
         >
           <Search className="size-4 text-ink-faint" strokeWidth={2} />
           Search
-          <kbd className="rounded border border-line bg-white px-1.5 py-0.5 font-sans text-[10px] text-ink-faint">
+          <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 font-sans text-[10px] text-ink-faint">
             ⌘K
           </kbd>
         </button>

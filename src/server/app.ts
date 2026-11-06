@@ -54,10 +54,13 @@ import { MergeWatcher } from "../run/merge-watch.js";
 import { parseUnifiedDiff } from "../run/diff.js";
 import { hasMentionInstruction, mentionedProfiles } from "../run/mentions.js";
 import { PiRpcRuntime } from "../run/pi-rpc.js";
+import type { RetroReviewer } from "../run/retro.js";
 import {
   buildCommentPrompt,
+  buildConflictPrompt,
   buildReviewPrompt,
   COMMENT_AGENT_PROMPT,
+  CONFLICT_AGENT_PROMPT,
   REVIEW_AGENT_PROMPT,
 } from "../run/prompt.js";
 import { listAgentModels } from "../run/models.js";
@@ -123,6 +126,11 @@ export interface AppOptions {
   summaryTimeoutMs?: number;
   /** Injected in tests so ticket runs do not spawn a subprocess. */
   runtime?: AgentRuntime;
+  /**
+   * The separate manager pass that proposes workflow notes from a finished
+   * run's evidence. Absent in tests and when the person turns it off.
+   */
+  retro?: RetroReviewer;
   /** Backstop for a ticket run. Defaults to 30 minutes. */
   runTimeoutMs?: number;
   /** How many ticket agents may write to the repo at once. Defaults to 2. */
@@ -301,6 +309,7 @@ export function createApp({
   summaryTimeoutMs,
   runtime,
   runTimeoutMs,
+  retro,
   maxRunning,
   agentPath,
   ghCommand,
@@ -383,6 +392,7 @@ export function createApp({
     retryPolicy,
     tokenPublishMs,
     root,
+    retro,
   );
 
   // A restart empties the run map, so any ticket that was mid-run comes back
@@ -398,12 +408,53 @@ export function createApp({
   // process is alive, and the only question is whether GitHub finished the
   // step the person owns. The watcher moves the card and drops the checkout;
   // it never merges, so `main` still only changes by a human's hand.
+  //
+  // A pull request that no longer merges is the one case the board repairs: it
+  // starts one run in the ticket's own worktree, which merges main and pushes.
+  // The card stays in Review, and the runner never merges the PR or rebases.
   const mergeWatcher = new MergeWatcher({
     db,
     root,
     ghCommand,
     intervalMs: mergePollMs,
     isBusy: (ticketId) => runs.isRunning(ticketId),
+    resolveConflict: async (ticket, conflict) => {
+      // A repair is a run like any other: it waits for a slot rather than
+      // overfilling the board. `null` asks the watcher to try on a later pass.
+      if (runs.isRunning(ticket.id) || runs.runningCount() >= maxConcurrentRuns) return null;
+
+      let worktree: Worktree;
+      try {
+        worktree = await ensureWorktree(root, ticket.id);
+      } catch {
+        return null;
+      }
+      // Git took a moment; the person may have moved the card since.
+      const current = db.getTicket(ticket.id);
+      if (!current || current.state !== "review") return null;
+
+      let status: RunStatus;
+      try {
+        status = runs.start(current, worktree, 1, {
+          prompt: buildConflictPrompt(current, {
+            branch: conflict.baseBranch,
+            baseRefOid: conflict.baseRefOid,
+            headRefOid: conflict.headRefOid,
+          }),
+          profile: "developer",
+          systemPrompt: CONFLICT_AGENT_PROMPT,
+          label: "Resolving a merge conflict",
+          // One attempt per main commit, and the card is not In Progress.
+          retry: false,
+          source: "conflict",
+          outsideStage: true,
+        });
+      } catch {
+        return null;
+      }
+      if (status.phase !== "running") return null;
+      return runs.whenSettled(current.id);
+    },
   });
   if (mergePollMs !== 0) mergeWatcher.start();
 
@@ -946,6 +997,29 @@ export function createApp({
       ]),
     );
     return c.json({ workflows });
+  });
+
+  /**
+   * Pending manager proposals. They are evidence beside the workflow, never the
+   * workflow itself: the person applies one or refuses it, and either way the
+   * row keeps what was proposed.
+   */
+  app.get("/api/workflows/suggestions", (c) => {
+    const stage = c.req.query("stage") ?? "in_progress";
+    if (!isWorkflowStage(stage)) return c.json({ error: `no such stage: ${stage}` }, 400);
+    return c.json({ suggestions: db.listWorkflowSuggestions(stage) });
+  });
+
+  app.post("/api/workflows/suggestions/:id/apply", (c) => {
+    const applied = db.applyWorkflowSuggestion(c.req.param("id"));
+    if (!applied) return c.json({ error: "no such pending suggestion" }, 404);
+    return c.json(applied);
+  });
+
+  app.post("/api/workflows/suggestions/:id/dismiss", (c) => {
+    const dismissed = db.dismissWorkflowSuggestion(c.req.param("id"));
+    if (!dismissed) return c.json({ error: "no such pending suggestion" }, 404);
+    return c.json({ suggestion: dismissed });
   });
 
   app.put("/api/workflows/:stage", async (c) => {

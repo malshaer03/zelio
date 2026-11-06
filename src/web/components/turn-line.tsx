@@ -192,7 +192,7 @@ function ActionRow({ action }: { action: AgentAction }) {
         <span
           className={cn(
             "ml-auto shrink-0 text-[10.5px] tabular-nums",
-            action.state === "failed" ? "text-red-700" : "text-ink-faint",
+            action.state === "failed" ? "text-danger-ink" : "text-ink-faint",
           )}
         >
           {state}
@@ -215,7 +215,7 @@ function ActionRow({ action }: { action: AgentAction }) {
           {failures.map((failure) => (
             <li key={failure.name} className="min-w-0">
               <details className="group/test">
-                <summary className="cursor-pointer list-none truncate font-mono text-[10.5px] leading-snug text-red-700 hover:text-red-800">
+                <summary className="cursor-pointer list-none truncate font-mono text-[10.5px] leading-snug text-danger-ink hover:text-danger-ink">
                   {failure.name}
                 </summary>
                 <pre className="mt-0.5 mb-0.5 max-h-40 overflow-auto rounded border border-line bg-canvas px-2 py-1.5 font-mono text-[10.5px] leading-snug whitespace-pre-wrap text-ink-soft">
@@ -258,7 +258,7 @@ function ActionRow({ action }: { action: AgentAction }) {
 function ActionIcon({ action }: { action: AgentAction }) {
   const className = "size-3.5 shrink-0";
   if (action.state === "running") return <Loader2 className={cn(className, "animate-spin")} />;
-  if (action.state === "failed") return <CircleX className={cn(className, "text-red-600")} />;
+  if (action.state === "failed") return <CircleX className={cn(className, "text-danger-ink")} />;
   return <ToolIcon tool={action.tool} />;
 }
 
