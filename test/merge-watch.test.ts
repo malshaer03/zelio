@@ -79,6 +79,24 @@ function closed(delaySeconds = 0): string {
   return `${wait}printf '%s\\n' '${JSON.stringify({ state: "CLOSED", url: "https://github.com/example/repo/pull/12" })}'`;
 }
 
+/**
+ * The state GitHub has been seen reporting for one poll around a merge: CLOSED
+ * first, MERGED once it settles. The card must survive the first answer.
+ */
+function closedThenMerged(): string {
+  return `n=$(cat .gh-n 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > .gh-n
+if [ "$n" -le 1 ]; then
+  printf '%s\\n' '${JSON.stringify({ state: "CLOSED", url: "https://github.com/example/repo/pull/12" })}'
+else
+  printf '%s\\n' '${JSON.stringify({ state: "MERGED", url: "https://github.com/example/repo/pull/12" })}'
+fi`;
+}
+
+/** A merge timestamp outranks a state that still says CLOSED. */
+function closedWithMergedAt(): string {
+  return `printf '%s\\n' '${JSON.stringify({ state: "CLOSED", mergedAt: "2026-11-06T16:13:05Z", url: "https://github.com/example/repo/pull/12" })}'`;
+}
+
 /** A ticket that has been worked on and is waiting for its pull request. */
 async function inReview(db: ZelioDb, root: string): Promise<Ticket> {
   const ticket = db.createTicket({
@@ -146,6 +164,39 @@ describe("watching a merge", () => {
     expect(gh.calls()[0]).toContain("state");
   });
 
+  it("does not delete a card when the merge reports closed for one poll", async () => {
+    // The regression: a transient CLOSED at merge time deleted the ticket
+    // instead of moving it to done.
+    const root = repo();
+    const gh = fakeGh(closedThenMerged());
+    const { db } = board(root, gh.command);
+    const ticket = await inReview(db, root);
+    const path = worktreePath(root, ticket.id);
+
+    await waitFor(
+      () => db.getTicket(ticket.id)?.state === "done" && !existsSync(path),
+      "the merge to settle after the transient close",
+    );
+
+    expect(db.getTicket(ticket.id)?.state).toBe("done");
+    expect(existsSync(path)).toBe(false);
+    expect(git(root, "branch", "--list", `zelio/${ticket.id}`)).toContain(`zelio/${ticket.id}`);
+  });
+
+  it("treats a close that carries a merge timestamp as merged", async () => {
+    const root = repo();
+    const gh = fakeGh(closedWithMergedAt());
+    const { db } = board(root, gh.command);
+    const ticket = await inReview(db, root);
+    const path = worktreePath(root, ticket.id);
+
+    await waitFor(
+      () => db.getTicket(ticket.id)?.state === "done" && !existsSync(path),
+      "the merge timestamp to win",
+    );
+    expect(existsSync(path)).toBe(false);
+  });
+
   it("leaves the ticket and its worktree alone while the PR is still open", async () => {
     const root = repo();
     const gh = fakeGh(open());
@@ -193,6 +244,19 @@ describe("watching a merge", () => {
 });
 
 describe("a pull request closed without a merge", () => {
+  it("waits for a second observation before deleting the card", async () => {
+    // Deleting is destructive; one answer from a settling GitHub is not proof.
+    const root = repo();
+    const gh = fakeGh(closed(0.2));
+    const { db } = board(root, gh.command);
+    const ticket = await inReview(db, root);
+
+    await waitFor(() => gh.calls().length >= 1, "the first close observation");
+    expect(db.getTicket(ticket.id)?.state).toBe("review");
+
+    await waitFor(() => db.getTicket(ticket.id) === null, "the second observation to delete");
+  });
+
   it("deletes the ticket, its history and its worktree, and keeps the branch", async () => {
     const root = repo();
     const gh = fakeGh(closed());

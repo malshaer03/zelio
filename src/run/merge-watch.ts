@@ -45,15 +45,26 @@ const STATES = new Set(["OPEN", "CLOSED", "MERGED"]);
  * clean answer — no `gh`, no login, no network, no PR, output that does not
  * parse — becomes `null`: an observation that could not be made is not an
  * error the person needs to see.
+ *
+ * `mergedAt` outranks `state`. GitHub has been seen reporting `CLOSED` for a
+ * moment around a merge; a PR with a merge timestamp is merged, whatever the
+ * state says, and this watcher must never delete work that landed.
  */
 export async function readPullRequest(path: string, ghCommand = "gh"): Promise<PullRequest | null> {
   try {
-    const { stdout } = await exec(ghCommand, ["pr", "view", "--json", "state,url"], {
+    const { stdout } = await exec(ghCommand, ["pr", "view", "--json", "state,url,mergedAt"], {
       cwd: path,
       timeout: GH_TIMEOUT_MS,
     });
-    const parsed = JSON.parse(String(stdout)) as { state?: unknown; url?: unknown };
-    const state = typeof parsed.state === "string" ? parsed.state.toUpperCase() : "";
+    const parsed = JSON.parse(String(stdout)) as {
+      state?: unknown;
+      url?: unknown;
+      mergedAt?: unknown;
+    };
+    const mergedAt =
+      typeof parsed.mergedAt === "string" && parsed.mergedAt ? parsed.mergedAt : null;
+    const reported = typeof parsed.state === "string" ? parsed.state.toUpperCase() : "";
+    const state = mergedAt ? "MERGED" : reported;
     if (!STATES.has(state)) return null;
     return {
       state: state as PullRequestState,
@@ -93,6 +104,13 @@ export class MergeWatcher {
   private readonly isBusy: (ticketId: string) => boolean;
   private polling: Promise<void> | null = null;
   private timer?: NodeJS.Timeout;
+  /**
+   * Tickets seen closed on the previous pass. Deleting a card is destructive, so
+   * one observation is not enough: GitHub can report `CLOSED` for a moment
+   * around a merge, and the next pass sees `MERGED`. Only a close that survives
+   * two passes is treated as the person saying the work is not landing.
+   */
+  private readonly closedOnce = new Set<string>();
 
   constructor({
     db,
@@ -163,12 +181,19 @@ export class MergeWatcher {
     const current = this.db.getTicket(ticket.id);
     if (!current || current.state !== "review") return;
 
-    // A closed PR is never a merge: GitHub reports a merged one as `MERGED`,
-    // whatever the person pressed to get there.
+    // A close is destructive, so it needs two passes: a merged PR can report
+    // `CLOSED` for one poll and `MERGED` on the next, and the card must not be
+    // deleted for a state GitHub was still settling.
     if (pr.state === "CLOSED") {
+      if (!this.closedOnce.has(ticket.id)) {
+        this.closedOnce.add(ticket.id);
+        return;
+      }
+      this.closedOnce.delete(ticket.id);
       await this.discard(current);
       return;
     }
+    this.closedOnce.delete(ticket.id);
     if (pr.state !== "MERGED") return;
 
     try {
