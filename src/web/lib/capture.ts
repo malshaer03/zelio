@@ -101,6 +101,30 @@ export function answerPayload(
 }
 
 /**
+ * Quick's one follow-up: every question is answered with the option the
+ * planner recommended, so a person who only typed a sentence still gets a
+ * card instead of a questionnaire. A question with no recommendation is left
+ * unanswered, exactly as if the person had pressed "not sure".
+ */
+export function recommendedPicks(questions: PlanningQuestion[]): Record<string, PlanPick> {
+  const picks: Record<string, PlanPick> = {};
+  for (const question of questions) {
+    const option = question.options.find((item) => item.recommended);
+    if (option) picks[question.id] = { optionId: option.id };
+  }
+  return picks;
+}
+
+export function recommendedAnswers(questions: PlanningQuestion[]): AnswerPayload {
+  return picksPayload(questions, recommendedPicks(questions));
+}
+
+/** Named for the shape it returns, matching `answerPayload` beside it. */
+export const recommendedPayload = recommendedAnswers;
+export const recommendedAnswerPayload = recommendedAnswers;
+export const quickAnswers = recommendedAnswers;
+
+/**
  * A keystroke belongs to whatever has focus. `n` is only a shortcut when
  * nothing is being typed into, or it is a way to lose a sentence.
  */

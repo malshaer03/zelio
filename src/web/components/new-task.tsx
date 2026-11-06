@@ -27,6 +27,7 @@ import {
   isTextEntry,
   pickImages,
   picksPayload,
+  recommendedAnswers,
   SKIP_ANSWER,
   type PlanPick,
 } from "../lib/capture";
@@ -112,7 +113,12 @@ export function NewTaskDialog({
     answers: PlanAnswer[],
     attachments: string[],
   ) => Promise<TaskTurn>;
-  onConfirm: (session: string, cards: DraftCard[], attachments: string[]) => Promise<void>;
+  onConfirm: (
+    session: string,
+    cards: DraftCard[],
+    attachments: string[],
+    options?: { quick?: boolean },
+  ) => Promise<void>;
   onDiscard: (session: string, cards: DraftCard[]) => Promise<void>;
   /** A screenshot, stored by the board; the answer is the path to send back. */
   onUpload: (file: File) => Promise<string>;
@@ -262,6 +268,44 @@ export function NewTaskDialog({
       advance(await onStart(said, await uploadShots()), 0);
     } catch (cause) {
       setLocal(message(cause, "the planner could not start"));
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  /**
+   * Quick: one description in, one ticket out. The planner's questions are
+   * answered with its own recommendations, then the card is confirmed with
+   * `quick`, which lets the board park it in Todo if the spec still has gaps.
+   */
+  const quick = async () => {
+    const said = text.trim();
+    if (!said || stuck) return;
+    setWorking(true);
+    setLocal(null);
+    try {
+      const attachments = await uploadShots();
+      const first = await onStart(said, attachments);
+      const asked = first.plan?.questions ?? [];
+      const recommendations = recommendedAnswers(asked);
+      const turn =
+        asked.length > 0
+          ? await onAnswer(
+              first.id,
+              recommendations.text,
+              recommendations.answers,
+              uploaded.current,
+            )
+          : first;
+      const quickCards = turn.plan?.cards?.length ? turn.plan.cards : (first.plan?.cards ?? []);
+      if (quickCards.length === 0) {
+        advance(turn, asked.length > 0 ? 1 : 0);
+        return;
+      }
+      await onConfirm(turn.id, quickCards, uploaded.current, { quick: true });
+      onClose();
+    } catch (cause) {
+      setLocal(message(cause, "the quick ticket could not be created"));
     } finally {
       setWorking(false);
     }
@@ -626,6 +670,15 @@ export function NewTaskDialog({
                 onChange={setText}
                 onNote={setLocal}
               />
+              <button
+                type="button"
+                disabled={stuck || !text.trim()}
+                onClick={() => void quick()}
+                title="Answer the planner's questions with its recommendations and start the ticket"
+                className="rounded-md border border-line px-2.5 py-1.5 text-[12.5px] font-medium text-ink-soft hover:bg-picked disabled:opacity-30"
+              >
+                Quick
+              </button>
               <Hint>
                 <CornerDownLeft className="size-3.5" />
                 Enter to start · Shift+Enter for a new line

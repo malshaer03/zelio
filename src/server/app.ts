@@ -19,7 +19,14 @@ import {
 } from "../attachments.js";
 import { MAX_IMAGE_BYTES, MAX_MESSAGE_CHARS } from "../limits.js";
 import { summariseTurns } from "../metrics.js";
-import { TransitionError, canTransition, describeRefusal, type State } from "../db/lifecycle.js";
+import {
+  TransitionError,
+  canTransition,
+  checkSpec,
+  describeRefusal,
+  type SpecFields,
+  type State,
+} from "../db/lifecycle.js";
 import {
   MAX_CARDS,
   OrchestratorError,
@@ -79,6 +86,12 @@ import { createAuth, type AuthEnv } from "./auth.js";
 import { createIdempotency } from "./idempotency.js";
 import { capabilitiesFor } from "./principal.js";
 
+/** The pass that fills a parked quick ticket's missing spec fields. */
+export type PreparePass = (
+  ticket: Ticket,
+  missing: Array<keyof SpecFields>,
+) => Promise<Partial<SpecFields> | DraftCard | null>;
+
 export interface SummaryRequest {
   messages: ChatMessage[];
   plan: Plan | null;
@@ -116,6 +129,13 @@ export interface AppOptions {
   ) => Promise<Plan>;
   /** Injected in tests so the handoff summary does not spawn a subprocess. */
   summarize?: (request: SummaryRequest) => Promise<string>;
+  /**
+   * The pass that fills a parked quick ticket's missing spec fields. Injected
+   * in tests; the default asks the planner for one complete card.
+   */
+  prepare?: PreparePass;
+  /** Alias for callers that name the action rather than the stage. */
+  prepareTicket?: PreparePass;
   /** Harness command for both passes. Defaults to ZELIO_HARNESS, then `pi`. */
   harness?: string;
   /** Planner thinking level. Defaults to ZELIO_PLANNER_THINKING, then `high`. */
@@ -311,6 +331,8 @@ export function createApp({
   runTimeoutMs,
   retro,
   maxRunning,
+  prepare,
+  prepareTicket,
   agentPath,
   ghCommand,
   factsPollMs,
@@ -332,6 +354,7 @@ export function createApp({
   const voice = voiceOverride ?? createVoice();
   const root = repoRoot ?? process.cwd();
   const maxConcurrentRuns = maxRunning ?? 2;
+  const prepareOverride = prepare ?? prepareTicket;
 
   // One planning run at a time. Two in flight would cost twice and race on
   // creating the same cards.
@@ -461,7 +484,108 @@ export function createApp({
   let scheduling: Promise<void> | null = null;
   let scheduleRequested = false;
 
+  /** The card the planner sees while filling a parked ticket's gaps. */
+  function draftOf(ticket: Ticket): DraftCard {
+    return {
+      id: ticket.id,
+      title: ticket.title,
+      goal: ticket.goal,
+      out_of_scope: ticket.out_of_scope,
+      acceptance: ticket.acceptance,
+      likely_files: [...ticket.likely_files],
+      rationale: "",
+      assumed: [],
+      decided: [],
+    };
+  }
+
+  function fieldsOf(value: Partial<SpecFields> | DraftCard | null): Partial<SpecFields> {
+    if (!value) return {};
+    return {
+      ...(typeof value.goal === "string" ? { goal: value.goal } : {}),
+      ...(typeof value.out_of_scope === "string" ? { out_of_scope: value.out_of_scope } : {}),
+      ...(typeof value.acceptance === "string" ? { acceptance: value.acceptance } : {}),
+      ...(Array.isArray(value.likely_files) ? { likely_files: value.likely_files } : {}),
+    };
+  }
+
+  /**
+   * A quick ticket may be confirmed with gaps. Nothing runs until a planner
+   * pass fills them; a failed pass leaves the ticket in Todo with the reason on
+   * it, so the next allocation pass can try again instead of losing the card.
+   */
+  async function runPrepare(ticket: Ticket): Promise<Ticket> {
+    const missing = checkSpec(ticket).missing;
+    try {
+      const filled = prepareOverride
+        ? await prepareOverride(ticket, missing)
+        : await (async () => {
+            const index = await ensureIndex(false);
+            const requested = missing.length
+              ? missing.join(", ")
+              : "anything the prepare pass finds uncheckable";
+            const prepared = await runPlan(
+              [
+                {
+                  role: "user",
+                  content:
+                    `(prepare) The ticket below was captured with Quick and is parked in Todo ` +
+                    `until its spec is complete. Fill ${requested}. Keep the person's existing ` +
+                    `wording and add only what is missing: an outcome in the goal, a real ` +
+                    `exclusion in out_of_scope, checkable acceptance (including a failure case), ` +
+                    `and likely files read from the repo. Return the complete card, same id.\n\n` +
+                    `${ticket.title}\n${ticket.goal}\n${ticket.out_of_scope}\n` +
+                    `${ticket.acceptance}\n${ticket.likely_files.join(", ")}`,
+                },
+              ],
+              index ? renderBrief(index) : "",
+              { reply: "", questions: [], cards: [draftOf(ticket)] },
+              db.listTickets().map((item) => ({
+                id: item.id,
+                title: item.title,
+                state: item.state,
+              })),
+              undefined,
+              null,
+              "new-task",
+            );
+            return (
+              prepared.cards.find((card) => card.id === ticket.id) ?? prepared.cards[0] ?? null
+            );
+          })();
+
+      const next = db.updateSpec(ticket.id, fieldsOf(filled));
+      if (!next) throw new Error(`no ticket ${ticket.id}`);
+      const check = checkSpec(next);
+      if (!check.ok) {
+        throw new Error(`spec is still incomplete: ${check.missing.join(", ")}`);
+      }
+      return next;
+    } catch (cause) {
+      db.setPrepareError(ticket.id, describeError(cause));
+      return db.getTicket(ticket.id) ?? ticket;
+    }
+  }
+
   async function fillSlots(): Promise<void> {
+    // A parked quick ticket is not queued until its spec is checkable. This is
+    // also the retry: every allocation pass gives a failed prepare another go.
+    for (const ticket of db.listTickets()) {
+      if (ticket.state !== "todo" || !ticket.quick) continue;
+      let current = ticket;
+      if (!checkSpec(current).ok) {
+        // oxlint-disable-next-line no-await-in-loop
+        current = await runPrepare(current);
+      }
+      if (current.state !== "todo" || !checkSpec(current).ok) continue;
+      try {
+        // oxlint-disable-next-line no-await-in-loop
+        db.transition(current.id, "queued", { profile: current.profile ?? "developer" });
+      } catch {
+        // A card the person moved in the meantime is not this pass's business.
+      }
+    }
+
     const queued = db.listTickets().filter((ticket) => ticket.state === "queued");
     for (const ticket of queued) {
       if (runs.runningCount() >= maxConcurrentRuns) return;
@@ -1192,12 +1316,52 @@ export function createApp({
       likely_files: Array.isArray(body.likely_files)
         ? body.likely_files.filter((file): file is string => typeof file === "string")
         : [],
+      quick: body.quick === true,
     });
     return c.json({ ticket }, 201);
   });
 
+  /**
+   * Run the parked-spec pass now. The allocator does this on its own; the route
+   * exists for a person or a client that wants to retry without waiting for
+   * another card to move.
+   */
+  app.post("/api/tickets/:id/prepare", async (c) => {
+    const id = c.req.param("id");
+    const ticket = db.getTicket(id);
+    if (!ticket) return c.json({ error: `no ticket ${id}` }, 404);
+    if (ticket.state !== "todo") {
+      return c.json({ error: "only a ticket in Todo can be prepared" }, 409);
+    }
+    if (!ticket.quick) db.markQuick(id);
+    await scheduleTickets();
+    return c.json({ ticket: db.getTicket(id) ?? ticket });
+  });
+
   app.post("/api/tickets/:id/confirm", async (c) => {
-    const confirmed = db.confirmTicket(c.req.param("id"));
+    const body = await c.req.json<{ quick?: unknown }>().catch(() => ({}) as { quick?: unknown });
+    const id = c.req.param("id");
+    const existing = db.getTicket(id);
+    if (!existing) return c.json({ error: `no ticket ${id}` }, 404);
+
+    // Quick is a property of the ticket, but a caller may set it on the confirm
+    // request when the card was created moments earlier. Everything else keeps
+    // the ordinary spec gate.
+    const quick = existing.quick || body.quick === true;
+    if (quick && !existing.quick) db.markQuick(id);
+    const current = db.getTicket(id) ?? existing;
+
+    if (quick && !checkSpec(current).ok) {
+      // Park in Todo without queueing. The allocation pass fills the gaps and
+      // only then moves it to Queued, so a gapped card never claims a slot.
+      const parked = db.confirmTicket(id, { allowIncomplete: true });
+      // Start the prepare pass after this response, so the person sees the card
+      // parked first and a slow planner cannot fail the confirm.
+      setTimeout(() => void scheduleTickets(), 0);
+      return c.json({ ticket: db.getTicket(id) ?? parked });
+    }
+
+    const confirmed = db.confirmTicket(id);
     // Confirming is permission to run, so the ticket enters the allocation
     // queue immediately. The allocator starts it if a slot is free.
     const queued = db.transition(confirmed.id, "queued", {

@@ -416,6 +416,7 @@ export function useBoard(token: string) {
     async (
       card: SpecCandidate & { title: string },
       attachments: string[] = [],
+      options: { quick?: boolean } = {},
     ): Promise<Ticket> => {
       const now = new Date().toISOString();
       const optimistic: Ticket = {
@@ -431,6 +432,8 @@ export function useBoard(token: string) {
         blocker_kind: null,
         blocker_reason: null,
         blocker_unblock: null,
+        quick: options.quick === true,
+        prepare_error: null,
         created_at: now,
         updated_at: now,
         confirmed_at: null,
@@ -438,7 +441,7 @@ export function useBoard(token: string) {
       dispatch({ type: "upsert", ticket: optimistic, animate: false });
 
       try {
-        const saved = await api.createTicket(card, attachments);
+        const saved = await api.createTicket(card, attachments, options);
         dispatch({ type: "forget", ticketId: optimistic.id });
         dispatch({ type: "upsert", ticket: saved, animate: false });
         return saved;

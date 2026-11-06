@@ -69,6 +69,10 @@ export interface Ticket {
   blocker_kind: "decision" | "needs_human" | null;
   blocker_reason: string | null;
   blocker_unblock: string | null;
+  /** A quick ticket can sit in Todo while a planner fills its missing fields. */
+  quick?: boolean;
+  /** Why the last prepare pass failed, or null. */
+  prepare_error?: string | null;
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;
@@ -1085,24 +1089,35 @@ export function createApi(token: string) {
     async createTicket(
       card: SpecCandidate & { title: string },
       attachments: string[] = [],
+      options: { quick?: boolean } = {},
     ): Promise<Ticket> {
       const response = await write("/api/tickets", {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ ...card, ...(attachments.length > 0 ? { attachments } : {}) }),
+        body: JSON.stringify({
+          ...card,
+          ...(attachments.length > 0 ? { attachments } : {}),
+          ...(options.quick ? { quick: true } : {}),
+        }),
       });
       if (!response.ok)
         throw new BoardError(`could not create ticket (${response.status})`, response.status);
       return ((await response.json()) as { ticket: Ticket }).ticket;
     },
 
-    async confirmTicket(id: string): Promise<Ticket> {
+    async confirmTicket(id: string, options: { quick?: boolean } = {}): Promise<Ticket> {
       const response = await write(`/api/tickets/${id}/confirm`, {
         method: "POST",
-        headers,
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify(options.quick ? { quick: true } : {}),
       });
-      if (!response.ok)
-        throw new BoardError(`could not confirm ticket (${response.status})`, response.status);
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not confirm ticket (${response.status})`,
+          response.status,
+        );
+      }
       return ((await response.json()) as { ticket: Ticket }).ticket;
     },
   };

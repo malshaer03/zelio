@@ -12,6 +12,7 @@ import {
   isTextEntry,
   pickImages,
   picksPayload,
+  recommendedAnswers,
   SKIP_ANSWER,
 } from "../src/web/lib/capture.js";
 import { createApi } from "../src/web/lib/api.js";
@@ -121,6 +122,14 @@ describe("the new-task wizard", () => {
     // is a sentence that dies on Enter.
     expect(html).toContain(`maxLength="${MAX_MESSAGE_CHARS}"`);
     expect(html).not.toContain('maxLength="120"');
+  });
+
+  it("offers Quick beside the attach and voice controls", () => {
+    const html = wizard();
+
+    expect(html).toContain(">Quick</button>");
+    // No description yet, so the one-click path has nothing to start.
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Quick<\/button>/);
   });
 
   it("knows when a keystroke belongs to something else", () => {
@@ -316,6 +325,28 @@ describe("answering in one turn", () => {
 
     expect(payload.answers).toEqual([]);
     expect(payload.text).toBe(SKIP_ANSWER);
+  });
+  it("answers every question with its recommendation for Quick", () => {
+    const payload = recommendedAnswers(questions);
+
+    expect(payload.answers).toEqual([
+      { questionId: "q1", optionId: "q1o1" },
+      { questionId: "q2", optionId: "q2o1" },
+    ]);
+    expect(payload.text).toContain("Reuse the existing table");
+    expect(payload.text).toContain("Monday morning");
+  });
+
+  it("leaves a question without a recommendation unanswered", () => {
+    const payload = recommendedAnswers([
+      questions[0]!,
+      {
+        ...questions[1]!,
+        options: questions[1]!.options.map((option) => ({ ...option, recommended: false })),
+      },
+    ]);
+
+    expect(payload.answers).toEqual([{ questionId: "q1", optionId: "q1o1" }]);
   });
 
   it("ignores a choice that is not on the card any more", () => {

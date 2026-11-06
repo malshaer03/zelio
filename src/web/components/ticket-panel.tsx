@@ -192,6 +192,21 @@ export function TicketFields({ ticket }: { ticket: Ticket }) {
 
   return (
     <div className="space-y-4">
+      {ticket.prepare_error && (
+        <section
+          data-ticket-field="Prepare"
+          className="rounded-lg border border-warning-line bg-warning-soft px-3 py-2.5 text-warning-ink"
+        >
+          <p className="text-[10px] font-semibold tracking-[0.08em] uppercase">Spec pass failed</p>
+          <div className="mt-1 text-[12.5px] leading-relaxed">
+            <FieldText text={ticket.prepare_error} />
+          </div>
+          <p className="mt-1 text-[11px] leading-snug">
+            It will try again on the next allocation pass.
+          </p>
+        </section>
+      )}
+
       {blocked && (
         <section
           data-ticket-field="Blocker"
