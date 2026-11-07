@@ -16,6 +16,14 @@ export interface TurnSummary {
   /** Spawn → first record. Null when no turn in the set ever spoke. */
   p50FirstEventMs: number | null;
   avgToolCalls: number;
+  /** Model calls per turn, averaged over the turns that recorded a count. */
+  avgTurns: number;
+  /** Tool calls per model call: the batching ratio. Above one means batching. */
+  callsPerRound: number;
+  /** How often a turn sent the `explore` scout, averaged the same way. */
+  avgExplored: number;
+  /** Turns written before the round count existed; not zeros, not counted. */
+  uncounted: number;
   /**
    * Turns that hit their tool budget — steered to write the block, or stopped
    * for not doing it. A budget no turn ever reaches is a budget that is doing
@@ -39,10 +47,21 @@ const mean = (values: number[]): number =>
     ? 0
     : Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
 
+/** One decimal: a scout every other turn is 0.5, not 1. */
+const mean1 = (values: number[]): number =>
+  values.length === 0
+    ? 0
+    : Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 10) / 10;
+
 export function summariseTurns(turns: PlannerTurn[]): TurnSummary {
   const firsts = turns
     .map((turn) => turn.first_event_ms)
     .filter((value): value is number => value !== null);
+  // A turn with no round count predates the counter; averaging it as zero
+  // would quietly make every old turn look perfectly batched.
+  const counted = turns.filter((turn) => turn.turns > 0);
+  const rounds = counted.reduce((sum, turn) => sum + turn.turns, 0);
+  const calls = counted.reduce((sum, turn) => sum + turn.tool_calls, 0);
 
   return {
     count: turns.length,
@@ -57,6 +76,10 @@ export function summariseTurns(turns: PlannerTurn[]): TurnSummary {
     ),
     p50FirstEventMs: firsts.length === 0 ? null : percentile(firsts, 0.5),
     avgToolCalls: mean(turns.map((turn) => turn.tool_calls)),
+    avgTurns: mean(counted.map((turn) => turn.turns)),
+    callsPerRound: rounds === 0 ? 0 : Math.round((calls / rounds) * 10) / 10,
+    avgExplored: mean1(counted.map((turn) => turn.explored)),
+    uncounted: turns.length - counted.length,
     capped: turns.filter((turn) => turn.capped !== null).length,
     avgIndexMs: mean(turns.map((turn) => turn.index_ms)),
   };

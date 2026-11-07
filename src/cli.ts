@@ -280,6 +280,14 @@ async function metricsCommand(argv: string[]): Promise<number> {
       all.p50FirstEventMs === null ? "—" : `${(all.p50FirstEventMs / 1000).toFixed(2)}s`,
     );
     line("tool calls (avg)", String(all.avgToolCalls));
+    // Calls per round is the batching number: ten calls over ten rounds is a
+    // turn that read one file at a time.
+    line(
+      "rounds (avg)",
+      `${all.avgTurns}${all.uncounted > 0 ? ` · ${all.uncounted} without` : ""}`,
+    );
+    line("calls per round", String(all.callsPerRound));
+    if (all.avgExplored > 0) line("scout calls (avg)", String(all.avgExplored));
     line("waiting on the map", `${all.avgIndexMs}ms`);
     // A ceiling nothing ever reaches is a ceiling that is not doing anything.
     if (all.capped > 0) line("turns at the budget", String(all.capped));

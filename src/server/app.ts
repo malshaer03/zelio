@@ -1755,6 +1755,8 @@ export function createApp({
           harness_ms: stats.harnessMs,
           tool_calls: stats.toolCalls,
           tool_errors: stats.toolErrors,
+          turns: stats.turns,
+          explored: stats.explored,
           tool_budget: stats.toolBudget,
           capped: stats.capped,
           prompt_chars: stats.promptChars,

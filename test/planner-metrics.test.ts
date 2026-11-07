@@ -34,6 +34,8 @@ const turn = (over: Partial<PlannerTurn> = {}): PlannerTurn => ({
   harness_ms: 9_000,
   tool_calls: 4,
   tool_errors: 0,
+  turns: 0,
+  explored: 0,
   tool_budget: 10,
   capped: null,
   prompt_chars: 4_000,
@@ -62,6 +64,10 @@ describe("measuring a turn from the process", () => {
     // Everything here came from the subprocess, not from an assumption.
     expect(recorded!.tool_calls).toBe(2);
     expect(recorded!.tool_errors).toBe(1);
+    // Two tools over three model calls: the planner did not batch this turn,
+    // which is exactly what the round count is for.
+    expect(recorded!.turns).toBe(3);
+    expect(recorded!.explored).toBe(0);
     expect(recorded!.first_event_ms).not.toBeNull();
     expect(recorded!.duration_ms).toBeGreaterThan(0);
     expect(recorded!.prompt_chars).toBeGreaterThan(0);
@@ -212,6 +218,21 @@ describe("the numbers themselves", () => {
     expect(summary.failed).toBe(1);
   });
 
+  it("says how many rounds the tools were paid for", () => {
+    // Ten calls over five rounds is a turn that batched; ten over ten is one
+    // that did not. Old rows have no round count and must not read as zero.
+    const summary = summariseTurns([
+      turn({ id: "a", tool_calls: 6, turns: 2, explored: 1 }),
+      turn({ id: "b", tool_calls: 4, turns: 3, explored: 0 }),
+      turn({ id: "old", tool_calls: 8, turns: 0 }),
+    ]);
+
+    expect(summary.avgTurns).toBe(3);
+    expect(summary.callsPerRound).toBe(2);
+    expect(summary.avgExplored).toBe(0.5);
+    expect(summary.uncounted).toBe(1);
+  });
+
   it("treats an empty log as zeros, not as a crash", () => {
     expect(summariseTurns([])).toEqual({
       count: 0,
@@ -220,6 +241,10 @@ describe("the numbers themselves", () => {
       p90Ms: 0,
       p50FirstEventMs: null,
       avgToolCalls: 0,
+      avgTurns: 0,
+      callsPerRound: 0,
+      avgExplored: 0,
+      uncounted: 0,
       capped: 0,
       avgIndexMs: 0,
     });
