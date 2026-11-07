@@ -53,12 +53,77 @@ describe("ensureWorktree", () => {
 
     expect(tree).toEqual({
       path: join(root, ".zelio", "worktrees", "T-4f4f27ad"),
-      branch: "zelio/T-4f4f27ad",
+      branch: "feat/ticket-4f4f27ad",
       created: true,
     });
     expect(readFileSync(join(tree.path, "README.md"), "utf8")).toBe("a repo\n");
-    expect(git(tree.path, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("zelio/T-4f4f27ad");
+    expect(git(tree.path, "branch", "--show-current").trim()).toBe(tree.branch);
     expect(git(tree.path, "rev-parse", "HEAD")).toBe(git(root, "rev-parse", "HEAD"));
+  });
+
+  it("names the branch after the card's kind and its title, not the ticket id alone", async () => {
+    const root = repo();
+
+    const tree = await ensureWorktree(root, "T-4f4f27ad", {
+      title: "Add the ticket search palette",
+      type: "feat",
+    });
+
+    expect(tree.branch).toBe("feat/add-the-ticket-search-palette-4f4f27ad");
+    expect(tree.branch.startsWith("zelio/")).toBe(false);
+    expect(git(tree.path, "branch", "--show-current").trim()).toBe(tree.branch);
+  });
+
+  it("gives two identically titled cards of the same kind a branch each", async () => {
+    const root = repo();
+    const options = { title: "Add the ticket search palette", type: "feat" };
+
+    const first = await ensureWorktree(root, "T-4f4f27ad", options);
+    const second = await ensureWorktree(root, "T-1a2b3c4d", options);
+
+    expect(second.created).toBe(true);
+    expect(second.branch).not.toBe(first.branch);
+    expect(git(first.path, "branch", "--show-current").trim()).toBe(first.branch);
+    expect(git(second.path, "branch", "--show-current").trim()).toBe(second.branch);
+  });
+
+  it("keeps its branch when the title changes between two starts", async () => {
+    const root = repo();
+    const first = await ensureWorktree(root, "T-4f4f27ad", {
+      title: "Add the ticket search palette",
+      type: "feat",
+    });
+
+    const again = await ensureWorktree(root, "T-4f4f27ad", {
+      title: "Add the command palette",
+      type: "feat",
+    });
+
+    expect(again.created).toBe(false);
+    expect(again.branch).toBe(first.branch);
+    expect(git(again.path, "branch", "--show-current").trim()).toBe(first.branch);
+    expect(git(root, "branch", "--list", "feat/*").trim().split("\n")).toHaveLength(1);
+  });
+
+  it("uses the card's type as the prefix and defaults an untyped card to a known one", async () => {
+    const root = repo();
+
+    const fixed = await ensureWorktree(root, "T-4f4f27ad", {
+      title: "Show the search palette",
+      type: "fix",
+    });
+    const untyped = await ensureWorktree(root, "T-1a2b3c4d", {
+      title: "Show the search palette",
+      type: null,
+    });
+    const unknown = await ensureWorktree(root, "T-5e6f7a8b", {
+      title: "Show the search palette",
+      type: "improvement",
+    });
+
+    expect(fixed.branch).toBe("fix/show-the-search-palette-4f4f27ad");
+    expect(untyped.branch.startsWith("feat/")).toBe(true);
+    expect(unknown.branch.startsWith("feat/")).toBe(true);
   });
 
   it("starts from main, not from the branch currently checked out", async () => {
@@ -99,8 +164,9 @@ describe("ensureWorktree", () => {
     expect(again.created).toBe(true);
     expect(existsSync(join(again.path, "README.md"))).toBe(true);
     // Not `-b` again: one branch per ticket, or `git branch` would collect them.
-    expect(git(root, "branch", "--list", "zelio/T-4f4f27ad")).toContain("zelio/T-4f4f27ad");
-    expect(git(root, "branch", "--list", "zelio/*").trim().split("\n")).toHaveLength(1);
+    expect(again.branch).toBe(first.branch);
+    expect(git(root, "branch", "--list", "feat/*")).toContain(first.branch);
+    expect(git(root, "branch", "--list", "feat/*").trim().split("\n")).toHaveLength(1);
   });
 
   it("refuses a checkout path it did not create", async () => {
@@ -143,7 +209,7 @@ describe("removeWorktree", () => {
     expect(existsSync(tree.path)).toBe(false);
     expect(git(root, "worktree", "list", "--porcelain")).not.toContain(tree.path);
     // The branch is the record of what landed, so it outlives the checkout.
-    expect(git(root, "branch", "--list", "zelio/T-4f4f27ad")).toContain("zelio/T-4f4f27ad");
+    expect(git(root, "branch", "--list", tree.branch)).toContain(tree.branch);
   });
 
   it("is a no-op when the ticket has no checkout", async () => {
