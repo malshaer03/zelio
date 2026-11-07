@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { WorktreeError, ensureWorktree, removeWorktree } from "../src/run/worktree.js";
+import {
+  WorktreeError,
+  ensureWorktree,
+  removeWorktree,
+  retireWorktree,
+} from "../src/run/worktree.js";
 
 /**
  * A worktree is a claim about disk and a branch, so these tests use a real git
@@ -39,6 +44,23 @@ function repo(): string {
   git(dir, "add", ".");
   git(dir, "commit", "-qm", "init");
   return dir;
+}
+
+/** A repo with a bare `origin`, because retiring deletes a branch there. */
+function repoWithOrigin(): string {
+  const dir = repo();
+  const origin = tempDir();
+  git(origin, "init", "-q", "--bare");
+  git(dir, "remote", "add", "origin", origin);
+  git(dir, "push", "-q", "-u", "origin", "main");
+  return dir;
+}
+
+function remoteHeads(root: string): string[] {
+  return git(root, "ls-remote", "--heads", "origin")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => line.split("\t")[1] ?? "");
 }
 
 afterEach(() => {
@@ -151,5 +173,68 @@ describe("removeWorktree", () => {
 
     expect(await removeWorktree(root, "T-4f4f27ad")).toBe(false);
     expect(existsSync(join(root, ".zelio"))).toBe(false);
+  });
+});
+
+describe("retireWorktree", () => {
+  it("drops the checkout and the branch on origin but keeps the local branch", async () => {
+    const root = repoWithOrigin();
+    const tree = await ensureWorktree(root, "T-4f4f27ad");
+    writeFileSync(join(tree.path, "work.txt"), "the ticket's work\n");
+    git(tree.path, "add", ".");
+    git(tree.path, "commit", "-qm", "feat: work");
+    git(tree.path, "push", "-q", "-u", "origin", tree.branch);
+    expect(remoteHeads(root)).toContain(`refs/heads/${tree.branch}`);
+
+    const retired = await retireWorktree(root, "T-4f4f27ad");
+
+    expect(retired).toEqual({ removed: true, branchDeleted: true });
+    expect(existsSync(tree.path)).toBe(false);
+    expect(git(root, "worktree", "list", "--porcelain")).not.toContain(tree.path);
+    expect(remoteHeads(root)).not.toContain(`refs/heads/${tree.branch}`);
+    // The local branch stays: it is the record of what the ticket did.
+    expect(git(root, "branch", "--list", tree.branch)).toContain(tree.branch);
+  });
+
+  it("retires a pushed branch that was never merged", async () => {
+    const root = repoWithOrigin();
+    const tree = await ensureWorktree(root, "T-4f4f27ad");
+    writeFileSync(join(tree.path, "work.txt"), "not landing\n");
+    git(tree.path, "add", ".");
+    git(tree.path, "commit", "-qm", "feat: work");
+    git(tree.path, "push", "-q", "-u", "origin", tree.branch);
+
+    await retireWorktree(root, "T-4f4f27ad");
+
+    expect(remoteHeads(root)).not.toContain(`refs/heads/${tree.branch}`);
+    expect(git(root, "branch", "--list", tree.branch)).toContain(tree.branch);
+  });
+
+  it("is quiet in a repo with no origin remote", async () => {
+    const root = repo();
+    const tree = await ensureWorktree(root, "T-4f4f27ad");
+
+    const retired = await retireWorktree(root, "T-4f4f27ad");
+
+    expect(retired).toEqual({ removed: true, branchDeleted: false });
+    expect(existsSync(tree.path)).toBe(false);
+    expect(git(root, "branch", "--list", tree.branch)).toContain(tree.branch);
+  });
+
+  it("still deletes the origin branch when the checkout was removed by hand", async () => {
+    const root = repoWithOrigin();
+    const tree = await ensureWorktree(root, "T-4f4f27ad");
+    writeFileSync(join(tree.path, "work.txt"), "the ticket's work\n");
+    git(tree.path, "add", ".");
+    git(tree.path, "commit", "-qm", "feat: work");
+    git(tree.path, "push", "-q", "-u", "origin", tree.branch);
+    git(root, "worktree", "remove", "--force", tree.path);
+
+    const retired = await retireWorktree(root, "T-4f4f27ad");
+
+    expect(retired).toEqual({ removed: false, branchDeleted: true });
+    expect(existsSync(tree.path)).toBe(false);
+    expect(git(root, "worktree", "list", "--porcelain")).not.toContain(tree.path);
+    expect(remoteHeads(root)).not.toContain(`refs/heads/${tree.branch}`);
   });
 });

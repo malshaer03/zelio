@@ -40,6 +40,14 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", ["-C", cwd, ...args], { env: GIT_ENV, encoding: "utf8" });
 }
 
+/** What the ticket branch looks like on `origin`, as the acceptance reads it. */
+function remoteHeads(root: string): string[] {
+  return git(root, "ls-remote", "--heads", "origin")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => line.split("\t")[1] ?? "");
+}
+
 function repo(): string {
   const dir = tempDir("zelio-merge-repo-");
   git(dir, "init", "-q", "-b", "main");
@@ -108,8 +116,16 @@ function closedWithMergedAt(): string {
   return `printf '%s\\n' '${JSON.stringify({ state: "CLOSED", mergedAt: "2026-11-06T16:13:05Z", url: "https://github.com/example/repo/pull/12" })}'`;
 }
 
-/** A ticket that has been worked on and is waiting for its pull request. */
-async function inReview(db: ZelioDb, root: string): Promise<Ticket> {
+/**
+ * A ticket that has been worked on and is waiting for its pull request.
+ * `prepare` runs inside the checkout before the card reaches review, so a test
+ * can push the branch before the watcher gets an answer about the PR.
+ */
+async function inReview(
+  db: ZelioDb,
+  root: string,
+  prepare?: (path: string, ticket: Ticket) => void,
+): Promise<Ticket> {
   const ticket = db.createTicket({
     title: "Add email digests",
     goal: "One digest per thread per day",
@@ -119,7 +135,8 @@ async function inReview(db: ZelioDb, root: string): Promise<Ticket> {
   });
   db.confirmTicket(ticket.id);
   db.transition(ticket.id, "queued", { profile: "developer" });
-  await ensureWorktree(root, ticket.id);
+  const tree = await ensureWorktree(root, ticket.id);
+  prepare?.(tree.path, ticket);
   db.transition(ticket.id, "in_progress");
   return db.transition(ticket.id, "review");
 }
@@ -174,6 +191,32 @@ describe("watching a merge", () => {
     // The watcher asks about the state; it never treats `gh` as a merge tool.
     expect(gh.calls()[0]).toContain("pr view");
     expect(gh.calls()[0]).toContain("state");
+  });
+
+  it("deletes the ticket branch on origin when the PR is merged, and keeps it locally", async () => {
+    const root = repoWithOrigin();
+    const gh = fakeGh(merged());
+    const { db } = board(root, gh.command);
+    // The push happens before the card reaches review, so the watcher cannot
+    // observe a merge for a branch origin has not seen yet.
+    const ticket = await inReview(db, root, (path, card) => {
+      writeFileSync(join(path, "work.txt"), "the ticket's work\n");
+      git(path, "add", ".");
+      git(path, "commit", "-qm", "feat: work");
+      git(path, "push", "-q", "-u", "origin", `zelio/${card.id}`);
+    });
+    const branch = `zelio/${ticket.id}`;
+    const path = worktreePath(root, ticket.id);
+    expect(remoteHeads(root)).toContain(`refs/heads/${branch}`);
+
+    await waitFor(
+      () => !remoteHeads(root).includes(`refs/heads/${branch}`),
+      "the branch on origin to go away",
+    );
+
+    expect(db.getTicket(ticket.id)?.state).toBe("done");
+    expect(existsSync(path)).toBe(false);
+    expect(git(root, "branch", "--list", branch)).toContain(branch);
   });
 
   it("does not delete a card when the merge reports closed for one poll", async () => {
@@ -269,11 +312,16 @@ describe("a pull request closed without a merge", () => {
     await waitFor(() => db.getTicket(ticket.id) === null, "the second observation to delete");
   });
 
-  it("deletes the ticket, its history and its worktree, and keeps the branch", async () => {
-    const root = repo();
+  it("deletes the ticket, its history, its worktree and its origin branch", async () => {
+    const root = repoWithOrigin();
     const gh = fakeGh(closed());
     const { db } = board(root, gh.command);
-    const ticket = await inReview(db, root);
+    const ticket = await inReview(db, root, (tree, card) => {
+      writeFileSync(join(tree, "work.txt"), "not landing\n");
+      git(tree, "add", ".");
+      git(tree, "commit", "-qm", "feat: work");
+      git(tree, "push", "-q", "-u", "origin", `zelio/${card.id}`);
+    });
     const path = worktreePath(root, ticket.id);
     db.addComment({ ticket_id: ticket.id, type: "done", text: "Pushed and opened a PR" });
 
@@ -292,10 +340,16 @@ describe("a pull request closed without a merge", () => {
     // The board is told, or it would keep drawing a card that no longer exists.
     expect(deleted).toEqual([ticket.id]);
 
-    // The checkout follows the card; the branch outlives both, because with the
-    // row gone it is the only account of what the ticket did.
+    // The checkout follows the card; the local branch outlives both, because
+    // with the row gone it is the only account of what the ticket did.
     await waitFor(() => !existsSync(path), "the worktree to go away");
     expect(git(root, "worktree", "list", "--porcelain")).not.toContain(path);
+    // With the row gone, the local branch is the only account of the work. The
+    // branch on origin has no reader left, so it goes.
+    await waitFor(
+      () => !remoteHeads(root).includes(`refs/heads/zelio/${ticket.id}`),
+      "the branch on origin to go away",
+    );
     expect(git(root, "branch", "--list", `zelio/${ticket.id}`)).toContain(`zelio/${ticket.id}`);
   });
 

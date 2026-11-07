@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
 import type { AgentEvent, AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
+import { ensureWorktree } from "../src/run/worktree.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken, loadOrCreateToken } from "../src/server/auth.js";
 
@@ -92,6 +93,46 @@ function gitRepo(): string {
   git("add", ".");
   git("commit", "-qm", "init");
   return dir;
+}
+
+/** A repo whose `main` is already pushed, because retiring deletes a remote ref. */
+function gitRepoWithOrigin(): string {
+  const dir = gitRepo();
+  const origin = tempDir("zelio-origin-");
+  execFileSync("git", ["-C", origin, "init", "-q", "--bare"], { env: GIT_ENV });
+  gitAt(dir, "remote", "add", "origin", origin);
+  gitAt(dir, "push", "-q", "-u", "origin", "main");
+  return dir;
+}
+
+function gitAt(cwd: string, ...args: string[]): string {
+  return execFileSync("git", ["-C", cwd, ...args], { env: GIT_ENV, encoding: "utf8" });
+}
+
+/** What `origin` would print, as the acceptance reads it. */
+function remoteHeads(root: string): string[] {
+  return gitAt(root, "ls-remote", "--heads", "origin")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => line.split("\t")[1] ?? "");
+}
+
+/** A ticket with a checkout and a pushed branch, waiting in review. */
+async function inReview(db: ZelioDb, root: string) {
+  const ticket = queued(db);
+  await ensureWorktree(root, ticket.id);
+  db.transition(ticket.id, "in_progress");
+  return db.transition(ticket.id, "review");
+}
+
+/** Commit inside the ticket's checkout and push its branch to origin. */
+function pushTicketBranch(root: string, ticketId: string): string {
+  const path = join(root, ".zelio", "worktrees", ticketId);
+  writeFileSync(join(path, "work.txt"), "the ticket's work\n");
+  gitAt(path, "add", ".");
+  gitAt(path, "commit", "-qm", "feat: the ticket's work");
+  gitAt(path, "push", "-q", "-u", "origin", `zelio/${ticketId}`);
+  return gitAt(path, "rev-parse", "HEAD").trim();
 }
 
 function waitForRun(db: ZelioDb, ticketId: string) {
@@ -549,29 +590,57 @@ describe("deleting a ticket", () => {
     expect(db.listTickets()).toEqual([]);
   });
 
-  it("leaves the worktree and the ticket branch on disk", async () => {
-    const repoRoot = gitRepo();
+  it("retires the checkout and the pushed branch on origin, and keeps the local branch", async () => {
+    const repoRoot = gitRepoWithOrigin();
     const { db, app, token } = setup(repoRoot);
-    const ticket = queued(db);
-    const started = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
-      to: "in_progress",
-    });
-    expect(started.status).toBe(200);
-    await waitForRun(db, ticket.id);
+    const ticket = await inReview(db, repoRoot);
+    const path = join(repoRoot, ".zelio", "worktrees", ticket.id);
+    pushTicketBranch(repoRoot, ticket.id);
+    expect(remoteHeads(repoRoot)).toContain(`refs/heads/zelio/${ticket.id}`);
 
     const removed = await remove(app, `/api/tickets/${ticket.id}`, token);
 
     expect(removed.status).toBe(200);
     expect(db.getTicket(ticket.id)).toBeNull();
-    expect(existsSync(join(repoRoot, ".zelio", "worktrees", ticket.id))).toBe(true);
-    const branches = execFileSync(
-      "git",
-      ["-C", repoRoot, "branch", "--list", `zelio/${ticket.id}`],
-      {
-        encoding: "utf8",
-      },
+    expect(existsSync(path)).toBe(false);
+    expect(gitAt(repoRoot, "worktree", "list", "--porcelain")).not.toContain(path);
+    expect(remoteHeads(repoRoot)).not.toContain(`refs/heads/zelio/${ticket.id}`);
+    // The local branch is the record of what the ticket did.
+    expect(gitAt(repoRoot, "branch", "--list", `zelio/${ticket.id}`)).toContain(
+      `zelio/${ticket.id}`,
     );
-    expect(branches).toContain(`zelio/${ticket.id}`);
+  });
+
+  it("still answers 200 when the repo has no origin remote", async () => {
+    const repoRoot = gitRepo();
+    const { db, app, token } = setup(repoRoot);
+    const ticket = await inReview(db, repoRoot);
+    const path = join(repoRoot, ".zelio", "worktrees", ticket.id);
+
+    const removed = await remove(app, `/api/tickets/${ticket.id}`, token);
+
+    expect(removed.status).toBe(200);
+    expect(db.getTicket(ticket.id)).toBeNull();
+    expect(existsSync(path)).toBe(false);
+    expect(gitAt(repoRoot, "branch", "--list", `zelio/${ticket.id}`)).toContain(
+      `zelio/${ticket.id}`,
+    );
+  });
+
+  it("still answers 200 when the checkout was already removed by hand", async () => {
+    const repoRoot = gitRepoWithOrigin();
+    const { db, app, token } = setup(repoRoot);
+    const ticket = await inReview(db, repoRoot);
+    const path = join(repoRoot, ".zelio", "worktrees", ticket.id);
+    pushTicketBranch(repoRoot, ticket.id);
+    gitAt(repoRoot, "worktree", "remove", "--force", path);
+
+    const removed = await remove(app, `/api/tickets/${ticket.id}`, token);
+
+    expect(removed.status).toBe(200);
+    expect(db.getTicket(ticket.id)).toBeNull();
+    expect(existsSync(join(repoRoot, ".zelio", "worktrees", ticket.id))).toBe(false);
+    expect(remoteHeads(repoRoot)).not.toContain(`refs/heads/zelio/${ticket.id}`);
   });
 
   it("gives a deleted ticket's old run token nothing to claim", async () => {
@@ -608,6 +677,93 @@ describe("deleting a ticket", () => {
     expect(claimed.status).toBeGreaterThanOrEqual(400);
     expect(claimed.status).toBeLessThan(500);
     expect(db.getTicket(ticket.id)).toBeNull();
+  });
+});
+
+describe("finishing and parking a ticket", () => {
+  /**
+   * Done is the ticket leaving the board, so the checkout and the branch on
+   * origin go with it. The local branch stays as the record of the work.
+   */
+  it("retires the checkout and the pushed branch when a review card is done", async () => {
+    const repoRoot = gitRepoWithOrigin();
+    const { db, app, token } = setup(repoRoot);
+    const ticket = await inReview(db, repoRoot);
+    const path = join(repoRoot, ".zelio", "worktrees", ticket.id);
+    // The branch landed on main, which is the ordinary done path.
+    const head = pushTicketBranch(repoRoot, ticket.id);
+    gitAt(repoRoot, "merge", "--ff-only", head);
+    gitAt(repoRoot, "push", "-q", "origin", "main");
+
+    const response = await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "done" });
+
+    expect(response.status).toBe(200);
+    expect(db.getTicket(ticket.id)?.state).toBe("done");
+    expect(existsSync(path)).toBe(false);
+    expect(gitAt(repoRoot, "worktree", "list", "--porcelain")).not.toContain(path);
+    expect(remoteHeads(repoRoot)).not.toContain(`refs/heads/zelio/${ticket.id}`);
+    expect(gitAt(repoRoot, "branch", "--list", `zelio/${ticket.id}`)).toContain(
+      `zelio/${ticket.id}`,
+    );
+  });
+
+  it("retires a pushed branch that was never merged when a review card is done", async () => {
+    const repoRoot = gitRepoWithOrigin();
+    const { db, app, token } = setup(repoRoot);
+    const ticket = await inReview(db, repoRoot);
+    const path = join(repoRoot, ".zelio", "worktrees", ticket.id);
+    pushTicketBranch(repoRoot, ticket.id);
+
+    const response = await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "done" });
+
+    expect(response.status).toBe(200);
+    expect(db.getTicket(ticket.id)?.state).toBe("done");
+    expect(existsSync(path)).toBe(false);
+    expect(remoteHeads(repoRoot)).not.toContain(`refs/heads/zelio/${ticket.id}`);
+    // Nothing merged, so main is untouched and the local branch is the record.
+    expect(gitAt(repoRoot, "branch", "--list", `zelio/${ticket.id}`)).toContain(
+      `zelio/${ticket.id}`,
+    );
+  });
+
+  it("keeps the checkout and the branch on origin when an in-progress card is blocked", async () => {
+    const repoRoot = gitRepoWithOrigin();
+    const { db, app, token } = setup(repoRoot);
+    const ticket = queued(db);
+    const path = join(repoRoot, ".zelio", "worktrees", ticket.id);
+    await ensureWorktree(repoRoot, ticket.id);
+    pushTicketBranch(repoRoot, ticket.id);
+    db.transition(ticket.id, "in_progress");
+
+    const response = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "blocked",
+      blocker_kind: "decision",
+      blocker_reason: "the token gate rejects the new endpoint",
+    });
+
+    expect(response.status).toBe(200);
+    expect(db.getTicket(ticket.id)?.state).toBe("blocked");
+    expect(existsSync(join(path, ".git"))).toBe(true);
+    expect(remoteHeads(repoRoot)).toContain(`refs/heads/zelio/${ticket.id}`);
+  });
+
+  it("keeps the checkout and the branch on origin when an in-progress card is cancelled", async () => {
+    const repoRoot = gitRepoWithOrigin();
+    const { db, app, token } = setup(repoRoot);
+    const ticket = queued(db);
+    const path = join(repoRoot, ".zelio", "worktrees", ticket.id);
+    await ensureWorktree(repoRoot, ticket.id);
+    pushTicketBranch(repoRoot, ticket.id);
+    db.transition(ticket.id, "in_progress");
+
+    const response = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "cancelled",
+    });
+
+    expect(response.status).toBe(200);
+    expect(db.getTicket(ticket.id)?.state).toBe("cancelled");
+    expect(existsSync(join(path, ".git"))).toBe(true);
+    expect(remoteHeads(repoRoot)).toContain(`refs/heads/zelio/${ticket.id}`);
   });
 });
 
