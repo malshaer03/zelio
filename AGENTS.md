@@ -33,6 +33,23 @@ parallel files that starve the event loop still settle. Keep it that way:
 fixed-iteration polling loops shrink under load and flake, and `vi.waitFor`
 defaults to one second, which a loaded machine cannot promise a real run.
 
+### Time
+
+The board is running other agents while you read this, so every wall-clock
+number inflates. Three rules keep a run in minutes:
+
+- **Two minutes per command, then stop and say so.** `pnpm check` is seconds, one
+  test file is usually under ten, and the full suite is ~97s idle and several
+  minutes when several runs share the machine. Past that budget, kill the command
+  and report what you were checking rather than waiting for it.
+- **Never write a script whose job is to prove the acceptance.** A one-off
+  harness under `scripts/` is the sign the card is too big: report the ticket
+  blocked with the criterion you cannot check cheaply, and let the person split
+  it. Verification worth keeping belongs in `test/`, written as a test.
+- **Rerun the file, not the suite.** A failure is answered by reading it and
+  running that one file again. Rerunning the whole suite to "see" costs minutes and
+  tells you nothing the first run did not.
+
 ## UI verification
 
 ```bash
@@ -50,6 +67,10 @@ change the output folder.
 Do not start your own demo server or headless browser unless you need a
 different flow. If you do, clean up both — a demo board on port 7411 and a
 Chromium debugging port left behind will confuse the next run.
+
+This is a verifier for pixels, not a test harness. Do not grow it into one, and
+do not reach for it when a test in `test/` would answer the question: a build, a
+demo server, and a browser are minutes of wall clock before the first assertion.
 
 ## Commits
 
