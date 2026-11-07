@@ -6,6 +6,7 @@ import { resolveThinkingLevel, thinkingArgs, type ThinkingLevel } from "../run/t
 import type { AgentAction } from "../run/types.js";
 import { renderWorkflowBrief, type StageWorkflow } from "../run/workflow.js";
 import { NEW_TASK_PROMPT } from "./new-task-prompt.js";
+import { MAX_CARD_CHECKS, acceptanceChecks } from "./contract.js";
 import { ORCHESTRATOR_PROMPT, SUMMARY_PROMPT } from "./prompt.js";
 import type {
   ChatMessage,
@@ -526,6 +527,14 @@ export function renderDraft(plan: Plan): string {
         `  goal: ${oneLine(card.goal)}`,
         `  out_of_scope: ${oneLine(card.out_of_scope)}`,
         `  acceptance: ${oneLine(card.acceptance)}`,
+        // The cap is a rule in the contract, and this is the loop that makes it
+        // hold: a card over the line is named on every turn until it is split,
+        // so the planner sees its own size where it edits the card.
+        ...(acceptanceChecks(card.acceptance).length > MAX_CARD_CHECKS
+          ? [
+              `  TOO BIG: ${acceptanceChecks(card.acceptance).length} checks, at most ${MAX_CARD_CHECKS} per card. Split this into cards that each prove one behaviour.`,
+            ]
+          : []),
         `  likely_files: ${card.likely_files.join(", ") || "none yet"}`,
         `  assumed: ${card.assumed.map(oneLine).join("; ") || "none"}`,
         `  decided: ${card.decided.map(oneLine).join("; ") || "none"}`,

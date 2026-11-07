@@ -13,6 +13,37 @@
  * door's own business.
  */
 
+/**
+ * How many separately-checkable behaviours one card may carry before it is two
+ * cards wearing one title. Four is enough for a behaviour, its reload, and its
+ * failure case; beyond that the card is a project, and the run it starts proves
+ * that by taking an hour and writing a harness of its own to check it.
+ */
+export const MAX_CARD_CHECKS = 4;
+
+/**
+ * The checks inside an acceptance sentence, by the separators a card actually
+ * uses: `;` between behaviours, and a full stop before a new capitalised or
+ * bracketed clause. Deliberately generous about what counts as a check: a card
+ * that reads as five things is five things whether or not it was punctuated
+ * like it.
+ */
+export function acceptanceChecks(acceptance: string): string[] {
+  return acceptance
+    .split(/;|\.\s+(?=[A-Z(`"'])/)
+    .map((part) => part.trim().replace(/\.$/, ""))
+    .filter((part) => part.length > 0);
+}
+
+/** Cards whose acceptance asks for more than one ticket's worth of proof. */
+export function oversizedCards(
+  cards: readonly { title: string; acceptance: string }[],
+): Array<{ title: string; checks: string[] }> {
+  return cards
+    .map((card) => ({ title: card.title, checks: acceptanceChecks(card.acceptance) }))
+    .filter((card) => card.checks.length > MAX_CARD_CHECKS);
+}
+
 /** What a ticket must contain, and the one rule that keeps review meaningful. */
 export const TICKET_RULES = `## What a ticket must contain
 
@@ -20,6 +51,8 @@ export const TICKET_RULES = `## What a ticket must contain
 - **goal** — one sentence: the outcome, not the activity.
 - **out_of_scope** — at least one thing explicitly excluded. A ticket with no boundary is a wish.
 - **acceptance** — written as things a person can check: a command the workflow lists, a file, an observed behaviour, a failing case. Never "works correctly", never "is clean". A command outside that list must already exist in \`package.json\`, a workspace script, the CI config, or the repo's docs; never invent an \`npm test -- foo\` that does not run. Do not treat a test suite or a test runner as the criterion: the checks above are how the work is judged, and everything else is an observation the person can make.
+- **at most four checks** — one card proves one behaviour. If the work needs a fifth check, it is more than one ticket: split it into cards that each stand alone, and let the person confirm every one. A card whose acceptance takes a paragraph to state is a project, and it will cost a run an hour to prove.
+- **the repository's own rules win** — if the repo documents how to work (\`AGENTS.md\`, \`CLAUDE.md\`), read it before writing acceptance. Its commands, tests and commit style are the person's standing preference, and a card that contradicts them is wrong.
 - **likely_files** — paths or directories you expect to be touched, from actually reading the repo. Best guess, not a promise.
 - **rationale** — one line: why this ticket exists, in the user's terms.
 - **assumed** — every choice you made yourself, as "field: what you assumed". Not "acceptance" — the actual assumption, e.g. "acceptance: assumed matching is case-insensitive". If you assumed nothing that changes behaviour, leave it empty.
