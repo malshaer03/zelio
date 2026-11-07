@@ -9,13 +9,11 @@ const MAX_FILES = 6;
 
 function command(cwd: string, args: string[]): string | null {
   try {
-    return (
-      execFileSync("git", ["-C", cwd, ...args], {
-        timeout: 1_500,
-        encoding: "utf8",
-        maxBuffer: 32_000,
-      }).trim() || "(clean)"
-    );
+    return execFileSync("git", ["-C", cwd, ...args], {
+      timeout: 1_500,
+      encoding: "utf8",
+      maxBuffer: 32_000,
+    }).trim();
   } catch {
     return null;
   }
@@ -65,10 +63,16 @@ export function buildDeveloperContextPack(cwd: string, ticket: Ticket): string {
   } catch {
     /* unavailable manifest is explicitly labelled */
   }
+  const branchLabel =
+    branch === null
+      ? "unavailable (assumption: ticket branch is already selected)"
+      : branch || "(detached or unborn HEAD)";
+  const statusLabel =
+    status === null ? "unavailable (assumption: status could not be read)" : status || "(clean)";
   const evidence = [
     `HEAD: ${head ?? "unavailable (assumption: current checkout state is usable)"}`,
-    `Branch: ${branch ?? "unavailable (assumption: ticket branch is already selected)"}`,
-    `Git status: ${status ?? "unavailable (assumption: status could not be read)"}`,
+    `Branch: ${branchLabel}`,
+    `Git status: ${statusLabel}`,
     `Package commands:\n${scripts}`,
     `Likely-file excerpts (direct callers/tests not cheaply discoverable; inspect if needed):\n${excerpts.filter(Boolean).join("\n\n") || "No readable likely files; their contents are unknown."}`,
   ].join("\n\n");

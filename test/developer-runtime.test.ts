@@ -68,6 +68,10 @@ describe("developer runtime support", () => {
     expect(pack).not.toContain("secret");
     expect(pack.length).toBeLessThanOrEqual(12_000);
     expect(pack).toContain("excerpt truncated");
+
+    execFileSync("git", ["-C", worktree, "checkout", "--detach", "HEAD"]);
+    const detachedPack = buildDeveloperContextPack(worktree, ticket([]));
+    expect(detachedPack).toContain("Branch: (detached or unborn HEAD)");
   });
 
   it("documents efficient execution and explicitly selects read/search tools", () => {
