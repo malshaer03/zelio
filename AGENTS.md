@@ -3,7 +3,7 @@
 ## How this file is read
 
 Every agent run reads this file from its worktree. Zelio also injects it into the
-run's system prompt (the first 4000 characters), ahead of the person's In Progress
+run's system prompt (up to 6000 characters), ahead of the person's In Progress
 workflow notes, so a rule here outranks a board setting and loses only to the
 board rules about status, worktree and review. Keep it about this repo: commands,
 budgets, conventions.

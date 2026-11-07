@@ -12,9 +12,11 @@ export const REPO_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"] as const;
 /**
  * The budget for the whole section. These files are written by hand for a
  * human, so a long one is not an error — but a prompt is not a place to paste
- * ten pages, and the run can always read the file itself.
+ * ten pages, and the run can always read the file itself. Sized to fit this
+ * repo's own AGENTS.md whole, so the file that governs the board is never the
+ * one that gets cut.
  */
-export const MAX_INSTRUCTION_CHARS = 4_000;
+export const MAX_INSTRUCTION_CHARS = 6_000;
 
 export interface RepoInstructions {
   /** Files that exist, in the order they were read. */
