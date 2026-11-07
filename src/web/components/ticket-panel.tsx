@@ -463,6 +463,7 @@ export function TicketPanel({
               runRecord={runRecord}
               diff={diff}
               workflow={workflow}
+              profiles={profiles}
               onOpenDiff={openDiff}
             />
           )}
@@ -496,6 +497,7 @@ function Overview({
   runRecord,
   diff,
   workflow,
+  profiles,
   onOpenDiff,
 }: {
   ticket: Ticket;
@@ -504,9 +506,14 @@ function Overview({
   runRecord?: AgentRunRecord | null;
   diff?: DiffSummary | null;
   workflow?: StageWorkflow;
+  profiles: AgentProfile[];
   onOpenDiff: () => void;
 }) {
   const prUrl = pullRequestUrl(ticket, comments);
+  // The ticket's own effort wins; without one the panel shows what the assigned
+  // profile will actually run at, so this row is never a lie about the run.
+  const assignedProfile = profiles.find((candidate) => candidate.name === ticket.profile);
+  const effort = ticket.thinking ?? assignedProfile?.thinking;
   const predicted = ticket.likely_files.length;
   const cost = runCost(run, runRecord);
   // The run's own copy wins: an edit made after it started must not rewrite the
@@ -542,6 +549,16 @@ function Overview({
             {ticket.profile ?? "Unassigned"}
           </span>
         </Fact>
+        {effort && (
+          <Fact label="Effort">
+            <span className="flex items-center gap-2">
+              {effort}
+              {ticket.thinking ? (
+                <span className="text-[11px] text-ink-soft">chosen by the planner</span>
+              ) : null}
+            </span>
+          </Fact>
+        )}
         <Fact label="Branch">
           <span className="flex items-center gap-1.5 font-mono text-[12px] text-brand-soft-ink">
             <GitBranch className="size-3.5" strokeWidth={1.8} />

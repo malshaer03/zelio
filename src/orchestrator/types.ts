@@ -1,4 +1,5 @@
 import type { AgentAction } from "../run/types.js";
+import type { ThinkingLevel } from "../run/thinking.js";
 
 export interface DraftCard {
   /**
@@ -13,6 +14,13 @@ export interface DraftCard {
   acceptance: string;
   likely_files: string[];
   rationale: string;
+  /**
+   * How much thinking the developer run should spend on this card. The planner
+   * chooses per card: `low` for mechanical work, higher when the card is hard to
+   * prove cheaply or sits near concurrency, processes, native code or auth.
+   * Absent means the developer profile's own level.
+   */
+  thinking?: ThinkingLevel;
   /** "field: what I assumed" — the things this card makes the person decide. */
   assumed: string[];
   /** "field: what the person chose" — answers, not guesses. Never mixed with `assumed`. */

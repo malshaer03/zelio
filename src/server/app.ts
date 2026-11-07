@@ -553,6 +553,7 @@ export function createApp({
       rationale: "",
       assumed: [],
       decided: [],
+      ...(ticket.thinking ? { thinking: ticket.thinking } : {}),
     };
   }
 
@@ -1534,6 +1535,7 @@ export function createApp({
         ? body.likely_files.filter((file): file is string => typeof file === "string")
         : [],
       quick: body.quick === true,
+      thinking: asThinking(body.thinking) ?? null,
     });
     return c.json({ ticket }, 201);
   });

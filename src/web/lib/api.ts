@@ -71,6 +71,8 @@ export interface Ticket {
   attachments: string[];
   state: State;
   profile: string | null;
+  /** The effort the planner chose for this ticket's run, or null for the profile's own. */
+  thinking?: ThinkingLevel | null;
   blocker_kind: "decision" | "needs_human" | null;
   blocker_reason: string | null;
   blocker_unblock: string | null;

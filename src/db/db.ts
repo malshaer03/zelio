@@ -19,7 +19,7 @@ import {
   DEFAULT_PLANNER_THINKING,
   type BoardSettings,
 } from "../run/settings.js";
-import { parseThinkingLevel } from "../run/thinking.js";
+import { parseThinkingLevel, type ThinkingLevel } from "../run/thinking.js";
 import {
   emptyWorkflow,
   hasWorkflow,
@@ -47,6 +47,13 @@ export interface Ticket extends SpecFields {
   attachments: string[];
   state: State;
   profile: string | null;
+  /**
+   * The thinking effort the planner chose for this ticket's developer run, or
+   * null to use the profile's own level. It is a property of the work, not of
+   * the person: a card that is hard to prove deserves the effort, and a rename
+   * does not.
+   */
+  thinking?: ThinkingLevel | null;
   blocker_kind: "decision" | "needs_human" | null;
   blocker_reason: string | null;
   blocker_unblock: string | null;
@@ -422,6 +429,7 @@ function toTicket(row: Row): Ticket {
     attachments: parseAttachments(row.attachments),
     state: String(row.state) as State,
     profile: row.profile === null ? null : String(row.profile),
+    thinking: parseThinkingLevel(row.thinking === null ? null : String(row.thinking)) ?? null,
     blocker_kind: (row.blocker_kind ?? null) as Ticket["blocker_kind"],
     blocker_reason: row.blocker_reason === null ? null : String(row.blocker_reason),
     blocker_unblock: row.blocker_unblock === null ? null : String(row.blocker_unblock),
@@ -541,6 +549,7 @@ export interface NewTicket {
   attachments?: string[];
   state?: State;
   profile?: string | null;
+  thinking?: ThinkingLevel | null;
   /** A quick ticket may be parked in Todo until its spec is complete. */
   quick?: boolean;
 }
@@ -583,6 +592,7 @@ export class ZelioDb {
     // guard makes the ALTER idempotent: SQLite has no ADD COLUMN IF NOT EXISTS.
     this.ensureColumn("tickets", "attachments", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("tickets", "quick", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("tickets", "thinking", "TEXT");
     this.ensureColumn("tickets", "prepare_error", "TEXT");
     this.ensureColumn("tickets", "pr_url", "TEXT");
     this.ensureColumn("conversations", "summary", "TEXT");
@@ -774,6 +784,7 @@ export class ZelioDb {
   createTicket(input: NewTicket): Ticket {
     const now = new Date().toISOString();
     const state = input.state ?? "proposed";
+    const thinking = parseThinkingLevel(input.thinking ?? null) ?? null;
     const ticket: Ticket = {
       id: `T-${randomUUID().slice(0, 8)}`,
       title: input.title,
@@ -784,6 +795,7 @@ export class ZelioDb {
       attachments: input.attachments ?? [],
       state,
       profile: input.profile ?? null,
+      thinking,
       blocker_kind: null,
       blocker_reason: null,
       blocker_unblock: null,
@@ -798,9 +810,9 @@ export class ZelioDb {
     this.db
       .prepare(
         `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, attachments,
-           state, profile, blocker_kind, blocker_reason, blocker_unblock, quick, prepare_error,
-           created_at, updated_at, confirmed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           state, profile, thinking, blocker_kind, blocker_reason, blocker_unblock, quick,
+           prepare_error, created_at, updated_at, confirmed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         ticket.id,
@@ -812,6 +824,7 @@ export class ZelioDb {
         JSON.stringify(ticket.attachments),
         ticket.state,
         ticket.profile,
+        thinking,
         null,
         null,
         null,

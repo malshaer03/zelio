@@ -2,7 +2,12 @@ import { spawn } from "node:child_process";
 
 import { absoluteAttachments, type AttachmentImage } from "../attachments.js";
 import { actionDetail, finishAction, startAction, toolResultText } from "../run/actions.js";
-import { resolveThinkingLevel, thinkingArgs, type ThinkingLevel } from "../run/thinking.js";
+import {
+  resolveThinkingLevel,
+  parseThinkingLevel,
+  thinkingArgs,
+  type ThinkingLevel,
+} from "../run/thinking.js";
 import type { AgentAction } from "../run/types.js";
 import { renderWorkflowBrief, type StageWorkflow } from "../run/workflow.js";
 import { NEW_TASK_PROMPT } from "./new-task-prompt.js";
@@ -536,6 +541,7 @@ export function renderDraft(plan: Plan): string {
             ]
           : []),
         `  likely_files: ${card.likely_files.join(", ") || "none yet"}`,
+        `  thinking: ${card.thinking ?? "default"}`,
         `  assumed: ${card.assumed.map(oneLine).join("; ") || "none"}`,
         `  decided: ${card.decided.map(oneLine).join("; ") || "none"}`,
       ].join("\n"),
@@ -1190,6 +1196,7 @@ export function normaliseQuestions(value: unknown): PlanningQuestion[] {
 }
 
 export function normaliseCard(card: Partial<DraftCard>): DraftCard {
+  const thinking = parseThinkingLevel(typeof card.thinking === "string" ? card.thinking : null);
   return {
     // Empty here is normal: the server hands out ids, the model only echoes them.
     id: String(card.id ?? "").trim(),
@@ -1201,6 +1208,7 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
     rationale: String(card.rationale ?? "").trim(),
     assumed: asStrings(card.assumed),
     decided: asStrings(card.decided),
+    ...(thinking ? { thinking } : {}),
   };
 }
 

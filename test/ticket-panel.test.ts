@@ -115,6 +115,7 @@ function panel({
   rail = "comments",
   changes,
   openWorkflows,
+  profiles,
 }: {
   ticketPatch?: Partial<Ticket>;
   comments?: Comment[];
@@ -123,6 +124,7 @@ function panel({
   rail?: "comments" | "activity" | "spec" | "settings";
   changes?: DiffSummary | null;
   openWorkflows?: () => void;
+  profiles?: AgentProfile[];
 } = {}) {
   return renderToStaticMarkup(
     createElement(TicketPanel, {
@@ -131,6 +133,7 @@ function panel({
       run: currentRun,
       runRecord: storedRun,
       diff: changes,
+      profiles,
       onClose: () => undefined,
       initialRail: rail,
       onOpenWorkflows: openWorkflows,
@@ -505,5 +508,27 @@ describe("the Changes card diff preview", () => {
 
     // afterEach unmounts again, so give it a live root.
     root = createRoot(container);
+  });
+});
+
+describe("the effort a run will spend", () => {
+  it("shows the level the planner chose, marked as its call", () => {
+    const html = panel({ ticketPatch: { thinking: "high" } });
+
+    expect(html).toContain("Effort");
+    expect(html).toContain("high");
+    expect(html).toContain("chosen by the planner");
+  });
+
+  it("falls back to the assigned profile's level when the card carries none", () => {
+    const html = panel({ profiles: [profile("developer", "medium")] });
+
+    expect(html).toContain("Effort");
+    expect(html).toContain("medium");
+    expect(html).not.toContain("chosen by the planner");
+  });
+
+  it("shows no effort row when neither the card nor a profile says", () => {
+    expect(panel()).not.toContain("Effort");
   });
 });

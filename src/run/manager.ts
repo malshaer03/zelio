@@ -478,7 +478,7 @@ export class RunManager {
       mkdirSync(sessionDir, { recursive: true });
       run = this.runtime.spawn(worktree.path, resolvedJob.prompt, {
         env,
-        thinking: profile.thinking,
+        thinking: ticket.thinking ?? profile.thinking,
         model: profile.model.trim() || undefined,
         command: profile.harness.trim() || undefined,
         systemPrompt,

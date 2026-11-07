@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { MAX_CARD_CHECKS, acceptanceChecks, oversizedCards } from "../src/orchestrator/contract.js";
-import { buildPrompt } from "../src/orchestrator/runtime.js";
+import { buildPrompt, normaliseCard } from "../src/orchestrator/runtime.js";
 
 const card = (acceptance: string) => ({
   id: "c1",
@@ -72,5 +72,35 @@ describe("the planner is told its card is too big", () => {
     );
 
     expect(prompt).not.toContain("TOO BIG");
+  });
+});
+
+describe("the planner chooses the run's effort", () => {
+  it("keeps a level the harness understands", () => {
+    expect(normaliseCard({ thinking: "high" }).thinking).toBe("high");
+  });
+
+  it("drops a level that is not real rather than passing it through", () => {
+    expect(normaliseCard({ thinking: "very" as never }).thinking).toBeUndefined();
+  });
+
+  it("shows the chosen level in the draft the planner edits", () => {
+    const prompt = buildPrompt([{ role: "user", content: "change it" }], "", {
+      reply: "ok",
+      questions: [],
+      cards: [{ ...card("One; two."), thinking: "high" }],
+    });
+
+    expect(prompt).toContain("thinking: high");
+  });
+
+  it("says default when the card carries no level", () => {
+    const prompt = buildPrompt([{ role: "user", content: "change it" }], "", {
+      reply: "ok",
+      questions: [],
+      cards: [card("One; two.")],
+    });
+
+    expect(prompt).toContain("thinking: default");
   });
 });
