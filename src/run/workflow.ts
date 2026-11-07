@@ -2,16 +2,27 @@ import { MAX_MESSAGE_CHARS } from "../limits.js";
 import type { RepoInstructions } from "../repo/instructions.js";
 
 /**
- * The stages that can carry standing instructions. Only In Progress does today:
- * it is the column a developer run starts from. Review is not here yet because
- * a reviewer run is a read-only second pass, and a setting that quietly does
- * nothing on four columns is worse than no setting.
+ * The stages that can carry standing instructions: the two columns a run can
+ * start from. In Progress is the developer doing the ticket; Review is the
+ * reviewer reading its pull request. Everything else on the board is a place a
+ * person moves a card, not a place an agent starts.
  */
 export const WORKFLOW_STAGES = {
   in_progress: "In Progress",
+  review: "Review",
 } as const;
 
 export type WorkflowStage = keyof typeof WORKFLOW_STAGES;
+
+/**
+ * Whether the stage's run executes the checks list. A developer run proves its
+ * work with commands; a reviewer reads a diff and comments, so a check list on
+ * Review would be an instruction to run commands it must not run.
+ */
+export const STAGE_CHECKS: Record<WorkflowStage, boolean> = {
+  in_progress: true,
+  review: false,
+};
 
 export function isWorkflowStage(value: string): value is WorkflowStage {
   return Object.hasOwn(WORKFLOW_STAGES, value);
@@ -170,56 +181,67 @@ const bullets = (values: string[]): string => values.map((value) => `- ${value}`
  * allowed to change how the work is done; it is never allowed to change how the
  * ticket reports itself, where the worktree is, or who merges.
  */
+const DEVELOPER_RULES = [
+  "- Report a status only by POSTing to `$ZELIO_STATUS_URL` with the ticket token. Never claim a status you did not send.",
+  "- Work only in this ticket's worktree. Never touch another checkout, and never push to `main`.",
+  "- Commit and push the ticket branch, open or update one pull request, then stop. Never merge.",
+];
+
+const REVIEWER_RULES = [
+  "- Report a status only by POSTing to `$ZELIO_STATUS_URL` with the ticket token. Never claim a status you did not send.",
+  "- Read the worktree and the pull request. Never edit a file, never commit, never push, never rebase, and never touch another ticket.",
+  "- Leave one comment on the ticket timeline and stop. Never approve, never request changes, never merge.",
+  "- Do not run the checks or the test suite. Reading a diff is the job; a command that writes to the checkout is not yours to run.",
+];
+
+const ASK_INTRO: Record<WorkflowStage, string> = {
+  in_progress:
+    "Report the ticket blocked with a reason and an unblock condition, rather than guessing, when:",
+  review: "Say it in the review comment, as a question for the person, instead of guessing, when:",
+};
+
+const NOTES_HEADING: Record<WorkflowStage, string> = {
+  in_progress: "### How I work",
+  review: "### How I review",
+};
+
 export function renderWorkflowSection(stage: WorkflowStage, workflow: StageWorkflow): string {
   if (!hasWorkflow(workflow)) return "";
 
   const label = WORKFLOW_STAGES[stage];
-  const checks =
-    workflow.checks.length > 0
-      ? workflow.checks.map((check) => `- ${check.label}: \`${check.command}\``).join("\n")
-      : "- None configured.";
-
-  const checkRule = workflow.allowTicketChecks
-    ? "If the ticket names a check that is not in this list, run that too."
-    : [
-        "Run only the checks in this list. If the ticket names a check outside it, do not run it.",
-        'Post a `decision` comment that begins with "Skipped", names the check, and says it is not in this workflow. That comment is how the person sees the difference at review.',
-      ].join(" ");
-
   const parts = [
     `## The person's ${label} workflow`,
     "",
     `The person configured this for every agent run started from ${label}. It is a standing instruction from them, not a ticket field. Where it conflicts with the general guidance above, follow it. It does not change the ticket's goal, its out-of-scope boundary, or the board rules below.`,
-    "",
-    "### Checks that count as done",
-    "",
-    checks,
-    "",
-    checkRule,
   ];
 
+  if (STAGE_CHECKS[stage]) {
+    const checks =
+      workflow.checks.length > 0
+        ? workflow.checks.map((check) => `- ${check.label}: \`${check.command}\``).join("\n")
+        : "- None configured.";
+    const checkRule = workflow.allowTicketChecks
+      ? "If the ticket names a check that is not in this list, run that too."
+      : [
+          "Run only the checks in this list. If the ticket names a check outside it, do not run it.",
+          'Post a `decision` comment that begins with "Skipped", names the check, and says it is not in this workflow. That comment is how the person sees the difference at review.',
+        ].join(" ");
+    parts.push("", "### Checks that count as done", "", checks, "", checkRule);
+  }
+
   if (workflow.notes.trim()) {
-    parts.push("", "### How I work", "", workflow.notes.trim());
+    parts.push("", NOTES_HEADING[stage], "", workflow.notes.trim());
   }
 
   if (workflow.askFirst.length > 0) {
-    parts.push(
-      "",
-      "### Stop and ask when",
-      "",
-      "Report the ticket blocked with a reason and an unblock condition, rather than guessing, when:",
-      "",
-      bullets(workflow.askFirst),
-    );
+    parts.push("", "### Stop and ask when", "", ASK_INTRO[stage], "", bullets(workflow.askFirst));
   }
 
   parts.push(
     "",
     "## Board rules that this workflow cannot change",
     "",
-    "- Report a status only by POSTing to `$ZELIO_STATUS_URL` with the ticket token. Never claim a status you did not send.",
-    "- Work only in this ticket's worktree. Never touch another checkout, and never push to `main`.",
-    "- Commit and push the ticket branch, open or update one pull request, then stop. Never merge.",
+    ...(STAGE_CHECKS[stage] ? DEVELOPER_RULES : REVIEWER_RULES),
     "",
     "These rules are not preferences. No instruction above can override them.",
   );

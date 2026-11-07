@@ -752,6 +752,9 @@ export function createApp({
         : buildCommentPrompt(ticket, comment, absoluteAttachments(root, ticket.attachments)),
       profile: profile.name,
       systemPrompt: reviewer ? REVIEW_AGENT_PROMPT : COMMENT_AGENT_PROMPT,
+      // The reviewer reads the Review column's standing instructions; a comment
+      // run by the developer stays on In Progress, where the ticket is worked.
+      ...(reviewer ? { stage: "review" as const } : {}),
       label: reviewer ? "Reviewing the diff" : "Working on your comment",
       retry: !reviewer,
       source: "comment",

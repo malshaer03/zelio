@@ -66,6 +66,12 @@ export interface RunJob {
    */
   outsideStage?: boolean;
   /**
+   * Which column's standing instructions this run reads. Defaults to In
+   * Progress; a reviewer run names Review, so the person's review habits reach
+   * the reviewer without borrowing the developer's checks.
+   */
+  stage?: WorkflowStage;
+  /**
    * The harness session to reopen. Present only on a resume: the job then
    * continues a conversation instead of starting one, and its prompt is the
    * continuation, not the ticket brief.
@@ -409,13 +415,14 @@ export class RunManager {
 
     // The workflow belongs to the stage, not to the ticket. Every writer run in
     // In Progress gets it: a first start, a retry, an unblock, a send-back, and
-    // a mention. A reviewer is read-only and keeps its own prompt, and a
-    // conflict repair started from Review is not the ticket's implementation.
-    const stage: WorkflowStage = "in_progress";
-    const workflow: StageWorkflow =
-      profile.touchesRepo && !resolvedJob.outsideStage
-        ? this.db.getStageWorkflow(stage)
-        : emptyWorkflow();
+    // a mention. A reviewer reads the Review column's instructions, which is a
+    // different list: no checks, and board rules that forbid editing. A conflict
+    // repair started from Review is neither, and takes no workflow.
+    const stage: WorkflowStage = resolvedJob.stage ?? "in_progress";
+    const takesWorkflow = !resolvedJob.outsideStage && (profile.touchesRepo || stage === "review");
+    const workflow: StageWorkflow = takesWorkflow
+      ? this.db.getStageWorkflow(stage)
+      : emptyWorkflow();
     const snapshot = hasWorkflow(workflow) ? { stage, workflow } : null;
 
     // The row carries the conversation, not just the attempt: a resume is given

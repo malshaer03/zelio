@@ -8,13 +8,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb, type Ticket } from "../src/db/db.js";
 import { buildPrompt } from "../src/orchestrator/runtime.js";
-import { CODING_AGENT_PROMPT } from "../src/run/prompt.js";
+import { CODING_AGENT_PROMPT, REVIEW_AGENT_PROMPT } from "../src/run/prompt.js";
 import type { AgentEvent, AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
 import {
   buildRunSystemPrompt,
   emptyWorkflow,
   normaliseWorkflow,
   renderWorkflowBrief,
+  renderWorkflowSection,
   type StageWorkflow,
 } from "../src/run/workflow.js";
 import { createApp } from "../src/server/app.js";
@@ -119,10 +120,87 @@ describe("reading a workflow", () => {
 
   it("refuses a stage the board does not run", async () => {
     const { app, token } = setup();
-    const response = await request(app, "/api/workflows/review", token, "PUT", {
+    const response = await request(app, "/api/workflows/done", token, "PUT", {
       workflow: sample(),
     });
     expect(response.status).toBe(400);
+  });
+
+  it("keeps the Review column's instructions, which carry no checks", async () => {
+    const { app, token, db } = setup();
+    const review = { ...sample(), checks: [], notes: "Only report a bug, never a nitpick." };
+
+    const saved = await request(app, "/api/workflows/review", token, "PUT", { workflow: review });
+    expect(saved.status).toBe(200);
+    expect(db.getStageWorkflow("review").notes).toBe("Only report a bug, never a nitpick.");
+
+    const listed = await request(app, "/api/workflows", token);
+    const body = (await listed.json()) as { workflows: Record<string, unknown> };
+    expect(Object.keys(body.workflows)).toContain("review");
+  });
+});
+
+describe("the reviewer's own standing instructions", () => {
+  it("renders the review habits without a checks list", () => {
+    const review = {
+      ...emptyWorkflow(),
+      notes: "Only report a bug, never a nitpick.",
+      askFirst: ["The pull request touches a file the ticket never named."],
+    };
+
+    const section = renderWorkflowSection("review", review);
+
+    expect(section).toContain("The person's Review workflow");
+    expect(section).toContain("### How I review");
+    expect(section).toContain("Only report a bug, never a nitpick.");
+    expect(section).not.toContain("Checks that count as done");
+    expect(section).toContain("Do not run the checks or the test suite.");
+    expect(section).toContain("Never approve, never request changes, never merge.");
+  });
+
+  it("reaches the reviewer run, and the snapshot says which column it came from", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const harness = promptRuntime();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot: repo(),
+      runtime: harness.runtime,
+      retryPolicy: { maxAttempts: 1 },
+      mergePollMs: 0,
+    });
+
+    const saved = await request(app, "/api/workflows/review", token, "PUT", {
+      workflow: {
+        checks: [],
+        allowTicketChecks: false,
+        notes: "Only report a bug, never a nitpick. A clean review goes to @user.",
+        askFirst: [],
+      },
+    });
+    expect(saved.status).toBe(200);
+
+    const ticket = queued(db);
+    db.transition(ticket.id, "in_progress");
+    db.transition(ticket.id, "review");
+
+    const commented = await request(app, `/api/tickets/${ticket.id}/comments`, token, "POST", {
+      text: "@reviewer take a look",
+    });
+    expect(commented.status).toBe(201);
+
+    await waitFor(() => harness.spawns.length > 0, "the reviewer never started");
+    const prompt = harness.spawns[0]?.options.systemPrompt ?? "";
+
+    expect(prompt.startsWith(REVIEW_AGENT_PROMPT)).toBe(true);
+    expect(prompt).toContain("Only report a bug, never a nitpick.");
+    expect(prompt).toContain("### How I review");
+    expect(prompt).not.toContain("Checks that count as done");
+
+    const run = db.latestAgentRun(ticket.id);
+    expect(run?.workflow_stage).toBe("review");
   });
 });
 
@@ -366,7 +444,7 @@ describe("the board's workflow entry point", () => {
   it("shows the saved workflow on the Workflows page", () => {
     const custom = renderToStaticMarkup(
       createElement(WorkflowsPage, {
-        workflow: sample(),
+        workflows: { in_progress: sample() },
         suggestions: [],
         onApply: async () => undefined,
         onDismiss: async () => undefined,
@@ -380,7 +458,7 @@ describe("the board's workflow entry point", () => {
 
     const blank = renderToStaticMarkup(
       createElement(WorkflowsPage, {
-        workflow: emptyWorkflow(),
+        workflows: {},
         suggestions: [],
         onApply: async () => undefined,
         onDismiss: async () => undefined,
@@ -388,13 +466,35 @@ describe("the board's workflow entry point", () => {
       }),
     );
     expect(blank).toContain("Set up workflow");
+
+    const withReview = renderToStaticMarkup(
+      createElement(WorkflowsPage, {
+        workflows: {
+          review: {
+            checks: [],
+            allowTicketChecks: false,
+            notes: "Only report a bug, never a nitpick.",
+            askFirst: [],
+          },
+        },
+        suggestions: [],
+        onApply: async () => undefined,
+        onDismiss: async () => undefined,
+        onEdit: () => undefined,
+      }),
+    );
+    expect(withReview).toContain('data-workflow-card="review"');
+    expect(withReview).toContain("reviewer");
+    expect(withReview).toContain("How I review");
+    expect(withReview).toContain("Only report a bug, never a nitpick.");
+    expect(withReview).toContain("Set up workflow");
     expect(blank).toContain("Board defaults");
   });
 
   it("shows a manager suggestion with its evidence and proposed notes", () => {
     const html = renderToStaticMarkup(
       createElement(WorkflowsPage, {
-        workflow: sample(),
+        workflows: { in_progress: sample() },
         suggestions: [
           {
             id: "s1",

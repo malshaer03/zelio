@@ -23,6 +23,7 @@ import { parseThinkingLevel, type ThinkingLevel } from "../run/thinking.js";
 import {
   emptyWorkflow,
   hasWorkflow,
+  isWorkflowStage,
   normaliseWorkflow,
   type StageWorkflow,
   type WorkflowStage,
@@ -496,7 +497,7 @@ function toAgentRun(row: Row): AgentRunRecord {
 }
 
 function parseWorkflowStage(value: unknown): WorkflowStage | null {
-  return value === "in_progress" ? "in_progress" : null;
+  return typeof value === "string" && isWorkflowStage(value) ? value : null;
 }
 
 /** A malformed row reads as "no snapshot" rather than taking the board down. */

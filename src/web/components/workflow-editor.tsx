@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Check, NotebookPen, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { MAX_MESSAGE_CHARS } from "../../limits.js";
-import { CODING_AGENT_PROMPT } from "../../run/prompt.js";
+import { CODING_AGENT_PROMPT, REVIEW_AGENT_PROMPT } from "../../run/prompt.js";
 import {
   WORKFLOW_LIMITS,
+  STAGE_CHECKS,
   WORKFLOW_STAGES,
   buildRunSystemPrompt,
   emptyWorkflow,
@@ -62,10 +63,14 @@ export function WorkflowEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const runsChecks = STAGE_CHECKS[stage];
   const preview = useMemo(
     () =>
-      buildRunSystemPrompt(CODING_AGENT_PROMPT, stage, { ...draft, askFirst: askLines(askText) }),
-    [draft, askText, stage],
+      buildRunSystemPrompt(runsChecks ? CODING_AGENT_PROMPT : REVIEW_AGENT_PROMPT, stage, {
+        ...draft,
+        askFirst: askLines(askText),
+      }),
+    [draft, askText, stage, runsChecks],
   );
 
   const patch = (next: Partial<StageWorkflow>) => setDraft((current) => ({ ...current, ...next }));
@@ -113,7 +118,7 @@ export function WorkflowEditor({
       label: item.label.trim(),
       command: item.command.trim(),
     }));
-    if (checks.some((item) => !item.label || !item.command)) {
+    if (runsChecks && checks.some((item) => !item.label || !item.command)) {
       setError("Every check needs a name and a command.");
       return;
     }
@@ -148,7 +153,9 @@ export function WorkflowEditor({
             <div className="min-w-0 flex-1">
               <DrawerTitle className="text-[15px] font-semibold">{label} workflow</DrawerTitle>
               <DrawerDescription className="mt-0.5 text-[12px] leading-snug">
-                Standing instructions for every agent run started from this column.
+                {runsChecks
+                  ? "Standing instructions for every agent run started from this column."
+                  : "Standing instructions for every reviewer run on this column."}
               </DrawerDescription>
             </div>
             <button
@@ -163,115 +170,119 @@ export function WorkflowEditor({
 
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
             <p className="text-[12.5px] leading-relaxed text-ink-soft">
-              The ticket still comes from the card. This is where the rules you would otherwise
-              repeat go: which checks count, how you like the work done, and when the agent should
-              stop and ask.
+              {runsChecks
+                ? "The ticket still comes from the card. This is where the rules you would otherwise repeat go: which checks count, how you like the work done, and when the agent should stop and ask."
+                : "The reviewer still reads the ticket and its pull request. This is where the review habits go: what counts as a bug worth reporting, what to leave alone, and what to ask instead of guessing."}
             </p>
 
-            <section>
-              <div className="flex items-baseline justify-between gap-3">
-                <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">
-                  Checks
-                </h3>
-                <span className="text-[11px] text-ink-faint">These count as done.</span>
-              </div>
+            {runsChecks && (
+              <section>
+                <div className="flex items-baseline justify-between gap-3">
+                  <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">
+                    Checks
+                  </h3>
+                  <span className="text-[11px] text-ink-faint">These count as done.</span>
+                </div>
 
-              <div className="mt-2 space-y-2">
-                {draft.checks.map((item, index) => (
-                  <div key={index} className="flex items-start gap-1.5" data-workflow-check="">
-                    <div className="grid min-w-0 flex-1 grid-cols-[120px_1fr] gap-1.5">
-                      <input
-                        value={item.label}
-                        maxLength={WORKFLOW_LIMITS.checkLabel}
-                        aria-label={`Check ${index + 1} name`}
-                        placeholder="unit"
-                        onChange={(event) => updateCheck(index, { label: event.target.value })}
-                        className="h-9 w-[120px] rounded-md border border-line bg-canvas px-2.5 text-[12.5px] text-ink outline-none focus:border-line-strong"
-                      />
-                      <input
-                        value={item.command}
-                        maxLength={WORKFLOW_LIMITS.checkCommand}
-                        aria-label={`Check ${index + 1} command`}
-                        placeholder="pnpm exec vitest run"
-                        onChange={(event) => updateCheck(index, { command: event.target.value })}
-                        className="h-9 w-full min-w-0 rounded-md border border-line bg-canvas px-2.5 font-mono text-[12px] text-ink outline-none focus:border-line-strong"
-                      />
+                <div className="mt-2 space-y-2">
+                  {draft.checks.map((item, index) => (
+                    <div key={index} className="flex items-start gap-1.5" data-workflow-check="">
+                      <div className="grid min-w-0 flex-1 grid-cols-[120px_1fr] gap-1.5">
+                        <input
+                          value={item.label}
+                          maxLength={WORKFLOW_LIMITS.checkLabel}
+                          aria-label={`Check ${index + 1} name`}
+                          placeholder="unit"
+                          onChange={(event) => updateCheck(index, { label: event.target.value })}
+                          className="h-9 w-[120px] rounded-md border border-line bg-canvas px-2.5 text-[12.5px] text-ink outline-none focus:border-line-strong"
+                        />
+                        <input
+                          value={item.command}
+                          maxLength={WORKFLOW_LIMITS.checkCommand}
+                          aria-label={`Check ${index + 1} command`}
+                          placeholder="pnpm exec vitest run"
+                          onChange={(event) => updateCheck(index, { command: event.target.value })}
+                          className="h-9 w-full min-w-0 rounded-md border border-line bg-canvas px-2.5 font-mono text-[12px] text-ink outline-none focus:border-line-strong"
+                        />
+                      </div>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => moveCheck(index, -1)}
+                          disabled={index === 0}
+                          aria-label={`Move check ${index + 1} up`}
+                          className="grid size-8 place-items-center rounded-md text-ink-faint hover:bg-picked hover:text-ink disabled:opacity-25"
+                        >
+                          <ArrowUp className="size-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveCheck(index, 1)}
+                          disabled={index === draft.checks.length - 1}
+                          aria-label={`Move check ${index + 1} down`}
+                          className="grid size-8 place-items-center rounded-md text-ink-faint hover:bg-picked hover:text-ink disabled:opacity-25"
+                        >
+                          <ArrowDown className="size-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeCheck(index)}
+                          aria-label={`Remove check ${index + 1}`}
+                          className="grid size-8 place-items-center rounded-md text-ink-faint hover:bg-danger-soft hover:text-danger-ink"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() => moveCheck(index, -1)}
-                        disabled={index === 0}
-                        aria-label={`Move check ${index + 1} up`}
-                        className="grid size-8 place-items-center rounded-md text-ink-faint hover:bg-picked hover:text-ink disabled:opacity-25"
-                      >
-                        <ArrowUp className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => moveCheck(index, 1)}
-                        disabled={index === draft.checks.length - 1}
-                        aria-label={`Move check ${index + 1} down`}
-                        className="grid size-8 place-items-center rounded-md text-ink-faint hover:bg-picked hover:text-ink disabled:opacity-25"
-                      >
-                        <ArrowDown className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeCheck(index)}
-                        aria-label={`Remove check ${index + 1}`}
-                        className="grid size-8 place-items-center rounded-md text-ink-faint hover:bg-danger-soft hover:text-danger-ink"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
 
-              <div className="mt-2 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={addCheck}
-                  disabled={draft.checks.length >= WORKFLOW_LIMITS.checks}
-                  className="flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-[12.5px] font-medium text-ink-soft hover:bg-muted disabled:opacity-40"
-                >
-                  <Plus className="size-3.5" />
-                  Add check
-                </button>
-                <span className="text-[11px] text-ink-faint">
-                  {draft.checks.length} of {WORKFLOW_LIMITS.checks}
-                </span>
-              </div>
+                <div className="mt-2 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={addCheck}
+                    disabled={draft.checks.length >= WORKFLOW_LIMITS.checks}
+                    className="flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-[12.5px] font-medium text-ink-soft hover:bg-muted disabled:opacity-40"
+                  >
+                    <Plus className="size-3.5" />
+                    Add check
+                  </button>
+                  <span className="text-[11px] text-ink-faint">
+                    {draft.checks.length} of {WORKFLOW_LIMITS.checks}
+                  </span>
+                </div>
 
-              <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-lg border border-line bg-canvas px-3 py-2.5">
-                <input
-                  type="checkbox"
-                  checked={draft.allowTicketChecks}
-                  onChange={(event) => patch({ allowTicketChecks: event.target.checked })}
-                  className="mt-0.5 size-4 accent-brand"
-                />
-                <span className="min-w-0">
-                  <span className="block text-[12.5px] font-medium text-ink">
-                    Also run checks named on the ticket
+                <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-lg border border-line bg-canvas px-3 py-2.5">
+                  <input
+                    type="checkbox"
+                    checked={draft.allowTicketChecks}
+                    onChange={(event) => patch({ allowTicketChecks: event.target.checked })}
+                    className="mt-0.5 size-4 accent-brand"
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-[12.5px] font-medium text-ink">
+                      Also run checks named on the ticket
+                    </span>
+                    <span className="mt-0.5 block text-[11.5px] leading-snug text-ink-faint">
+                      Turn this off to make the list the only checks. A ticket that asks for another
+                      check gets it skipped, with a note in Activity.
+                    </span>
                   </span>
-                  <span className="mt-0.5 block text-[11.5px] leading-snug text-ink-faint">
-                    Turn this off to make the list the only checks. A ticket that asks for another
-                    check gets it skipped, with a note in Activity.
-                  </span>
-                </span>
-              </label>
-            </section>
+                </label>
+              </section>
+            )}
 
             <section>
               <label
                 htmlFor="workflow-notes"
                 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase"
               >
-                How I work
+                {runsChecks ? "How I work" : "How I review"}
               </label>
               <p className="mt-1 text-[11.5px] leading-snug text-ink-faint">
-                Commit style, files to leave alone, the order you like a change made in.
+                {runsChecks
+                  ? "Commit style, files to leave alone, the order you like a change made in."
+                  : "What counts as a bug, what is a nitpick to skip, and who to mention when it is clean."}
               </p>
               <textarea
                 id="workflow-notes"

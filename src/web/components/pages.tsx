@@ -22,7 +22,14 @@ import {
   Trash2,
 } from "lucide-react";
 
-import { hasWorkflow, WORKFLOW_STAGES, type StageWorkflow } from "../../run/workflow.js";
+import {
+  emptyWorkflow,
+  hasWorkflow,
+  STAGE_CHECKS,
+  WORKFLOW_STAGES,
+  type StageWorkflow,
+  type WorkflowStage,
+} from "../../run/workflow.js";
 import type {
   AgentProfile,
   BoardSettings,
@@ -484,19 +491,21 @@ export function ProfilePage() {
 }
 
 export function WorkflowsPage({
-  workflow,
+  workflows,
   suggestions,
   onApply,
   onDismiss,
   onEdit,
 }: {
-  workflow: StageWorkflow;
+  workflows: Partial<Record<WorkflowStage, StageWorkflow>>;
   suggestions: WorkflowSuggestion[];
   onApply: (suggestion: WorkflowSuggestion) => Promise<void>;
   onDismiss: (suggestion: WorkflowSuggestion) => Promise<void>;
-  onEdit: () => void;
+  onEdit: (stage: WorkflowStage) => void;
 }) {
-  const custom = hasWorkflow(workflow);
+  // Suggestions are written from developer runs, so they read and edit the In
+  // Progress notes only.
+  const inProgress = workflows.in_progress ?? emptyWorkflow();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -559,7 +568,7 @@ export function WorkflowsPage({
                     Current notes
                   </p>
                   <p className="mt-1 whitespace-pre-wrap text-[12px] leading-relaxed text-ink-faint">
-                    {workflow.notes.trim() || "Empty."}
+                    {inProgress.notes.trim() || "Empty."}
                   </p>
                 </div>
                 <div>
@@ -597,107 +606,123 @@ export function WorkflowsPage({
       )}
 
       <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
-        <section className="rounded-2xl border border-line bg-surface p-5">
-          <div className="flex items-start gap-3">
-            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-picked">
-              <NotebookPen className="size-4 text-ink-soft" strokeWidth={1.8} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <h2 className="text-[14px] font-semibold text-ink">
-                  {WORKFLOW_STAGES.in_progress}
-                </h2>
-                <span className="rounded-full border border-line px-2 py-0.5 text-[10.5px] font-medium text-ink-faint">
-                  developer
-                </span>
-                {!custom && (
-                  <span className="rounded-full bg-picked px-2 py-0.5 text-[10.5px] font-medium text-ink-faint">
-                    Board defaults
+        <div className="space-y-4">
+          {(Object.keys(WORKFLOW_STAGES) as WorkflowStage[]).map((stage) => {
+            const stageWorkflow = workflows[stage] ?? emptyWorkflow();
+            const custom = hasWorkflow(stageWorkflow);
+            const runsChecks = STAGE_CHECKS[stage];
+            return (
+              <section
+                key={stage}
+                className="rounded-2xl border border-line bg-surface p-5"
+                data-workflow-card={stage}
+              >
+                <div className="flex items-start gap-3">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-picked">
+                    <NotebookPen className="size-4 text-ink-soft" strokeWidth={1.8} />
                   </span>
-                )}
-              </div>
-              <p className="mt-1 text-[12.5px] leading-relaxed text-ink-soft">
-                Every run started from this column reads it: a first start, a retry, an unblock, a
-                send-back, or a mention of the developer.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onEdit}
-              className="shrink-0 rounded-lg border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium text-ink hover:bg-muted"
-            >
-              {custom ? "Edit workflow" : "Set up workflow"}
-            </button>
-          </div>
-
-          {!custom ? (
-            <div className="mt-5 rounded-xl border border-dashed border-line-strong bg-sunken px-4 py-5">
-              <p className="text-[12.5px] leading-relaxed text-ink-soft">
-                No standing instructions yet. The agent follows the ticket and the board&apos;s own
-                rules. Add the checks and habits you usually repeat, and the planner will draft
-                acceptance that matches them.
-              </p>
-            </div>
-          ) : (
-            <div className="mt-5 space-y-4">
-              <div>
-                <p className="text-[10.5px] font-bold tracking-[0.08em] text-ink-faint uppercase">
-                  Checks
-                </p>
-                {workflow.checks.length > 0 ? (
-                  <ul className="mt-1.5 space-y-1">
-                    {workflow.checks.map((item) => (
-                      <li
-                        key={`${item.label}-${item.command}`}
-                        className="flex items-baseline gap-2"
-                      >
-                        <span className="min-w-16 text-[12px] font-medium text-ink-soft">
-                          {item.label}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-[14px] font-semibold text-ink">
+                        {WORKFLOW_STAGES[stage]}
+                      </h2>
+                      <span className="rounded-full border border-line px-2 py-0.5 text-[10.5px] font-medium text-ink-faint">
+                        {runsChecks ? "developer" : "reviewer"}
+                      </span>
+                      {!custom && (
+                        <span className="rounded-full bg-picked px-2 py-0.5 text-[10.5px] font-medium text-ink-faint">
+                          Board defaults
                         </span>
-                        <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11.5px] text-ink">
-                          {item.command}
-                        </code>
-                      </li>
-                    ))}
-                  </ul>
+                      )}
+                    </div>
+                    <p className="mt-1 text-[12.5px] leading-relaxed text-ink-soft">
+                      {runsChecks
+                        ? "Every run started from this column reads it: a first start, a retry, an unblock, a send-back, or a mention of the developer."
+                        : "Every reviewer run reads it: a mention of the reviewer on a card in Review."}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onEdit(stage)}
+                    className="shrink-0 rounded-lg border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium text-ink hover:bg-muted"
+                  >
+                    {custom ? "Edit workflow" : "Set up workflow"}
+                  </button>
+                </div>
+
+                {!custom ? (
+                  <div className="mt-5 rounded-xl border border-dashed border-line-strong bg-sunken px-4 py-5">
+                    <p className="text-[12.5px] leading-relaxed text-ink-soft">
+                      {runsChecks
+                        ? "No standing instructions yet. The agent follows the ticket and the board's own rules. Add the checks and habits you usually repeat, and the planner will draft acceptance that matches them."
+                        : "No review habits yet. The reviewer reads the diff and comments under the board's own rules. Say what counts as a bug worth reporting, and what to leave alone."}
+                    </p>
+                  </div>
                 ) : (
-                  <p className="mt-1 text-[12px] text-ink-faint">None configured.</p>
+                  <div className="mt-5 space-y-4">
+                    {runsChecks && (
+                      <div>
+                        <p className="text-[10.5px] font-bold tracking-[0.08em] text-ink-faint uppercase">
+                          Checks
+                        </p>
+                        {stageWorkflow.checks.length > 0 ? (
+                          <ul className="mt-1.5 space-y-1">
+                            {stageWorkflow.checks.map((item) => (
+                              <li
+                                key={`${item.label}-${item.command}`}
+                                className="flex items-baseline gap-2"
+                              >
+                                <span className="min-w-16 text-[12px] font-medium text-ink-soft">
+                                  {item.label}
+                                </span>
+                                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11.5px] text-ink">
+                                  {item.command}
+                                </code>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="mt-1 text-[12px] text-ink-faint">None configured.</p>
+                        )}
+                        <p className="mt-1.5 text-[11.5px] leading-snug text-ink-faint">
+                          {stageWorkflow.allowTicketChecks
+                            ? "A check named on the ticket is also run."
+                            : "These are the only checks; a ticket that asks for another gets a skipped-check note."}
+                        </p>
+                      </div>
+                    )}
+
+                    {stageWorkflow.notes.trim() && (
+                      <div>
+                        <p className="text-[10.5px] font-bold tracking-[0.08em] text-ink-faint uppercase">
+                          {runsChecks ? "How I work" : "How I review"}
+                        </p>
+                        <p className="mt-1 whitespace-pre-wrap text-[12.5px] leading-relaxed text-ink-soft">
+                          {stageWorkflow.notes}
+                        </p>
+                      </div>
+                    )}
+
+                    {stageWorkflow.askFirst.length > 0 && (
+                      <div>
+                        <p className="text-[10.5px] font-bold tracking-[0.08em] text-ink-faint uppercase">
+                          Stop and ask when
+                        </p>
+                        <ul className="mt-1 space-y-1">
+                          {stageWorkflow.askFirst.map((line) => (
+                            <li key={line} className="text-[12.5px] leading-snug text-ink-soft">
+                              {line}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
                 )}
-                <p className="mt-1.5 text-[11.5px] leading-snug text-ink-faint">
-                  {workflow.allowTicketChecks
-                    ? "A check named on the ticket is also run."
-                    : "These are the only checks; a ticket that asks for another gets a skipped-check note."}
-                </p>
-              </div>
-
-              {workflow.notes.trim() && (
-                <div>
-                  <p className="text-[10.5px] font-bold tracking-[0.08em] text-ink-faint uppercase">
-                    How I work
-                  </p>
-                  <p className="mt-1 whitespace-pre-wrap text-[12.5px] leading-relaxed text-ink-soft">
-                    {workflow.notes}
-                  </p>
-                </div>
-              )}
-
-              {workflow.askFirst.length > 0 && (
-                <div>
-                  <p className="text-[10.5px] font-bold tracking-[0.08em] text-ink-faint uppercase">
-                    Stop and ask when
-                  </p>
-                  <ul className="mt-1 space-y-1">
-                    {workflow.askFirst.map((line) => (
-                      <li key={line} className="text-[12.5px] leading-snug text-ink-soft">
-                        {line}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          )}
-        </section>
+              </section>
+            );
+          })}
+        </div>
 
         <aside className="space-y-4">
           <section className="rounded-2xl border border-line bg-surface p-5">

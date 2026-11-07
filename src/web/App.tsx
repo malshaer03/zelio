@@ -703,11 +703,11 @@ export function App() {
 
           {page === "workflows" && (
             <WorkflowsPage
-              workflow={stageWorkflow("in_progress")}
+              workflows={workflows}
               suggestions={suggestions}
               onApply={applySuggestion}
               onDismiss={dismissSuggestion}
-              onEdit={() => setWorkflowStage("in_progress")}
+              onEdit={(stage) => setWorkflowStage(stage)}
             />
           )}
           {page === "insights" && <InsightsPage api={api} />}
