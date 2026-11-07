@@ -45,6 +45,7 @@ import {
 import { PlanPanel } from "./components/plan-panel";
 import { SearchPalette } from "./components/search-palette";
 import { Sidebar } from "./components/sidebar";
+import { TerminalPanel } from "./components/terminal-panel";
 import { TicketDrawer } from "./components/ticket-panel";
 import { TokenGate } from "./components/token-gate";
 import { TopBar } from "./components/top-bar";
@@ -55,6 +56,18 @@ import { WorkflowEditor } from "./components/workflow-editor";
  * folded rail are both gone from the layout; flip this back on to restore them.
  */
 const SHOW_ORCHESTRATOR = false;
+
+/** Whether the terminal was docked when the tab last unloaded. */
+const TERMINAL_OPEN_KEY = "zelio.terminal.open";
+
+function terminalWasOpen(): boolean {
+  try {
+    return window.sessionStorage.getItem(TERMINAL_OPEN_KEY) === "1";
+  } catch {
+    // Storage off: the shortcut still opens it for this visit.
+    return false;
+  }
+}
 
 export function App() {
   const [token, setToken] = useState(readToken);
@@ -124,6 +137,7 @@ export function App() {
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [pairOpen, setPairOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(terminalWasOpen);
   const [moveError, setMoveError] = useState<string | null>(null);
   /** Standing instructions, keyed by stage. An empty object means board defaults. */
   const [workflows, setWorkflows] = useState<Partial<Record<WorkflowStage, StageWorkflow>>>({});
@@ -432,6 +446,34 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // ⌘J docks the terminal over the board and undocks it again. It is a
+  // shortcut, not a character, so it works from a ticket drawer, a field or
+  // the shell itself. A phone has no shell to reach: the server refuses the
+  // routes, so the panel never opens there.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== "j") return;
+      if (remote) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setTerminalOpen((open) => !open);
+    };
+    // Capture so xterm's own key handler cannot swallow the shortcut first.
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [remote]);
+
+  // A reload comes back to the docked panel, which then reattaches to the
+  // shells that are still running on the server.
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(TERMINAL_OPEN_KEY, terminalOpen ? "1" : "0");
+    } catch {
+      // Storage off: the panel is still usable for this visit.
+    }
+  }, [terminalOpen]);
+
   // `n` is capture without reaching for the mouse, and it stays out of the way
   // whenever a keystroke already belongs to something else.
   useEffect(() => {
@@ -710,6 +752,15 @@ export function App() {
           {page === "profile" && <ProfilePage />}
           {page === "settings" && (
             <SettingsPage api={api} settings={settings} onSettings={setSettings} />
+          )}
+
+          {/*
+           * The terminal docks under the board rather than beside it: the
+           * columns keep their width and the panel gets the full bottom edge,
+           * which is where a shell is read from.
+           */}
+          {terminalOpen && !remote && (
+            <TerminalPanel api={api} onClose={() => setTerminalOpen(false)} />
           )}
         </div>
 

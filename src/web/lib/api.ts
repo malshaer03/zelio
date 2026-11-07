@@ -135,6 +135,28 @@ export interface UploadedAttachment {
   bytes: number;
 }
 
+/** One shell in the docked terminal, as the panel's session list shows it. */
+export interface TerminalSession {
+  id: string;
+  /** The shell's file name, e.g. `zsh`. */
+  shell: string;
+  /** The board's repo root; every session starts here. */
+  cwd: string;
+  /** `<shell> <folder>` — the row in the panel's list. */
+  label: string;
+  cols: number;
+  rows: number;
+  /** The shell ended; its last output is still there to read. */
+  exited: boolean;
+  exitCode: number | null;
+}
+
+export interface TerminalList {
+  terminals: TerminalSession[];
+  /** How many shells the panel may keep running at once. */
+  max: number;
+}
+
 export interface RepoStatus {
   /** The git repo the CLI is running in, for display. */
   name: string;
@@ -642,6 +664,91 @@ export function createApi(token: string) {
     /** Local content-free ticks. A phone uses the WebSocket instead. */
     ticks(): EventSource {
       return new EventSource(`/api/ticks?t=${encodeURIComponent(token)}`);
+    },
+
+    /**
+     * The docked terminal's sessions. A phone is refused by the tunnel
+     * allowlist, so this is a local-only read like the shell routes it names.
+     */
+    async terminals(): Promise<TerminalList> {
+      const response = await fetch("/api/terminals", { headers });
+      if (!response.ok) {
+        throw new BoardError(`terminals unavailable (${response.status})`, response.status);
+      }
+      return (await response.json()) as TerminalList;
+    },
+
+    /** One more shell in the board's repo root. A full panel refuses. */
+    async createTerminal(): Promise<{ terminal: TerminalSession; terminals: TerminalSession[] }> {
+      const response = await write("/api/terminals", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: "{}",
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not start a shell (${response.status})`,
+          response.status,
+        );
+      }
+      return (await response.json()) as {
+        terminal: TerminalSession;
+        terminals: TerminalSession[];
+      };
+    },
+
+    /**
+     * Keystrokes and pasted text for one session. Deliberately no
+     * Idempotency-Key: a keystroke is not a board write worth a stored row,
+     * and a retried key is not what a person typing expects.
+     */
+    async writeTerminal(id: string, data: string): Promise<void> {
+      const response = await fetch(`/api/terminals/${encodeURIComponent(id)}/input`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ data }),
+      });
+      if (!response.ok) {
+        throw new BoardError(
+          `could not type into that shell (${response.status})`,
+          response.status,
+        );
+      }
+    },
+
+    /** Tells a shell how big its window is, after the panel fits it. */
+    async resizeTerminal(id: string, cols: number, rows: number): Promise<void> {
+      const response = await fetch(`/api/terminals/${encodeURIComponent(id)}/resize`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ cols, rows }),
+      });
+      if (!response.ok) {
+        throw new BoardError(`could not resize that shell (${response.status})`, response.status);
+      }
+    },
+
+    /** Ends one shell and forgets its row. */
+    async killTerminal(id: string): Promise<TerminalSession[]> {
+      const response = await write(`/api/terminals/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers,
+      });
+      if (!response.ok) {
+        throw new BoardError(`could not close that shell (${response.status})`, response.status);
+      }
+      return ((await response.json()) as { terminals: TerminalSession[] }).terminals;
+    },
+
+    /**
+     * A session's output: everything it has printed, then live bytes. An
+     * EventSource reconnects on its own, and each reconnect replays.
+     */
+    terminalOutput(id: string): EventSource {
+      return new EventSource(
+        `/api/terminals/${encodeURIComponent(id)}/output?t=${encodeURIComponent(token)}`,
+      );
     },
 
     /** The phone's hibernating tick socket; the cookie is the credential. */
