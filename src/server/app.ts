@@ -87,6 +87,7 @@ import { MAX_AUDIO_BYTES, VoiceError, createVoice, type Voice } from "../voice/i
 import { createAuth, type AuthEnv } from "./auth.js";
 import { createIdempotency } from "./idempotency.js";
 import { capabilitiesFor } from "./principal.js";
+import { TerminalLimitError, TerminalManager, type TerminalEvent } from "./terminals.js";
 
 /** The pass that fills a parked quick ticket's missing spec fields. */
 export type PreparePass = (
@@ -190,6 +191,11 @@ export interface AppOptions {
   phone?: PhonePairing;
   /** Called when only the ephemeral turn/run status moved, not the board. */
   onLiveChange?: () => void;
+  /**
+   * The docked terminal's shells. The CLI owns one so it can close every shell
+   * on shutdown; tests inject one so no real process is ever started.
+   */
+  terminals?: TerminalManager;
 }
 
 const BOARD_COLUMNS: readonly State[] = ["todo", "in_progress", "blocked", "review", "done"];
@@ -354,6 +360,7 @@ export function createApp({
   build: buildOption,
   phone,
   onLiveChange,
+  terminals: terminalsOverride,
 }: AppOptions) {
   const app = new Hono<AuthEnv>();
   const auth = createAuth({ token, port });
@@ -368,6 +375,9 @@ export function createApp({
   // choice beats the runtime's env/default.
   const plannerThinkingForTurn = () => plannerThinking ?? db.getBoardSettings().plannerThinking;
   const prepareOverride = prepare ?? prepareTicket;
+  // A shell always starts in the board's repo root, never in a ticket's
+  // worktree and never in whatever directory happened to launch the CLI.
+  const terminals = terminalsOverride ?? new TerminalManager({ root });
 
   // One planning run at a time. Two in flight would cost twice and race on
   // creating the same cards.
@@ -1054,6 +1064,111 @@ export function createApp({
   app.get("/api/version", (c) =>
     c.json({ version: "1", protocol: 1, build }, 200, { "Cache-Control": "no-store" }),
   );
+
+  /**
+   * The docked terminal's sessions. These routes are local-only on purpose:
+   * they are absent from TUNNEL_ROUTES, so a request relayed from the phone is
+   * refused before it reaches a shell. Nothing here writes a ticket, a worktree
+   * or git — a session is a shell in the board's repo root and nothing else.
+   */
+  app.get("/api/terminals", (c) =>
+    c.json({ terminals: terminals.list(), max: terminals.max }, 200, {
+      "Cache-Control": "no-store",
+    }),
+  );
+
+  app.post("/api/terminals", (c) => {
+    try {
+      const terminal = terminals.create();
+      return c.json({ terminal, terminals: terminals.list() }, 201);
+    } catch (cause) {
+      if (cause instanceof TerminalLimitError) {
+        return c.json({ error: cause.message, code: "terminal_limit", max: cause.max }, 409);
+      }
+      throw cause;
+    }
+  });
+
+  /**
+   * One session's output: the bytes printed so far, then live ones. A reader
+   * that reconnects (a reloaded page) sees the same shell's scrollback.
+   */
+  app.get("/api/terminals/:id/output", (c) => {
+    const id = c.req.param("id");
+    if (!terminals.has(id)) return c.json({ error: "no such terminal" }, 404);
+
+    return streamSSE(c, async (stream) => {
+      let closed = false;
+      const listener = (event: TerminalEvent) => {
+        if (closed) return;
+        if (event.type === "data") {
+          void stream.writeSSE({ event: "data", data: JSON.stringify({ data: event.data }) });
+          return;
+        }
+        void stream.writeSSE({
+          event: "exit",
+          data: JSON.stringify({ exitCode: event.exitCode }),
+        });
+      };
+
+      const subscription = terminals.subscribe(id, listener);
+      if (!subscription) return;
+      stream.onAbort(() => {
+        closed = true;
+        terminals.unsubscribe(id, listener);
+      });
+
+      await stream.writeSSE({
+        event: "hello",
+        data: JSON.stringify({ terminal: terminals.get(id), replay: subscription.replay }),
+      });
+
+      // An exited shell has no live bytes left to wait for. Say so and end the
+      // stream rather than holding a reader open on a row that cannot change.
+      if (subscription.exited) {
+        await stream.writeSSE({
+          event: "exit",
+          data: JSON.stringify({ exitCode: subscription.exitCode }),
+        });
+        return;
+      }
+
+      for (;;) {
+        // oxlint-disable-next-line no-await-in-loop
+        await stream.sleep(15_000);
+        if (closed) return;
+        // oxlint-disable-next-line no-await-in-loop
+        await stream.writeSSE({ event: "ping", data: "{}" });
+      }
+    });
+  });
+
+  /** Keystrokes and pasted text. A dead shell takes no more input. */
+  app.post("/api/terminals/:id/input", async (c) => {
+    const body = await c.req.json<{ data?: unknown }>().catch(() => ({}) as { data?: unknown });
+    const data = typeof body.data === "string" ? body.data : "";
+    if (!data) return c.json({ error: "data must be a non-empty string" }, 400);
+    if (terminals.write(c.req.param("id"), data)) return c.json({ ok: true });
+    return terminals.has(c.req.param("id"))
+      ? c.json({ error: "the shell has exited" }, 409)
+      : c.json({ error: "no such terminal" }, 404);
+  });
+
+  /** A fitted panel tells its shell how wide it is, so TUIs draw sensibly. */
+  app.post("/api/terminals/:id/resize", async (c) => {
+    const body = await c.req
+      .json<{ cols?: unknown; rows?: unknown }>()
+      .catch(() => ({}) as { cols?: unknown; rows?: unknown });
+    const terminal = terminals.resize(c.req.param("id"), body.cols, body.rows);
+    if (!terminal) return c.json({ error: "no such terminal" }, 404);
+    return c.json({ terminal });
+  });
+
+  /** Ends one shell and forgets its row. */
+  app.delete("/api/terminals/:id", (c) => {
+    if (!terminals.kill(c.req.param("id"))) return c.json({ error: "no such terminal" }, 404);
+    return c.json({ terminals: terminals.list() });
+  });
 
   /**
    * The whole board in one read. `rev` is the persisted board revision; the

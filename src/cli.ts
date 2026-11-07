@@ -25,6 +25,7 @@ import { ZelioDb } from "./db/db.js";
 import { summariseTurns } from "./metrics.js";
 import { createApp } from "./server/app.js";
 import { loadOrCreateToken } from "./server/auth.js";
+import { TerminalManager } from "./server/terminals.js";
 import { seedDemoBoard } from "./server/demo.js";
 import { createKeepAwake } from "./run/keep-awake.js";
 import { parseThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "./run/thinking.js";
@@ -402,11 +403,15 @@ const build =
 // The pair route asks this for a fresh one-time code. The tunnel is created
 // after login so it can use the API the login actually chose.
 let relay: ReturnType<typeof createBoardRelay> | null = null;
+// The terminal panel's shells belong to this process. Closing the board closes
+// them, so a stop never leaves a shell running behind a panel nobody can see.
+const terminals = new TerminalManager({ root: options.root });
 const app = createApp({
   db,
   token,
   port: options.port,
   build,
+  terminals,
   webRoot: existsSync(webRoot) ? webRoot : undefined,
   repoRoot: options.root,
   harness: options.harness,
@@ -486,6 +491,7 @@ if (keepAwake) {
 if (options.open && !redirected) openBrowser(url);
 
 const shutdown = () => {
+  terminals.closeAll();
   keepAwake?.stop();
   stopPushNudges();
   presence.stop();

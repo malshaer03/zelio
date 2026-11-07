@@ -21,3 +21,11 @@ export const MAX_ATTACHMENTS = 4;
  * the same number, so the picker refuses what the route would.
  */
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
+/**
+ * How many shells the docked terminal may keep alive at once. Each session is a
+ * real process with its own scrollback, so the ceiling is about not turning the
+ * board into a process supervisor. The panel's `+` and the route behind it read
+ * the same number: a full panel refuses rather than killing a live shell.
+ */
+export const MAX_TERMINAL_SESSIONS = 6;
