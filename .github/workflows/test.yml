@@ -1,0 +1,53 @@
+# The gate on a clean machine: format, lint and types, then every test. The suite
+# drives real git repositories, worktrees and child processes, which is too slow
+# for the edit loop and too load-sensitive to trust on a laptop that is also
+# running agents, so this is the only place the full suite runs. Locally:
+# `pnpm check`, plus the one test file you changed.
+
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: check out the repository
+        uses: actions/checkout@v4
+
+      # Reads `packageManager` from package.json, so the runner and a laptop run
+      # the same pnpm.
+      - name: install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: install node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: format, lint and types
+        run: pnpm check
+
+      # A separate step on purpose: `pnpm check` no longer runs tests, and a gate
+      # that loses its only test run still reports success. The timeout is wider
+      # than the repo's 30s because one test spends 25s on a laptop and a
+      # two-core runner is not faster. No `--` before the flag: pnpm would pass
+      # it through and vitest would read the rest of the line as file filters.
+      - name: tests
+        run: pnpm test --testTimeout=90000

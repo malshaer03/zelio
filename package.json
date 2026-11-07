@@ -42,7 +42,7 @@
     "fmt": "oxfmt . --no-error-on-unmatched-pattern",
     "fmt:check": "oxfmt --check . --no-error-on-unmatched-pattern",
     "secrets": "gitleaks git --redact --verbose",
-    "check": "pnpm run fmt:check && pnpm run lint && pnpm run typecheck && pnpm run test",
+    "check": "pnpm run fmt:check && pnpm run lint && pnpm run typecheck",
     "prepublishOnly": "pnpm run build",
     "prepare": "lefthook install"
   },
