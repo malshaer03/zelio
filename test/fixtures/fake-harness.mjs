@@ -25,12 +25,16 @@ rl.on("line", (line) => {
   const doctrine = system.includes("new-task dialog") ? "NEW_TASK_PROMPT" : "ORCHESTRATOR_PROMPT";
   const door = prompt.includes("<new-task>") ? "new-task-block" : "no-block";
 
-  // Two tool calls, the second of them a failure: the count and the error count
-  // must both come from the process, not from an assumption about it.
+  // Three model calls, two tool calls, the second of them a failure: the
+  // counts must come from the process, not from an assumption about it. The
+  // rounds are what says whether the planner batched its reads.
+  out({ type: "turn_start" });
   out({ type: "tool_execution_start", toolName: "read", args: { path: "README.md" } });
   out({ type: "tool_execution_end", toolName: "read", isError: false });
+  out({ type: "turn_start" });
   out({ type: "tool_execution_start", toolName: "grep", args: { pattern: "nothing" } });
   out({ type: "tool_execution_end", toolName: "grep", isError: true });
+  out({ type: "turn_start" });
 
   out({
     type: "message_update",

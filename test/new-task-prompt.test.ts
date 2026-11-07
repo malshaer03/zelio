@@ -73,6 +73,14 @@ describe("what both planners share", () => {
 });
 
 describe("what the wizard's planner must not inherit", () => {
+  it("tells both doors to batch independent reads into one turn", () => {
+    // pi's own rulebook is replaced by --system-prompt, so this line has to
+    // live in the shared method: it is the only place both doors read.
+    expect(PLANNING_METHOD).toMatch(/independent calls/i);
+    expect(PLANNING_METHOD).toMatch(/one turn/i);
+    expect(PLANNING_METHOD).toMatch(/parallel/);
+  });
+
   it("does not carry the chat's drafting rules", () => {
     // "Conversation is the default" is the opposite of this door's job: the
     // card is due in this turn.

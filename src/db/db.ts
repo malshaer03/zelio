@@ -303,6 +303,8 @@ const MIGRATIONS: readonly string[] = [
     harness_ms      INTEGER NOT NULL DEFAULT 0,
     tool_calls      INTEGER NOT NULL DEFAULT 0,
     tool_errors     INTEGER NOT NULL DEFAULT 0,
+    turns           INTEGER NOT NULL DEFAULT 0,
+    explored        INTEGER NOT NULL DEFAULT 0,
     tool_budget     INTEGER NOT NULL DEFAULT 0,
     capped          TEXT,
     prompt_chars    INTEGER NOT NULL DEFAULT 0,
@@ -406,6 +408,14 @@ export interface PlannerTurn {
   harness_ms: number;
   tool_calls: number;
   tool_errors: number;
+  /**
+   * Model calls in the turn. With `tool_calls` this is the batching ratio:
+   * ten calls over ten rounds is a planning turn that read one file at a time.
+   * Zero on rows written before the count existed.
+   */
+  turns: number;
+  /** How often the turn sent the `explore` scout. Zero is a real answer. */
+  explored: number;
   /** The tool-call ceiling the turn ran under. Zero when it had none. */
   tool_budget: number;
   /** `steer` when it was told to wrap up, `hard` when it had to be stopped. */
@@ -629,6 +639,8 @@ export class ZelioDb {
     this.ensureColumn("agent_runs", "failed_calls", "INTEGER");
     this.ensureColumn("agent_runs", "workflow_stage", "TEXT");
     this.ensureColumn("agent_runs", "workflow", "TEXT");
+    this.ensureColumn("planner_turns", "turns", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("planner_turns", "explored", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("planner_turns", "tool_budget", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("planner_turns", "capped", "TEXT");
 
@@ -1501,9 +1513,9 @@ export class ZelioDb {
     this.db
       .prepare(
         `INSERT INTO planner_turns (id, conversation_id, kind, mode, ok, error, duration_ms,
-           index_ms, first_event_ms, harness_ms, tool_calls, tool_errors, tool_budget, capped,
-           prompt_chars, output_chars, questions, cards, started_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           index_ms, first_event_ms, harness_ms, tool_calls, tool_errors, turns, explored,
+           tool_budget, capped, prompt_chars, output_chars, questions, cards, started_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -1518,6 +1530,8 @@ export class ZelioDb {
         row.harness_ms,
         row.tool_calls,
         row.tool_errors,
+        row.turns,
+        row.explored,
         row.tool_budget,
         row.capped,
         row.prompt_chars,
@@ -1547,6 +1561,8 @@ export class ZelioDb {
       harness_ms: Number(row.harness_ms),
       tool_calls: Number(row.tool_calls),
       tool_errors: Number(row.tool_errors),
+      turns: Number(row.turns),
+      explored: Number(row.explored ?? 0),
       tool_budget: Number(row.tool_budget ?? 0),
       capped: row.capped === null || row.capped === undefined ? null : String(row.capped),
       prompt_chars: Number(row.prompt_chars),

@@ -66,6 +66,13 @@ export interface TurnStats {
   toolCalls: number;
   /** Tools that reported `isError`. A failed grep is a round the planner paid for. */
   toolErrors: number;
+  /**
+   * Model calls: the rounds the turn was paid in. The number that says whether
+   * the planner batched its reads or spent one call on each.
+   */
+  turns: number;
+  /** Calls to the `explore` scout, the tool that exists to absorb many reads. */
+  explored: number;
   promptChars: number;
   outputChars: number;
   /** The ceiling this turn ran under. Zero means it had none. */
@@ -87,6 +94,8 @@ export const EMPTY_TURN_STATS: TurnStats = {
   harnessMs: 0,
   toolCalls: 0,
   toolErrors: 0,
+  turns: 0,
+  explored: 0,
   promptChars: 0,
   outputChars: 0,
   toolBudget: 0,
@@ -679,6 +688,8 @@ async function runHarness(options: HarnessOptions): Promise<string> {
   let firstEventMs: number | null = null;
   let toolCalls = 0;
   let toolErrors = 0;
+  let turns = 0;
+  let explored = 0;
   const spoken = () => {
     // The first record the process writes is the only honest answer to "is it
     // alive yet"; the synthetic `Thinking` below is ours, not the harness's.
@@ -748,6 +759,8 @@ async function runHarness(options: HarnessOptions): Promise<string> {
     harnessMs: Date.now() - spawnedAt,
     toolCalls,
     toolErrors,
+    turns,
+    explored,
     promptChars: options.systemPrompt.length + options.prompt.length,
     outputChars: text.length,
     toolBudget: budget,
@@ -810,9 +823,15 @@ async function runHarness(options: HarnessOptions): Promise<string> {
           text += record.assistantMessageEvent.delta ?? "";
         }
 
+        if (record.type === "turn_start") {
+          spoken();
+          turns += 1;
+        }
+
         if (record.type === "tool_execution_start" && record.toolName) {
           spoken();
           toolCalls += 1;
+          if (record.toolName === "explore") explored += 1;
           const label = toolLabel(record.toolName, record.args);
           actions = startAction(actions, {
             tool: record.toolName,
