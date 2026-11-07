@@ -1,5 +1,28 @@
 # Working on Zelio
 
+## How this file is read
+
+Every agent run reads this file from its worktree. Zelio also injects it into the
+run's system prompt (the first 4000 characters), ahead of the person's In Progress
+workflow notes, so a rule here outranks a board setting and loses only to the
+board rules about status, worktree and review. Keep it about this repo: commands,
+budgets, conventions.
+
+Planner cards are capped at four acceptance checks. Work that needs a fifth is
+split into cards, not packed onto one.
+
+## Install
+
+```bash
+pnpm install
+```
+
+`node-pty` compiles a native module on install, so a dependency that builds one
+needs an `allowBuilds` entry in `pnpm-workspace.yaml` or the install is refused
+with `ERR_PNPM_IGNORED_BUILDS`. `lefthook` is listed for the git hooks and
+`node-pty` for the terminal panel; `ubuntu-latest` has the python3 and C++
+toolchain that build needs, a bare Mac does too.
+
 ## Tests
 
 `pnpm check` is the loop: format, lint, and types. It does not run tests.
