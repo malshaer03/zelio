@@ -72,6 +72,12 @@ export interface Ticket extends SpecFields {
    * fact about this ticket.
    */
   pr_url?: string | null;
+  /**
+   * The branch its checkout is on, recorded the first time the worktree is
+   * made. The name comes from the title once; a later edit must not move the
+   * work, so the recorded name outranks the title on every start.
+   */
+  branch?: string | null;
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;
@@ -192,6 +198,7 @@ const MIGRATIONS: readonly string[] = [
     quick         INTEGER NOT NULL DEFAULT 0,
     prepare_error TEXT,
     pr_url        TEXT,
+    branch        TEXT,
     created_at    TEXT NOT NULL,
     updated_at    TEXT NOT NULL,
     confirmed_at  TEXT
@@ -437,6 +444,7 @@ function toTicket(row: Row): Ticket {
     quick: Number(row.quick) === 1,
     prepare_error: row.prepare_error === null ? null : String(row.prepare_error),
     pr_url: row.pr_url === null || row.pr_url === undefined ? null : String(row.pr_url),
+    branch: row.branch === null || row.branch === undefined ? null : String(row.branch),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
     confirmed_at: row.confirmed_at === null ? null : String(row.confirmed_at),
@@ -596,6 +604,7 @@ export class ZelioDb {
     this.ensureColumn("tickets", "thinking", "TEXT");
     this.ensureColumn("tickets", "prepare_error", "TEXT");
     this.ensureColumn("tickets", "pr_url", "TEXT");
+    this.ensureColumn("tickets", "branch", "TEXT");
     this.ensureColumn("conversations", "summary", "TEXT");
     this.ensureColumn("conversations", "summary_from", "TEXT");
     this.ensureColumn("conversations", "kind", "TEXT NOT NULL DEFAULT 'panel'");
@@ -803,6 +812,7 @@ export class ZelioDb {
       quick: input.quick === true,
       prepare_error: null,
       pr_url: null,
+      branch: null,
       created_at: now,
       updated_at: now,
       confirmed_at: state === "todo" ? now : null,
@@ -931,6 +941,22 @@ export class ZelioDb {
     const now = new Date().toISOString();
     const next = { ...ticket, pr_url: url, updated_at: now };
     this.db.prepare("UPDATE tickets SET pr_url = ?, updated_at = ? WHERE id = ?").run(url, now, id);
+    this.emit({ type: "ticket_updated", ticket: next });
+    return next;
+  }
+
+  /**
+   * Records the branch the ticket's checkout is on. Written once, when the
+   * worktree is first made, so a renamed title keeps yesterday's branch.
+   */
+  setBranch(id: string, branch: string): Ticket | null {
+    const ticket = this.getTicket(id);
+    if (!ticket || ticket.branch === branch) return ticket;
+    const now = new Date().toISOString();
+    const next = { ...ticket, branch, updated_at: now };
+    this.db
+      .prepare("UPDATE tickets SET branch = ?, updated_at = ? WHERE id = ?")
+      .run(branch, now, id);
     this.emit({ type: "ticket_updated", ticket: next });
     return next;
   }

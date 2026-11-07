@@ -446,16 +446,66 @@ describe("starting a ticket", () => {
 
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
-      ticket: { state: string };
+      ticket: { state: string; branch: string | null };
       worktree: { path: string; branch: string; created: boolean };
     };
     expect(body.ticket.state).toBe("in_progress");
+    expect(body.ticket.branch).toBe("feat/add-email-digests");
     expect(body.worktree).toEqual({
       path: join(repoRoot, ".zelio", "worktrees", ticket.id),
-      branch: `zelio/${ticket.id}`,
+      branch: "feat/add-email-digests",
       created: true,
     });
     expect(existsSync(join(body.worktree.path, "README.md"))).toBe(true);
+    // The branch is a fact about the ticket, not only a line in this response.
+    expect(db.getTicket(ticket.id)?.branch).toBe("feat/add-email-digests");
+  });
+
+  it("keeps a checkout that an older board put on zelio/T-<id>", async () => {
+    const repoRoot = gitRepo();
+    const { db, app, token } = setup(repoRoot);
+    const ticket = queued(db);
+    const path = join(repoRoot, ".zelio", "worktrees", ticket.id);
+    execFileSync(
+      "git",
+      ["-C", repoRoot, "worktree", "add", path, "-b", `zelio/${ticket.id}`, "main"],
+      {
+        env: GIT_ENV,
+        encoding: "utf8",
+      },
+    );
+
+    const response = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "in_progress",
+    });
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { worktree: { branch: string; created: boolean } };
+    expect(body.worktree).toMatchObject({ branch: `zelio/${ticket.id}`, created: false });
+    expect(db.getTicket(ticket.id)?.branch).toBe(`zelio/${ticket.id}`);
+  });
+
+  it("records the branch of a checkout made before branches were named", async () => {
+    const repoRoot = gitRepo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    const path = join(repoRoot, ".zelio", "worktrees", ticket.id);
+    execFileSync(
+      "git",
+      ["-C", repoRoot, "worktree", "add", path, "-b", `zelio/${ticket.id}`, "main"],
+      {
+        env: GIT_ENV,
+        encoding: "utf8",
+      },
+    );
+
+    createApp({ db, token, port: PORT, repoRoot, runtime: idleRuntime() });
+
+    await vi.waitFor(() => expect(db.getTicket(ticket.id)?.branch).toBe(`zelio/${ticket.id}`), {
+      timeout: 15_000,
+      interval: 10,
+    });
   });
 
   it("keeps the ticket queued, with no worktree, when it cannot get one", async () => {
@@ -558,20 +608,17 @@ describe("deleting a ticket", () => {
     });
     expect(started.status).toBe(200);
     await waitForRun(db, ticket.id);
+    const branch = db.getTicket(ticket.id)?.branch ?? "";
 
     const removed = await remove(app, `/api/tickets/${ticket.id}`, token);
 
     expect(removed.status).toBe(200);
     expect(db.getTicket(ticket.id)).toBeNull();
     expect(existsSync(join(repoRoot, ".zelio", "worktrees", ticket.id))).toBe(true);
-    const branches = execFileSync(
-      "git",
-      ["-C", repoRoot, "branch", "--list", `zelio/${ticket.id}`],
-      {
-        encoding: "utf8",
-      },
-    );
-    expect(branches).toContain(`zelio/${ticket.id}`);
+    const branches = execFileSync("git", ["-C", repoRoot, "branch", "--list", branch], {
+      encoding: "utf8",
+    });
+    expect(branches).toContain(branch);
   });
 
   it("gives a deleted ticket's old run token nothing to claim", async () => {

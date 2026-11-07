@@ -23,7 +23,7 @@ import { removeWorktree, worktreePath } from "./worktree.js";
  *
  * This is a read-only observer. It asks `gh` about the ticket's own branch, and
  * only the facts it needs come back. It never merges, never pushes, never
- * touches the local base branch, and it never deletes `zelio/T-<id>`, so the
+ * touches the local base branch, and it never deletes the ticket branch, so the
  * branch still explains what the ticket did.
  *
  * One outcome is not read-only: a pull request that no longer merges into main
@@ -464,8 +464,8 @@ export class MergeWatcher {
    * goes and the checkout goes with it.
    *
    * The branch stays, exactly as it does for a merge, and it matters more here:
-   * the row is gone, so `git log zelio/T-<id>` is all that is left of what the
-   * ticket did. A checkout git refuses to remove is not worth failing a
+   * the row is gone, so `git log <the ticket branch>` is all that is left of
+   * what the ticket did. A checkout git refuses to remove is not worth failing a
    * background pass over — the card has already stopped lying either way.
    */
   private async discard(ticket: Ticket): Promise<void> {

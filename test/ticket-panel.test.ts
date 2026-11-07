@@ -25,6 +25,7 @@ function ticket(patch: Partial<Ticket> = {}): Ticket {
     attachments: [],
     state: "review",
     profile: "developer",
+    branch: "feat/show-a-ticket-beside-the-board",
     blocker_kind: null,
     blocker_reason: null,
     blocker_unblock: null,
@@ -149,9 +150,16 @@ describe("the ticket surface", () => {
     expect(html).toContain('aria-labelledby="ticket-panel-title"');
     expect(html).toContain("Show a ticket beside the board");
     expect(html).toContain("Board");
-    expect(html).toContain("zelio/T-1");
+    expect(html).toContain("feat/show-a-ticket-beside-the-board");
+    expect(html).not.toContain("zelio/T-1");
     expect(html).toContain("Changes");
     expect(html).not.toContain('role="tablist"');
+  });
+
+  it("shows the legacy branch name for a ticket its checkout has not named yet", () => {
+    const html = panel({ ticketPatch: { branch: null } });
+
+    expect(html).toContain("zelio/T-1");
   });
 
   it("links the pull request stored on the ticket, without a system comment", () => {

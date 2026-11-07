@@ -82,7 +82,7 @@ import {
   normaliseWorkflow,
   type WorkflowStage,
 } from "../run/workflow.js";
-import { WorktreeError, ensureWorktree, type Worktree } from "../run/worktree.js";
+import { WorktreeError, checkoutBranch, ensureWorktree, type Worktree } from "../run/worktree.js";
 import { MAX_AUDIO_BYTES, VoiceError, createVoice, type Voice } from "../voice/index.js";
 import { createAuth, type AuthEnv } from "./auth.js";
 import { createIdempotency } from "./idempotency.js";
@@ -403,6 +403,36 @@ export function createApp({
   const build = buildOption?.trim() || process.env.ZELIO_BUILD_HASH?.trim() || "dev";
   const voice = voiceOverride ?? createVoice();
   const root = repoRoot ?? process.cwd();
+
+  /**
+   * The ticket's checkout, on the branch its title named. Recording the branch
+   * on the ticket is what lets a later title edit keep yesterday's checkout:
+   * the next start passes the recorded name instead of deriving a second one.
+   */
+  async function ticketWorktree(ticket: Ticket): Promise<Worktree> {
+    const worktree = await ensureWorktree(root, ticket.id, {
+      title: ticket.title,
+      branch: ticket.branch ?? null,
+    });
+    if (ticket.branch !== worktree.branch) db.setBranch(ticket.id, worktree.branch);
+    return worktree;
+  }
+
+  /**
+   * A checkout made before branches were named from the title is on
+   * `zelio/T-<id>`. Reading it once at boot is what makes the drawer say the
+   * name the work is actually on, instead of a guess. Nothing is created here:
+   * a ticket without a checkout simply has no branch to record yet.
+   */
+  async function recordExistingBranches(): Promise<void> {
+    for (const ticket of db.listTickets()) {
+      if (ticket.branch) continue;
+      // oxlint-disable-next-line no-await-in-loop
+      const branch = await checkoutBranch(root, ticket.id);
+      if (branch) db.setBranch(ticket.id, branch);
+    }
+  }
+
   // The bottom panel's shells live in the repo root, never in a worktree.
   const terminals = terminalOverride ?? new TerminalManager({ root });
   // Config, not a constant: the person can raise the ceiling while the board
@@ -482,7 +512,8 @@ export function createApp({
   // say so rather than leave them looking busy. This runs before the first
   // client connects, and the worktree may have to be recreated on disk, so it
   // completes on its own rather than holding up the server.
-  void runs.reconcileOrphans((ticketId) => ensureWorktree(root, ticketId));
+  void recordExistingBranches();
+  void runs.reconcileOrphans((ticket) => ticketWorktree(ticket));
 
   // Observing a merge is not running anything: the card is in `review`, no
   // process is alive, and the only question is whether GitHub finished the
@@ -505,7 +536,7 @@ export function createApp({
 
       let worktree: Worktree;
       try {
-        worktree = await ensureWorktree(root, ticket.id);
+        worktree = await ticketWorktree(ticket);
       } catch {
         return null;
       }
@@ -652,7 +683,7 @@ export function createApp({
         // Slots are filled in board order; parallel checkout creation would make
         // the order depend on git timing instead.
         // oxlint-disable-next-line no-await-in-loop
-        const worktree = await ensureWorktree(root, ticket.id);
+        const worktree = await ticketWorktree(ticket);
         // Git may have taken a while; the person could have moved it since.
         const current = db.getTicket(ticket.id);
         if (!current || current.state !== "queued") continue;
@@ -730,7 +761,7 @@ export function createApp({
 
     let worktree: Worktree;
     try {
-      worktree = await ensureWorktree(root, ticket.id);
+      worktree = await ticketWorktree(ticket);
     } catch (cause) {
       note(
         `@${name} could not start: ${
@@ -1341,8 +1372,8 @@ export function createApp({
 
   /**
    * A person's own way off the board. The card, its comments and its runs go
-   * in one step; the worktree and the `zelio/<id>` branch deliberately stay on
-   * disk, because the branch is the only record of what the work did.
+   * in one step; the worktree and its branch deliberately stay on disk,
+   * because the branch is the only record of what the work did.
    */
   app.delete("/api/tickets/:id", (c) => {
     const ticket = db.deleteTicket(c.req.param("id"));
@@ -2076,7 +2107,7 @@ export function createApp({
       if (runs.runningCount() >= maxConcurrentRuns()) {
         return c.json({ error: "all agent slots are busy; queue the ticket instead" }, 409);
       }
-      worktree = await ensureWorktree(root, id);
+      worktree = await ticketWorktree(current);
     }
 
     const moved = db.transition(id, to as State, {

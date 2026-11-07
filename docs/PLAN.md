@@ -231,7 +231,7 @@ The R3 test, and where the board starts driving itself. It lands in slices so ex
 
 #### M3a — Worktree per ticket · done
 
-- Worktree at `.zelio/worktrees/T-12`, branch `zelio/T-12`, created on `queued → in_progress`
+- Worktree at `.zelio/worktrees/T-12`, branch `feat/<title-slug>` (`feat/t-<id>` when the title has nothing git can use; `-2` when another ticket already claimed the slug), created on `queued → in_progress`
 - Idempotent: a restart after blocked/review reuses the same checkout
 - Refuses not-a-repo, no commits, path conflicts and unsafe ids before changing ticket state
 

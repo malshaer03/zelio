@@ -253,7 +253,7 @@ export class RunManager {
    * reported, and the ticket itself is not moved — a stall is the person's call.
    */
   async reconcileOrphans(
-    worktreeFor?: (ticketId: string) => Promise<Worktree>,
+    worktreeFor?: (ticket: Ticket) => Promise<Worktree>,
   ): Promise<RunStatus[]> {
     const adopted: RunStatus[] = [];
     const restarted =
@@ -323,7 +323,7 @@ export class RunManager {
   private async resumeInterrupted(
     ticket: Ticket,
     latest: AgentRunRecord,
-    worktreeFor: (ticketId: string) => Promise<Worktree>,
+    worktreeFor: (ticket: Ticket) => Promise<Worktree>,
   ): Promise<RunStatus | null> {
     const restarted =
       "the server restarted while this ticket was running; the run never reported a status";
@@ -343,7 +343,7 @@ export class RunManager {
 
     let worktree: Worktree;
     try {
-      worktree = await worktreeFor(ticket.id);
+      worktree = await worktreeFor(ticket);
     } catch (cause) {
       this.db.addComment({
         ticket_id: ticket.id,
