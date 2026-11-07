@@ -73,6 +73,23 @@ number inflates. Three rules keep a run in minutes:
   running that one file again. Rerunning the whole suite to "see" costs minutes and
   tells you nothing the first run did not.
 
+## Reachability
+
+A test that mounts a component proves the component works, not that anything
+mounts it: a ⌘J terminal shipped with 400 lines of panel tests and never
+rendered, because `App.tsx` gated it on a capability `useBoard` filled only on
+the tokenless path.
+
+- **Name the mount path.** A panel, dialog, page, or shortcut needs one test that
+  reaches it the way a person does — render `App`, or its route — not a test that
+  renders the component directly. Stub `/api/*`, not the component's props.
+- **Every gate names its value's source.** For each `if` that decides what
+  renders (`capabilities`, `remote`, `offline`, a query param), say where the
+  value is set and which branch leaves it empty. A value filled only on the
+  branch you do not run is a feature that never appears.
+- **No `window.__zelio*` probes in a commit.** If you count keystrokes to find
+  out why something does not appear, report that; do not ship the counter.
+
 ## UI verification
 
 ```bash
