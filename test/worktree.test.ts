@@ -46,19 +46,95 @@ afterEach(() => {
 });
 
 describe("ensureWorktree", () => {
-  it("checks the ticket out on its own branch, at the main checkout's commit", async () => {
+  it("names the branch after the ticket's title in conventional form", async () => {
     const root = repo();
 
-    const tree = await ensureWorktree(root, "T-4f4f27ad");
+    const tree = await ensureWorktree(root, "T-4f4f27ad", {
+      title: "Add a Quick button to the board",
+    });
 
     expect(tree).toEqual({
       path: join(root, ".zelio", "worktrees", "T-4f4f27ad"),
-      branch: "zelio/T-4f4f27ad",
+      branch: "feat/add-a-quick-button-to-the-board",
       created: true,
     });
+    expect(tree.branch).not.toContain("T-4f4f27ad");
     expect(readFileSync(join(tree.path, "README.md"), "utf8")).toBe("a repo\n");
-    expect(git(tree.path, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("zelio/T-4f4f27ad");
+    expect(git(tree.path, "branch", "--show-current").trim()).toBe(tree.branch);
     expect(git(tree.path, "rev-parse", "HEAD")).toBe(git(root, "rev-parse", "HEAD"));
+  });
+
+  it("falls back to the ticket id when the title has no usable characters", async () => {
+    const root = repo();
+
+    const tree = await ensureWorktree(root, "T-4f4f27ad", { title: "🎉 ???" });
+
+    expect(tree.branch).toBe("feat/t-4f4f27ad");
+    expect(git(tree.path, "branch", "--show-current").trim()).toBe(tree.branch);
+  });
+
+  it("keeps its branch when the title changes between two starts", async () => {
+    const root = repo();
+    const first = await ensureWorktree(root, "T-4f4f27ad", {
+      title: "Add a Quick button to the board",
+    });
+
+    const again = await ensureWorktree(root, "T-4f4f27ad", {
+      title: "Add a command palette instead",
+    });
+
+    expect(again.created).toBe(false);
+    expect(again.branch).toBe(first.branch);
+    expect(git(again.path, "branch", "--show-current").trim()).toBe(first.branch);
+    expect(git(root, "branch", "--list", "feat/*").trim().split("\n")).toHaveLength(1);
+  });
+
+  it("keeps the ticket's branch after its checkout is removed and its title edited", async () => {
+    const root = repo();
+    const first = await ensureWorktree(root, "T-4f4f27ad", {
+      title: "Add a Quick button to the board",
+    });
+    git(root, "worktree", "remove", "--force", first.path);
+
+    const again = await ensureWorktree(root, "T-4f4f27ad", {
+      title: "Add a command palette instead",
+    });
+
+    expect(again.created).toBe(true);
+    expect(again.branch).toBe(first.branch);
+    expect(git(root, "branch", "--list", "feat/*").trim().split("\n")).toHaveLength(1);
+  });
+
+  it("gives two tickets with the same title a branch each", async () => {
+    const root = repo();
+    const title = "Add a Quick button to the board";
+
+    const first = await ensureWorktree(root, "T-4f4f27ad", { title });
+    const second = await ensureWorktree(root, "T-1a2b3c4d", { title });
+
+    expect(first.branch).toBe("feat/add-a-quick-button-to-the-board");
+    expect(second.branch).toBe("feat/add-a-quick-button-to-the-board-2");
+    expect(git(second.path, "branch", "--show-current").trim()).toBe(second.branch);
+  });
+
+  it("keeps a checkout that an older board put on zelio/T-<id>", async () => {
+    const root = repo();
+    const path = join(root, ".zelio", "worktrees", "T-4f4f27ad");
+    git(root, "worktree", "add", path, "-b", "zelio/T-4f4f27ad", "main");
+
+    const tree = await ensureWorktree(root, "T-4f4f27ad", { title: "Add a Quick button" });
+
+    expect(tree).toEqual({ path, branch: "zelio/T-4f4f27ad", created: false });
+  });
+
+  it("re-attaches a legacy branch whose checkout was removed", async () => {
+    const root = repo();
+    git(root, "branch", "zelio/T-4f4f27ad", "main");
+
+    const tree = await ensureWorktree(root, "T-4f4f27ad", { title: "Add a Quick button" });
+
+    expect(tree.branch).toBe("zelio/T-4f4f27ad");
+    expect(git(tree.path, "branch", "--show-current").trim()).toBe("zelio/T-4f4f27ad");
   });
 
   it("starts from main, not from the branch currently checked out", async () => {
@@ -69,7 +145,7 @@ describe("ensureWorktree", () => {
     git(root, "add", ".");
     git(root, "commit", "-qm", "feat: unmerged work");
 
-    const tree = await ensureWorktree(root, "T-4f4f27ad");
+    const tree = await ensureWorktree(root, "T-4f4f27ad", { title: "Add a Quick button" });
 
     expect(git(tree.path, "rev-parse", "HEAD").trim()).toBe(base);
     expect(existsSync(join(tree.path, "unmerged.txt"))).toBe(false);
@@ -77,10 +153,10 @@ describe("ensureWorktree", () => {
 
   it("hands back the same checkout instead of a second one", async () => {
     const root = repo();
-    const first = await ensureWorktree(root, "T-4f4f27ad");
+    const first = await ensureWorktree(root, "T-4f4f27ad", { title: "Add a Quick button" });
     writeFileSync(join(first.path, "notes.txt"), "work in progress\n");
 
-    const again = await ensureWorktree(root, "T-4f4f27ad");
+    const again = await ensureWorktree(root, "T-4f4f27ad", { title: "Add a Quick button" });
 
     expect(again.created).toBe(false);
     expect(again.path).toBe(first.path);
@@ -90,17 +166,17 @@ describe("ensureWorktree", () => {
 
   it("re-attaches the branch when the checkout was removed but the branch kept", async () => {
     const root = repo();
-    const first = await ensureWorktree(root, "T-4f4f27ad");
+    const first = await ensureWorktree(root, "T-4f4f27ad", { title: "Add a Quick button" });
     git(root, "worktree", "remove", "--force", first.path);
     expect(existsSync(first.path)).toBe(false);
 
-    const again = await ensureWorktree(root, "T-4f4f27ad");
+    const again = await ensureWorktree(root, "T-4f4f27ad", { title: "Add a Quick button" });
 
     expect(again.created).toBe(true);
     expect(existsSync(join(again.path, "README.md"))).toBe(true);
     // Not `-b` again: one branch per ticket, or `git branch` would collect them.
-    expect(git(root, "branch", "--list", "zelio/T-4f4f27ad")).toContain("zelio/T-4f4f27ad");
-    expect(git(root, "branch", "--list", "zelio/*").trim().split("\n")).toHaveLength(1);
+    expect(again.branch).toBe(first.branch);
+    expect(git(root, "branch", "--list", "feat/*").trim().split("\n")).toHaveLength(1);
   });
 
   it("refuses a checkout path it did not create", async () => {
@@ -136,14 +212,14 @@ describe("ensureWorktree", () => {
 describe("removeWorktree", () => {
   it("drops the checkout and its registration but keeps the branch", async () => {
     const root = repo();
-    const tree = await ensureWorktree(root, "T-4f4f27ad");
+    const tree = await ensureWorktree(root, "T-4f4f27ad", { title: "Add a Quick button" });
 
     expect(await removeWorktree(root, "T-4f4f27ad")).toBe(true);
 
     expect(existsSync(tree.path)).toBe(false);
     expect(git(root, "worktree", "list", "--porcelain")).not.toContain(tree.path);
     // The branch is the record of what landed, so it outlives the checkout.
-    expect(git(root, "branch", "--list", "zelio/T-4f4f27ad")).toContain("zelio/T-4f4f27ad");
+    expect(git(root, "branch", "--list", tree.branch)).toContain(tree.branch);
   });
 
   it("is a no-op when the ticket has no checkout", async () => {
