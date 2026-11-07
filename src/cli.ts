@@ -22,7 +22,7 @@ import { createBoardRelay } from "./cloud/relay.js";
 import { readHead } from "./repo/index.js";
 import { reviewRunWithManager } from "./run/retro.js";
 import { ZelioDb } from "./db/db.js";
-import { summariseTurns } from "./metrics.js";
+import { summariseRuns, summariseTurns, type RunSummary } from "./metrics.js";
 import { createApp } from "./server/app.js";
 import { loadOrCreateToken } from "./server/auth.js";
 import { seedDemoBoard } from "./server/demo.js";
@@ -209,6 +209,23 @@ async function resetCommand(argv: string[]): Promise<number> {
 const line = (label: string, value: string) => console.log(`  ${label.padEnd(22)}${value}`);
 
 /**
+ * The ticket-run half of the same question. Counts come from the runs' own
+ * event streams: the trace on a card is capped at twelve rows and would
+ * describe a thirty-call run as a twelve-call one.
+ */
+function runLines(runs: RunSummary): void {
+  console.log("");
+  line("ticket runs", `${runs.count} · ${runs.completed} completed · ${runs.stalled} stalled`);
+  line("time to finish (p50)", `${(runs.p50Ms / 1000).toFixed(1)}s`);
+  line("time to finish (p90)", `${(runs.p90Ms / 1000).toFixed(1)}s`);
+  line("turns (avg)", String(runs.avgTurns));
+  line("tool calls (avg)", `${runs.avgToolCalls} · ${runs.avgFailedCalls} failed`);
+  // Old rows have no counters; averaging them as zero would quietly understate
+  // every run that came before them.
+  if (runs.uncounted > 0) line("runs without counters", String(runs.uncounted));
+}
+
+/**
  * Read-only, so it needs no confirmation and no server: the log is in the same
  * database the board uses. It prints p50 and p90 rather than a mean, because one
  * turn that hit a cold map should not be described as "the average turn".
@@ -234,11 +251,23 @@ async function metricsCommand(argv: string[]): Promise<number> {
   try {
     const turns = db.listPlannerTurns(Number.isFinite(limit) ? limit : 200);
     if (json) {
-      console.log(JSON.stringify({ all: summariseTurns(turns), turns }, null, 2));
+      console.log(
+        JSON.stringify(
+          { all: summariseTurns(turns), turns, runs: summariseRuns(db.recentAgentRuns(limit)) },
+          null,
+          2,
+        ),
+      );
       return 0;
     }
+    const runs = summariseRuns(db.recentAgentRuns(Number.isFinite(limit) ? limit : 200));
+    if (turns.length === 0 && runs.count === 0) {
+      console.log("Nothing measured yet.");
+      return 0;
+    }
+    // A board can have runs without planner turns; it should still be readable.
     if (turns.length === 0) {
-      console.log("No planner turns yet.");
+      runLines(runs);
       return 0;
     }
 
@@ -265,6 +294,8 @@ async function metricsCommand(argv: string[]): Promise<number> {
         `${wizard.count} · p50 ${(wizard.p50Ms / 1000).toFixed(1)}s · ${wizard.avgToolCalls} tools`,
       );
     }
+
+    if (runs.count > 0) runLines(runs);
 
     console.log("\n  recent");
     for (const turn of turns.slice(0, 10)) {

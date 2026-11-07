@@ -1,4 +1,4 @@
-import type { PlannerTurn } from "./db/db.js";
+import type { AgentRunRecord, PlannerTurn } from "./db/db.js";
 
 /**
  * What a set of planner turns cost, in aggregate.
@@ -59,5 +59,47 @@ export function summariseTurns(turns: PlannerTurn[]): TurnSummary {
     avgToolCalls: mean(turns.map((turn) => turn.tool_calls)),
     capped: turns.filter((turn) => turn.capped !== null).length,
     avgIndexMs: mean(turns.map((turn) => turn.index_ms)),
+  };
+}
+
+/**
+ * What a set of ticket runs cost, in aggregate.
+ *
+ * The same shape as the planner's summary, because it answers the same
+ * question: how long did a run take, and what did it spend that time on. Turns
+ * and calls come from the run's own counters — the trace on the card is capped
+ * at twelve rows and would understate every long run.
+ */
+export interface RunSummary {
+  count: number;
+  completed: number;
+  stalled: number;
+  failed: number;
+  p50Ms: number;
+  p90Ms: number;
+  avgTurns: number;
+  avgToolCalls: number;
+  avgFailedCalls: number;
+  /** Runs written before the counters existed. Their averages are not zeros. */
+  uncounted: number;
+}
+
+export function summariseRuns(runs: AgentRunRecord[]): RunSummary {
+  const known = runs.filter((run) => run.tool_calls !== null);
+  const durations = runs
+    .map((run) => (run.ended_at ? Date.parse(run.ended_at) - Date.parse(run.started_at) : null))
+    .filter((value): value is number => value !== null && Number.isFinite(value) && value >= 0);
+
+  return {
+    count: runs.length,
+    completed: runs.filter((run) => run.state === "completed").length,
+    stalled: runs.filter((run) => run.state === "stalled").length,
+    failed: runs.filter((run) => run.state === "failed").length,
+    p50Ms: percentile(durations, 0.5),
+    p90Ms: percentile(durations, 0.9),
+    avgTurns: mean(known.map((run) => run.turns ?? 0)),
+    avgToolCalls: mean(known.map((run) => run.tool_calls ?? 0)),
+    avgFailedCalls: mean(known.map((run) => run.failed_calls ?? 0)),
+    uncounted: runs.length - known.length,
   };
 }

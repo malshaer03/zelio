@@ -422,6 +422,18 @@ The dwell throttle matters more here than in the panel: six fast reads would oth
 
 **Open.** Do the batching rules change a real ticket's tool count, or is the model already batching and the rules are just insurance against a bad turn? And now that the developer and the planner share a tool vocabulary, does the developer still need `bash` at all beyond git, the package manager and `gh`?
 
+## 29. A run counts what it did, once
+
+**Decision.** Three counters ride the run row: `turns`, `tool_calls` and `failed_calls`. They come from the event stream — `turn_start` is an `AgentEvent` now — not from the trace, because the trace is capped at twelve rows and would describe a thirty-call run as a twelve-call one. The manager pass reads the total, so its "20 tool calls" signal can fire at last. `zelio metrics` prints the run summary and `/api/metrics` carries it as `runs`. The ticket spawn also passes `--no-context-files`, so the repository's AGENTS.md is in the request once.
+
+**Why the counters.** §24 made planner turns measurable, and every tuning argument since has had a number to beat. Ticket runs had tokens and a diff and nothing else: no way to tell whether a change saved turns or merely moved them, which is why the note for the toolset change had to say "n=1". The retro pass was in the same position and had a signal that could never fire, which is the same problem wearing a different hat.
+
+**Why delete pi's copy of the instructions rather than ours.** A session dump showed the same heading twice in one request: the run manager injects `AGENTS.md` from the board's checkout, and pi reads the worktree's copy as `<project_context>` because the spawn never said not to. The two can disagree, since one is the board's branch and the other the ticket's. Ours wins on placement: it lands before the workflow, and the board rules close the prompt, which is the order the workflow section was written for. `--no-context-files` is one flag, and it is how the planner already runs.
+
+**Not measured yet.** No run has been measured on both sides of this change, so the counters are the precondition rather than the result. The first number to read is a ticket run's `turns (avg)` against `tool calls (avg)` — a run whose turns are close to its calls is not batching, and a run with many failed calls is retrying inside itself.
+
+**Open.** Do failed calls predict a stall well enough to be an input to the breaker, or is that a number that only looks predictive after the fact? And should the time a run spends in `pnpm install` count as the run's cost, given the run is what pays it?
+
 ## Open questions, collected
 
 1. Does the review inbox replace the board as the landing view?

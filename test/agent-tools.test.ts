@@ -74,3 +74,10 @@ describe("the ticket prompt's tool rules", () => {
     expect(CODING_AGENT_PROMPT).toMatch(/re-read/i);
   });
 });
+
+describe("the repository's own instructions", () => {
+  it("are read once: the prompt carries them, so the harness must not add a copy", async () => {
+    const args = await spawnArgs();
+    expect(args).toContain("--no-context-files");
+  });
+});

@@ -174,6 +174,10 @@ export class PiRpcRuntime implements AgentRuntime {
         "--no-extensions",
         "--no-skills",
         "--no-prompt-templates",
+        // The prompt carries the repository's instructions already (the run
+        // manager injects them). Without this, pi reads the worktree's copy as
+        // well and every request ships the same file twice.
+        "--no-context-files",
         "--tools",
         TICKET_TOOLS,
         "--system-prompt",
@@ -274,6 +278,8 @@ export class PiRpcRuntime implements AgentRuntime {
         ) {
           push({ type: "text", text: record.assistantMessageEvent.delta ?? "" });
         }
+
+        if (record.type === "turn_start") push({ type: "turn" });
 
         if (record.type === "tool_execution_start" && record.toolName) {
           push({

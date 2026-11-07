@@ -8,6 +8,12 @@ export type AgentEvent =
   | { type: "tool_output"; tool: string; text: string }
   | { type: "tool_end"; tool: string; isError: boolean }
   /**
+   * A turn began: one model call and the tool calls it asked for. Emitted so a
+   * run can count its own turns; the trace only holds twelve rows, and a run
+   * that made thirty calls looks exactly like one that made twelve without it.
+   */
+  | { type: "turn" }
+  /**
    * What one completed message cost, as the harness reported it. A run with no
    * usage records no event at all; nothing is estimated from prompt size. The
    * cost is null when the harness reported tokens without a price.
@@ -106,6 +112,13 @@ export interface RunStatus {
   tail?: string[];
   /** The bounded trace of tool calls, newest last. Ephemeral, like the run. */
   actions?: AgentAction[];
+  /**
+   * The run's own totals, which the trace cannot answer once it fills: how many
+   * model turns, how many tool calls, and how many of those failed.
+   */
+  toolCalls?: number;
+  failedCalls?: number;
+  turns?: number;
   error?: string | null;
   /**
    * Usage the harness has reported so far, refreshed while the run is in
