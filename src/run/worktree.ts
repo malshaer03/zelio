@@ -14,10 +14,10 @@ import { promisify } from "node:util";
  * Creation happens once and is idempotent: a re-start after `blocked` or
  * `review`, and a start after a cancel, all reuse what is already there.
  *
- * Removal happens when the ticket is merged, not when it is done being worked
- * on: until then the checkout is the review surface. Removing it takes the
- * directory and the registration, never the branch — `zelio/T-12` is the record
- * of what landed.
+ * Removal happens when the ticket leaves the board — moved to `done` or deleted.
+ * Until then the checkout is the review surface. Retirement takes the directory
+ * and the registration, and the branch on `origin`, but never the local branch:
+ * `zelio/T-12` is the record of what the ticket did, and it outlives both.
  */
 
 export type WorktreeFailure = "not-a-repo" | "no-commits" | "path-conflict" | "git";
@@ -156,10 +156,10 @@ export async function ensureWorktree(root: string, ticketId: string): Promise<Wo
 }
 
 /**
- * Drops the ticket's checkout once its pull request is merged. The branch
- * survives on purpose: `git log zelio/T-12` still answers what the ticket did.
- * A checkout that is already gone, or one git refuses to remove, is not worth
- * failing a background pass over.
+ * Drops the ticket's checkout. The branch survives on purpose: `git log
+ * zelio/T-12` still answers what the ticket did. A checkout that is already
+ * gone, or one git refuses to remove, is not worth failing a background pass
+ * over.
  */
 export async function removeWorktree(root: string, ticketId: string): Promise<boolean> {
   const id = safeId(ticketId);
@@ -177,4 +177,42 @@ export async function removeWorktree(root: string, ticketId: string): Promise<bo
   } catch {
     return false;
   }
+}
+
+/**
+ * The ticket's branch on `origin`, if the repository has that remote at all.
+ * A branch that was never pushed, a repo with no `origin`, and a remote that
+ * refuses the delete are all the same answer: nothing to clean up here. This
+ * runs after the card has already moved, so a missing remote must never turn
+ * into an error the person has to read.
+ */
+async function deleteRemoteBranch(root: string, ticketId: string): Promise<boolean> {
+  const branch = worktreeBranch(ticketId);
+  try {
+    const remotes = await git(root, ["remote"]);
+    if (!remotes.split(/\s+/).includes("origin")) return false;
+    await git(root, ["push", "origin", "--delete", branch]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Retires a ticket's checkout and its branch on origin. `done` and `delete` are
+ * the two ways a ticket leaves the board, and neither may leave a checkout
+ * under `.zelio/worktrees` or a `zelio/<id>` ref on the remote.
+ *
+ * The local branch stays on purpose: it is the record of what the ticket did,
+ * and nothing about reading it needs a remote. Every step is best-effort,
+ * because a repo with no `origin` and a checkout removed by hand are normal
+ * states, not failures — the card has already moved either way.
+ */
+export async function retireWorktree(
+  root: string,
+  ticketId: string,
+): Promise<{ removed: boolean; branchDeleted: boolean }> {
+  const removed = await removeWorktree(root, ticketId).catch(() => false);
+  const branchDeleted = await deleteRemoteBranch(root, ticketId).catch(() => false);
+  return { removed, branchDeleted };
 }

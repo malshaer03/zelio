@@ -82,7 +82,7 @@ import {
   normaliseWorkflow,
   type WorkflowStage,
 } from "../run/workflow.js";
-import { WorktreeError, ensureWorktree, type Worktree } from "../run/worktree.js";
+import { WorktreeError, ensureWorktree, retireWorktree, type Worktree } from "../run/worktree.js";
 import { MAX_AUDIO_BYTES, VoiceError, createVoice, type Voice } from "../voice/index.js";
 import { createAuth, type AuthEnv } from "./auth.js";
 import { createIdempotency } from "./idempotency.js";
@@ -1341,12 +1341,16 @@ export function createApp({
 
   /**
    * A person's own way off the board. The card, its comments and its runs go
-   * in one step; the worktree and the `zelio/<id>` branch deliberately stay on
-   * disk, because the branch is the only record of what the work did.
+   * in one step, and the checkout and the branch on origin go with them. The
+   * local `zelio/<id>` branch deliberately stays: it is the only record left of
+   * what the work did. A repo with no `origin`, or a checkout already removed
+   * by hand, is not an error — the card is gone either way.
    */
-  app.delete("/api/tickets/:id", (c) => {
-    const ticket = db.deleteTicket(c.req.param("id"));
+  app.delete("/api/tickets/:id", async (c) => {
+    const id = c.req.param("id");
+    const ticket = db.deleteTicket(id);
     if (!ticket) return c.json({ error: "no such ticket" }, 404);
+    await retireWorktree(root, id).catch(() => null);
     return c.json({ ticket });
   });
 
@@ -2087,9 +2091,13 @@ export function createApp({
 
     // Cancel is a board action, so it also stops the process behind it. Review
     // and blocked mean the agent has said what happened, so its process stops
-    // too; the worktree is kept either way.
+    // too; the worktree and the branch on origin are kept for both, because the
+    // ticket may still be sent back to work.
     if (to === "cancelled") runs.cancel(id);
     else if (to === "review" || to === "blocked") runs.settle(id);
+    // `done` is the ticket leaving the board, so its checkout and its branch on
+    // origin go with it. The local branch stays as the record of the work.
+    if (to === "done") await retireWorktree(root, id).catch(() => null);
     const run = to === "in_progress" && worktree ? runs.start(moved, worktree) : null;
     if (to === "queued") await scheduleTickets();
     return c.json({ ticket: db.getTicket(id) ?? moved, worktree, run });
