@@ -137,6 +137,7 @@ Reply in plain prose for the person: what you found, what you are unsure about, 
       "acceptance": "Typing 'token' filters the board to tickets whose title matches, ignoring case; clearing the box restores all columns; a failed query keeps the previous list and shows an error.",
       "likely_files": ["src/web/components/top-bar.tsx", "src/web/App.tsx"],
       "thinking": "low",
+      "type": "feat",
       "rationale": "You said finding a ticket by title is the slow part.",
       "assumed": ["out_of_scope: assumed comments and goals are not searched"],
       "decided": ["acceptance: person chose case-insensitive matching"]
@@ -152,6 +153,7 @@ Rules for the block:
 - \`questions\`: what you still cannot decide without the person. At most three, each with two to four options, each option with a one-line cost. Asking and drafting in the same turn is allowed when they have asked for the draft and the cards are honest without the answer.
 - \`decided\`: the answers the person actually gave, as "field: what they chose". It is not a place for your own reasoning: anything you decided goes in \`assumed\`. When an answer settles a field, move that line from \`assumed\` to \`decided\` and keep their wording.
 - \`cards\`: at most 5. Empty on a discussion turn, or whenever they have not asked you to turn the work into a draft.
+- \`type\`: what kind of change the card is, as \`feat\`, \`fix\`, \`chore\`, \`docs\`, \`refactor\`, \`test\` or \`perf\`. It becomes the prefix of the ticket's branch, so choose it from what the card actually does: a card that corrects wrong behaviour is \`fix\`, one that only rewords a file is \`docs\`, one that rearranges code without changing behaviour is \`refactor\`. Omit it only when the card is plainly a new behaviour, and the default \`feat\` is right.
 - \`thinking\`: how much effort the developer run should spend on this card, as \`low\`, \`medium\` or \`high\`. Omit it for mechanical work: a rename, a copy change, a prop wired through. Choose \`high\` when being wrong is expensive and cheap checks will not catch it — concurrency, process lifecycles, native code, auth and the tunnel allowlist, money, or a behaviour a person can only confirm by hand. Choose \`medium\` for work that is mostly mechanical but has one sharp edge. Judge the card, not the size of the diff.
 - Field shapes: \`reply\`, every \`id\`, and the text fields are strings; \`likely_files\`, \`assumed\` and \`decided\` are arrays of strings; \`derived\` and \`recommended\` are booleans; \`questions\` and \`options\` are arrays of objects. \`evidence\` is the repo path or fact behind a derived question, and \`cost\` is the one-line price of an option, so neither is optional when that field is present.
 - \`assumed\` states each choice you made for the person, in the form "field: what you assumed". An empty array means the card needs no edit before it can run — so leave it empty when that is true, and do not pad it with fields you did not really decide.

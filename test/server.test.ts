@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
 import type { AgentEvent, AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
+import { worktreeBranch } from "../src/run/worktree.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken, loadOrCreateToken } from "../src/server/auth.js";
 
@@ -452,9 +453,10 @@ describe("starting a ticket", () => {
     expect(body.ticket.state).toBe("in_progress");
     expect(body.worktree).toEqual({
       path: join(repoRoot, ".zelio", "worktrees", ticket.id),
-      branch: `zelio/${ticket.id}`,
+      branch: worktreeBranch(ticket.id, ticket),
       created: true,
     });
+    expect(body.worktree.branch.startsWith("feat/")).toBe(true);
     expect(existsSync(join(body.worktree.path, "README.md"))).toBe(true);
   });
 
@@ -564,14 +566,11 @@ describe("deleting a ticket", () => {
     expect(removed.status).toBe(200);
     expect(db.getTicket(ticket.id)).toBeNull();
     expect(existsSync(join(repoRoot, ".zelio", "worktrees", ticket.id))).toBe(true);
-    const branches = execFileSync(
-      "git",
-      ["-C", repoRoot, "branch", "--list", `zelio/${ticket.id}`],
-      {
-        encoding: "utf8",
-      },
-    );
-    expect(branches).toContain(`zelio/${ticket.id}`);
+    const branch = worktreeBranch(ticket.id, ticket);
+    const branches = execFileSync("git", ["-C", repoRoot, "branch", "--list", branch], {
+      encoding: "utf8",
+    });
+    expect(branches).toContain(branch);
   });
 
   it("gives a deleted ticket's old run token nothing to claim", async () => {

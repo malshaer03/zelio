@@ -1,4 +1,5 @@
 import type { AgentAction } from "../run/types.js";
+import type { ChangeType } from "../run/change-type.js";
 import type { ThinkingLevel } from "../run/thinking.js";
 
 export interface DraftCard {
@@ -21,6 +22,13 @@ export interface DraftCard {
    * Absent means the developer profile's own level.
    */
   thinking?: ThinkingLevel;
+  /**
+   * What kind of change the card is: `feat`, `fix`, `chore`, `docs`,
+   * `refactor`, `test` or `perf`. It is the prefix of the ticket's branch, so a
+   * card that is really a fix does not land on a `feat/` branch. Absent means
+   * `feat`, which is what an unlabelled card is assumed to be.
+   */
+  type?: ChangeType;
   /** "field: what I assumed" — the things this card makes the person decide. */
   assumed: string[];
   /** "field: what the person chose" — answers, not guesses. Never mixed with `assumed`. */

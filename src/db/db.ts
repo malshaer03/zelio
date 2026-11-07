@@ -19,6 +19,7 @@ import {
   DEFAULT_PLANNER_THINKING,
   type BoardSettings,
 } from "../run/settings.js";
+import { parseChangeType, type ChangeType } from "../run/change-type.js";
 import { parseThinkingLevel, type ThinkingLevel } from "../run/thinking.js";
 import {
   emptyWorkflow,
@@ -55,6 +56,13 @@ export interface Ticket extends SpecFields {
    * does not.
    */
   thinking?: ThinkingLevel | null;
+  /**
+   * The kind of change this ticket is, and the prefix its branch gets. The
+   * planner picks it per card and the person can correct it before confirming;
+   * a ticket from a board that predates the column has no type and starts on
+   * the default one rather than on no branch at all.
+   */
+  type?: ChangeType | null;
   blocker_kind: "decision" | "needs_human" | null;
   blocker_reason: string | null;
   blocker_unblock: string | null;
@@ -431,6 +439,7 @@ function toTicket(row: Row): Ticket {
     state: String(row.state) as State,
     profile: row.profile === null ? null : String(row.profile),
     thinking: parseThinkingLevel(row.thinking === null ? null : String(row.thinking)) ?? null,
+    type: parseChangeType(row.type === null || row.type === undefined ? null : String(row.type)),
     blocker_kind: (row.blocker_kind ?? null) as Ticket["blocker_kind"],
     blocker_reason: row.blocker_reason === null ? null : String(row.blocker_reason),
     blocker_unblock: row.blocker_unblock === null ? null : String(row.blocker_unblock),
@@ -551,6 +560,8 @@ export interface NewTicket {
   state?: State;
   profile?: string | null;
   thinking?: ThinkingLevel | null;
+  /** The card's kind, which becomes the ticket branch's prefix. */
+  type?: ChangeType | null;
   /** A quick ticket may be parked in Todo until its spec is complete. */
   quick?: boolean;
 }
@@ -596,6 +607,7 @@ export class ZelioDb {
     this.ensureColumn("tickets", "thinking", "TEXT");
     this.ensureColumn("tickets", "prepare_error", "TEXT");
     this.ensureColumn("tickets", "pr_url", "TEXT");
+    this.ensureColumn("tickets", "type", "TEXT");
     this.ensureColumn("conversations", "summary", "TEXT");
     this.ensureColumn("conversations", "summary_from", "TEXT");
     this.ensureColumn("conversations", "kind", "TEXT NOT NULL DEFAULT 'panel'");
@@ -786,6 +798,7 @@ export class ZelioDb {
     const now = new Date().toISOString();
     const state = input.state ?? "proposed";
     const thinking = parseThinkingLevel(input.thinking ?? null) ?? null;
+    const type = parseChangeType(input.type ?? null) ?? null;
     const ticket: Ticket = {
       id: `T-${randomUUID().slice(0, 8)}`,
       title: input.title,
@@ -797,6 +810,7 @@ export class ZelioDb {
       state,
       profile: input.profile ?? null,
       thinking,
+      type,
       blocker_kind: null,
       blocker_reason: null,
       blocker_unblock: null,
@@ -811,9 +825,9 @@ export class ZelioDb {
     this.db
       .prepare(
         `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, attachments,
-           state, profile, thinking, blocker_kind, blocker_reason, blocker_unblock, quick,
+           state, profile, thinking, type, blocker_kind, blocker_reason, blocker_unblock, quick,
            prepare_error, created_at, updated_at, confirmed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         ticket.id,
@@ -826,6 +840,7 @@ export class ZelioDb {
         ticket.state,
         ticket.profile,
         thinking,
+        type,
         null,
         null,
         null,

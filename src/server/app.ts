@@ -57,6 +57,7 @@ import {
   type RetryPolicy,
   type RunJob,
 } from "../run/manager.js";
+import { parseChangeType } from "../run/change-type.js";
 import { MergeWatcher } from "../run/merge-watch.js";
 import { parseUnifiedDiff } from "../run/diff.js";
 import { pullRequestUrlIn } from "../run/pull-request.js";
@@ -482,7 +483,10 @@ export function createApp({
   // say so rather than leave them looking busy. This runs before the first
   // client connects, and the worktree may have to be recreated on disk, so it
   // completes on its own rather than holding up the server.
-  void runs.reconcileOrphans((ticketId) => ensureWorktree(root, ticketId));
+  void runs.reconcileOrphans((ticketId) => {
+    const ticket = db.getTicket(ticketId);
+    return ensureWorktree(root, ticketId, { title: ticket?.title, type: ticket?.type });
+  });
 
   // Observing a merge is not running anything: the card is in `review`, no
   // process is alive, and the only question is whether GitHub finished the
@@ -505,7 +509,10 @@ export function createApp({
 
       let worktree: Worktree;
       try {
-        worktree = await ensureWorktree(root, ticket.id);
+        worktree = await ensureWorktree(root, ticket.id, {
+          title: ticket.title,
+          type: ticket.type,
+        });
       } catch {
         return null;
       }
@@ -554,6 +561,7 @@ export function createApp({
       assumed: [],
       decided: [],
       ...(ticket.thinking ? { thinking: ticket.thinking } : {}),
+      ...(ticket.type ? { type: ticket.type } : {}),
     };
   }
 
@@ -652,7 +660,10 @@ export function createApp({
         // Slots are filled in board order; parallel checkout creation would make
         // the order depend on git timing instead.
         // oxlint-disable-next-line no-await-in-loop
-        const worktree = await ensureWorktree(root, ticket.id);
+        const worktree = await ensureWorktree(root, ticket.id, {
+          title: ticket.title,
+          type: ticket.type,
+        });
         // Git may have taken a while; the person could have moved it since.
         const current = db.getTicket(ticket.id);
         if (!current || current.state !== "queued") continue;
@@ -730,7 +741,7 @@ export function createApp({
 
     let worktree: Worktree;
     try {
-      worktree = await ensureWorktree(root, ticket.id);
+      worktree = await ensureWorktree(root, ticket.id, { title: ticket.title, type: ticket.type });
     } catch (cause) {
       note(
         `@${name} could not start: ${
@@ -1341,7 +1352,7 @@ export function createApp({
 
   /**
    * A person's own way off the board. The card, its comments and its runs go
-   * in one step; the worktree and the `zelio/<id>` branch deliberately stay on
+   * in one step; the worktree and the ticket's branch deliberately stay on
    * disk, because the branch is the only record of what the work did.
    */
   app.delete("/api/tickets/:id", (c) => {
@@ -1539,6 +1550,9 @@ export function createApp({
         : [],
       quick: body.quick === true,
       thinking: asThinking(body.thinking) ?? null,
+      // An unknown or missing type is not a refusal: the card still runs, on
+      // the default prefix. The branch refuses malformed names later.
+      type: parseChangeType(body.type),
     });
     return c.json({ ticket }, 201);
   });
@@ -2076,7 +2090,7 @@ export function createApp({
       if (runs.runningCount() >= maxConcurrentRuns()) {
         return c.json({ error: "all agent slots are busy; queue the ticket instead" }, 409);
       }
-      worktree = await ensureWorktree(root, id);
+      worktree = await ensureWorktree(root, id, { title: current.title, type: current.type });
     }
 
     const moved = db.transition(id, to as State, {

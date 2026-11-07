@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 
 import { absoluteAttachments, type AttachmentImage } from "../attachments.js";
 import { actionDetail, finishAction, startAction, toolResultText } from "../run/actions.js";
+import { changeTypeOf } from "../run/change-type.js";
 import {
   resolveThinkingLevel,
   parseThinkingLevel,
@@ -541,6 +542,7 @@ export function renderDraft(plan: Plan): string {
             ]
           : []),
         `  likely_files: ${card.likely_files.join(", ") || "none yet"}`,
+        `  type: ${card.type ?? "feat"}`,
         `  thinking: ${card.thinking ?? "default"}`,
         `  assumed: ${card.assumed.map(oneLine).join("; ") || "none"}`,
         `  decided: ${card.decided.map(oneLine).join("; ") || "none"}`,
@@ -1197,6 +1199,7 @@ export function normaliseQuestions(value: unknown): PlanningQuestion[] {
 
 export function normaliseCard(card: Partial<DraftCard>): DraftCard {
   const thinking = parseThinkingLevel(typeof card.thinking === "string" ? card.thinking : null);
+  const type = changeTypeOf(card.type);
   return {
     // Empty here is normal: the server hands out ids, the model only echoes them.
     id: String(card.id ?? "").trim(),
@@ -1209,6 +1212,7 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
     assumed: asStrings(card.assumed),
     decided: asStrings(card.decided),
     ...(thinking ? { thinking } : {}),
+    type,
   };
 }
 
