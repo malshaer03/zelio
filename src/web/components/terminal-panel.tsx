@@ -51,15 +51,10 @@ export function useTerminalShortcut(toggle: () => void): void {
   latest.current = toggle;
 
   useEffect(() => {
-    (window as unknown as Record<string, number>).__zelioShortcut = 1;
     const onKey = (event: KeyboardEvent) => {
-      (window as unknown as Record<string, number>).__zelioKeys =
-        ((window as unknown as Record<string, number>).__zelioKeys ?? 0) + 1;
       if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (event.key.toLowerCase() !== "j") return;
       event.preventDefault();
-      (window as unknown as Record<string, number>).__zelioToggles =
-        ((window as unknown as Record<string, number>).__zelioToggles ?? 0) + 1;
       latest.current();
     };
     window.addEventListener("keydown", onKey);

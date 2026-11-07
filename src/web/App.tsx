@@ -488,12 +488,6 @@ export function App() {
     setPlan(conversation.plan);
   };
 
-  (window as unknown as Record<string, unknown>).__zelioGate = {
-    remote,
-    caps: capabilities,
-    open: terminalOpen,
-  };
-
   const selectedTicket = tickets.find((ticket) => ticket.id === selectedTicketId) ?? null;
 
   /**

@@ -171,14 +171,14 @@ export function useBoard(token: string) {
 
   loadRef.current = loadSnapshot;
 
-  // One session probe. A local tab with a token skips it; a phone without one
-  // learns whether its cookie is a tunnel session before any board request.
+  // One session probe, for both kinds of tab. A phone learns whether its
+  // cookie is a tunnel session before any board request; a local tab learns
+  // the capabilities it may render from. The token path cannot skip the
+  // question: the terminal panel is one of those capabilities, and a local
+  // tab always holds a token.
   useEffect(() => {
-    if (token) {
-      setRemote(false);
-      return;
-    }
     let cancelled = false;
+    if (token) setRemote(false);
     api
       .me()
       .then((me) => {
@@ -188,13 +188,17 @@ export function useBoard(token: string) {
           setRemote(true);
           setUnauthorized(false);
           setRevoked(false);
-        } else {
+        } else if (!token) {
+          // A tokenless tab has not passed the TokenGate; a local tab with a
+          // token already has.
           setRemote(false);
           setUnauthorized(true);
         }
       })
       .catch((cause: unknown) => {
         if (cancelled) return;
+        // A local tab's board reads already report a dead server.
+        if (token) return;
         setRemote(false);
         if (cause instanceof BoardError && cause.status === 401) {
           setUnauthorized(true);
