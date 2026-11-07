@@ -122,6 +122,15 @@ export interface AgentRunRecord {
    */
   cost: number | null;
   /**
+   * How much work the run took, counted from its event stream: model turns,
+   * tool calls, and the calls that failed. The trace the board renders is
+   * capped at twelve rows, so these are the only honest answer to "how many
+   * calls did it make". Null on a row written before the counters existed.
+   */
+  turns: number | null;
+  tool_calls: number | null;
+  failed_calls: number | null;
+  /**
    * The stage workflow this run started with, if one was configured. Snapshot,
    * not a join: editing the workflow later must not rewrite what an earlier run
    * was told.
@@ -256,7 +265,10 @@ const MIGRATIONS: readonly string[] = [
     error       TEXT,
     input_tokens  INTEGER,
     output_tokens INTEGER,
-    cost          REAL
+    cost          REAL,
+    turns         INTEGER,
+    tool_calls    INTEGER,
+    failed_calls  INTEGER
   );
 
   CREATE INDEX IF NOT EXISTS idx_agent_runs_ticket
@@ -485,6 +497,11 @@ function toAgentRun(row: Row): AgentRunRecord {
         ? null
         : Number(row.output_tokens),
     cost: row.cost === null || row.cost === undefined ? null : Number(row.cost),
+    turns: row.turns === null || row.turns === undefined ? null : Number(row.turns),
+    tool_calls:
+      row.tool_calls === null || row.tool_calls === undefined ? null : Number(row.tool_calls),
+    failed_calls:
+      row.failed_calls === null || row.failed_calls === undefined ? null : Number(row.failed_calls),
     attempt: Number(row.attempt) || 1,
     workflow_stage: parseWorkflowStage(row.workflow_stage),
     workflow: parseWorkflow(row.workflow),
@@ -607,6 +624,9 @@ export class ZelioDb {
     this.ensureColumn("agent_runs", "session_id", "TEXT");
     this.ensureColumn("agent_runs", "resume_count", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("agent_runs", "profile", "TEXT");
+    this.ensureColumn("agent_runs", "turns", "INTEGER");
+    this.ensureColumn("agent_runs", "tool_calls", "INTEGER");
+    this.ensureColumn("agent_runs", "failed_calls", "INTEGER");
     this.ensureColumn("agent_runs", "workflow_stage", "TEXT");
     this.ensureColumn("agent_runs", "workflow", "TEXT");
     this.ensureColumn("planner_turns", "tool_budget", "INTEGER NOT NULL DEFAULT 0");
@@ -1222,6 +1242,9 @@ export class ZelioDb {
       input_tokens: null,
       output_tokens: null,
       cost: null,
+      turns: null,
+      tool_calls: null,
+      failed_calls: null,
       workflow_stage: workflow ? (snapshot?.stage ?? null) : null,
       workflow,
       session_id: session.id ?? null,
@@ -1272,12 +1295,16 @@ export class ZelioDb {
       input_tokens?: number | null;
       output_tokens?: number | null;
       cost?: number | null;
+      turns?: number | null;
+      tool_calls?: number | null;
+      failed_calls?: number | null;
     },
   ): AgentRunRecord | null {
     this.db
       .prepare(
         `UPDATE agent_runs SET state = ?, ended_at = ?, exit_code = ?, git_status = ?,
-           git_diff = ?, error = ?, input_tokens = ?, output_tokens = ?, cost = ? WHERE id = ?`,
+           git_diff = ?, error = ?, input_tokens = ?, output_tokens = ?, cost = ?,
+           turns = ?, tool_calls = ?, failed_calls = ? WHERE id = ?`,
       )
       .run(
         input.state,
@@ -1289,6 +1316,9 @@ export class ZelioDb {
         input.input_tokens ?? null,
         input.output_tokens ?? null,
         input.cost ?? null,
+        input.turns ?? null,
+        input.tool_calls ?? null,
+        input.failed_calls ?? null,
         id,
       );
     return this.getAgentRun(id);
@@ -1345,6 +1375,20 @@ export class ZelioDb {
    * opening it; asking per ticket would be a request per card, and a card wants
    * the answer before anyone clicks it.
    */
+  /**
+   * The most recent runs that finished, newest first. Planner turns have had a
+   * readout since §24; this is the same question asked of ticket runs, which is
+   * where the turns and tool calls actually are.
+   */
+  recentAgentRuns(limit = 200): AgentRunRecord[] {
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM agent_runs WHERE state != 'running' ORDER BY started_at DESC, rowid DESC LIMIT ?",
+      )
+      .all(limit) as Row[];
+    return rows.map((row) => toAgentRun(row));
+  }
+
   latestAgentRuns(): Record<string, AgentRunRecord> {
     const rows = this.db
       .prepare(

@@ -91,6 +91,14 @@ interface ActiveRun {
   outputTimer?: NodeJS.Timeout;
   /** The bounded trace of tool calls, already shaped for the board. */
   actions: AgentAction[];
+  /**
+   * The run's own totals. The trace above is capped at twelve rows, so these
+   * are the only place a thirty-call run is still distinguishable from a
+   * twelve-call one — for the manager pass, and for the stored row.
+   */
+  toolCalls: number;
+  failedCalls: number;
+  turns: number;
   /** The tail of the call that is running, kept only to explain a failure. */
   actionOutput: string;
   /** Null until the harness reports usage; zeros are a real report, and a
@@ -515,6 +523,9 @@ export class RunManager {
       output: [],
       partial: "",
       actions: [],
+      toolCalls: 0,
+      failedCalls: 0,
+      turns: 0,
       actionOutput: "",
       tokens: null,
     };
@@ -687,6 +698,7 @@ export class RunManager {
     gitDiff: string | null,
     error: string | null,
     tokens: { input: number; output: number; cost: number | null } | null = null,
+    counts?: { toolCalls: number; failedCalls: number; turns: number },
   ): void {
     this.db.finishAgentRun(runId, {
       state,
@@ -697,6 +709,9 @@ export class RunManager {
       input_tokens: tokens?.input ?? null,
       output_tokens: tokens?.output ?? null,
       cost: tokens?.cost ?? null,
+      turns: counts?.turns ?? null,
+      tool_calls: counts?.toolCalls ?? null,
+      failed_calls: counts?.failedCalls ?? null,
     });
   }
 
@@ -711,9 +726,10 @@ export class RunManager {
     attempt: number,
     actions: AgentAction[],
     durationMs: number,
+    toolCalls: number,
   ): void {
     if (!this.retro) return;
-    const signals = wasteSignals(actions, durationMs);
+    const signals = wasteSignals(actions, durationMs, toolCalls);
     if (signals.length === 0) return;
 
     const record = this.db.latestAgentRun(ticketId);
@@ -787,11 +803,13 @@ export class RunManager {
             label: event.label,
             detail: actionDetail(event.tool, event.args),
           });
+          active.toolCalls += 1;
           active.actionOutput = "";
           this.update(ticketId, active, {
             label: event.label,
             tool: event.tool,
             actions: active.actions,
+            toolCalls: active.toolCalls,
           });
         } else if (event.type === "tool_output") {
           // Only the failed row keeps this; the cap is the memory the run pays
@@ -799,6 +817,7 @@ export class RunManager {
           active.actionOutput = (active.actionOutput + event.text).slice(-MAX_ACTION_OUTPUT);
           this.appendText(ticketId, active, event.text);
         } else if (event.type === "tool_end") {
+          if (event.isError) active.failedCalls += 1;
           active.actions = finishAction(active.actions, {
             isError: event.isError,
             output: active.actionOutput,
@@ -808,7 +827,13 @@ export class RunManager {
             label: "Thinking",
             tool: null,
             actions: active.actions,
+            failedCalls: active.failedCalls,
           });
+        } else if (event.type === "turn") {
+          // One model call. Counted here rather than read off the trace,
+          // because a turn that calls no tools never adds a row.
+          active.turns += 1;
+          this.update(ticketId, active, { turns: active.turns });
         } else if (event.type === "text") {
           this.appendText(ticketId, active, event.text);
         } else if (event.type === "usage") {
@@ -905,7 +930,11 @@ export class RunManager {
     }
 
     const state = cancelled ? "cancelled" : failed ? "failed" : stalled ? "stalled" : "completed";
-    this.finishRecord(runId, state, exitCode, gitStatus, gitDiff, error, active.tokens);
+    this.finishRecord(runId, state, exitCode, gitStatus, gitDiff, error, active.tokens, {
+      toolCalls: active.toolCalls,
+      failedCalls: active.failedCalls,
+      turns: active.turns,
+    });
     this.active.delete(ticketId);
 
     // A retry starts before the finishing status is published, so the card never
@@ -937,6 +966,9 @@ export class RunManager {
       ),
       error,
       tokens: active.tokens ?? undefined,
+      toolCalls: active.toolCalls,
+      failedCalls: active.failedCalls,
+      turns: active.turns,
     };
     this.statuses.set(ticketId, final);
     this.onStatus(final);
@@ -954,6 +986,7 @@ export class RunManager {
         attempt,
         final.actions ?? [],
         Math.max(0, (final.endedAt ?? Date.now()) - active.status.startedAt),
+        final.toolCalls ?? 0,
       );
     }
 

@@ -13,8 +13,18 @@ import type { StageWorkflow } from "./workflow.js";
  * proposal. A person applies it or refuses it; nothing here touches a workflow.
  */
 
-/** Enough evidence to suggest one edit; below this, silence is cheaper than a guess. */
-export function wasteSignals(actions: AgentAction[], durationMs = 0): string[] {
+/**
+ * Enough evidence to suggest one edit; below this, silence is cheaper than a
+ * guess.
+ *
+ * `toolCalls` is the run's total, not the trace's length: the trace is capped
+ * at twelve rows, so a run of thirty calls would otherwise never be named.
+ */
+export function wasteSignals(
+  actions: AgentAction[],
+  durationMs = 0,
+  toolCalls = actions.length,
+): string[] {
   const signals: string[] = [];
   const failed = actions.filter((action) => action.state === "failed");
   if (failed.length >= 2) signals.push(`${failed.length} commands failed`);
@@ -40,7 +50,7 @@ export function wasteSignals(actions: AgentAction[], durationMs = 0): string[] {
   );
   if (formatChecks.length >= 2) signals.push(`format check failed ${formatChecks.length} times`);
 
-  if (actions.length >= 20) signals.push(`${actions.length} tool calls in one run`);
+  if (toolCalls >= 20) signals.push(`${toolCalls} tool calls in one run`);
   if (durationMs >= 120_000) signals.push(`run took ${Math.round(durationMs / 1000)}s`);
 
   return [...new Set(signals)].slice(0, 8);

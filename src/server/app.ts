@@ -18,7 +18,7 @@ import {
   type AttachmentImage,
 } from "../attachments.js";
 import { MAX_IMAGE_BYTES, MAX_MESSAGE_CHARS } from "../limits.js";
-import { summariseTurns } from "../metrics.js";
+import { summariseRuns, summariseTurns } from "../metrics.js";
 import {
   TransitionError,
   canTransition,
@@ -1311,6 +1311,9 @@ export function createApp({
       // turns. Existing fields keep their shape; these are additions.
       tokens: db.tokenTotals(),
       cost: db.costTotal(),
+      // Ticket runs, counted from their own event stream. Additive: the turn
+      // aggregates above keep their shape.
+      runs: summariseRuns(db.recentAgentRuns(limit)),
       recent: turns.slice(0, 20),
     });
   });
