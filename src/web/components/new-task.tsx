@@ -19,6 +19,7 @@ import type {
   TurnStatus,
 } from "../../orchestrator/types.js";
 import { MAX_ATTACHMENTS, MAX_MESSAGE_CHARS } from "../../limits.js";
+import { changeTypeOf } from "../../run/change-type.js";
 import type { ThinkingLevel } from "../../run/thinking.js";
 import { hasWorkflow, type StageWorkflow } from "../../run/workflow.js";
 import { checkSpecGaps } from "../lib/api";
@@ -35,6 +36,7 @@ import {
 import { isCoarsePointer } from "../lib/pointer";
 import { cn } from "../lib/utils";
 import type { Dictation } from "../lib/voice";
+import { ChangeTypeField } from "./change-type-field";
 import { ThinkingSlider } from "./thinking-slider";
 import { ActionList, TurnLine } from "./turn-line";
 import { VoiceButton } from "./voice-button";
@@ -944,6 +946,7 @@ export function CardSheet({
       )}
       <div className="space-y-2">
         <Field label="Title" value={card.title} onChange={(value) => onChange({ title: value })} />
+        <ChangeTypeField value={changeTypeOf(card.type)} onChange={(type) => onChange({ type })} />
         <Field label="Goal" value={card.goal} multiline onChange={(goal) => onChange({ goal })} />
         <Field
           label="Out of scope"

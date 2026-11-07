@@ -4,6 +4,7 @@ import type { Conversation, DraftCard, PlanAnswer, TurnStatus } from "../../orch
 import type { ActionState, AgentAction, RunStatus } from "../../run/types.js";
 import type { StageWorkflow, WorkflowRunSummary, WorkflowStage } from "../../run/workflow.js";
 import type { BoardSettings } from "../../run/settings.js";
+import type { ChangeType } from "../../run/change-type.js";
 import type { ThinkingLevel } from "../../run/thinking.js";
 import type { TerminalSession } from "../../server/terminal.js";
 import type { VoiceStatus } from "../../voice/whisper.js";
@@ -73,6 +74,8 @@ export interface Ticket {
   profile: string | null;
   /** The effort the planner chose for this ticket's run, or null for the profile's own. */
   thinking?: ThinkingLevel | null;
+  /** The kind of change, and the prefix of the ticket branch. */
+  type?: ChangeType | null;
   blocker_kind: "decision" | "needs_human" | null;
   blocker_reason: string | null;
   blocker_unblock: string | null;
@@ -955,7 +958,7 @@ export function createApi(token: string) {
 
     /**
      * Deletes the ticket with its comments and runs. Its worktree and its
-     * `zelio/<id>` branch stay on disk, so the answer is the card that left.
+     * branch stay on disk, so the answer is the card that left.
      */
     async deleteTicket(id: string): Promise<Ticket> {
       const response = await write(`/api/tickets/${encodeURIComponent(id)}`, {

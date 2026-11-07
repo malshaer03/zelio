@@ -17,7 +17,9 @@ import type {
   PlanAnswer,
   PlanningQuestion,
 } from "../../orchestrator/types.js";
+import { changeTypeOf } from "../../run/change-type.js";
 import { checkSpecGaps, type RepoStatus, type TurnStatus } from "../lib/api";
+import { ChangeTypeField } from "./change-type-field";
 import { answerPayload, SKIP_ANSWER } from "../lib/capture";
 import { ActionList, TurnLine, useNow } from "./turn-line";
 import { cn } from "../lib/utils";
@@ -744,6 +746,13 @@ export function CardRow({
         />
         <div className="min-w-0 flex-1 space-y-1.5">
           <Field value={card.title} onChange={(title) => onChange({ title })} size="title" />
+          <div className="flex items-center gap-2">
+            <ChangeTypeField
+              value={changeTypeOf(card.type)}
+              onChange={(type) => onChange({ type })}
+            />
+            <span className="text-[11px] text-ink-faint">branch prefix</span>
+          </div>
           <p className="px-1 text-[12px] leading-snug text-ink-faint">{card.rationale}</p>
 
           {blocked && (

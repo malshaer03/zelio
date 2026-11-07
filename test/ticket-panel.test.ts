@@ -149,7 +149,8 @@ describe("the ticket surface", () => {
     expect(html).toContain('aria-labelledby="ticket-panel-title"');
     expect(html).toContain("Show a ticket beside the board");
     expect(html).toContain("Board");
-    expect(html).toContain("zelio/T-1");
+    // The branch the ticket will run on, not a name derived from its id alone.
+    expect(html).toContain("feat/show-a-ticket-beside-the-board-1");
     expect(html).toContain("Changes");
     expect(html).not.toContain('role="tablist"');
   });
