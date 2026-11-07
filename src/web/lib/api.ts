@@ -5,10 +5,12 @@ import type { ActionState, AgentAction, RunStatus } from "../../run/types.js";
 import type { StageWorkflow, WorkflowRunSummary, WorkflowStage } from "../../run/workflow.js";
 import type { BoardSettings } from "../../run/settings.js";
 import type { ThinkingLevel } from "../../run/thinking.js";
+import type { TerminalSession } from "../../server/terminal.js";
 import type { VoiceStatus } from "../../voice/whisper.js";
 
 export type {
   ActionState,
+  TerminalSession,
   AgentAction,
   AgentProfile,
   BoardSettings,
@@ -642,6 +644,77 @@ export function createApi(token: string) {
     /** Local content-free ticks. A phone uses the WebSocket instead. */
     ticks(): EventSource {
       return new EventSource(`/api/ticks?t=${encodeURIComponent(token)}`);
+    },
+
+    /**
+     * The bottom panel's shells. A local-only surface: the routes answer 403
+     * over the tunnel, so the panel never renders on a phone.
+     */
+    async terminalSessions(): Promise<TerminalSession[]> {
+      const response = await fetch("/api/terminal/sessions", { headers });
+      if (!response.ok) {
+        throw new BoardError(`terminal unavailable (${response.status})`, response.status);
+      }
+      return ((await response.json()) as { sessions: TerminalSession[] }).sessions;
+    },
+
+    async createTerminalSession(size: { cols: number; rows: number }): Promise<TerminalSession> {
+      const response = await write("/api/terminal/sessions", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify(size),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not start a shell (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { session: TerminalSession }).session;
+    },
+
+    /** Type into a session exactly as the keyboard would, escape codes included. */
+    async terminalInput(id: string, data: string): Promise<void> {
+      const response = await write(`/api/terminal/sessions/${encodeURIComponent(id)}/input`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ data }),
+      });
+      // A shell that ended mid-keystroke is a race, not an error worth a line.
+      if (!response.ok && response.status !== 404 && response.status !== 409) {
+        throw new BoardError(`the shell refused that (${response.status})`, response.status);
+      }
+    },
+
+    async resizeTerminal(id: string, cols: number, rows: number): Promise<void> {
+      const response = await write(`/api/terminal/sessions/${encodeURIComponent(id)}/resize`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ cols, rows }),
+      });
+      if (!response.ok && response.status !== 404 && response.status !== 409) {
+        throw new BoardError(`could not resize the shell (${response.status})`, response.status);
+      }
+    },
+
+    async deleteTerminalSession(id: string): Promise<void> {
+      const response = await write(`/api/terminal/sessions/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (!response.ok && response.status !== 404) {
+        throw new BoardError(`could not end the shell (${response.status})`, response.status);
+      }
+    },
+
+    /**
+     * A session's screen as it happens. EventSource cannot set headers, so the
+     * token rides the query string the way /api/ticks does.
+     */
+    terminalOutput(id: string): EventSource {
+      return new EventSource(
+        `/api/terminal/sessions/${encodeURIComponent(id)}/output?t=${encodeURIComponent(token)}`,
+      );
     },
 
     /** The phone's hibernating tick socket; the cookie is the credential. */

@@ -4,3 +4,6 @@
 # `pnpm run <script>` with it, since pnpm checks the deps status first.
 allowBuilds:
   lefthook: true
+  # node-pty compiles its native pty module on install; refusing the build
+  # would leave the terminal panel with no shell to start.
+  node-pty: true

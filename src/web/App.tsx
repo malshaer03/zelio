@@ -44,6 +44,7 @@ import {
 } from "./components/pages";
 import { PlanPanel } from "./components/plan-panel";
 import { SearchPalette } from "./components/search-palette";
+import { TerminalPanel, useTerminalShortcut } from "./components/terminal-panel";
 import { Sidebar } from "./components/sidebar";
 import { TicketDrawer } from "./components/ticket-panel";
 import { TokenGate } from "./components/token-gate";
@@ -124,6 +125,7 @@ export function App() {
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [pairOpen, setPairOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
   /** Standing instructions, keyed by stage. An empty object means board defaults. */
   const [workflows, setWorkflows] = useState<Partial<Record<WorkflowStage, StageWorkflow>>>({});
@@ -432,6 +434,10 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // ⌘J toggles the bottom terminal panel; the listener lives here because the
+  // panel is unmounted while it is hidden.
+  useTerminalShortcut(() => setTerminalOpen((current) => !current));
+
   // `n` is capture without reaching for the mouse, and it stays out of the way
   // whenever a keystroke already belongs to something else.
   useEffect(() => {
@@ -480,6 +486,12 @@ export function App() {
     const conversation = await api.planConfirmed({ created, kept: items.length - created });
     setMessages(conversation.messages);
     setPlan(conversation.plan);
+  };
+
+  (window as unknown as Record<string, unknown>).__zelioGate = {
+    remote,
+    caps: capabilities,
+    open: terminalOpen,
   };
 
   const selectedTicket = tickets.find((ticket) => ticket.id === selectedTicketId) ?? null;
@@ -710,6 +722,15 @@ export function App() {
           {page === "profile" && <ProfilePage />}
           {page === "settings" && (
             <SettingsPage api={api} settings={settings} onSettings={setSettings} />
+          )}
+
+          {/*
+           * The terminal is a real shell on the Mac. The phone has no route to
+           * one — the tunnel allowlist refuses it and the panel hides itself —
+           * so this is local-only, like the Pair dialog.
+           */}
+          {!remote && capabilities.includes("terminal:write") && (
+            <TerminalPanel open={terminalOpen} onClose={() => setTerminalOpen(false)} api={api} />
           )}
         </div>
 
