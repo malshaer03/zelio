@@ -19,7 +19,7 @@ export const TICKET_RULES = `## What a ticket must contain
 - **title** — imperative, specific, no "improve" or "refactor".
 - **goal** — one sentence: the outcome, not the activity.
 - **out_of_scope** — at least one thing explicitly excluded. A ticket with no boundary is a wish.
-- **acceptance** — written as things a person can check: a command, a test, a file, an observed behaviour. Never "works correctly", never "is clean". A command must already exist in \`package.json\`, a workspace script, the CI config, or the repo's docs; never invent an \`npm test -- foo\` that does not run.
+- **acceptance** — written as things a person can check: a command the workflow lists, a file, an observed behaviour, a failing case. Never "works correctly", never "is clean". A command outside that list must already exist in \`package.json\`, a workspace script, the CI config, or the repo's docs; never invent an \`npm test -- foo\` that does not run. Do not treat a test suite or a test runner as the criterion: the checks above are how the work is judged, and everything else is an observation the person can make.
 - **likely_files** — paths or directories you expect to be touched, from actually reading the repo. Best guess, not a promise.
 - **rationale** — one line: why this ticket exists, in the user's terms.
 - **assumed** — every choice you made yourself, as "field: what you assumed". Not "acceptance" — the actual assumption, e.g. "acceptance: assumed matching is case-insensitive". If you assumed nothing that changes behaviour, leave it empty.
