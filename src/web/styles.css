@@ -370,6 +370,27 @@
 }
 
 /*
+ * The bottom terminal panel. xterm draws its own canvas and scrollback, so the
+ * host only has to be a sized box it can measure; the frame and the rail come
+ * from the component's Tailwind classes. The panel scrolls its own screen, not
+ * the board, which is why the host never grows.
+ */
+.terminal-screen {
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 8px;
+}
+
+.terminal-screen .xterm {
+  height: 100%;
+  padding: 4px 0 0 6px;
+}
+
+.terminal-screen .xterm-viewport {
+  background: transparent !important;
+}
+
+/*
  * The phone is the same board, not a second one. The desktop rail is replaced
  * by the floating MobileNav component, and the columns keep their horizontal
  * rhythm one screen at a time. No affordance is hover-only: every control the

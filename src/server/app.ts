@@ -87,6 +87,16 @@ import { MAX_AUDIO_BYTES, VoiceError, createVoice, type Voice } from "../voice/i
 import { createAuth, type AuthEnv } from "./auth.js";
 import { createIdempotency } from "./idempotency.js";
 import { capabilitiesFor } from "./principal.js";
+import {
+  MAX_TERMINAL_COLS,
+  MAX_TERMINAL_ROWS,
+  MIN_TERMINAL_COLS,
+  MIN_TERMINAL_ROWS,
+  NoSuchTerminalError,
+  TerminalExitedError,
+  TerminalLimitError,
+  TerminalManager,
+} from "./terminal.js";
 
 /** The pass that fills a parked quick ticket's missing spec fields. */
 export type PreparePass = (
@@ -188,6 +198,8 @@ export interface AppOptions {
   build?: string;
   /** The running tunnel. Absent in tests and when the cloud is not configured. */
   phone?: PhonePairing;
+  /** The bottom panel's shells. Injected in tests so they can be disposed. */
+  terminals?: TerminalManager;
   /** Called when only the ephemeral turn/run status moved, not the board. */
   onLiveChange?: () => void;
 }
@@ -196,6 +208,10 @@ const BOARD_COLUMNS: readonly State[] = ["todo", "in_progress", "blocked", "revi
 
 /** Only strings survive into the database; anything else becomes an empty spec field. */
 const asText = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+
+/** A pty dimension from the client: absent or invalid is `null`, so a route can judge it. */
+const asDimension = (value: unknown): number | null =>
+  typeof value === "number" && Number.isInteger(value) ? value : null;
 
 /** A card count from the client: anything but a non-negative integer is zero. */
 const asCount = (value: unknown) =>
@@ -229,7 +245,32 @@ function turnRefusal(c: Context, cause: unknown) {
   throw cause;
 }
 
+/**
+ * The bottom panel's shells are local only: a pseudoterminal is a shell on the
+ * Mac, so the tunnel allowlist does not carry these routes, and the routes
+ * refuse a tunnel principal even if one is ever let through by mistake.
+ */
+function terminalOnly(c: Context<AuthEnv>) {
+  if (c.get("principal").kind === "local") return null;
+  return c.json({ error: "the terminal is local only", code: "forbidden" }, 403);
+}
+
+/** A shell that is gone or has ended is a refusal, not a server failure. */
+function terminalRefusal(c: Context<AuthEnv>, cause: unknown) {
+  if (cause instanceof NoSuchTerminalError) return c.json({ error: "no such session" }, 404);
+  if (cause instanceof TerminalExitedError) {
+    return c.json({ error: "the shell has exited", code: "terminal_exited" }, 409);
+  }
+  if (cause instanceof TerminalLimitError) {
+    return c.json({ error: cause.message, code: "terminal_limit" }, 429);
+  }
+  throw cause;
+}
+
 const MAX_MESSAGES = 20;
+
+/** One keystroke, a paste, or a paste of a file: bigger than this is not typing. */
+const MAX_TERMINAL_INPUT_CHARS = 64_000;
 
 /** A turn is already in flight, so this one is refused rather than queued. */
 class AlreadyPlanningError extends Error {
@@ -353,6 +394,7 @@ export function createApp({
   voice: voiceOverride,
   build: buildOption,
   phone,
+  terminals: terminalOverride,
   onLiveChange,
 }: AppOptions) {
   const app = new Hono<AuthEnv>();
@@ -361,6 +403,8 @@ export function createApp({
   const build = buildOption?.trim() || process.env.ZELIO_BUILD_HASH?.trim() || "dev";
   const voice = voiceOverride ?? createVoice();
   const root = repoRoot ?? process.cwd();
+  // The bottom panel's shells live in the repo root, never in a worktree.
+  const terminals = terminalOverride ?? new TerminalManager({ root });
   // Config, not a constant: the person can raise the ceiling while the board
   // runs. An explicit option (tests, a future CLI flag) still wins.
   const maxConcurrentRuns = () => maxRunning ?? db.getBoardSettings().maxAgents;
@@ -1357,6 +1401,120 @@ export function createApp({
       }
     }),
   );
+
+  app.get("/api/terminal/sessions", (c) => {
+    const denied = terminalOnly(c);
+    if (denied) return denied;
+    return c.json({ sessions: terminals.list() }, 200, { "Cache-Control": "no-store" });
+  });
+
+  app.post("/api/terminal/sessions", async (c) => {
+    const denied = terminalOnly(c);
+    if (denied) return denied;
+    const body = (await c.req.json().catch(() => ({}))) as { cols?: unknown; rows?: unknown };
+    try {
+      const session = terminals.create({
+        cols: asDimension(body.cols) ?? undefined,
+        rows: asDimension(body.rows) ?? undefined,
+      });
+      return c.json({ session }, 201);
+    } catch (cause) {
+      return terminalRefusal(c, cause);
+    }
+  });
+
+  app.post("/api/terminal/sessions/:id/input", async (c) => {
+    const denied = terminalOnly(c);
+    if (denied) return denied;
+    const body = (await c.req.json().catch(() => ({}))) as { data?: unknown };
+    if (typeof body.data !== "string" || body.data.length === 0) {
+      return c.json({ error: "data is required" }, 400);
+    }
+    if (body.data.length > MAX_TERMINAL_INPUT_CHARS) {
+      return c.json({ error: "that is too much to type at once" }, 413);
+    }
+    try {
+      terminals.input(c.req.param("id"), body.data);
+    } catch (cause) {
+      return terminalRefusal(c, cause);
+    }
+    return c.body(null, 204);
+  });
+
+  app.post("/api/terminal/sessions/:id/resize", async (c) => {
+    const denied = terminalOnly(c);
+    if (denied) return denied;
+    const body = (await c.req.json().catch(() => ({}))) as { cols?: unknown; rows?: unknown };
+    const cols = asDimension(body.cols);
+    const rows = asDimension(body.rows);
+    if (
+      cols === null ||
+      rows === null ||
+      cols < MIN_TERMINAL_COLS ||
+      cols > MAX_TERMINAL_COLS ||
+      rows < MIN_TERMINAL_ROWS ||
+      rows > MAX_TERMINAL_ROWS
+    ) {
+      return c.json({ error: "cols and rows must be whole numbers that fit a window" }, 400);
+    }
+    try {
+      terminals.resize(c.req.param("id"), cols, rows);
+    } catch (cause) {
+      return terminalRefusal(c, cause);
+    }
+    return c.json({ session: terminals.get(c.req.param("id")) });
+  });
+
+  app.delete("/api/terminal/sessions/:id", (c) => {
+    const denied = terminalOnly(c);
+    if (denied) return denied;
+    if (!terminals.delete(c.req.param("id"))) return c.json({ error: "no such session" }, 404);
+    return c.body(null, 204);
+  });
+
+  /**
+   * The session's screen as it happens: a replay of what a reattaching reader
+   * missed, then live bytes, then the shell's ending. One reader per tab is
+   * normal, so every reader gets the same events.
+   */
+  app.get("/api/terminal/sessions/:id/output", (c) => {
+    const denied = terminalOnly(c);
+    if (denied) return denied;
+    const id = c.req.param("id");
+    if (!terminals.has(id)) return c.json({ error: "no such session" }, 404);
+
+    return streamSSE(c, async (stream) => {
+      let closed = false;
+      let finish = () => {};
+      const ended = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+
+      let unsubscribe = () => {};
+      try {
+        unsubscribe = terminals.subscribe(id, (event) => {
+          if (closed) return;
+          void stream.writeSSE({ event: event.type, data: JSON.stringify(event) });
+          // A shell that has ended has nothing left to say; the panel shows
+          // "exited" and stops reconnecting.
+          if (event.type === "exit") finish();
+        });
+      } catch {
+        closed = true;
+        return;
+      }
+
+      stream.onAbort(() => {
+        closed = true;
+        unsubscribe();
+        finish();
+      });
+
+      await ended;
+      closed = true;
+      unsubscribe();
+    });
+  });
 
   // Programmatic surface. The board has no creation UI in M1; the orchestrator
   // and the tests are the only callers.
