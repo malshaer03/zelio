@@ -24,6 +24,7 @@ import {
   RESUME_PROMPT,
   withExtraInstructions,
 } from "./prompt.js";
+import { readRepoInstructions } from "../repo/instructions.js";
 import { profileFor } from "./profiles.js";
 import { wasteSignals, type RetroReviewer } from "./retro.js";
 import type { AgentAction, AgentRun, AgentRuntime, RunStatus } from "./types.js";
@@ -432,12 +433,19 @@ export class RunManager {
     const profilePrompt = profile.extraPrompt.trim()
       ? withExtraInstructions(basePrompt, profile.extraPrompt)
       : resolvedJob.systemPrompt;
+    // The repository's own AGENTS.md/CLAUDE.md comes before the workflow: it is
+    // the person's standing word on this repo, and it is read at run time, so a
+    // change to it takes effect on the next run without touching the board.
+    const instructions = profile.touchesRepo
+      ? readRepoInstructions(this.repoRoot)
+      : { files: [], text: "" };
     // The workflow section goes last: it closes by restating the board rules no
     // standing instruction may override, so it has to be the final thing the run
     // reads. With nothing configured it is a no-op and the prompt is untouched.
-    const systemPrompt = hasWorkflow(workflow)
-      ? buildRunSystemPrompt(profilePrompt ?? CODING_AGENT_PROMPT, stage, workflow)
-      : profilePrompt;
+    const systemPrompt =
+      hasWorkflow(workflow) || instructions.text
+        ? buildRunSystemPrompt(profilePrompt ?? CODING_AGENT_PROMPT, stage, workflow, instructions)
+        : profilePrompt;
     const status: RunStatus = {
       ticketId: ticket.id,
       runId: record.id,

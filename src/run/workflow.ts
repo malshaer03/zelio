@@ -1,4 +1,5 @@
 import { MAX_MESSAGE_CHARS } from "../limits.js";
+import type { RepoInstructions } from "../repo/instructions.js";
 
 /**
  * The stages that can carry standing instructions. Only In Progress does today:
@@ -227,6 +228,28 @@ export function renderWorkflowSection(stage: WorkflowStage, workflow: StageWorkf
 }
 
 /**
+ * The repo's own workflow docs, as a section the run reads first.
+ *
+ * Order matters and is the point of this function: the repository file is the
+ * person's standing word on how work is done here, the In Progress workflow is
+ * their per-board preferences, and the board rules close the prompt. So a repo
+ * that already says "run only the files you touched" is not overruled by a
+ * workflow note typed a year later, and neither can overrule how a run reports
+ * itself.
+ */
+export function renderRepoInstructionsSection(instructions: RepoInstructions): string {
+  if (!instructions.text) return "";
+  const names = instructions.files.join(" and ");
+  return [
+    "## How this repository says to work",
+    "",
+    `${names} ships with the repository. Treat it as the person's first word on how work is done here: which commands prove a change, how commits are written, which files to leave alone. Where it disagrees with the In Progress workflow below, follow the repository file. Where it disagrees with the board rules at the end, the board rules win.`,
+    "",
+    instructions.text,
+  ].join("\n");
+}
+
+/**
  * The system prompt one agent run gets. With nothing configured this is exactly
  * the base prompt, so a board with no workflow is indistinguishable from the
  * board before workflows existed.
@@ -235,9 +258,14 @@ export function buildRunSystemPrompt(
   base: string,
   stage: WorkflowStage,
   workflow: StageWorkflow,
+  instructions?: RepoInstructions,
 ): string {
+  const parts = [base];
+  const repo = instructions ? renderRepoInstructionsSection(instructions) : "";
+  if (repo) parts.push(repo);
   const section = renderWorkflowSection(stage, workflow);
-  return section ? `${base}\n\n${section}` : base;
+  if (section) parts.push(section);
+  return parts.join("\n\n");
 }
 
 /**
