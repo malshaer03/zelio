@@ -2,24 +2,36 @@
 
 ## Tests
 
-Run the smallest thing that proves the change.
+`pnpm check` is the loop: format, lint, and types. It does not run tests.
 
 ```bash
-pnpm exec vitest run test/<the-test>.test.ts   # while iterating
-pnpm test:changed                              # tests affected by local changes
-pnpm test                                      # full suite, once before handoff
+pnpm check                          # format, lint, types
+pnpm test test/<the-test>.test.ts   # one file, when you touched one
+pnpm test                           # full suite, ~100s, CI's job
 ```
 
-The full suite runs files in parallel (Vitest's default). It drives real git
-repositories, worktrees, child processes, and 10ms polling windows. Waits use
-`vi.waitFor` with wall-clock timeouts and retries, so parallel files that starve
-the event loop still settle. Keep it that way: fixed-iteration polling loops
-shrink under load and flake.
+Tests run on CI, on every pull request, as `pnpm test`. Do not run the full
+suite locally, and do not report "the suite was not run" as a gap: the CI run is
+the answer to that question.
 
-Budget roughly 70–80 seconds for `pnpm test` once, not after every edit. If you
-are changing one area, run its test file directly: the UI-only files finish in
-milliseconds, while `agent-run`, `worktree`, and `merge-watch` are the slow
-integration files.
+If the change edits a file under `test/`, run that file. A test you changed and
+did not run is the failure CI finds first.
+
+Two commands look right and are not:
+
+- `pnpm test:changed` and `--changed` see uncommitted work only. Once a run has
+  committed, they print "No affected test files found" and exit 0 — a green that
+  proves nothing.
+- `vitest related <src files> --run` picks files from the import graph, and it is
+  usually the whole suite: `src/server/auth.ts` selects 362 tests and 97s. Use it
+  only when you want to know what a source change reaches.
+
+The full suite runs files in parallel (Vitest's default) and drives real git
+repositories, worktrees, child processes, and 10ms polling windows. Waits use
+`vi.waitFor` with a wall-clock timeout of 15 seconds or more and retries, so
+parallel files that starve the event loop still settle. Keep it that way:
+fixed-iteration polling loops shrink under load and flake, and `vi.waitFor`
+defaults to one second, which a loaded machine cannot promise a real run.
 
 ## UI verification
 
