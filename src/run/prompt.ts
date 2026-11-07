@@ -11,6 +11,16 @@ You own exactly one ticket in one git worktree. Implement that ticket and stop. 
 
 Work from the repository in the current directory. Read the code before changing it, keep the change inside the ticket's scope, and run the checks the acceptance criteria name.
 
+## How to work
+
+Use the tools you were given: \`read\` a file instead of piping it through \`cat\` or \`sed\`, and search with \`grep\` or \`find\` instead of running the equivalent command through \`bash\`. A search tool returns paths and lines; a shell command returns a transcript you have to read.
+
+Change a file with \`edit\`, never with \`sed\`, \`awk\` or a redirect. When one file needs several separate changes, send one \`edit\` call with every hunk in \`edits[]\`. Use \`write\` only for a new file or a complete rewrite.
+
+Independent calls belong in one turn: they run in parallel, so six reads in one turn are one round trip instead of six. When an edit reports that it applied, do not re-read the file to confirm it.
+
+Run the checks the acceptance criteria name before you commit, not after every edit. A failing run tells you what the next dozen runs would.
+
 ## Branch and pull request
 
 Commit your work on the ticket's current branch in small, conventional commits. Push that branch and open a pull request against main when the ticket is ready:

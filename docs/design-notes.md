@@ -410,6 +410,18 @@ The dwell throttle matters more here than in the panel: six fast reads would oth
 
 **Open.** Opt-in or on by default on macOS? A flag nobody passes buys nothing, but a flag that is on by default is an assertion the person did not ask for.
 
+## 28. The ticket agent gets the tools it was told to use
+
+**Decision.** A ticket run is spawned with an explicit `--tools read,bash,edit,write,grep,find,ls`, and `CODING_AGENT_PROMPT` carries a `## How to work` block: `read` instead of `cat`, `grep`/`find` instead of a shell search, `edit` instead of `sed`, every hunk of a file in one call, independent calls in one turn, no re-read to confirm an edit, and the named checks once before the commit.
+
+**Why.** pi has all of that, but only if the spawn asks for it. `--tools` with plain names replaces pi's `defaultTools`, so the ticket toolset was whatever the machine's pi settings happened to say — on a stock install `read`, `bash`, `edit`, `write`. No `grep`, no `find`, no `ls`: every search was a `bash` call, which is the harness teaching the model to search with the shell. Naming the seven also makes the toolset the same on every machine, which it was not before.
+
+**Why the rules are ours rather than pi's.** `--system-prompt` is a whole-prompt replacement, not a preamble: pi builds `<tools>`, `<rules>` and `<docs>` only when no custom prompt is set, so the ticket agent has been running on its role plus a `cwd`. The rulebook that says `edit` over `sed` and one `edits[]` per file was never in the request. `--append-system-prompt` restores it, at roughly 3,000 more characters per request, pi's documentation block pointing at the pi install, and a second identity line — "expert coding assistant operating inside pi" next to "coding agent working inside Zelio". Two doctrines in one prompt is the failure §25 fixed for the planners, and the ten lines that matter are cheaper to own than to inherit.
+
+**Measured.** One real run of the probe task ("list the .md files here", `deepseek-flash`, `thinking: low`) called `bash` before the change and `find` after it — one tool call, 3.3s — and the session dump shows `toolsAdded` as the seven and the rules inside a 3.7 KB preamble. That is a tool-mix observation on n=1, not a speed claim; a ticket-sized task run both ways is the measurement that would be one.
+
+**Open.** Do the batching rules change a real ticket's tool count, or is the model already batching and the rules are just insurance against a bad turn? And now that the developer and the planner share a tool vocabulary, does the developer still need `bash` at all beyond git, the package manager and `gh`?
+
 ## Open questions, collected
 
 1. Does the review inbox replace the board as the landing view?

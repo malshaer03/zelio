@@ -8,6 +8,16 @@ import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "./ty
 /** A ticket can be a long job; the timeout is a backstop, not a turn budget. */
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 const KILL_GRACE_MS = 2_000;
+/**
+ * The tools a ticket run may use, named explicitly.
+ *
+ * pi's own default is `read`, `bash`, `edit`, `write`, and it is read from the
+ * machine's settings, so a run would otherwise search by shelling out to `rg`
+ * and could gain or lose tools depending on whose laptop it started on. `bash`
+ * stays because git, the package manager, `gh` and the zelio CLI live there.
+ */
+const TICKET_TOOLS = "read,bash,edit,write,grep,find,ls";
+
 /** The same honest labels as the panel, without depending on the planner. */
 export function runToolLabel(tool: string, args: unknown): string {
   const fields = (args ?? {}) as Record<string, unknown>;
@@ -164,6 +174,8 @@ export class PiRpcRuntime implements AgentRuntime {
         "--no-extensions",
         "--no-skills",
         "--no-prompt-templates",
+        "--tools",
+        TICKET_TOOLS,
         "--system-prompt",
         options.systemPrompt ?? CODING_AGENT_PROMPT,
         ...(options.model?.trim() ? ["--model", options.model.trim()] : []),
