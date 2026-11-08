@@ -2082,6 +2082,15 @@ export function createApp({
     return c.json({ conversation: db.setPlan(null, conversation.id) });
   });
 
+  /**
+   * Empties Complete without deleting anything. It is a second, narrower write
+   * beside the state machine: only done goes, and the rows stay.
+   */
+  app.post("/api/tickets/archive-done", (c) => {
+    const archived = db.archiveDone();
+    return c.json({ archived: archived.length });
+  });
+
   app.post("/api/tickets/:id/transition", async (c) => {
     const body = await c.req
       .json<Record<string, unknown>>()

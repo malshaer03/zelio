@@ -78,6 +78,12 @@ export interface Ticket extends SpecFields {
    * never renames it.
    */
   branch?: string | null;
+  /**
+   * When the card was taken off the board, or null while it is still shown.
+   * Archiving keeps the row, its comments and its runs: only listTickets()
+   * stops returning it.
+   */
+  archived_at?: string | null;
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;
@@ -199,6 +205,7 @@ const MIGRATIONS: readonly string[] = [
     prepare_error TEXT,
     pr_url        TEXT,
     branch        TEXT,
+    archived_at   TEXT,
     created_at    TEXT NOT NULL,
     updated_at    TEXT NOT NULL,
     confirmed_at  TEXT
@@ -445,6 +452,8 @@ function toTicket(row: Row): Ticket {
     prepare_error: row.prepare_error === null ? null : String(row.prepare_error),
     pr_url: row.pr_url === null || row.pr_url === undefined ? null : String(row.pr_url),
     branch: row.branch === null || row.branch === undefined ? null : String(row.branch),
+    archived_at:
+      row.archived_at === null || row.archived_at === undefined ? null : String(row.archived_at),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
     confirmed_at: row.confirmed_at === null ? null : String(row.confirmed_at),
@@ -605,6 +614,7 @@ export class ZelioDb {
     this.ensureColumn("tickets", "prepare_error", "TEXT");
     this.ensureColumn("tickets", "pr_url", "TEXT");
     this.ensureColumn("tickets", "branch", "TEXT");
+    this.ensureColumn("tickets", "archived_at", "TEXT");
     this.ensureColumn("conversations", "summary", "TEXT");
     this.ensureColumn("conversations", "summary_from", "TEXT");
     this.ensureColumn("conversations", "kind", "TEXT NOT NULL DEFAULT 'panel'");
@@ -745,7 +755,7 @@ export class ZelioDb {
 
   listTickets(): Ticket[] {
     const rows = this.db
-      .prepare("SELECT * FROM tickets ORDER BY created_at ASC, id ASC")
+      .prepare("SELECT * FROM tickets WHERE archived_at IS NULL ORDER BY created_at ASC, id ASC")
       .all() as Row[];
     return rows.map(toTicket);
   }
@@ -997,6 +1007,34 @@ export class ZelioDb {
 
     this.emit({ type: "ticket_updated", ticket: next });
     return next;
+  }
+
+  /**
+   * Takes every completed card off the board without deleting anything: the
+   * rows, their comments and their runs stay, and only listTickets() stops
+   * returning them. Done is the only state this touches.
+   */
+  archiveDone(): Ticket[] {
+    const rows = this.db
+      .prepare("SELECT * FROM tickets WHERE state = 'done' AND archived_at IS NULL")
+      .all() as Row[];
+    if (rows.length === 0) return [];
+
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        "UPDATE tickets SET archived_at = ?, updated_at = ? WHERE state = 'done' AND archived_at IS NULL",
+      )
+      .run(now, now);
+
+    const archived = rows.map((row) => {
+      const ticket = toTicket(row);
+      ticket.archived_at = now;
+      ticket.updated_at = now;
+      return ticket;
+    });
+    for (const ticket of archived) this.emit({ type: "ticket_updated", ticket });
+    return archived;
   }
 
   /**
