@@ -36,6 +36,8 @@ export interface AgentSpawnOptions {
   command?: string;
   /** Overrides the runtime's default system prompt for this run. */
   systemPrompt?: string;
+  /** Load the developer shell guard extension for this run. */
+  shellGuard?: boolean;
   /**
    * The harness session to open. Passing the id a killed run used is what
    * turns a restart into a continuation instead of a fresh briefing.

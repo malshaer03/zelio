@@ -8,7 +8,20 @@ import { stripWorktreeCd } from "./actions.js";
  * the whole file inside it. `read`, `grep`, `find` and `ls` are on the run's
  * tool allowlist, so every one of these names has a cheaper, bounded answer.
  */
-export const SHELL_READERS = ["cat", "grep", "head", "ls", "sed", "tail", "wc"] as const;
+export const SHELL_READERS = [
+  "cat",
+  "find",
+  "grep",
+  "head",
+  "ls",
+  "rg",
+  "sed",
+  "tail",
+  "wc",
+] as const;
+
+/** The extension file Pi loads for a developer run. */
+export const BASH_GUARD_EXTENSION = new URL("./bash-guard.js", import.meta.url);
 
 const READER_NAME = new Set<string>(SHELL_READERS);
 
@@ -147,3 +160,31 @@ export function bashGuardReason(command: string): string | null {
   }
   return null;
 }
+
+export interface BashGuardToolCall {
+  toolName: string;
+  input?: Record<string, unknown>;
+}
+
+export type BashGuardDecision = { block: true; reason: string } | undefined;
+
+export interface BashGuardExtensionApi {
+  on(event: "tool_call", handler: (event: BashGuardToolCall) => Promise<BashGuardDecision>): void;
+}
+
+/**
+ * Pi loads this as an extension before a developer run starts. The hook fires
+ * before the bash tool executes, so a shell read is blocked at the tool layer
+ * instead of being executed and then hidden from the board's trace.
+ */
+export function registerBashGuard(pi: BashGuardExtensionApi): void {
+  pi.on("tool_call", async (event) => {
+    if (event.toolName !== "bash") return undefined;
+    const command = event.input?.command;
+    if (typeof command !== "string") return undefined;
+    const reason = bashGuardReason(command);
+    return reason ? { block: true, reason } : undefined;
+  });
+}
+
+export default registerBashGuard;
