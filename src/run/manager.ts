@@ -503,6 +503,7 @@ export class RunManager {
         model: profile.model.trim() || undefined,
         command: profile.harness.trim() || undefined,
         systemPrompt,
+        shellGuard: resolvedJob.profile === "developer",
         // The session lives beside the board's database, never in the person's
         // home directory: a board is one repo, and its conversations go with it.
         sessionId: record.session_id ?? record.id,

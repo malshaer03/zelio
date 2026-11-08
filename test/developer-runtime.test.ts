@@ -92,9 +92,28 @@ describe("developer runtime support", () => {
       if (event.type === "exit") break;
     }
     const args = readFileSync(argsFile, "utf8").trim().split("\n");
+    expect(args).not.toContain("--extension");
     const toolsIndex = args.indexOf("--tools");
     expect(toolsIndex).toBeGreaterThanOrEqual(0);
     expect(args[toolsIndex + 1]).toBe(DEVELOPER_TOOLS.join(","));
+  });
+
+  it("loads the shell guard extension only when the run asks for it", async () => {
+    const cwd = root();
+    const argsFile = join(cwd, "argv.txt");
+    const harness = join(cwd, "fake-pi");
+    writeFileSync(harness, `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\nexit 0\n`);
+    chmodSync(harness, 0o755);
+    const run = new PiRpcRuntime({ command: harness }).spawn(cwd, "prompt", {
+      shellGuard: true,
+    });
+    for await (const event of run.events) {
+      if (event.type === "exit") break;
+    }
+    const args = readFileSync(argsFile, "utf8").trim().split("\n");
+    const extensionIndex = args.indexOf("--extension");
+    expect(extensionIndex).toBeGreaterThanOrEqual(0);
+    expect(args[extensionIndex + 1]).toMatch(/bash-guard\.js$/);
   });
 
   it("tracks inspect, implement, validate, finish, and reopens implementation on failed validation", () => {

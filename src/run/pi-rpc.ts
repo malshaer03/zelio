@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 
 import { clip, stripWorktreeCd, toolResultText } from "./actions.js";
-import { bashGuardReason } from "./bash-guard.js";
+import { BASH_GUARD_EXTENSION } from "./bash-guard.js";
 import { CODING_AGENT_PROMPT } from "./prompt.js";
 import { resolveThinkingLevel, thinkingArgs, type ThinkingLevel } from "./thinking.js";
 import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "./types.js";
@@ -165,6 +165,7 @@ export class PiRpcRuntime implements AgentRuntime {
         ...sessionArgs,
         "--no-mcp",
         "--no-extensions",
+        ...(options.shellGuard ? ["--extension", BASH_GUARD_EXTENSION.href] : []),
         "--tools",
         DEVELOPER_TOOLS.join(","),
         "--no-skills",
@@ -207,16 +208,9 @@ export class PiRpcRuntime implements AgentRuntime {
      * so the board can append what it receives without thinking about it.
      */
     const toolOutputs = new Map<string, string>();
-    /**
-     * Bash calls the guard refused. The harness's own result replaces nothing
-     * here: whatever the shell printed — the file body, a diff of it — is not
-     * evidence worth carrying into the transcript, so only the refusal travels.
-     */
-    const refused = new Set<string>();
     const pushToolText = (record: RpcRecord, raw: unknown) => {
       const tool = record.toolName ?? "tool";
       const id = record.toolCallId ?? tool;
-      if (refused.has(id)) return;
       const text = toolResultText(raw);
       if (!text) return;
       const seen = toolOutputs.get(id) ?? "";
@@ -282,18 +276,6 @@ export class PiRpcRuntime implements AgentRuntime {
             args: record.args,
             label: runToolLabel(record.toolName, record.args),
           });
-          const bashCommand = (record.args as { command?: unknown } | undefined)?.command;
-          // The name is pinned by DEVELOPER_TOOLS above: a harness that renamed
-          // its shell tool could not run one, so `bash` is the only spelling a
-          // ticket run reaches this branch with.
-          const refusal =
-            record.toolName === "bash" && typeof bashCommand === "string"
-              ? bashGuardReason(bashCommand)
-              : null;
-          if (refusal) {
-            refused.add(record.toolCallId ?? "bash");
-            push({ type: "tool_output", tool: "bash", text: refusal });
-          }
         }
 
         // A long command is the one case where nothing else moves for minutes.
@@ -309,14 +291,11 @@ export class PiRpcRuntime implements AgentRuntime {
         if (record.type === "tool_execution_end" && record.toolName) {
           // Belt and braces: the final result fills in whatever the updates missed.
           pushToolText(record, record.result);
-          const id = record.toolCallId ?? record.toolName;
-          const wasRefused = refused.delete(id);
-          toolOutputs.delete(id);
+          toolOutputs.delete(record.toolCallId ?? record.toolName);
           push({
             type: "tool_end",
             tool: record.toolName,
-            // A refusal is a failed call even if the shell exited zero.
-            isError: Boolean(record.isError) || wasRefused,
+            isError: Boolean(record.isError),
           });
         }
 
