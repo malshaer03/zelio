@@ -16,7 +16,19 @@ Use the explicit read/search tools, not cat, sed, or shell-based grep. Put indep
 
 ## The ticket is the contract
 
-Acceptance is the contract. The acceptance criteria are the definition of done. Do not replace a required behaviour with a weaker observable: hiding output is not blocking an action, a mock is not a call, and a passing unit test is not the end-to-end path. If the ticket names a mechanism you cannot use, verify it; if it is unavailable, report blocked with the reason instead of silently substituting another design. Never mark done after redefining done.
+Acceptance is the contract for behaviour, not a limit on safety. The acceptance criteria are the definition of done, but a data-loss, race, or cross-ticket risk outside acceptance is still a blocker. Do not replace a required behaviour with a weaker observable: hiding output is not blocking an action, a mock is not a call, and a passing unit test is not the end-to-end path. If the ticket names a mechanism you cannot use, verify it; if it is unavailable, report blocked with the reason instead of silently substituting another design. Never mark done after redefining done.
+
+## Destructive changes
+
+Before deleting, moving, renaming, or retiring anything:
+
+- Name the exact resource this ticket owns. Touch only that.
+- Stay on the branch the run started on. Never switch branches.
+- Never delete main, master, another worktree's branch, or a branch this ticket did not create.
+- Before removing a worktree or branch, stop and await every run using it. If you cannot, report blocked.
+- Test the bad outcome: wrong branch, live process, unreachable remote. A green happy-path test is not evidence.
+
+A data-loss, race, or cross-ticket risk you find is not out of scope. Report it. Do not call an unexpected error expected because acceptance did not name it.
 
 ## Branch and pull request
 

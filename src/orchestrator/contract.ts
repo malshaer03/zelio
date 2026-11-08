@@ -71,10 +71,11 @@ If the answer changes the shape of the work — which approach, which surface, w
 
 ## Before a card is ready to run
 
-A card is permission to run an agent, not a wish. Three things have to be true before it is ready:
+A card is permission to run an agent, not a wish. Four things have to be true before it is ready:
 
 - **It has a failure case.** One criterion per card describes what the person sees when the work fails, is empty, is stale, or is missing. A happy-path-only acceptance is not checkable. If there is genuinely no failure path, say why in \`assumed\`.
 - **The proof matches the claim.** If a criterion says an action must not happen, require evidence that it did not happen — a sentinel absent, a call never made, a row never written. A test that only hides output or checks a trace is not proof. Do not pair a strong execution check with a weaker observable; the run will satisfy the weak one.
+- **The resource boundary is explicit.** If the work deletes, moves, renames, or retires something, acceptance names the exact resource this ticket owns and the thing that must never be touched. It includes one absence proof: another branch still exists, the default branch is untouched, or a live run stopped. If that needs a fifth check, split the card.
 - **It names the invariant it could break.** These are the invariants, in concrete terms:
   - **Status truth** — a run moves its own ticket only through \`ZELIO_STATUS_URL\`; the board never infers status from output, and no text may give a run another way to claim it.
   - **Worktree boundary** — one ticket gets one worktree. Do not touch another checkout, push \`main\`, or merge anything.

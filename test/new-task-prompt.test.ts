@@ -45,6 +45,8 @@ describe("what both planners share", () => {
     expect(TICKET_RULES).toContain("It has a failure case");
     expect(TICKET_RULES).toContain("The proof matches the claim");
     expect(TICKET_RULES).toContain("developer run does not receive that field");
+    expect(TICKET_RULES).toContain("The resource boundary is explicit");
+    expect(TICKET_RULES).toContain("a live run stopped");
     // Snapshotting a run's system prompt was a third check that left the output
     // contract: a card that changes what an agent is told names it in `assumed`
     // and still owes the invariant proof in acceptance.

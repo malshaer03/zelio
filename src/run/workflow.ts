@@ -188,6 +188,7 @@ const DEVELOPER_RULES = [
   "- Work only in this ticket's worktree. Never touch another checkout, and never push to `main`.",
   "- Commit and push the ticket branch, open or update one pull request, then stop. Never merge.",
   "- Treat acceptance as the contract. Never replace a required behaviour with a weaker observable; if you cannot meet a criterion, report blocked instead of redefining it.",
+  "- Before a destructive change, stay on the ticket branch and touch only the resource this ticket owns. If a run may be using it, stop and await it; otherwise report blocked.",
 ];
 
 const REVIEWER_RULES = [
