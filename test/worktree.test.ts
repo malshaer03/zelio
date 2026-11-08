@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { WorktreeError, ensureWorktree, removeWorktree } from "../src/run/worktree.js";
+import {
+  WorktreeError,
+  ensureWorktree,
+  removeWorktree,
+  retireWorktree,
+} from "../src/run/worktree.js";
 
 /**
  * A worktree is a claim about disk and a branch, so these tests use a real git
@@ -39,6 +44,15 @@ function repo(): string {
   git(dir, "add", ".");
   git(dir, "commit", "-qm", "init");
   return dir;
+}
+
+function repoWithOrigin(): { root: string; origin: string } {
+  const root = repo();
+  const origin = tempDir();
+  git(origin, "init", "-q", "--bare");
+  git(root, "remote", "add", "origin", origin);
+  git(root, "push", "-q", "-u", "origin", "main");
+  return { root, origin };
 }
 
 afterEach(() => {
@@ -187,6 +201,52 @@ describe("ensureWorktree", () => {
 
     await expect(ensureWorktree(root, "../../etc")).rejects.toBeInstanceOf(WorktreeError);
     expect(existsSync(join(root, ".zelio"))).toBe(false);
+  });
+});
+
+describe("retireWorktree", () => {
+  it("removes the checkout, the local branch and the branch on origin", async () => {
+    const { root } = repoWithOrigin();
+    const tree = await ensureWorktree(root, "T-4f4f27ad", "Add title search to the board");
+    git(tree.path, "push", "-q", "-u", "origin", "HEAD");
+    expect(git(root, "ls-remote", "--heads", "origin", tree.branch)).toContain(tree.branch);
+
+    expect(await retireWorktree(root, "T-4f4f27ad", tree.branch)).toBe(true);
+
+    expect(existsSync(tree.path)).toBe(false);
+    expect(git(root, "worktree", "list", "--porcelain")).not.toContain(tree.path);
+    expect(git(root, "branch", "--list", tree.branch)).toBe("");
+    expect(git(root, "ls-remote", "--heads", "origin", tree.branch)).toBe("");
+  });
+
+  it("removes the checkout and branch even without an origin", async () => {
+    const root = repo();
+    const tree = await ensureWorktree(root, "T-4f4f27ad", "Add title search to the board");
+
+    expect(await retireWorktree(root, "T-4f4f27ad", tree.branch)).toBe(true);
+
+    expect(existsSync(tree.path)).toBe(false);
+    expect(git(root, "branch", "--list", tree.branch)).toBe("");
+  });
+
+  it("removes the local checkout and branch when origin is unreachable", async () => {
+    const root = repo();
+    git(root, "remote", "add", "origin", join(tempDir(), "missing.git"));
+    const tree = await ensureWorktree(root, "T-4f4f27ad", "Add title search to the board");
+
+    expect(await retireWorktree(root, "T-4f4f27ad", tree.branch)).toBe(true);
+
+    expect(existsSync(tree.path)).toBe(false);
+    expect(git(root, "branch", "--list", tree.branch)).toBe("");
+  });
+
+  it("reads the branch from the checkout when the ticket never recorded one", async () => {
+    const root = repo();
+    const tree = await ensureWorktree(root, "T-4f4f27ad", "Add title search to the board");
+
+    expect(await retireWorktree(root, "T-4f4f27ad")).toBe(true);
+
+    expect(git(root, "branch", "--list", tree.branch)).toBe("");
   });
 });
 

@@ -149,23 +149,27 @@ function board(root: string, ghCommand: string, runtime?: AgentRuntime) {
 }
 
 describe("watching a merge", () => {
-  it("moves the ticket to done and removes its worktree when the PR is merged", async () => {
+  it("moves the ticket to done and retires its worktree and branch when the PR is merged", async () => {
     const root = repo();
     const gh = fakeGh(merged());
     const { db } = board(root, gh.command);
     const ticket = await inReview(db, root);
     const path = worktreePath(root, ticket.id);
+    const branch = git(path, "branch", "--show-current").trim();
 
     await waitFor(
-      () => db.getTicket(ticket.id)?.state === "done" && !existsSync(path),
+      () =>
+        db.getTicket(ticket.id)?.state === "done" &&
+        !existsSync(path) &&
+        git(root, "branch", "--list", branch) === "",
       "the merge to be noticed",
     );
 
     // The checkout is gone from the disk and from git's own registry.
     expect(existsSync(path)).toBe(false);
     expect(git(root, "worktree", "list", "--porcelain")).not.toContain(path);
-    // The branch stays: the merge is what happened, and `zelio/T-<id>` records it.
-    expect(git(root, "branch", "--list", `zelio/${ticket.id}`)).toContain(`zelio/${ticket.id}`);
+    // The branch goes too: no ending leaves a branch behind.
+    expect(git(root, "branch", "--list", branch)).toBe("");
 
     const comment = db
       .listComments(ticket.id)
@@ -186,13 +190,16 @@ describe("watching a merge", () => {
     const path = worktreePath(root, ticket.id);
 
     await waitFor(
-      () => db.getTicket(ticket.id)?.state === "done" && !existsSync(path),
+      () =>
+        db.getTicket(ticket.id)?.state === "done" &&
+        !existsSync(path) &&
+        git(root, "branch", "--list", `zelio/${ticket.id}`) === "",
       "the merge to settle after the transient close",
     );
 
     expect(db.getTicket(ticket.id)?.state).toBe("done");
     expect(existsSync(path)).toBe(false);
-    expect(git(root, "branch", "--list", `zelio/${ticket.id}`)).toContain(`zelio/${ticket.id}`);
+    expect(git(root, "branch", "--list", `zelio/${ticket.id}`)).toBe("");
   });
 
   it("treats a close that carries a merge timestamp as merged", async () => {
@@ -269,12 +276,13 @@ describe("a pull request closed without a merge", () => {
     await waitFor(() => db.getTicket(ticket.id) === null, "the second observation to delete");
   });
 
-  it("deletes the ticket, its history and its worktree, and keeps the branch", async () => {
+  it("deletes the ticket, its history, its worktree and its branch", async () => {
     const root = repo();
     const gh = fakeGh(closed());
     const { db } = board(root, gh.command);
     const ticket = await inReview(db, root);
     const path = worktreePath(root, ticket.id);
+    const branch = git(path, "branch", "--show-current").trim();
     db.addComment({ ticket_id: ticket.id, type: "done", text: "Pushed and opened a PR" });
 
     const deleted: string[] = [];
@@ -292,11 +300,11 @@ describe("a pull request closed without a merge", () => {
     // The board is told, or it would keep drawing a card that no longer exists.
     expect(deleted).toEqual([ticket.id]);
 
-    // The checkout follows the card; the branch outlives both, because with the
-    // row gone it is the only account of what the ticket did.
+    // The checkout and branch follow the card: nothing on the board points at
+    // them any more, so nothing should keep them alive.
     await waitFor(() => !existsSync(path), "the worktree to go away");
+    await waitFor(() => git(root, "branch", "--list", branch) === "", "the branch to go away");
     expect(git(root, "worktree", "list", "--porcelain")).not.toContain(path);
-    expect(git(root, "branch", "--list", `zelio/${ticket.id}`)).toContain(`zelio/${ticket.id}`);
   });
 
   it("leaves a card that was sent back while gh was answering", async () => {
