@@ -78,6 +78,39 @@ describe("ensureWorktree", () => {
     expect(git(root, "branch", "--list", "zelio/*")).toBe("");
   });
 
+  it("caps a long title's slug at a whole word under 40 characters", async () => {
+    const root = repo();
+    const title =
+      "Add an Agents page with stored model, harness, thinking level and extra prompt per profile";
+
+    const first = await ensureWorktree(root, "T-1d62fb9c", title);
+    const second = await ensureWorktree(root, "T-4f4f27ad", title);
+
+    const slug = first.branch.slice("feat/".length);
+    expect(first.branch.startsWith("feat/")).toBe(true);
+    expect(slug.length).toBeLessThanOrEqual(40);
+    expect(slug.endsWith("-")).toBe(false);
+    // A whole word, not a truncated one: the last piece survived intact.
+    expect(first.branch).toBe("feat/add-an-agents-page-with-stored-model");
+    expect(git(first.path, "branch", "--show-current").trim()).toBe(first.branch);
+    // The id stays the collision suffix, so the shared title is still two branches.
+    expect(second.branch).toBe(`${first.branch}-T-4f4f27ad`);
+    expect(git(second.path, "branch", "--show-current").trim()).toBe(second.branch);
+  });
+
+  it("hard-cuts a single-word title at the slug limit instead of producing no branch", async () => {
+    const root = repo();
+    const word = "q".repeat(60);
+
+    const tree = await ensureWorktree(root, "T-4f4f27ad", word);
+
+    // No word boundary to cut at, so the slug is cut at the limit and kept.
+    expect(tree.branch).toBe(`chore/${word.slice(0, 40)}`);
+    expect(tree.branch.slice("chore/".length)).toHaveLength(40);
+    expect(tree.branch.endsWith("-")).toBe(false);
+    expect(git(tree.path, "branch", "--show-current").trim()).toBe(tree.branch);
+  });
+
   it("reads an existing checkout's branch instead of naming a new one from the title", async () => {
     const root = repo();
     const first = await ensureWorktree(root, "T-4f4f27ad", "Add title search to the board");

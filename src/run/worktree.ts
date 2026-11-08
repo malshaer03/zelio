@@ -108,18 +108,39 @@ const TYPES: Record<string, string> = {
 };
 
 /**
+ * How much of a title's slug a branch carries. A title is a sentence, not a
+ * ref: past this length git's own limits and the person's terminal make the
+ * name unreadable, and the ticket id is what actually identifies the branch.
+ */
+const SLUG_LIMIT = 40;
+
+/**
+ * Caps a slug at `SLUG_LIMIT`, dropping a half word rather than shipping one.
+ * A single word longer than the limit has no word boundary to fall back on, so
+ * it is hard-cut: the branch still has to exist for the agent to commit.
+ */
+function capSlug(slug: string): string {
+  if (slug.length <= SLUG_LIMIT) return slug;
+  const cut = slug.slice(0, SLUG_LIMIT).replace(/-+$/, "");
+  const breakAt = cut.lastIndexOf("-");
+  return breakAt > 0 ? cut.slice(0, breakAt).replace(/-+$/, "") : cut;
+}
+
+/**
  * The branch name a title implies. Unknown leading words and titles that have
  * no slug at all still get a branch: the ticket id is always usable, and an
  * agent with nowhere to commit cannot finish the ticket.
  */
 export function branchName(title: string, ticketId: string): string {
   const id = safeId(ticketId);
-  const slug = title
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+  const slug = capSlug(
+    title
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, ""),
+  );
   const type = TYPES[slug.split("-")[0] ?? ""] ?? "chore";
   return `${type}/${slug || id}`;
 }
