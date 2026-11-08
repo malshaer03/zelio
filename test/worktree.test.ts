@@ -68,19 +68,75 @@ afterEach(() => {
 });
 
 describe("ensureWorktree", () => {
-  it("checks the ticket out on its own branch, at the main checkout's commit", async () => {
+  it("checks the ticket out on a branch named from its title, at main's commit", async () => {
     const root = repo();
 
-    const tree = await ensureWorktree(root, "T-4f4f27ad");
+    const tree = await ensureWorktree(root, "T-4f4f27ad", "Add title search to the board");
 
     expect(tree).toEqual({
       path: join(root, ".zelio", "worktrees", "T-4f4f27ad"),
-      branch: "zelio/T-4f4f27ad",
+      branch: "feat/add-title-search-to-the-board",
       created: true,
     });
     expect(readFileSync(join(tree.path, "README.md"), "utf8")).toBe("a repo\n");
-    expect(git(tree.path, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("zelio/T-4f4f27ad");
+    expect(git(tree.path, "branch", "--show-current").trim()).toBe(
+      "feat/add-title-search-to-the-board",
+    );
     expect(git(tree.path, "rev-parse", "HEAD")).toBe(git(root, "rev-parse", "HEAD"));
+  });
+
+  it("gives two tickets with the same title different branches", async () => {
+    const root = repo();
+    const title = "Add title search to the board";
+
+    const first = await ensureWorktree(root, "T-4f4f27ad", title);
+    const second = await ensureWorktree(root, "T-9c9c9c9c", title);
+
+    expect(first.branch).toBe("feat/add-title-search-to-the-board");
+    expect(second.branch).toBe("feat/add-title-search-to-the-board-T-9c9c9c9c");
+    expect(git(first.path, "branch", "--show-current").trim()).toBe(first.branch);
+    expect(git(second.path, "branch", "--show-current").trim()).toBe(second.branch);
+    // The id-derived ref is gone; both tickets have a reviewable title branch.
+    expect(git(root, "branch", "--list", "zelio/*")).toBe("");
+  });
+
+  it("reads an existing checkout's branch instead of naming a new one from the title", async () => {
+    const root = repo();
+    const first = await ensureWorktree(root, "T-4f4f27ad", "Add title search to the board");
+
+    const again = await ensureWorktree(root, "T-4f4f27ad", "Fix a different thing entirely");
+
+    expect(again.created).toBe(false);
+    expect(again.branch).toBe("feat/add-title-search-to-the-board");
+    expect(git(again.path, "branch", "--show-current").trim()).toBe(again.branch);
+    expect(again.branch).toBe(first.branch);
+    expect(git(root, "branch", "--list", "fix/*")).toBe("");
+  });
+
+  it("records the branch an older id-derived checkout is actually on", async () => {
+    const root = repo();
+    const path = join(root, ".zelio", "worktrees", "T-4f4f27ad");
+    mkdirSync(join(root, ".zelio", "worktrees"), { recursive: true });
+    git(root, "worktree", "add", "-b", "zelio/T-4f4f27ad", path, "main");
+
+    const tree = await ensureWorktree(root, "T-4f4f27ad", "Add title search to the board");
+
+    expect(tree.created).toBe(false);
+    expect(tree.branch).toBe("zelio/T-4f4f27ad");
+    expect(git(path, "branch", "--show-current").trim()).toBe("zelio/T-4f4f27ad");
+    expect(git(root, "branch", "--list", "feat/*")).toBe("");
+  });
+
+  it("falls back to chore for an unknown verb and to the id for an empty slug", async () => {
+    const root = repo();
+
+    const unknown = await ensureWorktree(root, "T-11111111", "Token gate rollout");
+    const empty = await ensureWorktree(root, "T-22222222", "→");
+
+    expect(unknown.branch).toBe("chore/token-gate-rollout");
+    expect(empty.branch).toBe("chore/T-22222222");
+    expect(git(unknown.path, "branch", "--show-current").trim()).toBe(unknown.branch);
+    expect(git(empty.path, "branch", "--show-current").trim()).toBe(empty.branch);
   });
 
   it("starts from main, not from the branch currently checked out", async () => {
@@ -112,17 +168,18 @@ describe("ensureWorktree", () => {
 
   it("re-attaches the branch when the checkout was removed but the branch kept", async () => {
     const root = repo();
-    const first = await ensureWorktree(root, "T-4f4f27ad");
+    const title = "Add title search to the board";
+    const first = await ensureWorktree(root, "T-4f4f27ad", title);
     git(root, "worktree", "remove", "--force", first.path);
     expect(existsSync(first.path)).toBe(false);
 
-    const again = await ensureWorktree(root, "T-4f4f27ad");
+    const again = await ensureWorktree(root, "T-4f4f27ad", title);
 
     expect(again.created).toBe(true);
+    expect(again.branch).toBe("feat/add-title-search-to-the-board");
     expect(existsSync(join(again.path, "README.md"))).toBe(true);
     // Not `-b` again: one branch per ticket, or `git branch` would collect them.
-    expect(git(root, "branch", "--list", "zelio/T-4f4f27ad")).toContain("zelio/T-4f4f27ad");
-    expect(git(root, "branch", "--list", "zelio/*").trim().split("\n")).toHaveLength(1);
+    expect(git(root, "branch", "--list", "feat/*").trim().split("\n")).toHaveLength(1);
   });
 
   it("refuses a checkout path it did not create", async () => {
@@ -158,14 +215,14 @@ describe("ensureWorktree", () => {
 describe("removeWorktree", () => {
   it("drops the checkout and its registration but keeps the branch", async () => {
     const root = repo();
-    const tree = await ensureWorktree(root, "T-4f4f27ad");
+    const tree = await ensureWorktree(root, "T-4f4f27ad", "Add title search to the board");
 
     expect(await removeWorktree(root, "T-4f4f27ad")).toBe(true);
 
     expect(existsSync(tree.path)).toBe(false);
     expect(git(root, "worktree", "list", "--porcelain")).not.toContain(tree.path);
     // The branch is the record of what landed, so it outlives the checkout.
-    expect(git(root, "branch", "--list", "zelio/T-4f4f27ad")).toContain("zelio/T-4f4f27ad");
+    expect(git(root, "branch", "--list", tree.branch)).toContain(tree.branch);
   });
 
   it("is a no-op when the ticket has no checkout", async () => {

@@ -82,6 +82,8 @@ export interface Ticket {
   prepare_error?: string | null;
   /** The pull request this ticket opened, when the board has seen one. */
   pr_url?: string | null;
+  /** The branch its checkout was created on, once it has one. */
+  branch?: string | null;
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;
@@ -242,8 +244,13 @@ export interface BoardRev {
 /**
  * Mirrors the server's spec gate so a draft can name what it's missing instead
  * of just refusing to move. The server still decides — this only explains.
+ *
+ * The title is the one line here the ticket route rejects rather than parks, so
+ * it is named as a gap too: the review surfaces would otherwise let a person
+ * confirm a page with no heading and learn about it from a 400.
  */
 export interface SpecCandidate {
+  title: string;
   goal: string;
   out_of_scope: string;
   acceptance: string;
@@ -252,6 +259,7 @@ export interface SpecCandidate {
 
 export function checkSpecGaps(ticket: SpecCandidate): string[] {
   const gaps: string[] = [];
+  if (!ticket.title.trim()) gaps.push("a title");
   if (!ticket.goal.trim()) gaps.push("a goal");
   if (!ticket.out_of_scope.trim()) gaps.push("out of scope");
   if (!ticket.acceptance.trim()) gaps.push("acceptance criteria");
@@ -955,7 +963,7 @@ export function createApi(token: string) {
 
     /**
      * Deletes the ticket with its comments and runs. Its worktree and its
-     * `zelio/<id>` branch stay on disk, so the answer is the card that left.
+     * branch stay on disk, so the answer is the card that left.
      */
     async deleteTicket(id: string): Promise<Ticket> {
       const response = await write(`/api/tickets/${encodeURIComponent(id)}`, {

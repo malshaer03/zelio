@@ -55,7 +55,7 @@ export const TICKET_RULES = `## What a ticket must contain
 - **the repository's own rules win** — if the repo documents how to work (\`AGENTS.md\`, \`CLAUDE.md\`), read it before writing acceptance. Its commands, tests and commit style are the person's standing preference, and a card that contradicts them is wrong.
 - **likely_files** — paths or directories you expect to be touched, from actually reading the repo. Best guess, not a promise.
 - **rationale** — one line: why this ticket exists, in the user's terms.
-- **assumed** — every choice you made yourself, as "field: what you assumed". Not "acceptance" — the actual assumption, e.g. "acceptance: assumed matching is case-insensitive". If you assumed nothing that changes behaviour, leave it empty.
+- **assumed** — every choice you made yourself, as "field: what you assumed". Not "acceptance" — the actual assumption, e.g. "acceptance: assumed matching is case-insensitive". If you assumed nothing that changes behaviour, leave it empty. An assumption that changes how the work is built belongs in the goal or acceptance fields too: the developer run does not receive that field, so a mechanism kept only there is a mechanism the agent has to guess.
 
 ## The rule that matters most
 
@@ -71,9 +71,10 @@ If the answer changes the shape of the work — which approach, which surface, w
 
 ## Before a card is ready to run
 
-A card is permission to run an agent, not a wish. Two things have to be true before it is ready:
+A card is permission to run an agent, not a wish. Three things have to be true before it is ready:
 
 - **It has a failure case.** One criterion per card describes what the person sees when the work fails, is empty, is stale, or is missing. A happy-path-only acceptance is not checkable. If there is genuinely no failure path, say why in \`assumed\`.
+- **The proof matches the claim.** If a criterion says an action must not happen, require evidence that it did not happen — a sentinel absent, a call never made, a row never written. A test that only hides output or checks a trace is not proof. Do not pair a strong execution check with a weaker observable; the run will satisfy the weak one.
 - **It names the invariant it could break.** These are the invariants, in concrete terms:
   - **Status truth** — a run moves its own ticket only through \`ZELIO_STATUS_URL\`; the board never infers status from output, and no text may give a run another way to claim it.
   - **Worktree boundary** — one ticket gets one worktree. Do not touch another checkout, push \`main\`, or merge anything.

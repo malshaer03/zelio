@@ -28,6 +28,7 @@ function ticket(patch: Partial<Ticket> = {}): Ticket {
     blocker_kind: null,
     blocker_reason: null,
     blocker_unblock: null,
+    branch: "feat/show-a-ticket-beside-the-board",
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
     confirmed_at: new Date().toISOString(),
@@ -149,7 +150,7 @@ describe("the ticket surface", () => {
     expect(html).toContain('aria-labelledby="ticket-panel-title"');
     expect(html).toContain("Show a ticket beside the board");
     expect(html).toContain("Board");
-    expect(html).toContain("zelio/T-1");
+    expect(html).toContain("feat/show-a-ticket-beside-the-board");
     expect(html).toContain("Changes");
     expect(html).not.toContain('role="tablist"');
   });

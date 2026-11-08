@@ -25,9 +25,17 @@ import {
   withExtraInstructions,
 } from "./prompt.js";
 import { readRepoInstructions } from "../repo/instructions.js";
+import { buildDeveloperContextPack } from "./context.js";
 import { profileFor } from "./profiles.js";
 import { wasteSignals, type RetroReviewer } from "./retro.js";
-import type { AgentAction, AgentRun, AgentRuntime, RunStatus } from "./types.js";
+import type {
+  AgentAction,
+  AgentRun,
+  AgentRuntime,
+  DeveloperExecutionPhase,
+  RunStatus,
+} from "./types.js";
+import { phaseForTool } from "./phases.js";
 import {
   buildRunSystemPrompt,
   emptyWorkflow,
@@ -102,6 +110,7 @@ interface ActiveRun {
   /** Null until the harness reports usage; zeros are a real report, and a
    * reported cost of null means the harness priced nothing. */
   tokens: { input: number; output: number; cost: number | null } | null;
+  executionPhase?: DeveloperExecutionPhase;
   /** Set while the current total is waiting to be published. */
   tokenTimer?: NodeJS.Timeout;
 }
@@ -460,6 +469,7 @@ export class RunManager {
       tool: null,
       startedAt: Date.now(),
       phase: "running",
+      ...(resolvedJob.profile === "developer" ? { executionPhase: "inspect" as const } : {}),
       profile: resolvedJob.profile,
       attempt,
       attempts: this.retry.maxAttempts,
@@ -483,12 +493,17 @@ export class RunManager {
       // parent under `.zelio`.
       const sessionDir = this.sessionDir;
       mkdirSync(sessionDir, { recursive: true });
-      run = this.runtime.spawn(worktree.path, resolvedJob.prompt, {
+      const prompt =
+        resolvedJob.profile === "developer" && resolvedJob.source === "ticket"
+          ? `${resolvedJob.prompt}\n\n${buildDeveloperContextPack(worktree.path, ticket)}`
+          : resolvedJob.prompt;
+      run = this.runtime.spawn(worktree.path, prompt, {
         env,
         thinking: ticket.thinking ?? profile.thinking,
         model: profile.model.trim() || undefined,
         command: profile.harness.trim() || undefined,
         systemPrompt,
+        shellGuard: resolvedJob.profile === "developer",
         // The session lives beside the board's database, never in the person's
         // home directory: a board is one repo, and its conversations go with it.
         sessionId: record.session_id ?? record.id,
@@ -524,6 +539,7 @@ export class RunManager {
       actions: [],
       actionOutput: "",
       tokens: null,
+      ...(resolvedJob.profile === "developer" ? { executionPhase: "inspect" as const } : {}),
     };
     this.active.set(ticket.id, active);
     this.statuses.set(ticket.id, status);
@@ -787,6 +803,9 @@ export class RunManager {
     try {
       for await (const event of active.run.events) {
         if (event.type === "tool_start") {
+          if (active.executionPhase) {
+            active.executionPhase = phaseForTool(active.executionPhase, event.tool, event.args);
+          }
           // The label already says what is starting, so the tail stays output:
           // the assistant's prose and whatever the command prints.
           active.actions = startAction(active.actions, {
@@ -799,6 +818,7 @@ export class RunManager {
             label: event.label,
             tool: event.tool,
             actions: active.actions,
+            ...(active.executionPhase ? { executionPhase: active.executionPhase } : {}),
           });
         } else if (event.type === "tool_output") {
           // Only the failed row keeps this; the cap is the memory the run pays
@@ -806,6 +826,9 @@ export class RunManager {
           active.actionOutput = (active.actionOutput + event.text).slice(-MAX_ACTION_OUTPUT);
           this.appendText(ticketId, active, event.text);
         } else if (event.type === "tool_end") {
+          if (active.executionPhase) {
+            active.executionPhase = phaseForTool(active.executionPhase, "", {}, event.isError);
+          }
           active.actions = finishAction(active.actions, {
             isError: event.isError,
             output: active.actionOutput,
@@ -815,6 +838,7 @@ export class RunManager {
             label: "Thinking",
             tool: null,
             actions: active.actions,
+            ...(active.executionPhase ? { executionPhase: active.executionPhase } : {}),
           });
         } else if (event.type === "text") {
           this.appendText(ticketId, active, event.text);

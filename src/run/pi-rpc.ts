@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 
 import { clip, stripWorktreeCd, toolResultText } from "./actions.js";
+import { BASH_GUARD_EXTENSION } from "./bash-guard.js";
 import { CODING_AGENT_PROMPT } from "./prompt.js";
 import { resolveThinkingLevel, thinkingArgs, type ThinkingLevel } from "./thinking.js";
 import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "./types.js";
@@ -8,6 +9,8 @@ import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "./ty
 /** A ticket can be a long job; the timeout is a backstop, not a turn budget. */
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 const KILL_GRACE_MS = 2_000;
+/** Stable, machine-independent tools for ticket runs; local pi defaults are irrelevant. */
+export const DEVELOPER_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"] as const;
 /** The same honest labels as the panel, without depending on the planner. */
 export function runToolLabel(tool: string, args: unknown): string {
   const fields = (args ?? {}) as Record<string, unknown>;
@@ -162,6 +165,9 @@ export class PiRpcRuntime implements AgentRuntime {
         ...sessionArgs,
         "--no-mcp",
         "--no-extensions",
+        ...(options.shellGuard ? ["--extension", BASH_GUARD_EXTENSION.href] : []),
+        "--tools",
+        DEVELOPER_TOOLS.join(","),
         "--no-skills",
         "--no-prompt-templates",
         "--system-prompt",

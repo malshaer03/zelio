@@ -21,6 +21,7 @@ import { checkSpecGaps, type RepoStatus, type TurnStatus } from "../lib/api";
 import { answerPayload, SKIP_ANSWER } from "../lib/capture";
 import { ActionList, TurnLine, useNow } from "./turn-line";
 import { cn } from "../lib/utils";
+import { SpecDocument } from "./spec-document";
 
 /**
  * The orchestrator lives in a docked panel rather than a modal: planning is a
@@ -729,7 +730,7 @@ export function CardRow({
   return (
     <div
       className={cn(
-        "rounded-lg border bg-canvas p-2.5",
+        "rounded-lg border bg-canvas px-2.5 py-2.5",
         checked ? "border-ink-faint" : "border-line",
         blocked && "border-dashed",
       )}
@@ -740,11 +741,16 @@ export function CardRow({
           checked={checked}
           disabled={blocked}
           onChange={onToggle}
+          aria-label={`Run ${card.title || "this card"}`}
           className="mt-1.5 size-3.5 accent-black"
         />
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <Field value={card.title} onChange={(title) => onChange({ title })} size="title" />
-          <p className="px-1 text-[12px] leading-snug text-ink-faint">{card.rationale}</p>
+        <div className="min-w-0 flex-1 space-y-2">
+          {/*
+           * The same page the wizard draws: a title, a goal, a rule and headed
+           * sections. The tick, the drop control and the two boxes below belong
+           * to this dialog rather than to the spec, so they stay put.
+           */}
+          <SpecDocument card={card} onChange={onChange} />
 
           {blocked && (
             <p className="rounded border border-dashed border-line-strong bg-surface px-2 py-1 text-[12px] text-ink-soft">
@@ -752,32 +758,9 @@ export function CardRow({
             </p>
           )}
 
-          <Field label="Goal" value={card.goal} onChange={(goal) => onChange({ goal })} multiline />
-          <Field
-            label="Out of scope"
-            value={card.out_of_scope}
-            onChange={(out_of_scope) => onChange({ out_of_scope })}
-            multiline
-          />
-          <Field
-            label="Acceptance"
-            value={card.acceptance}
-            onChange={(acceptance) => onChange({ acceptance })}
-            multiline
-          />
-          <Field
-            label="Likely files"
-            value={card.likely_files.join(", ")}
-            onChange={(value) =>
-              onChange({
-                likely_files: value
-                  .split(",")
-                  .map((file) => file.trim())
-                  .filter(Boolean),
-              })
-            }
-            multiline
-          />
+          {card.rationale && (
+            <p className="text-[12px] leading-snug text-ink-faint">{card.rationale}</p>
+          )}
 
           {/*
            * What the person answered and what the agent guessed are different
@@ -810,53 +793,12 @@ export function CardRow({
           type="button"
           onClick={onRemove}
           className="grid size-6 shrink-0 place-items-center rounded-md text-ink-faint hover:bg-picked hover:text-ink"
-          aria-label={`Drop ${card.title}`}
+          aria-label={`Drop ${card.title || "this card"}`}
           title="Drop this card"
         >
           <X className="size-3.5" />
         </button>
       </div>
     </div>
-  );
-}
-
-function Field({
-  label,
-  value,
-  onChange,
-  multiline,
-  size,
-}: {
-  label?: string;
-  value: string;
-  onChange: (value: string) => void;
-  multiline?: boolean;
-  size?: "title";
-}) {
-  const shared =
-    "w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-ink outline-none hover:border-line focus:border-ink-faint focus:bg-surface";
-
-  return (
-    <label className="block">
-      {label && (
-        <span className="px-1 text-[10.5px] font-medium uppercase tracking-wide text-ink-faint">
-          {label}
-        </span>
-      )}
-      {multiline ? (
-        <textarea
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          rows={2}
-          className={cn(shared, "resize-y text-[12.5px] leading-snug")}
-        />
-      ) : (
-        <input
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          className={cn(shared, size === "title" ? "text-[13.5px] font-semibold" : "text-[12.5px]")}
-        />
-      )}
-    </label>
   );
 }

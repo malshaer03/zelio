@@ -1677,6 +1677,38 @@ describe("profile prompts", () => {
     expect(system).toContain("Prefer the existing mailer queue.");
   });
 
+  it("loads the shell guard for a developer ticket run", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    const { calls, runtime } = capturingRuntime();
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+    await waitFor(() => calls.length > 0, "the developer run to spawn");
+
+    expect(calls[0]?.options?.shellGuard).toBe(true);
+  });
+
+  it("keeps the shell guard off a reviewer run", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queuedAs(db, "developer");
+    db.transition(ticket.id, "in_progress");
+    db.transition(ticket.id, "review");
+    const { calls, runtime } = capturingRuntime();
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+
+    await post(app, `/api/tickets/${ticket.id}/comments`, token, {
+      text: "@reviewer please check the retry path",
+    });
+    await waitFor(() => calls.length > 0, "the review to spawn");
+
+    expect(calls[0]?.options?.shellGuard).toBe(false);
+  });
+
   it("leaves the system prompt untouched when the extra prompt is empty", async () => {
     const repoRoot = repo();
     const db = new ZelioDb(":memory:");

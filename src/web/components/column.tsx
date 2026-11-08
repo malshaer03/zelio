@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { MoreHorizontal, NotebookPen, Plus } from "lucide-react";
+import { Bot, MoreHorizontal, NotebookPen, Plus } from "lucide-react";
 
 import type { AgentRunRecord, Comment, RunStatus, StageWorkflow, State } from "../lib/api";
 import { hasWorkflow } from "../../run/workflow.js";
@@ -9,17 +9,19 @@ import { TicketCard } from "./ticket-card";
 import type { ColumnConfig } from "./columns";
 
 /**
- * The column's one settings menu. It holds workflow editing and nothing else:
- * a menu with one item is honest about how little the column owns.
+ * The column's one settings menu. It holds the workflow and the agent that
+ * runs it: the two things a column owns rather than a card.
  */
 function ColumnMenu({
   label,
   custom,
   onEditWorkflow,
+  onEditAgent,
 }: {
   label: string;
   custom: boolean;
   onEditWorkflow: () => void;
+  onEditAgent?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -77,6 +79,20 @@ function ColumnMenu({
             <NotebookPen className="size-4 text-ink-faint" strokeWidth={1.8} />
             Edit workflow
           </button>
+          {onEditAgent && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onEditAgent();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[12.5px] font-medium text-ink-soft hover:bg-muted hover:text-ink"
+            >
+              <Bot className="size-4 text-ink-faint" strokeWidth={1.8} />
+              Agent
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -88,23 +104,23 @@ export function Column({
   cards,
   incoming = 0,
   runStatuses,
+  runRecords,
+  runCosts,
   onSelect,
   onNewTask,
   onMove,
   workflow,
   onEditWorkflow,
+  onEditAgent,
 }: {
   column: ColumnConfig;
   cards: BoardCard[];
   /** Cards still shrinking in another column on their way here. */
   incoming?: number;
   runStatuses: Record<string, RunStatus>;
-  /**
-   * The board still hands these per-ticket run facts down. No card reads them
-   * now that the meta chips are gone; they are accepted so the board keeps one
-   * shape for the column and the ticket panel.
-   */
+  /** Stored run facts supply the card's last completed run status. */
   runRecords?: Record<string, AgentRunRecord | null>;
+  /** Aggregate spend per ticket, displayed in the card footer when reported. */
   runCosts?: Record<string, number>;
   /** The board's typed timelines, kept in the column's contract though no card reads them. */
   comments: Record<string, Comment[]>;
@@ -114,6 +130,8 @@ export function Column({
   /** The saved instructions for this column, when it can carry any. */
   workflow?: StageWorkflow;
   onEditWorkflow?: () => void;
+  /** Present only on the column that starts runs: it opens that agent's editor. */
+  onEditAgent?: () => void;
 }) {
   const Icon = column.icon;
   // A card on its way in is coming; the column is not empty for those 160ms.
@@ -139,6 +157,7 @@ export function Column({
               label={column.label}
               custom={workflow ? hasWorkflow(workflow) : false}
               onEditWorkflow={onEditWorkflow}
+              onEditAgent={onEditAgent}
             />
           </div>
         )}
@@ -168,6 +187,8 @@ export function Column({
             <TicketCard
               ticket={ticket}
               run={runStatuses[ticket.id]}
+              runRecord={runRecords?.[ticket.id]}
+              runCost={runCosts?.[ticket.id]}
               onOpen={() => onSelect(ticket.id)}
               onMove={(to) => onMove(ticket.id, to)}
             />

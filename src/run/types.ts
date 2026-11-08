@@ -36,6 +36,8 @@ export interface AgentSpawnOptions {
   command?: string;
   /** Overrides the runtime's default system prompt for this run. */
   systemPrompt?: string;
+  /** Load the developer shell guard extension for this run. */
+  shellGuard?: boolean;
   /**
    * The harness session to open. Passing the id a killed run used is what
    * turns a restart into a continuation instead of a fresh briefing.
@@ -50,6 +52,7 @@ export interface AgentRuntime {
 }
 
 export type RunPhase = "running" | "done" | "failed" | "cancelled" | "stalled";
+export type DeveloperExecutionPhase = "inspect" | "implement" | "validate" | "finish";
 
 export type ActionState = "running" | "done" | "failed" | "cancelled";
 
@@ -97,6 +100,8 @@ export interface RunStatus {
   /** When the process ended, in ms. Absent while it is still running. */
   endedAt?: number;
   phase: RunPhase;
+  /** Current developer execution phase, absent for reviewer/non-developer runs. */
+  executionPhase?: DeveloperExecutionPhase;
   /** Which profile the run belongs to, so the UI can say who is looking. */
   profile?: string;
   /** Which attempt this is, and how many the board will allow. */
