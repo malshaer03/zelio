@@ -475,6 +475,17 @@ export function createApp({
     retro,
   );
 
+  /**
+   * The ticket's checkout, with its branch recorded on the row the first time.
+   * Every path that starts work goes through here: a branch that exists on disk
+   * but not on the card is a fact the drawer and the review cannot see.
+   */
+  async function checkoutFor(ticket: Ticket): Promise<Worktree> {
+    const worktree = await ensureWorktree(root, ticket.id, ticket.title, ticket.branch);
+    if (!ticket.branch) db.setBranch(ticket.id, worktree.branch);
+    return worktree;
+  }
+
   // A restart empties the run map, so any ticket that was mid-run comes back
   // claiming `in_progress` with nothing behind it. A run the restart killed is
   // started again as the next attempt in its own worktree; anything else quiet
@@ -482,7 +493,10 @@ export function createApp({
   // say so rather than leave them looking busy. This runs before the first
   // client connects, and the worktree may have to be recreated on disk, so it
   // completes on its own rather than holding up the server.
-  void runs.reconcileOrphans((ticketId) => ensureWorktree(root, ticketId));
+  void runs.reconcileOrphans((ticketId) => {
+    const ticket = db.getTicket(ticketId);
+    return ticket ? checkoutFor(ticket) : ensureWorktree(root, ticketId);
+  });
 
   // Observing a merge is not running anything: the card is in `review`, no
   // process is alive, and the only question is whether GitHub finished the
@@ -505,7 +519,7 @@ export function createApp({
 
       let worktree: Worktree;
       try {
-        worktree = await ensureWorktree(root, ticket.id);
+        worktree = await checkoutFor(ticket);
       } catch {
         return null;
       }
@@ -652,7 +666,7 @@ export function createApp({
         // Slots are filled in board order; parallel checkout creation would make
         // the order depend on git timing instead.
         // oxlint-disable-next-line no-await-in-loop
-        const worktree = await ensureWorktree(root, ticket.id);
+        const worktree = await checkoutFor(ticket);
         // Git may have taken a while; the person could have moved it since.
         const current = db.getTicket(ticket.id);
         if (!current || current.state !== "queued") continue;
@@ -730,7 +744,7 @@ export function createApp({
 
     let worktree: Worktree;
     try {
-      worktree = await ensureWorktree(root, ticket.id);
+      worktree = await checkoutFor(ticket);
     } catch (cause) {
       note(
         `@${name} could not start: ${
@@ -2076,7 +2090,7 @@ export function createApp({
       if (runs.runningCount() >= maxConcurrentRuns()) {
         return c.json({ error: "all agent slots are busy; queue the ticket instead" }, 409);
       }
-      worktree = await ensureWorktree(root, id);
+      worktree = await checkoutFor(current);
     }
 
     const moved = db.transition(id, to as State, {
