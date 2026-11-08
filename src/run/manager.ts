@@ -126,6 +126,12 @@ const TOKEN_PUBLISH_MS = 7_000;
 const OUTPUT_LINES = 12;
 const TAIL_LINES = 3;
 const OUTPUT_DELAY_MS = 250;
+/**
+ * How many finished runs one ticket keeps in memory. The trace is a reading
+ * surface for this process, not a store: the fixed cap keeps a card that was
+ * retried or mentioned repeatedly from growing without bound.
+ */
+const MAX_RUN_HISTORY = 20;
 
 const outputLine = (value: string): string => {
   const text = value.trim();
@@ -182,6 +188,12 @@ const stallReason = (exitCode: number | null): string =>
 export class RunManager {
   private readonly active = new Map<string, ActiveRun>();
   private readonly statuses = new Map<string, RunStatus>();
+  /**
+   * The run traces this process started, per ticket and oldest first. A run the
+   * process never watched (adopted after a restart) belongs in `statuses`, not
+   * here: its tool calls cannot be invented from a stored row.
+   */
+  private readonly history = new Map<string, RunStatus[]>();
   /**
    * Callers waiting for the ticket's current run to end. A conflict resolution
    * is started from a background pass that has to reconcile its own outcome, so
@@ -247,9 +259,43 @@ export class RunManager {
     return this.active.size;
   }
 
-  /** Every run this server knows about, active or just finished. */
+  /**
+   * Every trace this process watched, oldest first and grouped by ticket. The
+   * last entry for a ticket is its current run, which is what the card reads;
+   * the earlier ones are the history the ticket panel shows above it. An
+   * adopted run has no trace here, so its status is appended for the card.
+   */
   listStatuses(): RunStatus[] {
-    return [...this.statuses.values()];
+    const runs = this.listRunHistory();
+    const traced = new Set(runs.map((run) => `${run.ticketId}:${run.runId}`));
+    for (const status of this.statuses.values()) {
+      if (!traced.has(`${status.ticketId}:${status.runId}`)) runs.push(status);
+    }
+    return runs;
+  }
+
+  /** The same traces, named for the panel that reads them as a history. */
+  listRunHistory(): RunStatus[] {
+    return [...this.history.values()].flat();
+  }
+
+  private publishStatus(status: RunStatus): void {
+    this.statuses.set(status.ticketId, status);
+    this.rememberStatus(status);
+    this.onStatus(status);
+  }
+
+  /**
+   * An update replaces only the entry for its own run, which is what keeps the
+   * finished block above a live run unchanged while the live one moves.
+   */
+  private rememberStatus(status: RunStatus): void {
+    const runs = this.history.get(status.ticketId) ?? [];
+    const index = status.runId ? runs.findIndex((entry) => entry.runId === status.runId) : -1;
+    if (index >= 0) runs[index] = status;
+    else runs.push(status);
+    if (runs.length > MAX_RUN_HISTORY) runs.splice(0, runs.length - MAX_RUN_HISTORY);
+    this.history.set(status.ticketId, runs);
   }
 
   /**
@@ -518,8 +564,7 @@ export class RunManager {
         endedAt: Date.now(),
         error,
       };
-      this.statuses.set(ticket.id, failed);
-      this.onStatus(failed);
+      this.publishStatus(failed);
       return failed;
     }
 
@@ -541,8 +586,7 @@ export class RunManager {
       ...(resolvedJob.profile === "developer" ? { executionPhase: "inspect" as const } : {}),
     };
     this.active.set(ticket.id, active);
-    this.statuses.set(ticket.id, status);
-    this.onStatus(status);
+    this.publishStatus(status);
     void this.execute(ticket.id, worktree, record.id, active);
     return status;
   }
@@ -622,8 +666,7 @@ export class RunManager {
 
   private update(ticketId: string, active: ActiveRun, patch: Partial<RunStatus>): void {
     active.status = { ...active.status, ...patch };
-    this.statuses.set(ticketId, active.status);
-    this.onStatus(active.status);
+    this.publishStatus(active.status);
   }
 
   /**
@@ -940,10 +983,9 @@ export class RunManager {
 
     // A retry starts before the finishing status is published, so the card never
     // blinks through "finished" and the allocator never sees a free slot and
-    // hands it to another ticket. The next attempt owns the status line from
-    // here; if it cannot start, the stall is published below.
-    if (decision === "retry" && (await this.retryNow(ticketId, worktree, attempt, job))) return;
-
+    // hands it to another ticket. The trace is different: the attempt that just
+    // ended is a block of its own, and it must be closed even when the next
+    // attempt owns the card's status line.
     const label = cancelled
       ? "Run cancelled"
       : failed
@@ -968,8 +1010,12 @@ export class RunManager {
       error,
       tokens: active.tokens ?? undefined,
     };
-    this.statuses.set(ticketId, final);
-    this.onStatus(final);
+    if (decision === "retry") {
+      this.rememberStatus(final);
+      if (await this.retryNow(ticketId, worktree, attempt, job)) return;
+    }
+
+    this.publishStatus(final);
     // The run is over and its trace is final. Anything waiting on this ticket's
     // run — a conflict repair reconciling its own outcome — is told now.
     this.wakeSettleWaiters(ticketId, final);

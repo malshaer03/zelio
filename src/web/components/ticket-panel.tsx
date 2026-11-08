@@ -281,7 +281,12 @@ function pullRequestUrl(ticket: Ticket, comments: Comment[]): string | null {
 export interface TicketPanelProps {
   ticket: Ticket;
   comments: Comment[];
+  /** The latest run, for the comment rail and the card's live line. */
   run?: RunStatus;
+  /** Every trace this process watched, oldest first. Empty means no run here. */
+  runs?: RunStatus[];
+  /** Alias for `runs`, matching the snapshot's field name. */
+  runHistory?: RunStatus[];
   /** The latest stored run, which is where its tokens live after it ends. */
   runRecord?: AgentRunRecord | null;
   /** Actual changes from the latest run that left one. */
@@ -349,6 +354,8 @@ export function TicketPanel({
   ticket,
   comments,
   run,
+  runs,
+  runHistory,
   runRecord,
   diff,
   workflow,
@@ -476,6 +483,7 @@ export function TicketPanel({
           onOpenChange={setRailOpen}
           comments={comments}
           run={run}
+          runs={runs ?? runHistory}
           runRecord={runRecord}
           profiles={profiles}
           onComment={onComment}
@@ -1079,6 +1087,7 @@ function TicketRail({
   onOpenChange,
   comments,
   run,
+  runs,
   runRecord,
   profiles,
   onComment,
@@ -1094,6 +1103,7 @@ function TicketRail({
   onOpenChange: (open: boolean) => void;
   comments: Comment[];
   run?: RunStatus;
+  runs?: RunStatus[];
   runRecord?: AgentRunRecord | null;
   profiles: AgentProfile[];
   onComment?: (text: string) => Promise<Comment>;
@@ -1186,6 +1196,7 @@ function TicketRail({
               <ActivityRail
                 comments={comments}
                 run={run}
+                runs={runs}
                 runRecord={runRecord}
                 onOpenWorkflows={onOpenWorkflows}
               />
@@ -1451,26 +1462,34 @@ function CommentMessage({ comment }: { comment: Comment }) {
 function ActivityRail({
   comments,
   run,
+  runs,
   runRecord,
   onOpenWorkflows,
 }: {
   comments: Comment[];
   run?: RunStatus;
+  runs?: RunStatus[];
   runRecord?: AgentRunRecord | null;
   onOpenWorkflows?: () => void;
 }) {
   const events = comments.filter((comment) => !isConversation(comment));
-  const cost = runCost(run, runRecord);
+  // A single-run caller keeps working without the history prop; once the board
+  // sends it, an empty list means this process has no trace to show.
+  const history = runs ?? (run ? [run] : []);
+  const latest = history.at(-1) ?? run;
+  const cost = runCost(latest, runRecord);
   return (
     <div className="space-y-4 px-4 py-4">
       <section>
         <div className="flex items-center gap-1.5">
           <Activity className="size-3.5 text-ink-faint" />
           <h4 className="text-[10px] font-bold tracking-[0.08em] text-ink-faint uppercase">Run</h4>
-          <span className="ml-auto text-[10.5px] text-ink-faint">{run ? run.phase : "no run"}</span>
+          <span className="ml-auto text-[10.5px] text-ink-faint">
+            {latest ? latest.phase : "no run"}
+          </span>
         </div>
         <div className="mt-2 rounded-lg border border-line bg-surface p-2.5">
-          <RunTrace key={run?.runId || "no-run"} run={run} />
+          <RunTrace runs={history} />
           <p className="mt-1.5 text-[11px] text-ink-faint tabular-nums" data-run-cost="">
             Cost · {formatRunCost(cost)}
           </p>

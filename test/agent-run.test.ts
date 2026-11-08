@@ -767,6 +767,91 @@ describe("starting a ticket", () => {
     );
   });
 
+  it("keeps each run of a ticket as a labelled block in the order it happened", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    let calls = 0;
+    const runtime: AgentRuntime = {
+      spawn() {
+        const index = ++calls;
+        const path = index === 1 ? "README.md" : "src/web/App.tsx";
+        return {
+          aborted: false,
+          abort() {},
+          events: (async function* () {
+            yield {
+              type: "tool_start" as const,
+              tool: "read",
+              args: { path },
+              label: `Reading ${path}`,
+            };
+            // The first run fails instead of stalling: a stall would spend an
+            // attempt and move the card, and this test is about two traces.
+            yield { type: "exit" as const, code: index === 1 ? 1 : 0, stderr: "", timedOut: false };
+          })(),
+        };
+      },
+    };
+
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      runtime,
+      retryPolicy: { maxAttempts: 1 },
+    });
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+    const developerRun = await waitForRun(db, ticket.id);
+
+    // A reviewer is a second run of the same ticket, not a continuation of the
+    // developer's trace. Moving the card first lets the reviewer start cleanly.
+    db.transition(ticket.id, "review");
+    await post(app, `/api/tickets/${ticket.id}/comments`, token, {
+      text: "@reviewer please take a look",
+    });
+    await vi.waitFor(
+      () => {
+        const latest = db.latestAgentRun(ticket.id);
+        if (!latest || latest.id === developerRun.id || latest.state === "running") {
+          throw new Error("the reviewer run has not settled yet");
+        }
+        return latest;
+      },
+      { timeout: 15_000, interval: 10 },
+    );
+
+    const history = await vi.waitFor(
+      async () => {
+        const response = await app.request(`http://${HOST}/api/snapshot`, {
+          headers: { host: HOST, "x-zelio-token": token },
+        });
+        const body = (await response.json()) as {
+          runHistory?: Array<{
+            ticketId: string;
+            runId: string;
+            profile?: string;
+            phase: string;
+            actions?: Array<{ detail?: string }>;
+          }>;
+        };
+        const runs = (body.runHistory ?? []).filter((run) => run.ticketId === ticket.id);
+        if (runs.length < 2 || runs[1]?.phase === "running") {
+          throw new Error("the second trace has not settled yet");
+        }
+        return runs;
+      },
+      { timeout: 15_000, interval: 10 },
+    );
+
+    expect(history.map((run) => run.profile)).toEqual(["developer", "reviewer"]);
+    expect(history[0]?.runId).toBe(developerRun.id);
+    expect(history[0]?.actions?.map((action) => action.detail)).toEqual(["README.md"]);
+    expect(history[1]?.actions?.map((action) => action.detail)).toEqual(["src/web/App.tsx"]);
+  });
+
   it("keeps a failed tool's output under its row on the final status", async () => {
     const repoRoot = repo();
     const db = new ZelioDb(":memory:");

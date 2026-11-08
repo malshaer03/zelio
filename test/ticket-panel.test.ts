@@ -79,6 +79,10 @@ function comment(patch: Partial<Comment> = {}): Comment {
   };
 }
 
+function firstRunBlock(html: string): string {
+  return html.split('data-run-block=""')[1]?.split('data-run-block=""')[0] ?? "";
+}
+
 const profile = (name: string, thinking: AgentProfile["thinking"]): AgentProfile => ({
   name,
   model: "",
@@ -111,6 +115,7 @@ function panel({
   ticketPatch = {},
   comments = [],
   currentRun,
+  runs,
   storedRun,
   rail = "comments",
   changes,
@@ -120,6 +125,7 @@ function panel({
   ticketPatch?: Partial<Ticket>;
   comments?: Comment[];
   currentRun?: RunStatus;
+  runs?: RunStatus[];
   storedRun?: AgentRunRecord | null;
   rail?: "comments" | "activity" | "spec" | "settings";
   changes?: DiffSummary | null;
@@ -131,6 +137,7 @@ function panel({
       ticket: ticket(ticketPatch),
       comments,
       run: currentRun,
+      runs,
       runRecord: storedRun,
       diff: changes,
       profiles,
@@ -283,7 +290,125 @@ describe("the ticket surface", () => {
   });
 
   it("says there is no run rather than leaving an empty trace", () => {
-    expect(panel({ rail: "activity" })).toContain("No active run.");
+    const html = panel({ rail: "activity" });
+    expect(html).toContain("No active run.");
+    expect(html).not.toContain("data-run-agent");
+  });
+
+  it("gives an adopted status no block when this process watched no run", () => {
+    // A restart can adopt a stored status for the card, but it never saw that
+    // run's tool calls, so the Activity rail must not invent a block for it.
+    const html = panel({
+      rail: "activity",
+      currentRun: run({ phase: "stalled" }),
+      runs: [],
+    });
+
+    expect(html).toContain("No active run.");
+    expect(html).not.toContain("data-run-agent");
+  });
+
+  it("keeps each run as its own agent-headed block, oldest first", () => {
+    const developer = run({
+      runId: "run-developer",
+      profile: "developer",
+      phase: "done",
+      label: "Run finished",
+      endedAt: Date.now(),
+      actions: [
+        {
+          id: "action-dev",
+          tool: "bash",
+          name: "Bash",
+          detail: "pnpm test",
+          label: "Running pnpm test",
+          state: "done",
+          startedAt: 1_000,
+          endedAt: 9_000,
+        },
+      ],
+    });
+    const reviewer = run({
+      runId: "run-reviewer",
+      profile: "reviewer",
+      phase: "running",
+      label: "Reading src/web/App.tsx",
+      actions: [
+        {
+          id: "action-review",
+          tool: "read",
+          name: "Read",
+          detail: "src/web/App.tsx",
+          label: "Reading src/web/App.tsx",
+          state: "running",
+          startedAt: 10_000,
+        },
+      ],
+    });
+
+    const html = panel({ rail: "activity", runs: [developer, reviewer], currentRun: reviewer });
+    const [first = "", second = ""] = html.split('data-run-block=""').slice(1);
+
+    expect(html.indexOf(">developer<")).toBeLessThan(html.indexOf(">reviewer<"));
+    expect(first).toContain('data-run-agent="developer"');
+    expect(first).toContain("pnpm test");
+    expect(first).not.toContain("src/web/App.tsx");
+    expect(second).toContain('data-run-agent="reviewer"');
+    expect(second).toContain("src/web/App.tsx");
+    expect(second).not.toContain("pnpm test");
+  });
+
+  it("keeps the finished block intact while the live one updates below it", () => {
+    const developer = run({
+      runId: "run-developer",
+      profile: "developer",
+      phase: "done",
+      label: "Run finished",
+      endedAt: Date.now(),
+      actions: [
+        {
+          id: "action-dev",
+          tool: "bash",
+          name: "Bash",
+          detail: "pnpm test",
+          label: "Running pnpm test",
+          state: "done",
+          startedAt: 1_000,
+          endedAt: 9_000,
+        },
+      ],
+    });
+    const first = panel({
+      rail: "activity",
+      runs: [developer, run({ runId: "run-review", profile: "reviewer" })],
+    });
+    const second = panel({
+      rail: "activity",
+      runs: [
+        developer,
+        run({
+          runId: "run-review",
+          profile: "reviewer",
+          label: "Thinking",
+          actions: [
+            {
+              id: "action-review",
+              tool: "read",
+              name: "Read",
+              detail: "src/web/App.tsx",
+              label: "Reading src/web/App.tsx",
+              state: "done",
+              startedAt: 10_000,
+              endedAt: 11_000,
+            },
+          ],
+        }),
+      ],
+    });
+
+    expect(firstRunBlock(second)).toBe(firstRunBlock(first));
+    expect(firstRunBlock(second)).toContain('data-run-agent="developer"');
+    expect(second.split('data-run-block=""')[2]).toContain("Thinking");
   });
 
   it("shows what the stored run cost beside its state and timing", () => {

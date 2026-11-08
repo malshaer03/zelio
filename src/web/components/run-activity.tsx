@@ -86,13 +86,25 @@ export function RunActivity({ run }: { run: RunStatus }) {
  * the action trace folded open underneath. When it ends, the line keeps the run's
  * phase so a failure is not dressed up as work still in flight.
  *
- * This replaces the terminal tail on the ticket. Raw output was unbounded and
- * had no semantics; a tool label and an error are the two facts a person can
- * act on. The key on this component belongs to the run id, so a new attempt
- * starts a new trace instead of inheriting the previous one.
+ * A ticket can be run more than once — a developer and then a reviewer, or a
+ * retry — so every run gets its own block, headed by the agent that produced
+ * it. The key on a block is its run id: a live update replaces that block and
+ * leaves the finished ones above it untouched.
  */
-export function RunTrace({ run }: { run?: RunStatus }) {
-  if (!run) {
+export function RunTrace({
+  run,
+  runs,
+  history: historyProp,
+}: {
+  /** One run, for callers that do not have the ticket's history. */
+  run?: RunStatus;
+  /** The ticket's runs, oldest first. An empty list is "no run here". */
+  runs?: RunStatus[];
+  /** Alias for `runs`, for callers that name the whole history. */
+  history?: RunStatus[];
+}) {
+  const history = runs ?? historyProp ?? (run ? [run] : []);
+  if (history.length === 0) {
     return (
       <p className="text-[12.5px] leading-relaxed text-ink-faint" data-run-trace="">
         No active run.
@@ -100,10 +112,36 @@ export function RunTrace({ run }: { run?: RunStatus }) {
     );
   }
 
+  return (
+    <div className="space-y-3" data-run-trace="">
+      {history.map((entry, index) => {
+        const agent = entry.profile?.trim() || "Agent";
+        return (
+          <section
+            key={entry.runId || `run-${index}`}
+            className="space-y-1 border-t border-line pt-2 first:border-t-0 first:pt-0"
+            data-run-block=""
+            data-run-agent={agent}
+          >
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-[11px] font-semibold text-ink" data-run-agent-name="">
+                {agent}
+              </span>
+              <span className="ml-auto text-[10.5px] text-ink-faint">{entry.phase}</span>
+            </div>
+            <RunTraceEntry run={entry} />
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function RunTraceEntry({ run }: { run: RunStatus }) {
   const live = run.phase === "running";
 
   return (
-    <div className="space-y-1" data-run-trace="">
+    <div className="space-y-1">
       {live ? <TurnLine status={run} /> : <RunActivity run={run} />}
       <ActionList actions={run.actions} />
       {!live && run.error && (
@@ -114,3 +152,6 @@ export function RunTrace({ run }: { run?: RunStatus }) {
     </div>
   );
 }
+
+/** The history-shaped name for the same component. */
+export const RunHistory = RunTrace;

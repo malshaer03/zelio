@@ -1124,6 +1124,9 @@ export function createApp({
         costs: db.ticketCostTotals(),
         turnStatus,
         runStatuses: runs.listStatuses(),
+        // The traces this process saw, not a stored history: a restart leaves
+        // no block for a run it never watched.
+        runHistory: runs.listRunHistory(),
         serverTime: new Date().toISOString(),
       },
       200,

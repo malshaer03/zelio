@@ -25,6 +25,25 @@ function visible(): boolean {
 }
 
 /**
+ * Group the process's traces by ticket, oldest first. The fallback keeps an
+ * older cached snapshot useful: before runHistory existed, a status list was
+ * the only trace a tab had.
+ */
+function groupRunHistory(
+  history: RunStatus[] | undefined,
+  fallback: RunStatus[] | undefined,
+): Record<string, RunStatus[]> {
+  const grouped: Record<string, RunStatus[]> = {};
+  for (const run of history ?? fallback ?? []) {
+    (grouped[run.ticketId] ??= []).push(run);
+  }
+  for (const runs of Object.values(grouped)) {
+    runs.sort((a, b) => a.startedAt - b.startedAt);
+  }
+  return grouped;
+}
+
+/**
  * The board's only source of truth is the server. A tick says "something
  * changed, ask again"; the snapshot is the answer. There is no second event
  * stream carrying ticket text, so a phone and a local tab share one path.
@@ -53,6 +72,8 @@ export function useBoard(token: string) {
   const [turnStatus, setTurnStatus] = useState<TurnStatus | null>(null);
   /** Live ticket runs, keyed by ticket id. Ephemeral, like the planner status. */
   const [runStatuses, setRunStatuses] = useState<Record<string, RunStatus>>({});
+  /** The traces this process watched, per ticket and oldest first. */
+  const [runHistory, setRunHistory] = useState<Record<string, RunStatus[]>>({});
   /** Typed comments, keyed by ticket id. Seeded when a timeline is opened. */
   const [comments, setComments] = useState<Record<string, Comment[]>>({});
   /** The latest stored run per ticket, so the panel can show what it cost. */
@@ -135,6 +156,7 @@ export function useBoard(token: string) {
         setRunStatuses(
           Object.fromEntries((snapshot.runStatuses ?? []).map((run) => [run.ticketId, run])),
         );
+        setRunHistory(groupRunHistory(snapshot.runHistory, snapshot.runStatuses));
         setLastUpdated(snapshot.serverTime);
         liveLoaded.current = true;
         void writeCachedSnapshot(snapshot, snapshot.serverTime);
@@ -227,6 +249,7 @@ export function useBoard(token: string) {
       setRunStatuses(
         Object.fromEntries((cached.snapshot.runStatuses ?? []).map((run) => [run.ticketId, run])),
       );
+      setRunHistory(groupRunHistory(cached.snapshot.runHistory, cached.snapshot.runStatuses));
       setLastUpdated(cached.savedAt);
     })();
 
@@ -514,6 +537,7 @@ export function useBoard(token: string) {
     versionMismatch,
     turnStatus,
     runStatuses,
+    runHistory,
     comments,
     runRecords,
     runCosts,

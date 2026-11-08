@@ -76,6 +76,7 @@ export function App() {
     tick: boardTick,
     turnStatus,
     runStatuses,
+    runHistory,
     comments,
     runRecords,
     runCosts,
@@ -774,6 +775,7 @@ export function App() {
             ticket={selectedTicket}
             comments={comments[selectedTicket.id] ?? []}
             run={runStatuses[selectedTicket.id]}
+            runs={runHistory[selectedTicket.id] ?? []}
             workflow={stageWorkflow("in_progress")}
             runRecord={runRecords[selectedTicket.id]}
             diff={ticketDiff}

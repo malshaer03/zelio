@@ -227,7 +227,16 @@ export interface Snapshot {
   /** Every ticket's summed spend across its runs, keyed by ticket id. */
   costs: Record<string, number>;
   turnStatus: TurnStatus | null;
+  /**
+   * Every run status this process has, oldest first. The last entry for a
+   * ticket is its current run, which is what the card's live line reads.
+   */
   runStatuses: RunStatus[];
+  /**
+   * Every trace this process watched, oldest first. Optional because a cached
+   * snapshot written by an older build has only the latest status per ticket.
+   */
+  runHistory?: RunStatus[];
   serverTime: string;
 }
 
