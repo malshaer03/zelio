@@ -1353,6 +1353,15 @@ export function createApp({
     });
   });
 
+  /** Stop a live run and wait for its process before touching its worktree. */
+  async function stopRun(ticketId: string, mode: "settle" | "cancel"): Promise<void> {
+    if (!runs.isRunning(ticketId)) return;
+    const settled = runs.whenSettled(ticketId);
+    if (mode === "settle") runs.settle(ticketId);
+    else runs.cancel(ticketId);
+    await settled;
+  }
+
   /**
    * A person's own way off the board. The card, its comments and its runs go
    * in one step, and the ticket's checkout and branch go with them: a row nobody
@@ -1360,10 +1369,14 @@ export function createApp({
    * the ending that keeps its checkout.
    */
   app.delete("/api/tickets/:id", async (c) => {
-    const ticket = db.deleteTicket(c.req.param("id"));
+    const id = c.req.param("id");
+    const ticket = db.getTicket(id);
     if (!ticket) return c.json({ error: "no such ticket" }, 404);
-    await retireWorktree(root, ticket.id, ticket.branch);
-    return c.json({ ticket });
+    await stopRun(id, "cancel");
+    const removed = db.deleteTicket(id);
+    if (!removed) return c.json({ error: "no such ticket" }, 404);
+    await retireWorktree(root, removed.id, removed.branch);
+    return c.json({ ticket: removed });
   });
 
   app.get("/api/tickets/:id/diff", (c) => {
@@ -2107,7 +2120,10 @@ export function createApp({
     // retire it: the ticket's claim on disk and on origin goes with the card.
     if (to === "cancelled") runs.cancel(id);
     else if (to === "review" || to === "blocked") runs.settle(id);
-    if (to === "done") await retireWorktree(root, id, moved.branch);
+    if (to === "done") {
+      await stopRun(id, "settle");
+      await retireWorktree(root, id, moved.branch);
+    }
     const run = to === "in_progress" && worktree ? runs.start(moved, worktree) : null;
     if (to === "queued") await scheduleTickets();
     return c.json({ ticket: db.getTicket(id) ?? moved, worktree, run });

@@ -57,7 +57,12 @@ function gatedRuntime() {
     },
   };
 
-  return { runtime, env: () => env, ready: () => typeof release === "function" };
+  return {
+    runtime,
+    env: () => env,
+    ready: () => typeof release === "function",
+    aborted: () => aborted,
+  };
 }
 
 function setup(repoRoot?: string) {
@@ -615,7 +620,9 @@ describe("closing a ticket", () => {
     expect(existsSync(path)).toBe(false);
     expect(gitIn(root, "worktree", "list", "--porcelain")).not.toContain(path);
     expect(gitIn(root, "branch", "--list", branch)).toBe("");
-    expect(gitIn(root, "ls-remote", "--heads", "origin", branch)).toBe("");
+    await vi.waitFor(() => expect(gitIn(root, "ls-remote", "--heads", "origin", branch)).toBe(""), {
+      timeout: 5_000,
+    });
   }, 60_000);
 
   it("still closes locally when origin is unreachable", async () => {
@@ -638,6 +645,40 @@ describe("closing a ticket", () => {
     expect(db.getTicket(ticket.id)?.state).toBe("done");
     expect(existsSync(path)).toBe(false);
     expect(gitIn(root, "branch", "--list", branch)).toBe("");
+  }, 60_000);
+
+  it("stops a live reviewer before retiring its worktree", async () => {
+    const repoRoot = gitRepo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const gated = gatedRuntime();
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime: gated.runtime });
+    const ticket = queued(db);
+    db.transition(ticket.id, "in_progress");
+    db.transition(ticket.id, "review");
+
+    const review = await post(app, `/api/tickets/${ticket.id}/comments`, token, {
+      text: "@reviewer please check the retry path",
+    });
+    expect(review.status).toBe(201);
+    await vi.waitFor(
+      () => {
+        if (!gated.ready()) throw new Error("the reviewer run never started");
+      },
+      { timeout: 15_000, interval: 10 },
+    );
+
+    const path = join(repoRoot, ".zelio", "worktrees", ticket.id);
+    const branch = db.getTicket(ticket.id)?.branch ?? "";
+    expect(existsSync(path)).toBe(true);
+
+    const done = await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "done" });
+
+    expect(done.status).toBe(200);
+    expect(gated.aborted()).toBe(true);
+    expect(db.getTicket(ticket.id)?.state).toBe("done");
+    expect(existsSync(path)).toBe(false);
+    expect(gitIn(repoRoot, "branch", "--list", branch)).toBe("");
   }, 60_000);
 
   it("keeps the checkout and branch for in progress, blocked, review and cancelled", async () => {
@@ -743,8 +784,12 @@ describe("deleting a ticket", () => {
       { timeout: 15_000, interval: 10 },
     );
     const runToken = gated.env().ZELIO_TICKET_TOKEN ?? "";
+    const path = join(repoRoot, ".zelio", "worktrees", ticket.id);
 
     expect((await remove(app, `/api/tickets/${ticket.id}`, token)).status).toBe(200);
+
+    expect(gated.aborted()).toBe(true);
+    expect(existsSync(path)).toBe(false);
 
     const claimed = await post(
       app,
