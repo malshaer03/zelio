@@ -13,6 +13,13 @@ export interface DraftCard {
   out_of_scope: string;
   acceptance: string;
   likely_files: string[];
+  /**
+   * Facts the planner read that the developer would otherwise have to
+   * rediscover: `path:line — what is true there`, or `reuse — the helper and
+   * where it lives`. The card is the whole brief, so this is the only channel
+   * the planner's understanding has into the run.
+   */
+  context?: string[];
   rationale: string;
   /**
    * How much thinking the developer run should spend on this card. The planner

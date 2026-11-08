@@ -191,6 +191,28 @@ describe("a ready spec in the new-task review stage", () => {
     expect(cards[0]!.acceptance).toBe("One digest exists for the week that was.");
   });
 
+  it("shows the planner's facts and lets the person correct them", async () => {
+    const onConfirm = await open([
+      card({ context: ["src/digest.ts:12 — the cron writes on Monday"] }),
+    ]);
+
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain("Context");
+    expect(dialog?.textContent).toContain("src/digest.ts:12");
+
+    click(block("context"));
+    const area = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="context"]');
+    expect(area).not.toBeNull();
+    type(area!, "src/digest.ts:20 — the cron writes on Monday\nsrc/digest.ts:30 — reuse weekly()");
+
+    click(button("Confirm"));
+    const [, cards] = onConfirm.mock.calls[0] as unknown as [string, DraftCard[], string[]];
+    expect(cards[0]!.context).toEqual([
+      "src/digest.ts:20 — the cron writes on Monday",
+      "src/digest.ts:30 — reuse weekly()",
+    ]);
+  });
+
   it("still names a missing title or acceptance, and keeps confirm blocked", async () => {
     await open([card({ title: "", acceptance: "  " })]);
 

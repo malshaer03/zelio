@@ -84,6 +84,25 @@ function status(
   });
 }
 
+/** The typed comment is the evidence the review gate reads. */
+function agentComment(
+  app: ReturnType<typeof createApp>,
+  ticketId: string,
+  ticketToken: string,
+  body: unknown,
+) {
+  return app.request(`http://${HOST}/api/tickets/${ticketId}/agent-comments`, {
+    method: "POST",
+    headers: {
+      host: HOST,
+      origin: ORIGIN,
+      "x-zelio-ticket-token": ticketToken,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+}
+
 function queued(db: ZelioDb, title = "Add email digests"): Ticket {
   const ticket = db.createTicket({
     title,
@@ -201,6 +220,20 @@ describe("the agent status contract", () => {
     const denied = await status(app, ticket.id, "not-the-token", { to: "review" });
     expect(denied.status).toBe(401);
 
+    // A review is a claim that the work was checked. A bare claim is refused.
+    const noEvidence = await status(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", {
+      to: "review",
+    });
+    expect(noEvidence.status).toBe(409);
+    expect(((await noEvidence.json()) as { error: string }).error).toContain("Verification");
+    expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+
+    const evidence = await agentComment(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", {
+      type: "done",
+      text: "Digests implemented. Verification: pnpm test test/digest.test.ts — 3 passed.",
+    });
+    expect(evidence.status).toBe(201);
+
     const response = await status(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", {
       to: "review",
     });
@@ -284,6 +317,10 @@ describe("the agent status contract", () => {
 
     // The assertion has to come off the moment nothing is running, or a board
     // left open overnight keeps a laptop out of sleep for no work at all.
+    await agentComment(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", {
+      type: "done",
+      text: "Digests implemented. Verification: pnpm test test/digest.test.ts — 3 passed.",
+    });
     await status(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", { to: "review" });
     await waitForRun(db, ticket.id);
     await waitFor(() => counts.at(-1) === 0, "the idle report");

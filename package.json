@@ -35,6 +35,7 @@
     "zelio:logout": "node dist/cli.js logout",
     "test": "vitest run",
     "test:changed": "vitest run --changed --passWithNoTests",
+    "eval:prompts": "node scripts/prompt-eval.mjs",
     "verify:ui": "node scripts/verify-ui.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "lint": "oxlint . --no-error-on-unmatched-pattern",

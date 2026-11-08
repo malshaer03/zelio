@@ -40,6 +40,8 @@ import {
 export interface Ticket extends SpecFields {
   id: string;
   title: string;
+  /** Facts the planner read that the developer must not have to rediscover. */
+  context?: string[];
   /**
    * Screenshots the person attached while describing the task, relative to the
    * repo root. They are references for the run, not board records: the files
@@ -189,6 +191,7 @@ const MIGRATIONS: readonly string[] = [
     out_of_scope  TEXT NOT NULL DEFAULT '',
     acceptance    TEXT NOT NULL DEFAULT '',
     likely_files  TEXT NOT NULL DEFAULT '[]',
+    context       TEXT NOT NULL DEFAULT '[]',
     attachments   TEXT NOT NULL DEFAULT '[]',
     state         TEXT NOT NULL,
     profile       TEXT,
@@ -434,6 +437,7 @@ function toTicket(row: Row): Ticket {
     out_of_scope: String(row.out_of_scope),
     acceptance: String(row.acceptance),
     likely_files: JSON.parse(String(row.likely_files)) as string[],
+    context: parseContext(row.context),
     attachments: parseAttachments(row.attachments),
     state: String(row.state) as State,
     profile: row.profile === null ? null : String(row.profile),
@@ -456,6 +460,22 @@ function parseAttachments(value: unknown): string[] {
   if (typeof value !== "string") return [];
   try {
     return attachmentPaths(JSON.parse(value)) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/** A malformed or hostile column reads as "no facts", never as a crash. */
+function parseContext(value: unknown): string[] {
+  if (typeof value !== "string") return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed)
+      ? parsed
+          .filter((line): line is string => typeof line === "string")
+          .map((line) => line.trim())
+          .filter(Boolean)
+      : [];
   } catch {
     return [];
   }
@@ -555,6 +575,7 @@ export interface NewTicket {
   out_of_scope?: string;
   acceptance?: string;
   likely_files?: string[];
+  context?: string[];
   attachments?: string[];
   state?: State;
   profile?: string | null;
@@ -600,6 +621,7 @@ export class ZelioDb {
     // Databases created before these columns existed still have to open. The
     // guard makes the ALTER idempotent: SQLite has no ADD COLUMN IF NOT EXISTS.
     this.ensureColumn("tickets", "attachments", "TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("tickets", "context", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("tickets", "quick", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("tickets", "thinking", "TEXT");
     this.ensureColumn("tickets", "prepare_error", "TEXT");
@@ -802,6 +824,7 @@ export class ZelioDb {
       out_of_scope: input.out_of_scope ?? "",
       acceptance: input.acceptance ?? "",
       likely_files: input.likely_files ?? [],
+      context: input.context ?? [],
       attachments: input.attachments ?? [],
       state,
       profile: input.profile ?? null,
@@ -820,10 +843,10 @@ export class ZelioDb {
 
     this.db
       .prepare(
-        `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, attachments,
+        `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, context, attachments,
            state, profile, thinking, blocker_kind, blocker_reason, blocker_unblock, quick,
            prepare_error, created_at, updated_at, confirmed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         ticket.id,
@@ -832,6 +855,7 @@ export class ZelioDb {
         ticket.out_of_scope,
         ticket.acceptance,
         JSON.stringify(ticket.likely_files),
+        JSON.stringify(ticket.context),
         JSON.stringify(ticket.attachments),
         ticket.state,
         ticket.profile,
@@ -896,12 +920,13 @@ export class ZelioDb {
       out_of_scope: patch.out_of_scope?.trim() || ticket.out_of_scope,
       acceptance: patch.acceptance?.trim() || ticket.acceptance,
       likely_files: patch.likely_files?.length ? patch.likely_files : ticket.likely_files,
+      context: patch.context?.length ? [...patch.context] : (ticket.context ?? []),
       prepare_error: clearPrepareError ? null : ticket.prepare_error,
       updated_at: now,
     };
     this.db
       .prepare(
-        `UPDATE tickets SET goal = ?, out_of_scope = ?, acceptance = ?, likely_files = ?,
+        `UPDATE tickets SET goal = ?, out_of_scope = ?, acceptance = ?, likely_files = ?, context = ?,
            prepare_error = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
@@ -909,6 +934,7 @@ export class ZelioDb {
         next.out_of_scope,
         next.acceptance,
         JSON.stringify(next.likely_files),
+        JSON.stringify(next.context),
         next.prepare_error ?? null,
         next.updated_at,
         id,

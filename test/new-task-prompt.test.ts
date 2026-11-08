@@ -29,6 +29,8 @@ describe("what both planners share", () => {
     }
     expect(PLANNING_METHOD).toContain("Find the nearest existing thing");
     expect(PLANNING_METHOD).toContain("Trace the path end to end");
+    expect(PLANNING_METHOD).toContain("Name the proof path");
+    expect(PLANNING_METHOD).toContain("Open what the scout cites");
     expect(PLANNING_METHOD).toContain("`explore`");
   });
 
@@ -69,6 +71,10 @@ describe("what both planners share", () => {
 
     expect(card.decided).toEqual(["acceptance: person chose case-insensitive matching"]);
     expect(card.assumed).toEqual(["out_of_scope: assumed comments and goals are not searched"]);
+    expect(card.context).toEqual([
+      "src/web/components/top-bar.tsx:41 — the search box already writes the filter to the URL",
+      "reuse src/web/components/search-palette.tsx:41 — the palette already matches titles",
+    ]);
     expect(question.derived).toBe(true);
     expect(question.evidence).toBe("src/db/db.ts:88 already has a digests table");
     expect(question.options[0]?.cost).toBe("+40 lines, db.ts, needs a backfill test");

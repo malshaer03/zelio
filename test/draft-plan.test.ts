@@ -47,6 +47,35 @@ describe("the draft on the table", () => {
     expect(buildPrompt([{ role: "user", content: "hello" }])).not.toContain("<draft-plan>");
   });
 
+  it("flags two cards whose likely files overlap as unable to run in parallel", () => {
+    const prompt = buildPrompt(
+      [{ role: "user", content: "go" }],
+      "",
+      plan([
+        card({ id: "c1", likely_files: ["src/db/db.ts", "src/web/App.tsx"] }),
+        card({ id: "c2", likely_files: ["src/db/db.ts"] }),
+      ]),
+    );
+
+    expect(prompt).toContain("FILES OVERLAP");
+    expect(prompt).toContain("SAME FILES as c2: src/db/db.ts");
+    expect(prompt).toContain("SAME FILES as c1: src/db/db.ts");
+    expect(prompt).toContain("cannot run in parallel");
+  });
+
+  it("does not flag cards whose files are disjoint", () => {
+    const prompt = buildPrompt(
+      [{ role: "user", content: "go" }],
+      "",
+      plan([
+        card({ id: "c1", likely_files: ["src/a.ts"] }),
+        card({ id: "c2", likely_files: ["src/b.ts"] }),
+      ]),
+    );
+
+    expect(prompt).not.toContain("FILES OVERLAP");
+  });
+
   it("renders the questions the person has not answered yet", () => {
     const prompt = buildPrompt([{ role: "user", content: "emails should have digests" }], "", {
       reply: "",

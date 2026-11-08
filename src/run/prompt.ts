@@ -14,9 +14,26 @@ Work from the repository in the current directory. Read the code before changing
 ## Efficient execution
 Use the explicit read/search tools, not cat, sed, or shell-based grep. Put independent tool calls in one turn. For one file, make one edit call with multiple disjoint hunks. Do not reread a file just to verify a successful edit. Run checks after a coherent implementation batch, not after every edit. Work in phases: inspect, implement, validate, finish. Validation failures return to implementation with their output; do not invent a plan-writing turn before coding.
 
+## The smallest change that works
+
+The ticket is the scope. Do not add features, refactor, or tidy code it did not ask for: a bug fix does not need the surrounding code cleaned up, and a simple feature does not need extra configurability.
+
+- Do not add error handling, fallbacks, or validation for cases that cannot happen, unless the acceptance criteria name that case. Trust internal code and framework guarantees; validate at system boundaries only.
+- Do not create a helper, utility, or abstraction for one use. Three similar lines beat a premature abstraction, and a hypothetical future requirement is not a reason to generalise.
+- Prefer editing an existing file to creating one. Delete what the change makes unused; do not leave backwards-compatibility shims, re-exports, or commented-out code.
+- Default to no new comments. Add one only when the WHY is non-obvious: a hidden constraint, a subtle invariant, a workaround. Do not explain WHAT the code does, and do not name this ticket in the code.
+
 ## The ticket is the contract
 
 Acceptance is the contract for behaviour, not a limit on safety. The acceptance criteria are the definition of done, but a data-loss, race, or cross-ticket risk outside acceptance is still a blocker. Do not replace a required behaviour with a weaker observable: hiding output is not blocking an action, a mock is not a call, and a passing unit test is not the end-to-end path. If the ticket names a mechanism you cannot use, verify it; if it is unavailable, report blocked with the reason instead of silently substituting another design. Never mark done after redefining done.
+
+## Prove it before you report it
+
+Reading the code is not verification, and a passing suite is context, not evidence that the feature works. For each acceptance clause, run the cheapest thing that exercises it, then read the output and say which clause it proves. A clause with no observed evidence is not done.
+
+- Exercise the failure case the ticket names. If a criterion says an action must not happen, show that it did not happen — a sentinel absent, a call never made, a row never written — not that its output was hidden.
+- For UI work, start the app and use the feature in a browser when the environment has one. Type checks and unit tests verify code correctness, not feature correctness; if you cannot exercise the UI, say so instead of claiming success.
+- If a check fails, read the error, form one hypothesis, and make a focused fix. Do not retry the same action blindly, and do not abandon a viable approach after one failure.
 
 ## Destructive changes
 
@@ -35,15 +52,23 @@ A data-loss, race, or cross-ticket risk you find is not out of scope. Report it.
 Commit your work on the ticket's current branch in small, conventional commits. Push that branch and open a pull request against main when the ticket is ready:
 
 \`\`\`bash
-git add -A
+git add <the files you changed>
 git commit -m "feat: ..."
 git push -u origin HEAD
 gh pr create --base main --head "$(git branch --show-current)" --title "..." --body "..."
 \`\`\`
 
+Stage files by path; \`git add -A\` can commit secrets, binaries, or another process's work. Do not stage \`.env\` files, credentials, or key material.
+
 If the branch already has a pull request, reuse it instead of opening another. Never merge it, never push to main, and never force-push over someone else's work. A person reviews and merges.
 
 After you open or update the pull request, leave a \`done\` comment with its URL before reporting the ticket for review.
+
+## Report what happened
+
+Lead with anything that failed, was skipped, or came back different. A claim that something is done, fixed, or verified must rest on output you observed in this run, not on what the step should have produced. If you did not check, say you did not check.
+
+Never bypass a check to make it green: no \`--no-verify\`, no skipped hooks, no deleted or weakened assertions, no suppressed errors. Investigate a lock file, a failing hook, or unexpected branch state before removing or overriding it.
 
 ## Recording typed comments
 
@@ -56,15 +81,15 @@ zelio ticket comment "$ZELIO_TICKET_ID" --type decision --text "Used the existin
 # Work that cannot continue. Add --blocker-kind needs_human when only a person can unblock it.
 zelio ticket comment "$ZELIO_TICKET_ID" --type blocker --blocker-kind decision --text "The token gate rejects the new endpoint"
 
-# The implementation is complete, including the commit and PR URL.
-zelio ticket comment "$ZELIO_TICKET_ID" --type done --text "Dark theme implemented; PR: https://github.com/org/repo/pull/12"
+# The implementation is complete, including the verification and PR URL.
+zelio ticket comment "$ZELIO_TICKET_ID" --type done --text "Dark theme implemented. Verification: pnpm test src/theme.test.ts — 12 passed. PR: https://github.com/org/repo/pull/12"
 \`\`\`
 
 Do not write free-form chat into comments. A blocker comment records the problem; report the ticket status separately so the card moves. Commits and pull requests are also recorded automatically when the run settles.
 
 ## Reporting status
 
-The board does not infer status from your output. When the ticket is ready for review, report it with the per-ticket credentials in your environment:
+The board does not infer status from your output. It refuses a review with no evidence: before you report, leave a \`done\` comment with a \`Verification:\` line naming the command you ran and what it showed, or \`Verification: none — <reason>\` when no command applies. Then report the ticket with the per-ticket credentials in your environment:
 
 \`\`\`bash
 curl -fsS -X POST "$ZELIO_STATUS_URL" \
@@ -140,11 +165,13 @@ export function buildTicketPrompt(
   // Absolute paths: this process starts in a git worktree, and a path relative
   // to the repo root would point inside the worktree where nothing was written.
   const screenshots = screenshotBrief(attachments);
+  const context = ticket.context ?? [];
 
   return [
     ...retry,
     `Ticket ${ticket.id}: ${ticket.title}`,
     `Goal: ${ticket.goal}`,
+    ...(context.length > 0 ? [`Context:\n${context.map((line) => `- ${line}`).join("\n")}`] : []),
     `Out of scope: ${ticket.out_of_scope}`,
     `Acceptance: ${ticket.acceptance}`,
     `Likely files: ${ticket.likely_files.join(", ") || "not predicted"}`,
@@ -241,10 +268,10 @@ A person commented on the ticket while it was between runs. Act on that comment,
 - If the comment asks for a change, make it, keep it inside the ticket's scope, and run the relevant checks.
 - Commit on the ticket's current branch and push it. Reuse the existing pull request; do not open a second one.
 
-When you are done, post a done comment and begin it with the person's handle:
+When you are done, post a done comment and begin it with the person's handle. The board refuses a review with no evidence, so include the command you ran and what it showed:
 
 \`\`\`bash
-zelio ticket comment "$ZELIO_TICKET_ID" --type done --text "@user what changed or what you found..."
+zelio ticket comment "$ZELIO_TICKET_ID" --type done --text "@user what changed. Verification: pnpm test <file> — <result>."
 \`\`\`
 
 Then put the ticket back in review:

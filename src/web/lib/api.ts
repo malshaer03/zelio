@@ -67,6 +67,8 @@ export interface Ticket {
   out_of_scope: string;
   acceptance: string;
   likely_files: string[];
+  /** Facts the planner verified; the run gets them in its brief. */
+  context?: string[];
   /** Screenshot paths relative to the repo root; the run gets them in its brief. */
   attachments: string[];
   state: State;
@@ -258,6 +260,7 @@ export interface SpecCandidate {
   out_of_scope: string;
   acceptance: string;
   likely_files: string[];
+  context?: string[];
 }
 
 export function checkSpecGaps(ticket: SpecCandidate): string[] {

@@ -11,7 +11,12 @@ import {
 import type { AgentAction } from "../run/types.js";
 import { renderWorkflowBrief, type StageWorkflow } from "../run/workflow.js";
 import { NEW_TASK_PROMPT } from "./new-task-prompt.js";
-import { MAX_CARD_CHECKS, acceptanceChecks } from "./contract.js";
+import {
+  MAX_CARD_CHECKS,
+  MAX_CARD_CONTEXT,
+  MAX_CONTEXT_CHARS,
+  acceptanceChecks,
+} from "./contract.js";
 import { ORCHESTRATOR_PROMPT, SUMMARY_PROMPT } from "./prompt.js";
 import type {
   ChatMessage,
@@ -455,6 +460,7 @@ export function fallbackHandoff(options: FallbackHandoffOptions): string {
           `  goal: ${oneLine(card.goal)}`,
           `  acceptance: ${oneLine(card.acceptance)}`,
           `  likely_files: ${card.likely_files.join(", ") || "none yet"}`,
+          `  context: ${(card.context ?? []).map(oneLine).join("; ") || "none"}`,
         ].join("\n"),
       )
       .join("\n");
@@ -499,6 +505,16 @@ const oneLine = (value: string): string => {
   return text.length > FIELD_LIMIT ? `${text.slice(0, FIELD_LIMIT - 1)}…` : text;
 };
 
+/** A context fact may be long, but it must not end in the middle of a word. */
+const clipContext = (value: string, limit: number): string => {
+  const text = value.replace(/\s+/g, " ").trim();
+  if (text.length <= limit) return text;
+  const cut = text.slice(0, limit - 1);
+  const lastSpace = cut.lastIndexOf(" ");
+  const head = lastSpace > limit * 0.6 ? cut.slice(0, lastSpace) : cut;
+  return `${head.trimEnd()}…`;
+};
+
 /**
  * The cards already on the table, rendered so the next turn edits them instead
  * of writing them again from scratch. The prose transcript is not enough: it
@@ -524,6 +540,23 @@ export function renderDraft(plan: Plan): string {
     )
     .join("\n");
 
+  // The contract says two cards whose likely files intersect are one card,
+  // but a model can write both before it reads that line. Name the exact
+  // overlap on every turn so the next edit has to resolve it.
+  const overlapNotes = new Map<string, string[]>();
+  for (let first = 0; first < plan.cards.length; first += 1) {
+    for (let second = first + 1; second < plan.cards.length; second += 1) {
+      const left = plan.cards[first]!;
+      const right = plan.cards[second]!;
+      const shared = left.likely_files.filter((file) => right.likely_files.includes(file));
+      if (shared.length === 0) continue;
+      const note = `SAME FILES as ${right.id}: ${shared.join(", ")}. They cannot run in parallel; make one card or sequence them.`;
+      overlapNotes.set(left.id, [...(overlapNotes.get(left.id) ?? []), note]);
+      const reverse = `SAME FILES as ${left.id}: ${shared.join(", ")}. They cannot run in parallel; make one card or sequence them.`;
+      overlapNotes.set(right.id, [...(overlapNotes.get(right.id) ?? []), reverse]);
+    }
+  }
+
   const cards = plan.cards
     .map((card) =>
       [
@@ -540,7 +573,9 @@ export function renderDraft(plan: Plan): string {
               `  TOO BIG: ${acceptanceChecks(card.acceptance).length} checks, at most ${MAX_CARD_CHECKS} per card. Split this into cards that each prove one behaviour.`,
             ]
           : []),
+        ...(overlapNotes.get(card.id)?.map((note) => `  FILES OVERLAP: ${note}`) ?? []),
         `  likely_files: ${card.likely_files.join(", ") || "none yet"}`,
+        `  context: ${(card.context ?? []).map(oneLine).join("; ") || "none"}`,
         `  thinking: ${card.thinking ?? "default"}`,
         `  assumed: ${card.assumed.map(oneLine).join("; ") || "none"}`,
         `  decided: ${card.decided.map(oneLine).join("; ") || "none"}`,
@@ -639,6 +674,7 @@ function buildSummaryPrompt(options: SummaryOptions): string {
             `  out_of_scope: ${oneLine(card.out_of_scope)}`,
             `  acceptance: ${oneLine(card.acceptance)}`,
             `  likely_files: ${card.likely_files.join(", ") || "none yet"}`,
+            `  context: ${(card.context ?? []).map(oneLine).join("; ") || "none"}`,
           ].join("\n"),
         )
         .join("\n")}\n</draft-plan>`,
@@ -1205,6 +1241,10 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
     out_of_scope: String(card.out_of_scope ?? "").trim(),
     acceptance: String(card.acceptance ?? "").trim(),
     likely_files: asStrings(card.likely_files),
+    context: asStrings(card.context)
+      .map((line) => clipContext(line, MAX_CONTEXT_CHARS))
+      .filter(Boolean)
+      .slice(0, MAX_CARD_CONTEXT),
     rationale: String(card.rationale ?? "").trim(),
     assumed: asStrings(card.assumed),
     decided: asStrings(card.decided),

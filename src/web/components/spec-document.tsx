@@ -18,10 +18,11 @@ import { cn } from "../lib/utils";
  * where any click makes everything a field again is the form with extra steps.
  */
 
-type Block = "title" | "goal" | "out_of_scope" | "acceptance" | "likely_files";
+type Block = "title" | "goal" | "context" | "out_of_scope" | "acceptance" | "likely_files";
 
 /** The headed sections under the rule, in the order a spec is read. */
 const SECTIONS: { block: Block; label: string; empty: string }[] = [
+  { block: "context", label: "Context", empty: "No facts recorded yet" },
   { block: "out_of_scope", label: "Out of scope", empty: "Nothing ruled out yet" },
   { block: "acceptance", label: "Acceptance", empty: "Nothing to check yet" },
   { block: "likely_files", label: "Likely files", empty: "No files named yet" },
@@ -40,7 +41,11 @@ export function SpecDocument({
   // The card is the source of truth: what is typed here is what the ticket gets,
   // not a draft of a draft.
   const read = (block: Block): string =>
-    block === "likely_files" ? card.likely_files.join(", ") : card[block];
+    block === "likely_files"
+      ? card.likely_files.join(", ")
+      : block === "context"
+        ? (card.context ?? []).join("\n")
+        : card[block];
 
   const write = (block: Block, value: string) => {
     switch (block) {
@@ -55,6 +60,14 @@ export function SpecDocument({
         return;
       case "acceptance":
         onChange({ acceptance: value });
+        return;
+      case "context":
+        onChange({
+          context: value
+            .split("\n")
+            .map((line) => line.trim())
+            .filter(Boolean),
+        });
         return;
       case "likely_files":
         // One line on the page, a list on the card: the comma is the person's

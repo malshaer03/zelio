@@ -430,6 +430,7 @@ export function useBoard(token: string) {
         out_of_scope: card.out_of_scope,
         acceptance: card.acceptance,
         likely_files: card.likely_files,
+        context: card.context ?? [],
         attachments,
         state: "proposed",
         profile: null,

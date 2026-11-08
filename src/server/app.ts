@@ -24,6 +24,7 @@ import {
   canTransition,
   checkSpec,
   describeRefusal,
+  reviewEvidence,
   type SpecFields,
   type State,
 } from "../db/lifecycle.js";
@@ -564,6 +565,7 @@ export function createApp({
       out_of_scope: ticket.out_of_scope,
       acceptance: ticket.acceptance,
       likely_files: [...ticket.likely_files],
+      context: [...(ticket.context ?? [])],
       rationale: "",
       assumed: [],
       decided: [],
@@ -578,6 +580,7 @@ export function createApp({
       ...(typeof value.out_of_scope === "string" ? { out_of_scope: value.out_of_scope } : {}),
       ...(typeof value.acceptance === "string" ? { acceptance: value.acceptance } : {}),
       ...(Array.isArray(value.likely_files) ? { likely_files: value.likely_files } : {}),
+      ...(Array.isArray(value.context) ? { context: value.context } : {}),
     };
   }
 
@@ -607,7 +610,8 @@ export function createApp({
                     `exclusion in out_of_scope, checkable acceptance (including a failure case), ` +
                     `and likely files read from the repo. Return the complete card, same id.\n\n` +
                     `${ticket.title}\n${ticket.goal}\n${ticket.out_of_scope}\n` +
-                    `${ticket.acceptance}\n${ticket.likely_files.join(", ")}`,
+                    `${ticket.acceptance}\n${ticket.likely_files.join(", ")}\n` +
+                    `${(ticket.context ?? []).join("\n")}`,
                 },
               ],
               index ? renderBrief(index) : "",
@@ -1041,6 +1045,13 @@ export function createApp({
     if (!ticket) return c.json({ error: "no such ticket" }, 404);
     if (ticket.state !== "in_progress") {
       return c.json({ error: `ticket is ${ticket.state}` }, 409);
+    }
+
+    if (to === "review") {
+      const evidence = reviewEvidence(db.listComments(id));
+      if (!evidence.ok) {
+        return c.json({ error: evidence.note ?? "review needs evidence" }, 409);
+      }
     }
 
     const next = db.transition(id, to, {
@@ -1550,6 +1561,9 @@ export function createApp({
       attachments,
       likely_files: Array.isArray(body.likely_files)
         ? body.likely_files.filter((file): file is string => typeof file === "string")
+        : [],
+      context: Array.isArray(body.context)
+        ? body.context.filter((line): line is string => typeof line === "string")
         : [],
       quick: body.quick === true,
       thinking: asThinking(body.thinking) ?? null,

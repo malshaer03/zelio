@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { canTransition, checkSpec, describeRefusal } from "../src/db/lifecycle.js";
+import { canTransition, checkSpec, describeRefusal, reviewEvidence } from "../src/db/lifecycle.js";
 
 describe("spec gate", () => {
   it("refuses a partial spec and names every gap", () => {
@@ -41,5 +41,59 @@ describe("state machine", () => {
     expect(canTransition("blocked", "in_progress")).toBe(true);
     expect(canTransition("review", "in_progress")).toBe(true);
     expect(canTransition("blocked", "done")).toBe(false);
+  });
+});
+
+describe("review evidence", () => {
+  it("refuses a review with no done comment", () => {
+    const result = reviewEvidence([]);
+    expect(result.ok).toBe(false);
+    expect(result.note).toContain("done comment");
+  });
+
+  it("refuses a done comment with no Verification line", () => {
+    const result = reviewEvidence([
+      { type: "done", text: "Implemented; PR: https://example.com/1" },
+    ]);
+    expect(result.ok).toBe(false);
+    expect(result.note).toContain("Verification:");
+  });
+
+  it("accepts a command and its observed result", () => {
+    expect(
+      reviewEvidence([
+        {
+          type: "done",
+          text: "Implemented. Verification: pnpm test test/digest.test.ts — 3 passed.",
+        },
+      ]),
+    ).toEqual({ ok: true });
+  });
+
+  it("accepts none with a reason, but notes it for the reviewer", () => {
+    const result = reviewEvidence([
+      {
+        type: "done",
+        text: "Copy updated. Verification: none — no command applies to a label change.",
+      },
+    ]);
+    expect(result.ok).toBe(true);
+    expect(result.note).toContain("no command evidence");
+  });
+
+  it("refuses a Verification line that names no command", () => {
+    const result = reviewEvidence([
+      { type: "done", text: "Implemented. Verification: looks right to me." },
+    ]);
+    expect(result.ok).toBe(false);
+    expect(result.note).toContain("must name a command");
+  });
+
+  it("uses the newest done comment", () => {
+    const result = reviewEvidence([
+      { type: "done", text: "First pass. Verification: none — draft." },
+      { type: "done", text: "Final pass. Verification: pnpm test — 4 passed." },
+    ]);
+    expect(result.ok).toBe(true);
   });
 });

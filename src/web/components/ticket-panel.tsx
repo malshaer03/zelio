@@ -236,6 +236,17 @@ export function TicketFields({ ticket }: { ticket: Ticket }) {
       <Field label="Goal">
         <FieldText text={ticket.goal || "No goal recorded."} />
       </Field>
+      {(ticket.context ?? []).length > 0 && (
+        <Field label="Context">
+          <div className="space-y-0.5 text-[12px] leading-relaxed" data-field-text="">
+            {(ticket.context ?? []).map((line) => (
+              <p key={line} className="whitespace-pre-wrap break-words">
+                {line}
+              </p>
+            ))}
+          </div>
+        </Field>
+      )}
       <Field label="Out of scope">
         <FieldText text={ticket.out_of_scope || "Nothing recorded."} />
       </Field>
@@ -574,6 +585,12 @@ function Overview({
             {effort && (
               <Fact label="Effort">
                 <span className="capitalize">{effort}</span>
+                {ticket.thinking && (
+                  <span className="text-[11px] font-normal text-ink-faint">
+                    {" "}
+                    · chosen by the planner
+                  </span>
+                )}
               </Fact>
             )}
           </dl>

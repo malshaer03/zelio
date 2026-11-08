@@ -41,6 +41,17 @@ describe("the ticket view's spec fields", () => {
     expect(html.match(/data-ticket-field=/g)).toHaveLength(4);
   });
 
+  it("shows the planner's facts when the card carries them", () => {
+    const html = fields({
+      state: "review",
+      context: ["src/auth/google.ts:12 — the callback is registered there"],
+    });
+
+    expect(html).toContain('data-ticket-field="Context"');
+    expect(html).toContain("src/auth/google.ts:12");
+    expect(html.match(/data-ticket-field=/g)).toHaveLength(5);
+  });
+
   it("keeps the stored line breaks of a field", () => {
     const html = fields({ goal: "First line\nSecond line\n\nFourth line" });
 

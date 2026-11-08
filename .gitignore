@@ -25,6 +25,9 @@ gitleaks-report.json
 # Screenshots from `pnpm verify:ui`
 artifacts/
 
+# Prompt-eval runs; the fixtures and rubric are committed, the results are not.
+eval/results/
+
 # Temporary Superdesign component templates
 .superdesign/*
 

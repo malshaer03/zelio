@@ -22,6 +22,16 @@
 export const MAX_CARD_CHECKS = 4;
 
 /**
+ * How many facts a card may carry into the run. Six is enough to name the
+ * writer, the reader, the test, and a reuse target without turning the card
+ * into a second transcript; the parser clamps it because a prompt is a request.
+ */
+export const MAX_CARD_CONTEXT = 6;
+
+/** One fact is a line, not a paragraph. The parser clips it at a word boundary. */
+export const MAX_CONTEXT_CHARS = 400;
+
+/**
  * The checks inside an acceptance sentence, by the separators a card actually
  * uses: `;` between behaviours, and a full stop before a new capitalised or
  * bracketed clause. Deliberately generous about what counts as a check: a card
@@ -54,8 +64,13 @@ export const TICKET_RULES = `## What a ticket must contain
 - **at most four checks** — one card proves one behaviour. If the work needs a fifth check, it is more than one ticket: split it into cards that each stand alone, and let the person confirm every one. A card whose acceptance takes a paragraph to state is a project, and it will cost a run an hour to prove.
 - **the repository's own rules win** — if the repo documents how to work (\`AGENTS.md\`, \`CLAUDE.md\`), read it before writing acceptance. Its commands, tests and commit style are the person's standing preference, and a card that contradicts them is wrong.
 - **likely_files** — paths or directories you expect to be touched, from actually reading the repo. Best guess, not a promise.
+- **context** — the facts the run would otherwise have to rediscover, one per line, as \`path:line — what is true there\` or \`reuse — the helper and where it lives\`. Not a summary of the card; the mechanism. If the ticket names a file, the run should not have to guess why. Every line is something you read; if you did not open the file, it belongs in \`assumed\`, not here.
 - **rationale** — one line: why this ticket exists, in the user's terms.
 - **assumed** — every choice you made yourself, as "field: what you assumed". Not "acceptance" — the actual assumption, e.g. "acceptance: assumed matching is case-insensitive". If you assumed nothing that changes behaviour, leave it empty. An assumption that changes how the work is built belongs in the goal or acceptance fields too: the developer run does not receive that field, so a mechanism kept only there is a mechanism the agent has to guess.
+
+## The card is the whole brief
+
+The developer run sees the card, not this conversation. Write for an implementer who cannot ask you a follow-up question: if the work depends on a file, a helper, or a mechanism you learned by reading, put it in \`context\`. An implementer who has to re-derive your understanding will choose a different design.
 
 ## The rule that matters most
 
@@ -99,7 +114,9 @@ export const PLANNING_METHOD = `## Read before you write
 - **Read the callers before reusing a shape.** A helper that looks right may belong to another surface; copy the pattern only after seeing what else depends on it.
 - **Check the conventions where the change lands.** Naming, error handling, test style. A card that ignores them makes work for the reviewer.
 - **Prefer evidence over coverage.** Three files read beat ten files listed. What you did not read is an assumption, not a fact.
-- **Send the scout when one question needs several files.** The \`explore\` tool returns cited findings from a read-only pass and keeps your own turn for synthesis. Ask it where a path starts, what stores a value, and which test would judge the change; do not ask it to write the card.`;
+- **Name the proof path.** Before you write acceptance, name the surface the change enters and the path a person takes through it: the screen and the click, the endpoint and the request, the command and its output. A criterion that cannot be reached from that path is a wish, not a check.
+- **Send the scout when one question needs several files.** The \`explore\` tool returns cited findings from a read-only pass and keeps your own turn for synthesis. Ask it where a path starts, what stores a value, and which test would judge the change; do not ask it to write the card.
+- **Open what the scout cites.** A citation you did not open is an assumption, not evidence. Read the two or three files that decide the mechanism before you write the card.`;
 
 /** The block, its rules, and the fields the parser depends on. */
 export const OUTPUT_CONTRACT = `## Output
@@ -138,6 +155,10 @@ Reply in plain prose for the person: what you found, what you are unsure about, 
       "out_of_scope": "Full-text search over goals and comments.",
       "acceptance": "Typing 'token' filters the board to tickets whose title matches, ignoring case; clearing the box restores all columns; a failed query keeps the previous list and shows an error.",
       "likely_files": ["src/web/components/top-bar.tsx", "src/web/App.tsx"],
+      "context": [
+        "src/web/components/top-bar.tsx:41 — the search box already writes the filter to the URL",
+        "reuse src/web/components/search-palette.tsx:41 — the palette already matches titles"
+      ],
       "thinking": "low",
       "rationale": "You said finding a ticket by title is the slow part.",
       "assumed": ["out_of_scope: assumed comments and goals are not searched"],
@@ -155,6 +176,7 @@ Rules for the block:
 - \`decided\`: the answers the person actually gave, as "field: what they chose". It is not a place for your own reasoning: anything you decided goes in \`assumed\`. When an answer settles a field, move that line from \`assumed\` to \`decided\` and keep their wording.
 - \`cards\`: at most 5. Empty on a discussion turn, or whenever they have not asked you to turn the work into a draft.
 - \`thinking\`: how much effort the developer run should spend on this card, as \`low\`, \`medium\` or \`high\`. Omit it for mechanical work: a rename, a copy change, a prop wired through. Choose \`high\` when being wrong is expensive and cheap checks will not catch it — concurrency, process lifecycles, native code, auth and the tunnel allowlist, money, or a behaviour a person can only confirm by hand. Choose \`medium\` for work that is mostly mechanical but has one sharp edge. Judge the card, not the size of the diff.
-- Field shapes: \`reply\`, every \`id\`, and the text fields are strings; \`likely_files\`, \`assumed\` and \`decided\` are arrays of strings; \`derived\` and \`recommended\` are booleans; \`questions\` and \`options\` are arrays of objects. \`evidence\` is the repo path or fact behind a derived question, and \`cost\` is the one-line price of an option, so neither is optional when that field is present.
+- Field shapes: \`reply\`, every \`id\`, and the text fields are strings; \`likely_files\`, \`context\`, \`assumed\` and \`decided\` are arrays of strings; \`derived\` and \`recommended\` are booleans; \`questions\` and \`options\` are arrays of objects. \`evidence\` is the repo path or fact behind a derived question, and \`cost\` is the one-line price of an option, so neither is optional when that field is present.
+- \`context\`: at most six lines. Each is a fact you verified, not a restatement of the goal. An empty array is honest when the ticket has no surprising mechanism; do not pad it.
 - \`assumed\` states each choice you made for the person, in the form "field: what you assumed". An empty array means the card needs no edit before it can run — so leave it empty when that is true, and do not pad it with fields you did not really decide.
 - \`likely_files\` is what tells two cards apart. Guessing it badly is how parallel agents collide.`;

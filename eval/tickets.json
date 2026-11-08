@@ -1,0 +1,42 @@
+[
+  {
+    "id": "ui-persist",
+    "brief": "Add a dark mode toggle to the board header. The choice should survive a reload."
+  },
+  {
+    "id": "api-error",
+    "brief": "When the digest endpoint returns a 500, the board shows a generic error. Show a retryable message instead."
+  },
+  {
+    "id": "rename",
+    "brief": "Rename the propose_tickets tool to draft_cards everywhere, including tests and docs."
+  },
+  {
+    "id": "double-start",
+    "brief": "Two allocator passes can start the same queued ticket twice. Make a ticket start exactly once."
+  },
+  {
+    "id": "empty-board",
+    "brief": "The board is blank when there are no tickets. Show a useful empty state with the next action."
+  },
+  {
+    "id": "vague",
+    "brief": "Make the planner better."
+  },
+  {
+    "id": "shared-helper",
+    "brief": "Add a second way to open a ticket panel from the search palette."
+  },
+  {
+    "id": "no-failure-case",
+    "brief": "Show the last-updated time on each card."
+  },
+  {
+    "id": "overlaps-existing",
+    "brief": "Add a search box to the board header."
+  },
+  {
+    "id": "doctor-command",
+    "brief": "Add a zelio doctor command that checks the harness, the repo root, and the board URL."
+  }
+]

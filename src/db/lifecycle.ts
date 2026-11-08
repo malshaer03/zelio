@@ -41,6 +41,11 @@ export interface SpecFields {
   out_of_scope: string;
   acceptance: string;
   likely_files: readonly string[];
+  /**
+   * Facts the planner verified that the developer would otherwise have to
+   * rediscover. Optional: a card can be complete without any surprising facts.
+   */
+  context?: readonly string[];
 }
 
 export interface SpecCheck {
@@ -88,4 +93,65 @@ export function describeRefusal(from: State, to: State): string {
   }
   if (from === "done" || from === "cancelled") return `${from} is final`;
   return `cannot go from ${from} to ${to}`;
+}
+
+/** The part of a comment the evidence gate reads. */
+export interface EvidenceComment {
+  type: string;
+  text: string;
+}
+
+export interface ReviewEvidence {
+  ok: boolean;
+  /** Why a review was refused, or what the reviewer should know when it passed. */
+  note?: string;
+}
+
+/**
+ * A done comment that names a command is the durable evidence a run leaves.
+ * The check is a regex, not a model: cheap, deterministic, and explainable.
+ */
+const VERIFY_COMMAND_RE =
+  /\b(?:npm|pnpm|yarn|bun|node\s+--test|pytest|cargo\s+(?:test|check)|go\s+test|swift\s+test|xcodebuild|tsc|eslint|vitest|playwright|curl|gh|make|docker)\b/i;
+
+/**
+ * `review` is a claim that acceptance was checked. The done comment is the only
+ * durable record of that check, so the board refuses a review with no command
+ * or explicit "none" in it. `none` passes but leaves a note for the reviewer:
+ * a copy change has no command, and the person still has to decide.
+ */
+export function reviewEvidence(comments: readonly EvidenceComment[]): ReviewEvidence {
+  const done = comments.toReversed().find((comment) => comment.type === "done");
+  if (!done) {
+    return {
+      ok: false,
+      note: "review needs a done comment with a Verification: line; none was recorded",
+    };
+  }
+
+  const match = done.text.match(/\bverification\s*:\s*([^\n]+)/i);
+  if (!match) {
+    return {
+      ok: false,
+      note: "the done comment needs a Verification: <command> line (or Verification: none — <reason>)",
+    };
+  }
+
+  const value = match[1]?.trim() ?? "";
+  if (!value) {
+    return {
+      ok: false,
+      note: "the Verification: line is empty; name the command or say none and why",
+    };
+  }
+  if (/^none\b/i.test(value)) {
+    return { ok: true, note: "no command evidence; the reviewer must decide" };
+  }
+  if (!VERIFY_COMMAND_RE.test(value)) {
+    return {
+      ok: false,
+      note: "the Verification: line must name a command (for example `pnpm test ...`) or `none — <reason>`",
+    };
+  }
+  return { ok: true };
 }

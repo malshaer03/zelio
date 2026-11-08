@@ -636,6 +636,13 @@ describe("starting a ticket", () => {
     expect(started.status).toBe(200);
     await waitFor(() => ticketToken !== "", "the run to mint a ticket token");
 
+    db.addComment({
+      ticket_id: ticket.id,
+      type: "done",
+      text: "Implemented. Verification: pnpm test — 1 passed.",
+      author: "agent",
+    });
+
     const settled = await app.request(`http://${HOST}/api/tickets/${ticket.id}/status`, {
       method: "POST",
       headers: {
