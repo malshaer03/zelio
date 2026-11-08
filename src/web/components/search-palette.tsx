@@ -26,10 +26,13 @@ export function filterTickets(tickets: readonly Ticket[], query: string): Ticket
  */
 export function SearchPalette({
   tickets,
+  archived,
   onOpen,
   onClose,
 }: {
   tickets: Ticket[];
+  /** Off-board tickets: reachable here, never a card in a column. */
+  archived: Ticket[];
   onOpen: (ticketId: string) => void;
   onClose: () => void;
 }) {
@@ -41,7 +44,8 @@ export function SearchPalette({
   const restore = useRef<HTMLElement | null>(null);
   const activeRow = useRef<HTMLDivElement>(null);
 
-  const results = useMemo(() => filterTickets(tickets, query), [tickets, query]);
+  const searchable = useMemo(() => [...tickets, ...archived], [tickets, archived]);
+  const results = useMemo(() => filterTickets(searchable, query), [searchable, query]);
   const active =
     picked.query === query ? Math.min(picked.index, Math.max(results.length - 1, 0)) : 0;
   const highlighted = results.length > 0 ? results[active] : null;
@@ -136,13 +140,14 @@ export function SearchPalette({
             aria-label="Tickets"
             className="max-h-[min(55vh,420px)] overflow-y-auto px-2 pb-2"
           >
-            {tickets.length === 0 ? (
+            {searchable.length === 0 ? (
               <p className="px-3 py-6 text-center text-[13px] text-ink-faint">No tickets yet</p>
             ) : results.length === 0 ? (
               <p className="px-3 py-6 text-center text-[13px] text-ink-faint">No tickets match</p>
             ) : (
               results.map((ticket, index) => {
                 const column = columnForState(ticket.state);
+                const archivedTicket = ticket.archived_at != null;
                 const selected = index === active;
                 return (
                   <div
@@ -167,7 +172,7 @@ export function SearchPalette({
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-ink-soft">
                       <span aria-hidden className="size-1.5 rounded-full bg-[var(--accent)]" />
-                      {column?.label ?? ticket.state}
+                      {archivedTicket ? "Archived" : (column?.label ?? ticket.state)}
                     </span>
                     <span className="shrink-0 font-mono text-[11.5px] text-ink-faint">
                       {ticket.id}

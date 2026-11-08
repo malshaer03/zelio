@@ -87,6 +87,8 @@ export interface Ticket {
    * before one exists. The web prints it verbatim: it never derives a name.
    */
   branch?: string | null;
+  /** When Complete took the card off the board, or null while it is still shown. */
+  archived_at?: string | null;
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;
@@ -228,6 +230,11 @@ export class BoardError extends Error {
 export interface Snapshot {
   rev: number;
   tickets: Ticket[];
+  /**
+   * Tickets taken off the board. Optional because a snapshot cached before this
+   * field existed must still paint the first frame.
+   */
+  archived?: Ticket[];
   runs: Record<string, AgentRunRecord | null>;
   /** Every ticket's summed spend across its runs, keyed by ticket id. */
   costs: Record<string, number>;

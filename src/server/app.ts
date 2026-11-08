@@ -1133,6 +1133,9 @@ export function createApp({
       {
         rev,
         tickets: db.listTickets(),
+        // Off the board, but still readable: ⌘K searches these and opens one
+        // in the same read-only drawer.
+        archived: db.listArchivedTickets(),
         runs: db.latestAgentRuns(),
         // The card chip shows a ticket's whole spend, not only its latest run's.
         costs: db.ticketCostTotals(),

@@ -36,6 +36,11 @@ export function useBoard(token: string) {
    * flashes in its new column before it is pulled back.
    */
   const [board, dispatch] = useReducer(boardReducer, EMPTY_BOARD);
+  /**
+   * Tickets Complete took off the board. They are held apart from `board` on
+   * purpose: nothing here is a card, so no column and no move can render one.
+   */
+  const [archived, setArchived] = useState<Ticket[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   /** The live transport, separate from "the board answered a snapshot". */
@@ -129,6 +134,7 @@ export function useBoard(token: string) {
           tickets: snapshot.tickets,
           animate: !reducedMotion,
         });
+        setArchived(snapshot.archived ?? []);
         setRunRecords(snapshot.runs ?? {});
         setRunCosts(snapshot.costs ?? {});
         setTurnStatus(snapshot.turnStatus ?? null);
@@ -222,6 +228,7 @@ export function useBoard(token: string) {
       const cached = await readCachedSnapshot();
       if (cancelled || !cached || liveLoaded.current) return;
       dispatch({ type: "loaded", tickets: cached.snapshot.tickets });
+      setArchived(cached.snapshot.archived ?? []);
       setRunRecords(cached.snapshot.runs ?? {});
       setTurnStatus(cached.snapshot.turnStatus ?? null);
       setRunStatuses(
@@ -502,6 +509,7 @@ export function useBoard(token: string) {
 
   return {
     tickets: board.tickets,
+    archived,
     moves: board.moves,
     error,
     connected,

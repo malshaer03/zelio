@@ -63,6 +63,7 @@ export function App() {
   const [token, setToken] = useState(readToken);
   const {
     tickets,
+    archived,
     moves,
     error,
     connected,
@@ -506,7 +507,8 @@ export function App() {
     setPlan(conversation.plan);
   };
 
-  const selectedTicket = tickets.find((ticket) => ticket.id === selectedTicketId) ?? null;
+  const selectedTicket =
+    [...tickets, ...archived].find((ticket) => ticket.id === selectedTicketId) ?? null;
   const developerProfile = profiles.find((profile) => profile.name === "developer") ?? null;
 
   /**
@@ -794,6 +796,7 @@ export function App() {
         {searchOpen && (
           <SearchPalette
             tickets={tickets}
+            archived={archived}
             onOpen={openTicket}
             onClose={() => setSearchOpen(false)}
           />
@@ -811,7 +814,7 @@ export function App() {
             profiles={profiles}
             onComment={(text) => addComment(selectedTicket.id, text)}
             onMove={(to) => move(selectedTicket.id, to)}
-            canWrite={canWrite}
+            canWrite={canWrite && !selectedTicket.archived_at}
             canDelete={!remote}
             onDelete={async () => {
               // The delete removes the card from the board too; closing here means
