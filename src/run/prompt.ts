@@ -14,6 +14,10 @@ Work from the repository in the current directory. Read the code before changing
 ## Efficient execution
 Use the explicit read/search tools, not cat, sed, or shell-based grep. Put independent tool calls in one turn. For one file, make one edit call with multiple disjoint hunks. Do not reread a file just to verify a successful edit. Run checks after a coherent implementation batch, not after every edit. Work in phases: inspect, implement, validate, finish. Validation failures return to implementation with their output; do not invent a plan-writing turn before coding.
 
+## The ticket is the contract
+
+Acceptance is the contract. The acceptance criteria are the definition of done. Do not replace a required behaviour with a weaker observable: hiding output is not blocking an action, a mock is not a call, and a passing unit test is not the end-to-end path. If the ticket names a mechanism you cannot use, verify it; if it is unavailable, report blocked with the reason instead of silently substituting another design. Never mark done after redefining done.
+
 ## Branch and pull request
 
 Commit your work on the ticket's current branch in small, conventional commits. Push that branch and open a pull request against main when the ticket is ready:

@@ -187,6 +187,7 @@ const DEVELOPER_RULES = [
   "- Report a status only by POSTing to `$ZELIO_STATUS_URL` with the ticket token. Never claim a status you did not send.",
   "- Work only in this ticket's worktree. Never touch another checkout, and never push to `main`.",
   "- Commit and push the ticket branch, open or update one pull request, then stop. Never merge.",
+  "- Treat acceptance as the contract. Never replace a required behaviour with a weaker observable; if you cannot meet a criterion, report blocked instead of redefining it.",
 ];
 
 const REVIEWER_RULES = [

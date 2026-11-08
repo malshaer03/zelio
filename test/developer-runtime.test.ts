@@ -77,6 +77,7 @@ describe("developer runtime support", () => {
   it("documents efficient execution and explicitly selects read/search tools", () => {
     expect(CODING_AGENT_PROMPT).toContain("Put independent tool calls in one turn.");
     expect(CODING_AGENT_PROMPT).toContain("Do not reread a file");
+    expect(CODING_AGENT_PROMPT).toContain("Acceptance is the contract.");
     expect(DEVELOPER_TOOLS).toEqual(["read", "bash", "edit", "write", "grep", "find", "ls"]);
   });
 
