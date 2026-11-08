@@ -63,18 +63,10 @@ describe("config discovery", () => {
     await expect(discoverConfig(api.url, { env: {} })).resolves.toEqual({
       issuer: publicConfig.auth.issuer,
       clientId: publicConfig.auth.clientId,
-      clientSecret: null,
       resource: publicConfig.api.resource,
       apiUrl: api.url,
       ports: DEFAULT_PORTS,
     });
-  });
-
-  it("carries the dev client secret from the environment", async () => {
-    const api = await fakeConfig();
-
-    const config = await discoverConfig(api.url, { env: { ZELIO_CLIENT_SECRET: "s3cret" } });
-    expect(config.clientSecret).toBe("s3cret");
   });
 
   it("explains an unreachable API instead of just failing", async () => {
