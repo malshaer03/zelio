@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -94,6 +94,12 @@ function gitRepo(): string {
   return dir;
 }
 
+function gitBranch(path: string): string {
+  return execFileSync("git", ["-C", path, "branch", "--show-current"], {
+    encoding: "utf8",
+  }).trim();
+}
+
 function waitForRun(db: ZelioDb, ticketId: string) {
   return vi.waitFor(
     () => {
@@ -108,9 +114,9 @@ function waitForRun(db: ZelioDb, ticketId: string) {
 }
 
 /** A ticket that has passed the spec gate and is waiting for a slot. */
-function queued(db: ZelioDb) {
+function queued(db: ZelioDb, title = "Add email digests") {
   const ticket = db.createTicket({
-    title: "Add email digests",
+    title,
     goal: "One digest per thread per day",
     out_of_scope: "Per-user frequency",
     acceptance: "3 comments produce 1 digest with 3 rows",
@@ -446,15 +452,17 @@ describe("starting a ticket", () => {
 
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
-      ticket: { state: string };
+      ticket: { state: string; branch: string };
       worktree: { path: string; branch: string; created: boolean };
     };
     expect(body.ticket.state).toBe("in_progress");
     expect(body.worktree).toEqual({
       path: join(repoRoot, ".zelio", "worktrees", ticket.id),
-      branch: `zelio/${ticket.id}`,
+      branch: "feat/add-email-digests",
       created: true,
     });
+    expect(body.ticket.branch).toBe("feat/add-email-digests");
+    expect(db.getTicket(ticket.id)?.branch).toBe("feat/add-email-digests");
     expect(existsSync(join(body.worktree.path, "README.md"))).toBe(true);
   });
 
@@ -505,19 +513,69 @@ describe("starting a ticket", () => {
     const start = `/api/tickets/${ticket.id}/transition`;
 
     const first = await post(app, start, token, { to: "in_progress" });
-    const firstBody = (await first.json()) as { worktree: { path: string } };
+    const firstBody = (await first.json()) as { worktree: { path: string; branch: string } };
     await waitForRun(db, ticket.id);
     await post(app, start, token, { to: "review" });
     const again = await post(app, start, token, { to: "in_progress" });
 
     expect(again.status).toBe(200);
     const body = (await again.json()) as {
-      ticket: { state: string };
-      worktree: { path: string; created: boolean };
+      ticket: { state: string; branch: string };
+      worktree: { path: string; branch: string; created: boolean };
     };
     expect(body.ticket.state).toBe("in_progress");
     expect(body.worktree.path).toBe(firstBody.worktree.path);
+    expect(body.worktree.branch).toBe(firstBody.worktree.branch);
+    expect(body.ticket.branch).toBe(firstBody.worktree.branch);
     expect(body.worktree.created).toBe(false);
+  });
+
+  it("starts two tickets with the same title on two branches", async () => {
+    const repoRoot = gitRepo();
+    const { db, app, token } = setup(repoRoot);
+    const first = queued(db, "Add title search to the board");
+    const second = queued(db, "Add title search to the board");
+    const start = (id: string) =>
+      post(app, `/api/tickets/${id}/transition`, token, { to: "in_progress" });
+
+    const one = await start(first.id);
+    await waitForRun(db, first.id);
+    const two = await start(second.id);
+
+    expect(one.status).toBe(200);
+    expect(two.status).toBe(200);
+    const oneBody = (await one.json()) as { worktree: { path: string; branch: string } };
+    const twoBody = (await two.json()) as { worktree: { path: string; branch: string } };
+    expect(oneBody.worktree.branch).toBe("feat/add-title-search-to-the-board");
+    expect(twoBody.worktree.branch).toBe(`feat/add-title-search-to-the-board-${second.id}`);
+    expect(gitBranch(oneBody.worktree.path)).toBe(oneBody.worktree.branch);
+    expect(gitBranch(twoBody.worktree.path)).toBe(twoBody.worktree.branch);
+    expect(
+      execFileSync("git", ["-C", repoRoot, "branch", "--list", "zelio/*"], { encoding: "utf8" }),
+    ).toBe("");
+  });
+
+  it("records the branch an older id-derived checkout is actually on", async () => {
+    const repoRoot = gitRepo();
+    const { db, app, token } = setup(repoRoot);
+    const ticket = queued(db);
+    const path = join(repoRoot, ".zelio", "worktrees", ticket.id);
+    mkdirSync(join(repoRoot, ".zelio", "worktrees"), { recursive: true });
+    execFileSync(
+      "git",
+      ["-C", repoRoot, "worktree", "add", "-b", `zelio/${ticket.id}`, path, "main"],
+      { env: GIT_ENV, encoding: "utf8" },
+    );
+
+    const response = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+      to: "in_progress",
+    });
+
+    expect(response.status).toBe(200);
+    expect(db.getTicket(ticket.id)?.branch).toBe(`zelio/${ticket.id}`);
+    expect(
+      execFileSync("git", ["-C", path, "branch", "--show-current"], { encoding: "utf8" }).trim(),
+    ).toBe(`zelio/${ticket.id}`);
   });
 });
 
@@ -566,12 +624,12 @@ describe("deleting a ticket", () => {
     expect(existsSync(join(repoRoot, ".zelio", "worktrees", ticket.id))).toBe(true);
     const branches = execFileSync(
       "git",
-      ["-C", repoRoot, "branch", "--list", `zelio/${ticket.id}`],
+      ["-C", repoRoot, "branch", "--list", "feat/add-email-digests"],
       {
         encoding: "utf8",
       },
     );
-    expect(branches).toContain(`zelio/${ticket.id}`);
+    expect(branches).toContain("feat/add-email-digests");
   });
 
   it("gives a deleted ticket's old run token nothing to claim", async () => {

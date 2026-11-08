@@ -6,17 +6,21 @@ import { promisify } from "node:util";
 /**
  * A ticket runs in its own checkout, not in the repo the person is reading.
  *
- * The worktree lives under `.zelio/worktrees/T-12` on branch `zelio/T-12`, both
- * derived from the ticket id, so no column has to remember a path and a
- * restarted board finds the same one. `git worktree` shares the object database
- * with the main checkout: a second ticket costs a directory, not a clone.
+ * The worktree lives under `.zelio/worktrees/T-12` on a branch named for the
+ * ticket title in conventional form (`feat/add-title-search`). The path stays a
+ * function of the id so no column has to remember it; the branch is recorded on
+ * the ticket when the checkout is made. `git worktree` shares the object
+ * database with the main checkout: a second ticket costs a directory, not a
+ * clone.
  *
  * Creation happens once and is idempotent: a re-start after `blocked` or
- * `review`, and a start after a cancel, all reuse what is already there.
+ * `review`, and a start after a cancel, all reuse what is already there. An
+ * existing checkout is read back rather than renamed, so a checkout made before
+ * title branches (on `zelio/T-12`) keeps the name it already has.
  *
  * Removal happens when the ticket is merged, not when it is done being worked
  * on: until then the checkout is the review surface. Removing it takes the
- * directory and the registration, never the branch — `zelio/T-12` is the record
+ * directory and the registration, never the branch — the branch is the record
  * of what landed.
  */
 
@@ -54,8 +58,70 @@ export function worktreePath(root: string, ticketId: string): string {
   return join(resolve(root), ".zelio", "worktrees", safeId(ticketId));
 }
 
+/** The branch a checkout made before title branches would be on. */
 export function worktreeBranch(ticketId: string): string {
   return `zelio/${safeId(ticketId)}`;
+}
+
+/** The first word of a title, mapped to the conventional type it implies. */
+const TYPES: Record<string, string> = {
+  add: "feat",
+  allow: "feat",
+  create: "feat",
+  enable: "feat",
+  implement: "feat",
+  introduce: "feat",
+  support: "feat",
+  build: "build",
+  correct: "fix",
+  fix: "fix",
+  prevent: "fix",
+  repair: "fix",
+  resolve: "fix",
+  ci: "ci",
+  document: "docs",
+  docs: "docs",
+  chore: "chore",
+  bump: "chore",
+  depend: "chore",
+  dependencies: "chore",
+  update: "chore",
+  upgrade: "chore",
+  extract: "refactor",
+  move: "refactor",
+  refactor: "refactor",
+  remove: "refactor",
+  rename: "refactor",
+  replace: "refactor",
+  simplify: "refactor",
+  split: "refactor",
+  optimise: "perf",
+  optimize: "perf",
+  perf: "perf",
+  speed: "perf",
+  format: "style",
+  style: "style",
+  cover: "test",
+  test: "test",
+  tests: "test",
+  revert: "revert",
+};
+
+/**
+ * The branch name a title implies. Unknown leading words and titles that have
+ * no slug at all still get a branch: the ticket id is always usable, and an
+ * agent with nowhere to commit cannot finish the ticket.
+ */
+export function branchName(title: string, ticketId: string): string {
+  const id = safeId(ticketId);
+  const slug = title
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const type = TYPES[slug.split("-")[0] ?? ""] ?? "chore";
+  return `${type}/${slug || id}`;
 }
 
 async function git(root: string, args: string[]): Promise<string> {
@@ -118,14 +184,61 @@ async function resolveBase(root: string, ticketId: string): Promise<string> {
   }
 }
 
-export async function ensureWorktree(root: string, ticketId: string): Promise<Worktree> {
+/** Branch names currently checked out in any worktree, the main one included. */
+async function branchesInUse(root: string): Promise<Set<string>> {
+  const listing = await git(root, ["worktree", "list", "--porcelain"]);
+  const branches = new Set<string>();
+  for (const line of listing.split("\n")) {
+    if (line.startsWith("branch refs/heads/")) {
+      branches.add(line.slice("branch refs/heads/".length));
+    }
+  }
+  return branches;
+}
+
+async function branchExists(root: string, branch: string): Promise<boolean> {
+  return git(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).then(
+    () => true,
+    () => false,
+  );
+}
+
+/**
+ * Two tickets can share a title, and a branch can only be checked out once. The
+ * title's branch belongs to the first ticket; the second gets the same slug with
+ * its own id appended. A branch with no checkout is reused: it is this ticket's
+ * branch after a checkout was removed by hand.
+ */
+async function availableBranch(root: string, wanted: string, ticketId: string): Promise<string> {
+  const inUse = await branchesInUse(root);
+  if (!inUse.has(wanted)) return wanted;
+
+  const suffixed = `${wanted}-${ticketId}`;
+  if (!inUse.has(suffixed)) return suffixed;
+
+  for (let attempt = 2; ; attempt += 1) {
+    const candidate = `${suffixed}-${attempt}`;
+    if (!inUse.has(candidate)) return candidate;
+  }
+}
+
+export async function ensureWorktree(
+  root: string,
+  ticketId: string,
+  title = "",
+  recordedBranch?: string | null,
+): Promise<Worktree> {
   const id = safeId(ticketId);
-  const branch = worktreeBranch(id);
   const path = worktreePath(root, id);
 
   // A linked worktree's `.git` is a file, not a directory: this is the cheap
-  // check, and it keeps the common re-start away from git entirely.
-  if (existsSync(join(path, ".git"))) return { path, branch, created: false };
+  // check, and it keeps the common re-start away from git entirely. The branch
+  // is read from the checkout itself, so a title edited after the start does
+  // not disagree with what git actually has checked out.
+  if (existsSync(join(path, ".git"))) {
+    const branch = (await git(path, ["branch", "--show-current"])).trim() || worktreeBranch(id);
+    return { path, branch, created: false };
+  }
 
   if (existsSync(path)) {
     throw new WorktreeError(
@@ -136,19 +249,15 @@ export async function ensureWorktree(root: string, ticketId: string): Promise<Wo
 
   await assertCanBranch(root, id);
   const base = await resolveBase(root, id);
+  // Callers that only know the id (older tests, a caller rebuilding a
+  // checkout) keep the id-derived name; a real start always passes the title.
+  const wanted = recordedBranch?.trim() || (title ? branchName(title, id) : worktreeBranch(id));
+  const branch = await availableBranch(root, wanted, id);
   mkdirSync(dirname(path), { recursive: true });
 
   // The branch outlives the directory: a worktree removed by hand still leaves
-  // `zelio/T-12` behind, and the next start must continue it, not fail on it.
-  const hasBranch = await git(root, [
-    "rev-parse",
-    "--verify",
-    "--quiet",
-    `refs/heads/${branch}`,
-  ]).then(
-    () => true,
-    () => false,
-  );
+  // the branch behind, and the next start must continue it, not fail on it.
+  const hasBranch = await branchExists(root, branch);
 
   await git(root, ["worktree", "add", path, ...(hasBranch ? [branch] : ["-b", branch, base])]);
 
@@ -157,7 +266,7 @@ export async function ensureWorktree(root: string, ticketId: string): Promise<Wo
 
 /**
  * Drops the ticket's checkout once its pull request is merged. The branch
- * survives on purpose: `git log zelio/T-12` still answers what the ticket did.
+ * survives on purpose: `git log <branch>` still answers what the ticket did.
  * A checkout that is already gone, or one git refuses to remove, is not worth
  * failing a background pass over.
  */
