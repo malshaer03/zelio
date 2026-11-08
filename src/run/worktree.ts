@@ -320,9 +320,37 @@ async function checkoutBranch(path: string): Promise<string | null> {
   }
 }
 
+/** The repository's default branch, from origin HEAD or the root checkout. */
+async function defaultBranch(root: string): Promise<string | null> {
+  try {
+    const ref = (await git(root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])).trim();
+    const name = ref.replace(/^origin\//, "");
+    if (name) return name;
+  } catch {
+    // No origin HEAD; the root checkout is the next best evidence.
+  }
+  try {
+    return (await git(root, ["branch", "--show-current"])).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 /** A ref the person's repository can be asked to delete without options. */
 function usableBranch(branch: string): boolean {
   return /^[A-Za-z0-9._/-]+$/.test(branch) && !branch.startsWith("-");
+}
+
+/** Branch names this board must never delete, whatever a ticket records. */
+const PROTECTED_BRANCHES = new Set(["HEAD", "main", "master"]);
+
+function deletableBranch(branch: string, defaultName: string | null): boolean {
+  return usableBranch(branch) && !PROTECTED_BRANCHES.has(branch) && branch !== defaultName;
+}
+
+/** A branch this ticket can own without a recorded branch. */
+function belongsToTicket(branch: string, id: string): boolean {
+  return branch === worktreeBranch(id) || branch.endsWith(`-${id}`);
 }
 
 /**
@@ -356,7 +384,9 @@ async function deleteRemoteBranch(root: string, branch: string): Promise<void> {
  *
  * It is deliberately quiet. The card has already closed, so a worktree git will
  * not remove, a missing origin or an unreachable one must not turn the close
- * into an error for the person to clear.
+ * into an error for the person to clear. The local removal is synchronous; the
+ * origin delete is best-effort off the close path, so a hanging remote cannot
+ * hold the card on Done or block a delete.
  */
 export async function retireWorktree(
   root: string,
@@ -371,21 +401,28 @@ export async function retireWorktree(
   }
 
   const path = worktreePath(root, id);
-  // Read the branch from the checkout before removing it: a ticket written
-  // before branches were recorded still has to have its branch retired.
-  const branches = new Set<string>();
-  const checkedOut = await checkoutBranch(path);
-  if (checkedOut) branches.add(checkedOut);
+  const defaultName = await defaultBranch(root);
   const recorded = recordedBranch?.trim();
-  if (recorded) branches.add(recorded);
+  let branch: string | null = null;
+  if (recorded) {
+    // The recorded branch is the ticket's identity. The checkout may have been
+    // moved by the agent, so its current branch is not evidence about ownership.
+    if (deletableBranch(recorded, defaultName)) branch = recorded;
+  } else {
+    // Before the branch column existed, the ticket branch was id-derived. A
+    // checkout on anything else is not proof this ticket owns that branch.
+    const checkedOut = await checkoutBranch(path);
+    if (checkedOut && belongsToTicket(checkedOut, id) && deletableBranch(checkedOut, defaultName)) {
+      branch = checkedOut;
+    }
+  }
 
   const removed = await removeWorktree(root, id).catch(() => false);
-  for (const branch of branches) {
-    // The checkout is gone now, so the branch is no longer checked out.
-    // oxlint-disable-next-line no-await-in-loop
+  if (branch) {
     await deleteLocalBranch(root, branch);
-    // oxlint-disable-next-line no-await-in-loop
-    await deleteRemoteBranch(root, branch);
+    // The local claim is gone. Origin is best-effort and must not hold the
+    // card on Done, so the push is deliberately off the close path.
+    void deleteRemoteBranch(root, branch);
   }
   return removed;
 }
