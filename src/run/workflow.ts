@@ -182,6 +182,8 @@ const bullets = (values: string[]): string => values.map((value) => `- ${value}`
  * ticket reports itself, where the worktree is, or who merges.
  */
 const DEVELOPER_RULES = [
+  "- Use the explicit read/search tools, not `cat`, `sed`, or shell-based grep. Put independent tool calls in one turn.",
+  "- For one file, use one edit call with multiple disjoint hunks. Do not reread a file just to verify a successful edit; run checks after a coherent implementation batch, not after every edit.",
   "- Report a status only by POSTing to `$ZELIO_STATUS_URL` with the ticket token. Never claim a status you did not send.",
   "- Work only in this ticket's worktree. Never touch another checkout, and never push to `main`.",
   "- Commit and push the ticket branch, open or update one pull request, then stop. Never merge.",

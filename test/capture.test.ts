@@ -15,7 +15,7 @@ import {
   recommendedAnswers,
   SKIP_ANSWER,
 } from "../src/web/lib/capture.js";
-import { createApi } from "../src/web/lib/api.js";
+import { checkSpecGaps, createApi } from "../src/web/lib/api.js";
 import { CardSheet, NewTaskDialog, QuestionStep } from "../src/web/components/new-task.js";
 import { CardRow, PlanningQuestions } from "../src/web/components/plan-panel.js";
 
@@ -233,15 +233,35 @@ const sheet = (over: Partial<DraftCard> = {}) =>
   );
 
 describe("the card the planner wrote", () => {
-  it("shows the generated fields, all of them editable", () => {
+  it("reads as one page, not a stack of labelled fields", () => {
     const html = sheet();
 
-    for (const label of ["Title", "Goal", "Out of scope", "Acceptance criteria", "Likely files"]) {
-      expect(html).toContain(label);
+    // The title is the page's largest heading and the goal the paragraph
+    // under it.
+    expect(html).toMatch(/<h3[^>]*text-\[19px\][^>]*>/);
+    expect(html).toContain("Weekly digests");
+    expect(html).toContain("Digests are weekly.");
+
+    // A rule, then the sections the person actually has to read.
+    expect(html).toContain("<hr");
+    for (const heading of ["Out of scope", "Acceptance", "Likely files"]) {
+      expect(html).toContain(`>${heading}</h4>`);
     }
-    expect(html).toContain('value="Weekly digests"');
     expect(html).toContain("src/digest.ts");
-    expect(html).not.toContain("disabled");
+
+    // Nothing is a form until a block is clicked: no inputs, no uppercase
+    // field labels over the planner's own words.
+    expect(html).not.toContain("<input");
+    expect(html).not.toContain("<textarea");
+    expect(html).not.toContain("uppercase");
+    expect(html).not.toContain("Acceptance criteria");
+  });
+
+  it("says what a blank block is, rather than leaving a hole", () => {
+    const html = sheet({ title: "", goal: "" });
+
+    expect(html).toContain("Untitled card");
+    expect(html).toContain("No goal yet");
   });
 
   it("keeps the assumption and the decision apart, and names what is missing", () => {
@@ -255,6 +275,9 @@ describe("the card the planner wrote", () => {
 
     const gapped = sheet({ acceptance: "", likely_files: [] });
     expect(gapped).toContain("Needs acceptance criteria, likely files before it can run.");
+
+    // A card with no heading cannot become a ticket either, so it is a gap.
+    expect(sheet({ title: "" })).toContain("Needs a title before it can run.");
   });
 });
 
@@ -414,12 +437,12 @@ describe("the capture call", () => {
   });
 });
 
-const row = (card: DraftCard) =>
+const row = (card: DraftCard, gaps: string[] = []) =>
   renderToStaticMarkup(
     createElement(CardRow, {
       card,
       checked: false,
-      gaps: [],
+      gaps,
       onToggle: () => undefined,
       onChange: () => undefined,
       onRemove: () => undefined,
@@ -427,6 +450,24 @@ const row = (card: DraftCard) =>
   );
 
 describe("what the person decided on a draft", () => {
+  it("draws the panel's card as the same page, tick and drop control kept", () => {
+    const html = row(draft());
+
+    expect(html).toContain('type="checkbox"');
+    expect(html).toContain("Drop Weekly digests");
+    expect(html).toMatch(/<h3[^>]*text-\[19px\][^>]*>/);
+    expect(html).toContain("<hr");
+    expect(html).not.toContain("<textarea");
+    expect(html).not.toContain("uppercase");
+  });
+
+  it("keeps a gapped card blocked, tick and all", () => {
+    const gapped = draft({ title: "" });
+    const html = row(gapped, checkSpecGaps(gapped));
+
+    expect(html).toContain("missing a title.");
+    expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*disabled/);
+  });
   it("shows a decision beside the assumptions, and never as one of them", () => {
     const html = row(draft({ decided: ["person chose Reuse the existing table"] }));
 

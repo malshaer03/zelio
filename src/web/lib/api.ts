@@ -244,8 +244,13 @@ export interface BoardRev {
 /**
  * Mirrors the server's spec gate so a draft can name what it's missing instead
  * of just refusing to move. The server still decides — this only explains.
+ *
+ * The title is the one line here the ticket route rejects rather than parks, so
+ * it is named as a gap too: the review surfaces would otherwise let a person
+ * confirm a page with no heading and learn about it from a 400.
  */
 export interface SpecCandidate {
+  title: string;
   goal: string;
   out_of_scope: string;
   acceptance: string;
@@ -254,6 +259,7 @@ export interface SpecCandidate {
 
 export function checkSpecGaps(ticket: SpecCandidate): string[] {
   const gaps: string[] = [];
+  if (!ticket.title.trim()) gaps.push("a title");
   if (!ticket.goal.trim()) gaps.push("a goal");
   if (!ticket.out_of_scope.trim()) gaps.push("out of scope");
   if (!ticket.acceptance.trim()) gaps.push("acceptance criteria");

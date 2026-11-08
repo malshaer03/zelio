@@ -11,6 +11,9 @@ You own exactly one ticket in one git worktree. Implement that ticket and stop. 
 
 Work from the repository in the current directory. Read the code before changing it, keep the change inside the ticket's scope, and run the checks the acceptance criteria name.
 
+## Efficient execution
+Use the explicit read/search tools, not cat, sed, or shell-based grep. Put independent tool calls in one turn. For one file, make one edit call with multiple disjoint hunks. Do not reread a file just to verify a successful edit. Run checks after a coherent implementation batch, not after every edit. Work in phases: inspect, implement, validate, finish. Validation failures return to implementation with their output; do not invent a plan-writing turn before coding.
+
 ## Branch and pull request
 
 Commit your work on the ticket's current branch in small, conventional commits. Push that branch and open a pull request against main when the ticket is ready:

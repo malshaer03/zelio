@@ -35,6 +35,7 @@ import {
 import { isCoarsePointer } from "../lib/pointer";
 import { cn } from "../lib/utils";
 import type { Dictation } from "../lib/voice";
+import { SpecDocument } from "./spec-document";
 import { ThinkingSlider } from "./thinking-slider";
 import { ActionList, TurnLine } from "./turn-line";
 import { VoiceButton } from "./voice-button";
@@ -913,9 +914,10 @@ export function QuestionStep({
 }
 
 /**
- * The card the planner wrote, as fields. It is a sheet rather than a summary on
+ * The card the planner wrote, as a page. It is a sheet rather than a summary on
  * purpose: the person is agreeing to run this, and every line here is something
- * an agent will act on.
+ * an agent will act on. The page is the same one the panel's review dialog
+ * draws, so a spec reads the same wherever it is read.
  */
 export function CardSheet({
   card,
@@ -933,44 +935,16 @@ export function CardSheet({
   return (
     <div
       className={cn(
-        "rounded-lg border bg-canvas p-2.5",
+        "rounded-lg border bg-canvas px-3 py-3",
         gaps.length ? "border-dashed border-warning-line" : "border-line",
       )}
     >
       {total > 1 && (
-        <p className="pb-1 text-[11px] font-medium uppercase tracking-wide text-ink-faint">
+        <p className="pb-1.5 text-[11px] font-medium uppercase tracking-wide text-ink-faint">
           Card {index + 1} of {total}
         </p>
       )}
-      <div className="space-y-2">
-        <Field label="Title" value={card.title} onChange={(value) => onChange({ title: value })} />
-        <Field label="Goal" value={card.goal} multiline onChange={(goal) => onChange({ goal })} />
-        <Field
-          label="Out of scope"
-          value={card.out_of_scope}
-          multiline
-          onChange={(out_of_scope) => onChange({ out_of_scope })}
-        />
-        <Field
-          label="Acceptance criteria"
-          value={card.acceptance}
-          multiline
-          rows={3}
-          onChange={(acceptance) => onChange({ acceptance })}
-        />
-        <Field
-          label="Likely files"
-          value={card.likely_files.join(", ")}
-          onChange={(value) =>
-            onChange({
-              likely_files: value
-                .split(",")
-                .map((item) => item.trim())
-                .filter(Boolean),
-            })
-          }
-        />
-      </div>
+      <SpecDocument card={card} onChange={onChange} />
 
       {card.assumed.length > 0 && (
         <ul className="mt-2 space-y-0.5 border-t border-line pt-1.5">
@@ -1004,44 +978,5 @@ export function CardSheet({
         </p>
       )}
     </div>
-  );
-}
-
-function Field({
-  label,
-  value,
-  multiline,
-  rows = 2,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  multiline?: boolean;
-  rows?: number;
-  onChange: (value: string) => void;
-}) {
-  const className =
-    "w-full resize-none rounded-md border border-line bg-surface px-2 py-1.5 text-[12.5px] leading-snug text-ink outline-none focus:border-ink-faint";
-
-  return (
-    <label className="block space-y-0.5">
-      <span className="text-[10.5px] font-medium uppercase tracking-wide text-ink-faint">
-        {label}
-      </span>
-      {multiline ? (
-        <textarea
-          value={value}
-          rows={rows}
-          onChange={(event) => onChange(event.target.value)}
-          className={className}
-        />
-      ) : (
-        <input
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          className={className}
-        />
-      )}
-    </label>
   );
 }

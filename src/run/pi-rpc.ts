@@ -8,6 +8,8 @@ import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "./ty
 /** A ticket can be a long job; the timeout is a backstop, not a turn budget. */
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 const KILL_GRACE_MS = 2_000;
+/** Stable, machine-independent tools for ticket runs; local pi defaults are irrelevant. */
+export const DEVELOPER_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"] as const;
 /** The same honest labels as the panel, without depending on the planner. */
 export function runToolLabel(tool: string, args: unknown): string {
   const fields = (args ?? {}) as Record<string, unknown>;
@@ -162,6 +164,8 @@ export class PiRpcRuntime implements AgentRuntime {
         ...sessionArgs,
         "--no-mcp",
         "--no-extensions",
+        "--tools",
+        DEVELOPER_TOOLS.join(","),
         "--no-skills",
         "--no-prompt-templates",
         "--system-prompt",

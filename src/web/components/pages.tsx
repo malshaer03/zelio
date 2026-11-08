@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   Blocks,
+  Bot,
   ChartNoAxesColumnIncreasing,
   Check,
   ChevronDown,
@@ -20,6 +21,7 @@ import {
   Sun,
   Terminal,
   Trash2,
+  X,
 } from "lucide-react";
 
 import {
@@ -33,6 +35,7 @@ import {
 import type {
   AgentProfile,
   BoardSettings,
+  ProfilePatch,
   RepoStatus,
   WorkflowSuggestion,
   createApi,
@@ -40,6 +43,7 @@ import type {
 import { THINKING_LEVELS } from "../../run/thinking.js";
 import { useTheme, type Theme } from "../lib/theme";
 import { cn, formatRunCost } from "../lib/utils";
+import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "./ui/drawer";
 
 /** The level's id is what saves; the label and dot are only the closed state. */
 function thinkingLabel(level: string): string {
@@ -55,6 +59,144 @@ const THINKING_DOT: Record<string, string> = {
   xhigh: "bg-[#f97316]",
   max: "bg-[#a855f7]",
 };
+
+/** The three fields a run inherits from its profile. */
+type AgentDraft = Pick<AgentProfile, "harness" | "model" | "thinking">;
+
+/**
+ * Discovery is a hint, so a pause in typing is enough. A failed lookup leaves
+ * the field editable and says why the list is empty.
+ */
+function useAgentModels(api: ReturnType<typeof createApi>, harness: string) {
+  const [models, setModels] = useState<string[]>([]);
+  const [modelError, setModelError] = useState<string | null>(null);
+  const [discovering, setDiscovering] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    setDiscovering(true);
+    const timer = window.setTimeout(() => {
+      api
+        .agentModels(harness)
+        .then((result) => {
+          if (!live) return;
+          setModels(result.models);
+          setModelError(result.error);
+          setDiscovering(false);
+        })
+        .catch((cause: unknown) => {
+          if (!live) return;
+          setModels([]);
+          setModelError(cause instanceof Error ? cause.message : "the harness did not answer");
+          setDiscovering(false);
+        });
+    }, 350);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [api, harness]);
+
+  return { models, modelError, discovering };
+}
+
+/**
+ * Harness, model and thinking, shared by the Agents page card and the board's
+ * In Progress editor. The extra prompt stays on the card: it is not part of
+ * what the column menu edits.
+ */
+function AgentFields({
+  name,
+  draft,
+  onChange,
+  harnessRef,
+  models,
+  modelHint,
+}: {
+  name: string;
+  draft: AgentDraft;
+  onChange: (patch: Partial<AgentDraft>) => void;
+  harnessRef?: RefObject<HTMLInputElement | null>;
+  models: string[];
+  modelHint: string;
+}) {
+  const listId = `agent-models-${name}`;
+
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="block min-w-0">
+          <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
+            Harness
+          </span>
+          <input
+            ref={harnessRef}
+            value={draft.harness}
+            onChange={(event) => onChange({ harness: event.target.value })}
+            placeholder="ZELIO_HARNESS or pi"
+            aria-label={`${name} harness`}
+            className="mt-1.5 w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[12.5px] text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+          />
+        </label>
+
+        <label className="block min-w-0">
+          <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
+            Model
+          </span>
+          <input
+            value={draft.model}
+            onChange={(event) => onChange({ model: event.target.value })}
+            list={listId}
+            placeholder="harness default"
+            aria-label={`${name} model`}
+            className="mt-1.5 w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[12.5px] text-ink outline-none placeholder:italic placeholder:text-ink-faint focus:border-line-strong"
+          />
+          <datalist id={listId}>
+            {models.map((model) => (
+              <option key={model} value={model} />
+            ))}
+          </datalist>
+          <p className="mt-1.5 truncate text-[11px] leading-snug text-ink-faint" title={modelHint}>
+            {modelHint}
+          </p>
+        </label>
+      </div>
+
+      <label className="mt-4 block min-w-0">
+        <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
+          Thinking level
+        </span>
+        <span className="relative mt-1.5 block">
+          <span
+            aria-hidden
+            className={cn(
+              "pointer-events-none absolute top-1/2 left-3 size-2 -translate-y-1/2 rounded-full",
+              THINKING_DOT[draft.thinking] ?? "bg-ink-faint",
+            )}
+          />
+          <select
+            value={draft.thinking}
+            onChange={(event) =>
+              onChange({ thinking: event.target.value as AgentProfile["thinking"] })
+            }
+            aria-label={`${name} thinking`}
+            className="w-full appearance-none rounded-lg border border-line bg-surface py-2 pr-9 pl-8 text-[12.5px] text-ink outline-none focus:border-line-strong"
+          >
+            {THINKING_LEVELS.map((level) => (
+              <option key={level} value={level}>
+                {thinkingLabel(level)}
+              </option>
+            ))}
+          </select>
+          <ChevronDown
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 right-3 size-3.5 -translate-y-1/2 text-ink-faint"
+          />
+        </span>
+      </label>
+    </>
+  );
+}
 
 function PageShell({
   eyebrow,
@@ -784,40 +926,10 @@ function AgentCard({
     thinking: profile.thinking,
     extraPrompt: profile.extraPrompt,
   });
-  const [models, setModels] = useState<string[]>([]);
-  const [modelError, setModelError] = useState<string | null>(null);
-  const [discovering, setDiscovering] = useState(false);
+  const { models, modelError, discovering } = useAgentModels(api, draft.harness);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const harnessRef = useRef<HTMLInputElement>(null);
-  const listId = `agent-models-${profile.name}`;
-
-  // Discovery is a hint, so a pause in typing is enough. A failed lookup leaves
-  // the field editable and says why the list is empty.
-  useEffect(() => {
-    let live = true;
-    setDiscovering(true);
-    const timer = window.setTimeout(() => {
-      api
-        .agentModels(draft.harness)
-        .then((result) => {
-          if (!live) return;
-          setModels(result.models);
-          setModelError(result.error);
-          setDiscovering(false);
-        })
-        .catch((cause: unknown) => {
-          if (!live) return;
-          setModels([]);
-          setModelError(cause instanceof Error ? cause.message : "the harness did not answer");
-          setDiscovering(false);
-        });
-    }, 350);
-    return () => {
-      live = false;
-      window.clearTimeout(timer);
-    };
-  }, [api, draft.harness]);
 
   const save = async () => {
     setSaving(true);
@@ -846,7 +958,10 @@ function AgentCard({
       : `${models.length} model${models.length === 1 ? "" : "s"} from the harness. The field stays free text.`;
 
   return (
-    <article className="flex min-w-0 flex-col rounded-2xl border border-line bg-surface p-5">
+    <article
+      data-agent-card={profile.name}
+      className="flex min-w-0 flex-col rounded-2xl border border-line bg-surface p-5"
+    >
       <div className="flex items-center gap-3">
         <h2 className="text-[19px] font-bold tracking-[-0.01em] text-ink">{profile.name}</h2>
         <span className="rounded-full bg-picked px-2.5 py-1 text-[10px] font-semibold tracking-[0.06em] text-ink-soft uppercase">
@@ -874,76 +989,16 @@ function AgentCard({
         </div>
       </div>
 
-      <div className="mt-5 grid gap-4 sm:grid-cols-2">
-        <label className="block min-w-0">
-          <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
-            Harness
-          </span>
-          <input
-            ref={harnessRef}
-            value={draft.harness}
-            onChange={(event) => setDraft({ ...draft, harness: event.target.value })}
-            placeholder="ZELIO_HARNESS or pi"
-            aria-label={`${profile.name} harness`}
-            className="mt-1.5 w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[12.5px] text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
-          />
-        </label>
-
-        <label className="block min-w-0">
-          <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
-            Model
-          </span>
-          <input
-            value={draft.model}
-            onChange={(event) => setDraft({ ...draft, model: event.target.value })}
-            list={listId}
-            placeholder="harness default"
-            aria-label={`${profile.name} model`}
-            className="mt-1.5 w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[12.5px] text-ink outline-none placeholder:italic placeholder:text-ink-faint focus:border-line-strong"
-          />
-          <datalist id={listId}>
-            {models.map((model) => (
-              <option key={model} value={model} />
-            ))}
-          </datalist>
-          <p className="mt-1.5 truncate text-[11px] leading-snug text-ink-faint" title={modelHint}>
-            {modelHint}
-          </p>
-        </label>
+      <div className="mt-5">
+        <AgentFields
+          name={profile.name}
+          draft={draft}
+          onChange={(patch) => setDraft({ ...draft, ...patch })}
+          harnessRef={harnessRef}
+          models={models}
+          modelHint={modelHint}
+        />
       </div>
-
-      <label className="mt-4 block min-w-0">
-        <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
-          Thinking level
-        </span>
-        <span className="relative mt-1.5 block">
-          <span
-            aria-hidden
-            className={cn(
-              "pointer-events-none absolute top-1/2 left-3 size-2 -translate-y-1/2 rounded-full",
-              THINKING_DOT[draft.thinking] ?? "bg-ink-faint",
-            )}
-          />
-          <select
-            value={draft.thinking}
-            onChange={(event) =>
-              setDraft({ ...draft, thinking: event.target.value as AgentProfile["thinking"] })
-            }
-            aria-label={`${profile.name} thinking`}
-            className="w-full appearance-none rounded-lg border border-line bg-surface py-2 pr-9 pl-8 text-[12.5px] text-ink outline-none focus:border-line-strong"
-          >
-            {THINKING_LEVELS.map((level) => (
-              <option key={level} value={level}>
-                {thinkingLabel(level)}
-              </option>
-            ))}
-          </select>
-          <ChevronDown
-            aria-hidden
-            className="pointer-events-none absolute top-1/2 right-3 size-3.5 -translate-y-1/2 text-ink-faint"
-          />
-        </span>
-      </label>
 
       <label className="mt-4 block min-w-0">
         <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
@@ -981,6 +1036,137 @@ function AgentCard({
         </button>
       </div>
     </article>
+  );
+}
+
+/**
+ * The In Progress column's agent editor. It is the same three fields the
+ * developer card owns, opened from the board so changing the harness, model or
+ * thinking does not require a trip to the Agents page.
+ */
+export function AgentEditor({
+  api,
+  profile,
+  onSave,
+  onClose,
+}: {
+  api: ReturnType<typeof createApi>;
+  profile: AgentProfile;
+  /** Resolves with what the server stored; the drawer closes after it. */
+  onSave: (patch: ProfilePatch) => Promise<AgentProfile>;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState<AgentDraft>(() => ({
+    model: profile.model,
+    harness: profile.harness,
+    thinking: profile.thinking,
+  }));
+  const { models, modelError, discovering } = useAgentModels(api, draft.harness);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const modelHint = discovering
+    ? "Asking the harness for its models…"
+    : modelError
+      ? "Type a model id instead; saving still works."
+      : `${models.length} model${models.length === 1 ? "" : "s"} from the harness. The field stays free text.`;
+
+  const save = async () => {
+    if (saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const saved = await onSave({
+        model: draft.model,
+        harness: draft.harness,
+        thinking: draft.thinking,
+      });
+      setDraft({ model: saved.model, harness: saved.harness, thinking: saved.thinking });
+      onClose();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save this profile");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Drawer
+      open
+      direction="right"
+      handleOnly
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DrawerContent className="data-[vaul-drawer-direction=right]:w-[520px] data-[vaul-drawer-direction=right]:max-w-[94vw]">
+        <div className="flex min-h-0 flex-1 flex-col" data-agent-editor={profile.name}>
+          <header className="flex shrink-0 items-start gap-3 border-b border-line px-5 pt-4 pb-3">
+            <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-picked">
+              <Bot className="size-4 text-ink-soft" strokeWidth={1.8} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <DrawerTitle className="text-[15px] font-semibold">{profile.name}</DrawerTitle>
+              <DrawerDescription className="mt-0.5 text-[12px] leading-snug">
+                The harness, model and thinking In Progress runs.
+              </DrawerDescription>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close agent editor"
+              className="grid size-8 place-items-center rounded-full text-ink-faint hover:bg-picked hover:text-ink"
+            >
+              <X className="size-4" />
+            </button>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            <p className="mb-4 text-[12.5px] leading-relaxed text-ink-soft">
+              Applies to the next run. A running agent keeps the values it started with.
+            </p>
+            <AgentFields
+              name={profile.name}
+              draft={draft}
+              onChange={(patch) => setDraft((current) => ({ ...current, ...patch }))}
+              models={models}
+              modelHint={modelHint}
+            />
+            {error && (
+              <p
+                role="alert"
+                data-agent-error=""
+                className="mt-4 rounded-md border border-danger-line bg-danger-soft px-2.5 py-2 text-[12.5px] text-danger-ink"
+              >
+                {error}
+              </p>
+            )}
+          </div>
+
+          <footer className="flex shrink-0 items-center gap-2 border-t border-line px-4 py-3">
+            <span className="mr-auto text-[11.5px] text-ink-faint">
+              Permissions stay fixed in code.
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={saving}
+              className="rounded-md px-2.5 py-1.5 text-[12.5px] text-ink-soft hover:bg-picked disabled:opacity-30"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void save()}
+              disabled={saving}
+              className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+            >
+              {saving ? "Saving…" : "Save agent"}
+            </button>
+          </footer>
+        </div>
+      </DrawerContent>
+    </Drawer>
   );
 }
 

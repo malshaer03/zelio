@@ -11,7 +11,6 @@ import {
   FileCode2,
   FileText,
   GitBranch,
-  GitPullRequest,
   MessageSquare,
   NotebookPen,
   PanelRightClose,
@@ -371,8 +370,6 @@ export function TicketPanel({
   );
   const [diffOpen, setDiffOpen] = useState(false);
   const [diffPath, setDiffPath] = useState<string | null>(null);
-  const prUrl = pullRequestUrl(ticket, comments);
-
   const openDiff = (path?: string) => {
     if (!diff || diff.files.length === 0) return;
     setDiffPath(path ?? diff.files[0]?.path ?? null);
@@ -403,17 +400,6 @@ export function TicketPanel({
           {ticket.state.replaceAll("_", " ")}
         </Badge>
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          {prUrl && (
-            <a
-              href={prUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-[11.5px] font-medium text-ink-soft hover:bg-muted hover:text-ink"
-            >
-              <GitPullRequest className="size-3.5" strokeWidth={1.8} />
-              PR
-            </a>
-          )}
           <button
             type="button"
             onClick={onClose}
@@ -516,6 +502,10 @@ function Overview({
   const effort = ticket.thinking ?? assignedProfile?.thinking;
   const predicted = ticket.likely_files.length;
   const cost = runCost(run, runRecord);
+  const runState =
+    run?.phase ?? runRecord?.state ?? (diff && diff.files.length > 0 ? "finished" : "not started");
+  const runLabel = runState === "done" ? "completed" : runState;
+  const runSucceeded = runState === "done" || runState === "completed" || runState === "finished";
   // The run's own copy wins: an edit made after it started must not rewrite the
   // instructions the agent actually read.
   const active = run?.workflow;
@@ -527,92 +517,127 @@ function Overview({
   );
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-8 py-8">
-      <h2 className="max-w-3xl text-[28px] leading-tight font-semibold tracking-[-0.025em] text-ink">
+    <div className="mx-auto w-full max-w-5xl px-5 py-6 sm:px-8 sm:py-7">
+      <h2 className="max-w-3xl text-[24px] leading-[1.2] font-semibold tracking-[-0.02em] text-ink">
         {ticket.title}
       </h2>
+      {prUrl && (
+        <a
+          href={prUrl}
+          target="_blank"
+          rel="noreferrer"
+          aria-label={`Open pull request on GitHub: ${prUrl}`}
+          className="mt-3 inline-flex max-w-full items-center gap-2 text-[13px] font-medium text-brand-soft-ink hover:underline"
+        >
+          <svg
+            viewBox="0 0 98 96"
+            aria-hidden="true"
+            className="size-4 shrink-0 fill-current text-ink"
+          >
+            <path d="M41.4395 69.3848C28.8066 67.8535 19.9062 58.7617 19.9062 46.9902C19.9062 42.2051 21.6289 37.0371 24.5 33.5918C23.2559 30.4336 23.4473 23.7344 24.8828 20.959C28.7109 20.4805 33.8789 22.4902 36.9414 25.2656C40.5781 24.1172 44.4062 23.543 49.0957 23.543C53.7852 23.543 57.6133 24.1172 61.0586 25.1699C64.0254 22.4902 69.2891 20.4805 73.1172 20.959C74.457 23.543 74.6484 30.2422 73.4043 33.4961C76.4668 37.1328 78.0937 42.0137 78.0937 46.9902C78.0937 58.7617 69.1934 67.6621 56.3691 69.2891C59.623 71.3945 61.8242 75.9883 61.8242 81.252L61.8242 91.2051C61.8242 94.0762 64.2168 95.7031 67.0879 94.5547C84.4102 87.9512 98 70.6289 98 49.1914C98 22.1074 75.9883 6.69539e-07 48.9043 4.309e-07C21.8203 1.92261e-07 -1.9479e-07 22.1074 -4.3343e-07 49.1914C-6.20631e-07 70.4375 13.4941 88.0469 31.6777 94.6504C34.2617 95.6074 36.75 93.8848 36.75 91.3008L36.75 83.6445C35.4102 84.2188 33.6875 84.6016 32.1562 84.6016C25.8398 84.6016 22.1074 81.1563 19.4277 74.7441C18.375 72.1602 17.2266 70.6289 15.0254 70.3418C13.877 70.2461 13.4941 69.7676 13.4941 69.1934C13.4941 68.0449 15.4082 67.1836 17.3223 67.1836C20.0977 67.1836 22.4902 68.9063 24.9785 72.4473C26.8926 75.2227 28.9023 76.4668 31.2949 76.4668C33.6875 76.4668 35.2187 75.6055 37.4199 73.4043C39.0469 71.7773 40.291 70.3418 41.4395 69.3848Z" />
+          </svg>
+          <span className="shrink-0 text-ink">Pull request</span>
+          <span className="min-w-0 truncate">{prUrl.replace(/^https?:\/\//, "")}</span>
+        </a>
+      )}
       {ticket.goal && (
-        <div className="mt-3 max-w-3xl text-[14px] leading-relaxed text-ink-soft">
+        <div className="mt-2.5 max-w-3xl text-[13px] leading-relaxed text-ink-soft">
           <FieldText text={ticket.goal} />
         </div>
       )}
 
-      <dl className="mt-8 grid grid-cols-2 gap-x-10 gap-y-5 lg:grid-cols-3">
-        <Fact label="Status">
-          <Badge variant="soft" size="sm" className="uppercase tracking-wide">
-            {ticket.state.replaceAll("_", " ")}
-          </Badge>
-        </Fact>
-        <Fact label="Assignee">
-          <span className="flex items-center gap-2">
-            <span className="size-4 rounded-full bg-brand" aria-hidden />
-            {ticket.profile ?? "Unassigned"}
-          </span>
-        </Fact>
-        {effort && (
-          <Fact label="Effort">
-            <span className="flex items-center gap-2">
-              {effort}
-              {ticket.thinking ? (
-                <span className="text-[11px] text-ink-soft">chosen by the planner</span>
-              ) : null}
-            </span>
-          </Fact>
-        )}
-        <Fact label="Branch">
-          <span className="flex items-center gap-1.5 font-mono text-[12px] text-brand-soft-ink">
-            <GitBranch className="size-3.5" strokeWidth={1.8} />
-            {ticket.branch ?? `zelio/${ticket.id}`}
-          </span>
-        </Fact>
-        <Fact label="Created">{shortDate(ticket.created_at)}</Fact>
-        <Fact label="Run">
-          {run
-            ? run.phase
-            : runRecord
-              ? runRecord.state
-              : diff && diff.files.length > 0
-                ? "finished"
-                : "not started"}
-        </Fact>
-        <Fact label="Cost">
-          <span
-            data-ticket-cost=""
-            data-cost-live={run?.phase === "running" ? "true" : undefined}
-            title={`What this run's own messages cost. The board total is on the card.`}
-          >
-            {formatRunCost(cost)}
-          </span>
-        </Fact>
-        <Fact label="Files">
-          {diff && diff.files.length > 0
-            ? `${diff.files.length} changed`
-            : `${predicted} predicted`}
-        </Fact>
-        {prUrl && (
-          <Fact label="Pull request">
-            <a
-              href={prUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex max-w-[220px] items-center gap-1.5 truncate text-[12px] text-brand-soft-ink hover:underline"
-            >
-              <GitPullRequest className="size-3.5 shrink-0" strokeWidth={1.8} />
-              <span className="truncate">{prUrl.replace(/^https?:\/\//, "")}</span>
-            </a>
-          </Fact>
-        )}
-      </dl>
+      <div className="mt-6 overflow-hidden rounded-xl border border-line bg-surface">
+        <section aria-label="Work" className="px-4 py-4 sm:px-5">
+          <div className="flex items-baseline justify-between gap-3">
+            <h3 className="text-[13px] font-semibold tracking-wide text-ink uppercase">Work</h3>
+            <p className="text-right text-[12px] text-ink-soft">Changes and ownership</p>
+          </div>
+          <dl className="mt-5 grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2 md:grid-cols-3">
+            <Fact label="Files">
+              {diff && diff.files.length > 0
+                ? `${diff.files.length} changed`
+                : `${predicted} predicted`}
+            </Fact>
+            <Fact label="Assignee">
+              <span className="flex items-center gap-2">
+                <span
+                  className="grid size-5 place-items-center rounded-full bg-brand text-[10px] font-semibold text-white"
+                  aria-hidden
+                >
+                  {ticket.profile?.slice(0, 1).toUpperCase()}
+                </span>
+                {ticket.profile ?? "Unassigned"}
+              </span>
+            </Fact>
+            {effort && (
+              <Fact label="Effort">
+                <span className="capitalize">{effort}</span>
+              </Fact>
+            )}
+          </dl>
+        </section>
 
-      <section data-workflow-section className="mt-8">
+        <section aria-label="Execution" className="border-t border-line px-4 py-4 sm:px-5">
+          <div className="flex items-baseline justify-between gap-3">
+            <h3 className="text-[13px] font-semibold tracking-wide text-ink uppercase">
+              Execution
+            </h3>
+            <p className="text-right text-[12px] text-ink-soft">Git and agent activity</p>
+          </div>
+          <dl className="mt-5 grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2">
+            <Fact label="Branch" className="sm:col-start-1 sm:row-start-1">
+              <span className="flex items-center gap-2 font-mono text-[14px] text-brand-soft-ink">
+                <GitBranch className="size-4 shrink-0" strokeWidth={1.8} />
+                {ticket.branch ?? `zelio/${ticket.id}`}
+              </span>
+            </Fact>
+            <div className="flex items-center gap-2 sm:col-start-1 sm:row-start-2">
+              {runSucceeded ? (
+                <CheckCircle2 className="size-4 text-success-ink" />
+              ) : (
+                <Activity className="size-4 text-ink-soft" />
+              )}
+              <dt className="text-[14px] font-medium text-ink-soft">Run</dt>
+              <dd className="text-[16px] font-semibold text-ink">{runLabel}</dd>
+            </div>
+            <div className="flex items-center gap-1.5 sm:col-start-2 sm:row-start-2 sm:justify-self-end">
+              <dt className="text-[14px] font-medium text-ink-soft">Cost</dt>
+              <dd className="text-[16px] font-semibold text-ink">
+                <span
+                  data-ticket-cost=""
+                  data-cost-live={run?.phase === "running" ? "true" : undefined}
+                  title={`What this run's own messages cost. The board total is on the card.`}
+                >
+                  {formatRunCost(cost)}
+                </span>
+              </dd>
+            </div>
+          </dl>
+        </section>
+
+        <footer className="flex items-center justify-between gap-4 border-t border-line px-4 py-3 text-[12px] text-ink-soft sm:px-5">
+          <time dateTime={ticket.created_at} title={new Date(ticket.created_at).toLocaleString()}>
+            Created {relativeTime(ticket.created_at)}
+          </time>
+          <time
+            dateTime={ticket.updated_at}
+            title={new Date(ticket.updated_at).toLocaleString()}
+            className="text-right"
+          >
+            Last updated {relativeTime(ticket.updated_at)}
+          </time>
+        </footer>
+      </div>
+
+      <section data-workflow-section className="mt-6">
         <div className="flex items-center gap-1.5">
           <NotebookPen className="size-4 text-ink-soft" />
-          <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">Workflow</h3>
+          <h3 className="text-[12px] font-semibold text-ink">Workflow</h3>
           <span className="ml-auto text-[11px] text-ink-faint">
             {active ? "applied to this run" : configured ? "current settings" : "board defaults"}
           </span>
         </div>
-        <div className="mt-2 rounded-xl border border-line bg-canvas px-3 py-2.5">
+        <div className="mt-2 rounded-lg border border-line bg-canvas px-3 py-2.5">
           {configured ? (
             <>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -713,12 +738,10 @@ function ChangesCard({
 
   if (!diff || files.length === 0) {
     return (
-      <section className="mt-8">
+      <section className="mt-6">
         <div className="flex items-center gap-2">
           <FileCode2 className="size-4 text-ink-soft" />
-          <h2 className="text-[12px] font-semibold tracking-[0.06em] text-ink uppercase">
-            Changes
-          </h2>
+          <h2 className="text-[12px] font-semibold text-ink">Changes</h2>
         </div>
         <div className="mt-3 rounded-xl border border-dashed border-line-strong bg-surface/60 p-4">
           <p className="text-[12.5px] text-ink-faint">
@@ -746,10 +769,10 @@ function ChangesCard({
   const shown = expanded ? files : files.slice(0, 4);
 
   return (
-    <section className="mt-8">
+    <section className="mt-6">
       <div className="flex items-center gap-2">
         <FileCode2 className="size-4 text-ink-soft" />
-        <h2 className="text-[12px] font-semibold tracking-[0.06em] text-ink uppercase">Changes</h2>
+        <h2 className="text-[12px] font-semibold text-ink">Changes</h2>
       </div>
 
       <div className="mt-3 overflow-hidden rounded-xl border border-line bg-surface">
@@ -1157,7 +1180,7 @@ function TicketRail({
       {open && (
         <section className="flex w-[330px] min-w-0 flex-col">
           <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4">
-            <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">{title}</h3>
+            <h3 className="text-[12px] font-semibold text-ink">{title}</h3>
             {rail === "comments" && conversationCount > 0 && (
               <span className="rounded-full bg-picked px-1.5 py-0.5 text-[10px] text-ink-faint tabular-nums">
                 {conversationCount}
@@ -1507,13 +1530,19 @@ function ActivityRail({
   );
 }
 
-function Fact({ label, children }: { label: string; children: ReactNode }) {
+function Fact({
+  label,
+  children,
+  className,
+}: {
+  label: string;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
-    <div>
-      <dt className="text-[10px] font-semibold tracking-[0.08em] text-ink-faint uppercase">
-        {label}
-      </dt>
-      <dd className="mt-1 text-[13px] text-ink">{children}</dd>
+    <div className={className}>
+      <dt className="text-[12px] text-ink-soft">{label}</dt>
+      <dd className="mt-1.5 text-[16px] leading-snug font-semibold text-ink">{children}</dd>
     </div>
   );
 }
@@ -1529,10 +1558,6 @@ function runCost(
 ): number | null {
   if (run?.tokens) return run.tokens.cost ?? null;
   return runRecord?.cost ?? null;
-}
-
-function shortDate(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 function relativeTime(iso: string): string {

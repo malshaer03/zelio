@@ -18,7 +18,7 @@ function useNow(intervalMs: number): number {
  * One line of live activity on a running card. It comes from the process, not
  * from the ticket state: a finished run does not move the card by itself.
  */
-export function RunActivity({ run }: { run: RunStatus }) {
+export function RunActivity({ run, showCost = true }: { run: RunStatus; showCost?: boolean }) {
   const live = run.phase === "running";
   const now = useNow(live ? 1000 : 15_000);
   // A finished run is a fact, not a clock. The server stamps `endedAt`, so
@@ -62,7 +62,7 @@ export function RunActivity({ run }: { run: RunStatus }) {
           · {run.attempt ?? 1} of {run.attempts}
         </span>
       )}
-      {run.tokens && (
+      {showCost && run.tokens && (
         <span
           className="shrink-0 tabular-nums text-ink-faint"
           data-run-cost={run.tokens.cost ?? "none"}

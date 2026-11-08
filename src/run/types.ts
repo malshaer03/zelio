@@ -50,6 +50,7 @@ export interface AgentRuntime {
 }
 
 export type RunPhase = "running" | "done" | "failed" | "cancelled" | "stalled";
+export type DeveloperExecutionPhase = "inspect" | "implement" | "validate" | "finish";
 
 export type ActionState = "running" | "done" | "failed" | "cancelled";
 
@@ -97,6 +98,8 @@ export interface RunStatus {
   /** When the process ended, in ms. Absent while it is still running. */
   endedAt?: number;
   phase: RunPhase;
+  /** Current developer execution phase, absent for reviewer/non-developer runs. */
+  executionPhase?: DeveloperExecutionPhase;
   /** Which profile the run belongs to, so the UI can say who is looking. */
   profile?: string;
   /** Which attempt this is, and how many the board will allow. */
