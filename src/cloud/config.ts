@@ -8,8 +8,6 @@ export interface CloudConfig {
   /** The branch Auth URL, e.g. https://ep-x.neonauth.eu-central-1.aws.neon.tech/neondb/auth */
   issuer: string;
   clientId: string;
-  /** Only when the registered client is confidential; a public client has none. */
-  clientSecret: string | null;
   /** The protected resource the API registered as its audience. */
   resource: string;
   /** Actually reachable; unlike `resource`, this one is dialled. */
@@ -33,7 +31,6 @@ export const DEFAULT_PORTS = [5391, 5392, 5393];
 export interface ConfigOverrides {
   issuer?: string;
   clientId?: string;
-  clientSecret?: string;
   resource?: string;
   apiUrl?: string;
   ports?: number[];
@@ -79,7 +76,6 @@ export function resolveConfig(
   return {
     issuer,
     clientId,
-    clientSecret: (overrides.clientSecret ?? env.ZELIO_CLIENT_SECRET ?? "").trim() || null,
     resource: (overrides.resource ?? env.ZELIO_API_RESOURCE ?? DEFAULT_RESOURCE).trim(),
     apiUrl: stripTrailing((overrides.apiUrl ?? env.ZELIO_API_URL ?? DEFAULT_API_URL).trim()),
     ports: overrides.ports ?? DEFAULT_PORTS,
