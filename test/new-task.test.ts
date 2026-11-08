@@ -93,6 +93,31 @@ describe("one line into the planner", () => {
     expect(db.listTickets()).toEqual([]);
   });
 
+  it("keeps the new-task mode on an answer turn", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const modes: (PlanMode | undefined)[] = [];
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      plan: async (_messages, _brief, _draft, _board, _onStatus, _handoff, mode) => {
+        modes.push(mode);
+        return { reply: "Drafted it.", questions: [], cards: [card()] };
+      },
+    });
+
+    const first = await post(app, "/api/orchestrator/intent", token, { text: "digests" });
+    const saved = (await first.json()) as { conversation: Turn };
+    const answer = await post(app, "/api/orchestrator/messages", token, {
+      text: "reuse it",
+      conversationId: saved.conversation.id,
+    });
+
+    expect(answer.status).toBe(200);
+    expect(modes).toEqual(["new-task", "new-task"]);
+  });
+
   it("refuses a description with nothing in it", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();

@@ -1793,6 +1793,10 @@ export function createApp({
       if (!target) throw new UnknownConversationError(options.conversationId ?? "");
       kind = target.kind ?? "panel";
       session = target.id;
+      // The route cannot see the door the person came through, so a wizard's
+      // answer turn takes its doctrine from the conversation it writes into.
+      const mode = options.mode ?? (kind === "task" ? "new-task" : undefined);
+      door = mode ?? null;
 
       // What the person chose travels in their own turn, so the planner reads it
       // and the cards are written from the same source below.
@@ -1880,7 +1884,7 @@ export function createApp({
         board,
         publish,
         handoff,
-        options.mode,
+        mode,
         (measured) => {
           stats = measured;
         },
