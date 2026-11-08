@@ -82,6 +82,11 @@ export interface Ticket {
   prepare_error?: string | null;
   /** The pull request this ticket opened, when the board has seen one. */
   pr_url?: string | null;
+  /**
+   * The branch recorded on the ticket when its checkout was made, or null
+   * before one exists. The web prints it verbatim: it never derives a name.
+   */
+  branch?: string | null;
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;

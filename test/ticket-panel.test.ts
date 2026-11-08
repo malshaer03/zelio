@@ -149,9 +149,35 @@ describe("the ticket surface", () => {
     expect(html).toContain('aria-labelledby="ticket-panel-title"');
     expect(html).toContain("Show a ticket beside the board");
     expect(html).toContain("Board");
-    expect(html).toContain("zelio/T-1");
     expect(html).toContain("Changes");
     expect(html).not.toContain('role="tablist"');
+  });
+
+  it("prints the recorded branch in the Branch fact", () => {
+    const html = panel({ ticketPatch: { branch: "fix/stop-mobile-zoom" } });
+
+    expect(html).toContain('data-ticket-branch="fix/stop-mobile-zoom"');
+    expect(html).toContain("fix/stop-mobile-zoom");
+    expect(html).not.toContain("zelio/T-1");
+  });
+
+  it("shows a dash in the Branch fact when the ticket has no recorded branch", () => {
+    const html = panel();
+
+    expect(html).not.toContain("data-ticket-branch");
+    expect(html).not.toContain("zelio/T-1");
+    expect(html).toContain(`Branch</dt>`);
+    expect(html).toContain("—");
+  });
+
+  it("prints docs/ticket-render for T-122 without the zelio prefix", () => {
+    const html = panel({
+      ticketPatch: { id: "T-122", branch: "docs/ticket-render" },
+    });
+
+    expect(html).toContain('data-ticket-branch="docs/ticket-render"');
+    expect(html).toContain("docs/ticket-render");
+    expect(html).not.toContain("zelio/T-122");
   });
 
   it("links the pull request stored on the ticket, without a system comment", () => {

@@ -62,8 +62,9 @@ export function TicketCard({
   const prNumber = pullRequestNumber(ticket.pr_url);
   const runPhase = cardRunPhase(run, runRecord);
   const profile = ticket.profile?.trim() || null;
-  const hasBranch = Boolean(ticket.pr_url || run || runRecord);
-  const branch = hasBranch ? `zelio/${ticket.id}` : null;
+  // The recorded value only: a ticket with no branch yet shows no chip rather
+  // than the guess this card used to print.
+  const branch = ticket.branch ? ticket.branch : null;
   const reportedCosts = [runCost, run?.tokens?.cost].filter(
     (cost): cost is number => typeof cost === "number" && Number.isFinite(cost) && cost >= 0,
   );

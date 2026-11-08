@@ -20,6 +20,7 @@ const ticket: Ticket = {
   blocker_reason: null,
   blocker_unblock: null,
   pr_url: "https://github.com/example/repo/pull/122",
+  branch: "docs/ticket-render",
   created_at: "2026-11-07T00:00:00.000Z",
   updated_at: "2026-11-07T00:01:00.000Z",
   confirmed_at: "2026-11-07T00:00:00.000Z",
@@ -80,6 +81,10 @@ function apiResponse(input: RequestInfo | URL): Response {
       return json({ settings: { maxAgents: 2, plannerThinking: "high" } });
     case "/api/repo":
       return json({ name: "zelio", indexing: false, index: null });
+    case "/api/tickets/T-122":
+      return json({ ticket, comments: [], run: runRecord });
+    case "/api/tickets/T-122/diff":
+      return json({ files: [], added: 0, removed: 0 });
     default:
       throw new Error(`Unexpected API request: ${pathname}`);
   }
@@ -122,9 +127,35 @@ describe("ticket brief on the board route", () => {
 
     expect(container.textContent).toContain("PR #122");
     expect(container.textContent).toContain("developer");
-    expect(container.querySelector('[data-ticket-branch="zelio/T-122"]')).not.toBeNull();
+    expect(container.querySelector('[data-ticket-branch="docs/ticket-render"]')).not.toBeNull();
+    expect(container.textContent).not.toContain("zelio/T-122");
     expect(container.querySelector('[data-run-status="done"]')).not.toBeNull();
     expect(container.querySelector('[data-ticket-cost="0.06"]')).not.toBeNull();
     expect(container.textContent).toContain("$0.06");
+  });
+
+  it("prints the same recorded branch in the drawer App opens", async () => {
+    await act(async () => {
+      root.render(createElement(App));
+    });
+    await vi.waitFor(
+      () => expect(container.querySelector('[data-ticket-pr="122"]')).not.toBeNull(),
+      { timeout: 15_000 },
+    );
+
+    const card = container.querySelector('[data-ticket-branch="docs/ticket-render"]');
+    expect(card).not.toBeNull();
+    act(() => {
+      (card as Element)
+        .closest('[role="button"]')
+        ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    await vi.waitFor(() => expect(document.querySelector("[data-ticket-panel]")).not.toBeNull(), {
+      timeout: 15_000,
+    });
+    const drawerBranch = document.querySelector("[data-ticket-panel] [data-ticket-branch]");
+    expect(drawerBranch?.getAttribute("data-ticket-branch")).toBe("docs/ticket-render");
+    expect(document.body.textContent).not.toContain("zelio/T-122");
   });
 });

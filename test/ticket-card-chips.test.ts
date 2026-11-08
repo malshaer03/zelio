@@ -67,9 +67,12 @@ function card(
 }
 
 describe("the ticket card brief", () => {
-  it("shows the PR, latest run, profile, branch, and aggregate cost in the reference structure", () => {
+  it("shows the PR, latest run, profile, recorded branch, and aggregate cost in the reference structure", () => {
     const html = card(
-      { pr_url: "https://github.com/example/repo/pull/122" },
+      {
+        pr_url: "https://github.com/example/repo/pull/122",
+        branch: "fix/stop-mobile-zoom",
+      },
       live({ phase: "done" }),
       { runRecord: storedRun(), runCost: 0.06 },
     );
@@ -80,7 +83,9 @@ describe("the ticket card brief", () => {
     expect(html).toContain("Run complete");
     expect(html).toContain('data-ticket-assignee="developer"');
     expect(html).toContain(">D</span>");
-    expect(html).toContain('data-ticket-branch="zelio/T-1"');
+    expect(html).toContain('data-ticket-branch="fix/stop-mobile-zoom"');
+    expect(html).toContain("fix/stop-mobile-zoom");
+    expect(html).not.toContain("zelio/T-1");
     expect(html).toContain('data-ticket-cost="0.06"');
     expect(html).toContain("$0.06");
   });
@@ -92,24 +97,40 @@ describe("the ticket card brief", () => {
     expect(html).not.toContain("PR #");
     expect(html).not.toContain("Nov 7");
     expect(html).not.toContain("data-ticket-branch");
+    expect(html).not.toContain("zelio/T-1");
     expect(html).not.toContain("data-run-status");
     expect(html).not.toContain("data-ticket-cost");
     expect(html).not.toContain("$0.00");
   });
 
-  it("derives a branch from an existing PR and renders status from a stored run", () => {
+  it("prints the recorded branch beside an existing PR and a stored run", () => {
     const html = card(
-      { state: "done", profile: null, pr_url: "https://ghe.example.com/org/repo/pull/9" },
+      {
+        state: "done",
+        profile: null,
+        pr_url: "https://ghe.example.com/org/repo/pull/9",
+        branch: "docs/ticket-render",
+      },
       undefined,
       { runRecord: storedRun(), runCost: 0.42 },
     );
 
     expect(html).toContain("PR #9");
     expect(html).toContain('data-run-status="done"');
-    expect(html).toContain('data-ticket-branch="zelio/T-1"');
+    expect(html).toContain('data-ticket-branch="docs/ticket-render"');
+    expect(html).not.toContain("zelio/T-1");
     expect(html).toContain('data-ticket-cost="0.42"');
     expect(html).not.toContain("data-ticket-assignee");
     expect(html).not.toContain("Cost not reported");
+  });
+
+  it("shows no branch chip for a ticket with a run but no recorded branch", () => {
+    const html = card({ pr_url: "https://github.com/example/repo/pull/7" }, live(), {
+      runRecord: storedRun(),
+    });
+
+    expect(html).not.toContain("data-ticket-branch");
+    expect(html).not.toContain("zelio/T-1");
   });
 
   it("uses live run cost when the aggregate snapshot has not reported one yet", () => {

@@ -496,6 +496,8 @@ function Overview({
   onOpenDiff: () => void;
 }) {
   const prUrl = pullRequestUrl(ticket, comments);
+  // Printed verbatim from the ticket: no `zelio/<id>` guess when nothing is recorded.
+  const branch = ticket.branch ? ticket.branch : null;
   // The ticket's own effort wins; without one the panel shows what the assigned
   // profile will actually run at, so this row is never a lie about the run.
   const assignedProfile = profiles.find((candidate) => candidate.name === ticket.profile);
@@ -586,9 +588,12 @@ function Overview({
           </div>
           <dl className="mt-5 grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2">
             <Fact label="Branch" className="sm:col-start-1 sm:row-start-1">
-              <span className="flex items-center gap-2 font-mono text-[14px] text-brand-soft-ink">
+              <span
+                className="flex items-center gap-2 font-mono text-[14px] text-brand-soft-ink"
+                data-ticket-branch={branch ?? undefined}
+              >
                 <GitBranch className="size-4 shrink-0" strokeWidth={1.8} />
-                zelio/{ticket.id}
+                {branch ?? "—"}
               </span>
             </Fact>
             <div className="flex items-center gap-2 sm:col-start-1 sm:row-start-2">
@@ -1237,10 +1242,10 @@ function TicketRail({
 
 /**
  * The one destructive action on a ticket. Deleting removes the card with its
- * comments and its runs; the worktree and the `zelio/<id>` branch stay on disk,
- * because the branch is the only record of what the work did. A failure is a
- * line in here rather than a closed drawer: the ticket is still there, so the
- * person can read why and try again.
+ * comments and its runs; the worktree and its branch stay on disk, because the
+ * branch is the only record of what the work did. A failure is a line in here
+ * rather than a closed drawer: the ticket is still there, so the person can
+ * read why and try again.
  */
 export function DangerZone({
   ticketId,
@@ -1307,8 +1312,8 @@ export function DangerZone({
             </>
           ) : (
             <>
-              Deleting removes the card with its comments and runs. The worktree and the{" "}
-              <span className="font-mono">zelio/{ticketId}</span> branch stay on disk.
+              Deleting removes the card with its comments and runs. The worktree and its branch stay
+              on disk.
             </>
           )}
         </p>
