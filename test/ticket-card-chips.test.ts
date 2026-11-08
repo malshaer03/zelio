@@ -69,7 +69,10 @@ function card(
 describe("the ticket card brief", () => {
   it("shows the PR, latest run, profile, branch, and aggregate cost in the reference structure", () => {
     const html = card(
-      { pr_url: "https://github.com/example/repo/pull/122" },
+      {
+        pr_url: "https://github.com/example/repo/pull/122",
+        branch: "feat/add-a-settings-rail-tab",
+      },
       live({ phase: "done" }),
       { runRecord: storedRun(), runCost: 0.06 },
     );
@@ -80,7 +83,7 @@ describe("the ticket card brief", () => {
     expect(html).toContain("Run complete");
     expect(html).toContain('data-ticket-assignee="developer"');
     expect(html).toContain(">D</span>");
-    expect(html).toContain('data-ticket-branch="zelio/T-1"');
+    expect(html).toContain('data-ticket-branch="feat/add-a-settings-rail-tab"');
     expect(html).toContain('data-ticket-cost="0.06"');
     expect(html).toContain("$0.06");
   });

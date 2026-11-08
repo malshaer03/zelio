@@ -62,8 +62,10 @@ export function TicketCard({
   const prNumber = pullRequestNumber(ticket.pr_url);
   const runPhase = cardRunPhase(run, runRecord);
   const profile = ticket.profile?.trim() || null;
-  const hasBranch = Boolean(ticket.pr_url || run || runRecord);
-  const branch = hasBranch ? `zelio/${ticket.id}` : null;
+  const hasRun = Boolean(ticket.pr_url || run || runRecord);
+  // The row's recorded branch is the truth; older rows predate the column, so
+  // they keep the name the worktree used before title branches.
+  const branch = ticket.branch?.trim() || (hasRun ? `zelio/${ticket.id}` : null);
   const reportedCosts = [runCost, run?.tokens?.cost].filter(
     (cost): cost is number => typeof cost === "number" && Number.isFinite(cost) && cost >= 0,
   );

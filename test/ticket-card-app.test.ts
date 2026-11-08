@@ -20,6 +20,7 @@ const ticket: Ticket = {
   blocker_reason: null,
   blocker_unblock: null,
   pr_url: "https://github.com/example/repo/pull/122",
+  branch: "feat/name-a-tickets-branch-from-its-title-in-conventional-form",
   created_at: "2026-11-07T00:00:00.000Z",
   updated_at: "2026-11-07T00:01:00.000Z",
   confirmed_at: "2026-11-07T00:00:00.000Z",
@@ -122,7 +123,11 @@ describe("ticket brief on the board route", () => {
 
     expect(container.textContent).toContain("PR #122");
     expect(container.textContent).toContain("developer");
-    expect(container.querySelector('[data-ticket-branch="zelio/T-122"]')).not.toBeNull();
+    expect(
+      container.querySelector(
+        '[data-ticket-branch="feat/name-a-tickets-branch-from-its-title-in-conventional-form"]',
+      ),
+    ).not.toBeNull();
     expect(container.querySelector('[data-run-status="done"]')).not.toBeNull();
     expect(container.querySelector('[data-ticket-cost="0.06"]')).not.toBeNull();
     expect(container.textContent).toContain("$0.06");

@@ -82,6 +82,8 @@ export interface Ticket {
   prepare_error?: string | null;
   /** The pull request this ticket opened, when the board has seen one. */
   pr_url?: string | null;
+  /** The branch its checkout was created on, once it has one. */
+  branch?: string | null;
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;
@@ -961,7 +963,7 @@ export function createApi(token: string) {
 
     /**
      * Deletes the ticket with its comments and runs. Its worktree and its
-     * `zelio/<id>` branch stay on disk, so the answer is the card that left.
+     * branch stay on disk, so the answer is the card that left.
      */
     async deleteTicket(id: string): Promise<Ticket> {
       const response = await write(`/api/tickets/${encodeURIComponent(id)}`, {
