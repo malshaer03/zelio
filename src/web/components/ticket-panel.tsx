@@ -588,7 +588,7 @@ function Overview({
             <Fact label="Branch" className="sm:col-start-1 sm:row-start-1">
               <span className="flex items-center gap-2 font-mono text-[14px] text-brand-soft-ink">
                 <GitBranch className="size-4 shrink-0" strokeWidth={1.8} />
-                zelio/{ticket.id}
+                {ticket.branch?.trim() || `zelio/${ticket.id}`}
               </span>
             </Fact>
             <div className="flex items-center gap-2 sm:col-start-1 sm:row-start-2">
@@ -1237,8 +1237,8 @@ function TicketRail({
 
 /**
  * The one destructive action on a ticket. Deleting removes the card with its
- * comments and its runs; the worktree and the `zelio/<id>` branch stay on disk,
- * because the branch is the only record of what the work did. A failure is a
+ * comments and its runs; the worktree and its branch stay on disk, because the
+ * branch is the only record of what the work did. A failure is a
  * line in here rather than a closed drawer: the ticket is still there, so the
  * person can read why and try again.
  */
@@ -1307,8 +1307,8 @@ export function DangerZone({
             </>
           ) : (
             <>
-              Deleting removes the card with its comments and runs. The worktree and the{" "}
-              <span className="font-mono">zelio/{ticketId}</span> branch stay on disk.
+              Deleting removes the card with its comments and runs. The worktree and its branch stay
+              on disk.
             </>
           )}
         </p>
