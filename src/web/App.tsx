@@ -15,6 +15,7 @@ import {
   type AgentProfile,
   type BoardSettings,
   type DiffSummary,
+  type ProfilePatch,
   type RepoStatus,
   type State,
   type WorkflowSuggestion,
@@ -35,6 +36,7 @@ import { OfflineBanner } from "./components/offline-banner";
 import { PairGate } from "./components/pair-gate";
 import { PairPhoneDialog } from "./components/pair-phone";
 import {
+  AgentEditor,
   AgentsPage,
   IntegrationsPage,
   InsightsPage,
@@ -134,6 +136,7 @@ export function App() {
   /** Board-scoped settings; absent until the first read lands. */
   const [settings, setSettings] = useState<BoardSettings | null>(null);
   const [workflowStage, setWorkflowStage] = useState<WorkflowStage | null>(null);
+  const [agentOpen, setAgentOpen] = useState(false);
 
   useEffect(() => {
     if (!token) return;
@@ -262,6 +265,21 @@ export function App() {
   ): Promise<StageWorkflow> => {
     const saved = await api.saveWorkflow(stage, next);
     setWorkflows((current) => ({ ...current, [stage]: saved }));
+    return saved;
+  };
+
+  /**
+   * Config again: the answer from the server is the new profile, and the board
+   * keeps it so reopening the editor shows what was just saved. A refusal
+   * throws before the list changes, leaving the old values in place.
+   */
+  const saveProfile = async (name: string, patch: ProfilePatch): Promise<AgentProfile> => {
+    const saved = await api.updateProfile(name, patch);
+    setProfiles((current) =>
+      current.some((profile) => profile.name === saved.name)
+        ? current.map((profile) => (profile.name === saved.name ? saved : profile))
+        : [...current, saved],
+    );
     return saved;
   };
 
@@ -489,6 +507,7 @@ export function App() {
   };
 
   const selectedTicket = tickets.find((ticket) => ticket.id === selectedTicketId) ?? null;
+  const developerProfile = profiles.find((profile) => profile.name === "developer") ?? null;
 
   /**
    * A move this tab asked for is not news to the person who asked. The event
@@ -661,6 +680,9 @@ export function App() {
                           ? () => setWorkflowStage("in_progress")
                           : undefined
                       }
+                      onEditAgent={
+                        column.id === "in_progress" ? () => setAgentOpen(true) : undefined
+                      }
                     />
                   ))}
                 </main>
@@ -757,6 +779,15 @@ export function App() {
             saved={hasWorkflow(stageWorkflow(workflowStage))}
             onSave={(next) => saveWorkflow(workflowStage, next)}
             onClose={() => setWorkflowStage(null)}
+          />
+        )}
+
+        {agentOpen && developerProfile && (
+          <AgentEditor
+            api={api}
+            profile={developerProfile}
+            onSave={(patch) => saveProfile(developerProfile.name, patch)}
+            onClose={() => setAgentOpen(false)}
           />
         )}
 
