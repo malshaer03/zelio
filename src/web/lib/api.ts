@@ -89,6 +89,8 @@ export interface Ticket {
    * before one exists. The web prints it verbatim: it never derives a name.
    */
   branch?: string | null;
+  /** When Complete took the card off the board, or null while it is still shown. */
+  archived_at?: string | null;
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;
@@ -230,6 +232,11 @@ export class BoardError extends Error {
 export interface Snapshot {
   rev: number;
   tickets: Ticket[];
+  /**
+   * Tickets taken off the board. Optional because a snapshot cached before this
+   * field existed must still paint the first frame.
+   */
+  archived?: Ticket[];
   runs: Record<string, AgentRunRecord | null>;
   /** Every ticket's summed spend across its runs, keyed by ticket id. */
   costs: Record<string, number>;
@@ -969,7 +976,8 @@ export function createApi(token: string) {
 
     /**
      * Deletes the ticket with its comments and runs. Its worktree and its
-     * branch stay on disk, so the answer is the card that left.
+     * branch go with it, locally and on origin, so the answer is the card that
+     * left.
      */
     async deleteTicket(id: string): Promise<Ticket> {
       const response = await write(`/api/tickets/${encodeURIComponent(id)}`, {
@@ -1005,6 +1013,22 @@ export function createApi(token: string) {
         );
       }
       return ((await response.json()) as { ticket: Ticket }).ticket;
+    },
+
+    /**
+     * Empties Complete. The rows, their comments and their runs stay; the next
+     * snapshot simply stops carrying them. Emptying an empty column is a no-op.
+     */
+    async archiveDone(): Promise<number> {
+      const response = await write("/api/tickets/archive-done", { method: "POST", headers });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not archive completed tickets (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { archived: number }).archived;
     },
 
     /**

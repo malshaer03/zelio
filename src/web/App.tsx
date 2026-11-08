@@ -63,6 +63,7 @@ export function App() {
   const [token, setToken] = useState(readToken);
   const {
     tickets,
+    archived,
     moves,
     error,
     connected,
@@ -506,7 +507,8 @@ export function App() {
     setPlan(conversation.plan);
   };
 
-  const selectedTicket = tickets.find((ticket) => ticket.id === selectedTicketId) ?? null;
+  const selectedTicket =
+    [...tickets, ...archived].find((ticket) => ticket.id === selectedTicketId) ?? null;
   const developerProfile = profiles.find((profile) => profile.name === "developer") ?? null;
 
   /**
@@ -559,6 +561,21 @@ export function App() {
     void api.transition(ticketId, to).catch((cause: unknown) => {
       if (selfMoves.current.get(ticketId) === to) selfMoves.current.delete(ticketId);
       setMoveError(cause instanceof Error ? cause.message : "could not move that ticket");
+    });
+  };
+
+  /**
+   * Empties Complete without deleting anything. Like a move, the board drops
+   * the cards when the server's next snapshot arrives.
+   */
+  const archiveDone = () => {
+    if (offline) {
+      setMoveError("Writes are disabled while the Mac is offline.");
+      return;
+    }
+    setMoveError(null);
+    void api.archiveDone().catch((cause: unknown) => {
+      setMoveError(cause instanceof Error ? cause.message : "could not archive completed tickets");
     });
   };
 
@@ -680,6 +697,7 @@ export function App() {
                           ? () => setWorkflowStage("in_progress")
                           : undefined
                       }
+                      onArchive={column.id === "done" ? archiveDone : undefined}
                       onEditAgent={
                         column.id === "in_progress" ? () => setAgentOpen(true) : undefined
                       }
@@ -794,6 +812,7 @@ export function App() {
         {searchOpen && (
           <SearchPalette
             tickets={tickets}
+            archived={archived}
             onOpen={openTicket}
             onClose={() => setSearchOpen(false)}
           />
@@ -811,7 +830,7 @@ export function App() {
             profiles={profiles}
             onComment={(text) => addComment(selectedTicket.id, text)}
             onMove={(to) => move(selectedTicket.id, to)}
-            canWrite={canWrite}
+            canWrite={canWrite && !selectedTicket.archived_at}
             canDelete={!remote}
             onDelete={async () => {
               // The delete removes the card from the board too; closing here means

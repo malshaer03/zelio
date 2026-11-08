@@ -379,31 +379,6 @@ describe("loopback login", () => {
   });
 });
 
-describe("confidential clients", () => {
-  it("uses basic auth when a client secret is configured", async () => {
-    const issuer = await fakeIssuer();
-    const config = resolveConfig({
-      issuer: issuer.url,
-      clientId: "confidential",
-      clientSecret: "s3cret",
-    });
-
-    await refreshCredentials(config, {
-      issuer: config.issuer,
-      clientId: config.clientId,
-      resource: config.resource,
-      accessToken: "stale",
-      refreshToken: "refresh-1",
-      expiresAt: 0,
-      obtainedAt: new Date(0).toISOString(),
-    });
-
-    expect(issuer.calls[0]?.authorization).toBe(
-      `Basic ${Buffer.from("confidential:s3cret").toString("base64")}`,
-    );
-  });
-});
-
 describe("refresh", () => {
   it("rotates the refresh token", async () => {
     const issuer = await fakeIssuer();

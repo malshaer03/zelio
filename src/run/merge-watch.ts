@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import type { Ticket, ZelioDb } from "../db/db.js";
 import { readMergeCommit, worktreeHead } from "./diff.js";
 import type { AgentAction, RunStatus } from "./types.js";
-import { removeWorktree, worktreePath } from "./worktree.js";
+import { retireWorktree, worktreePath } from "./worktree.js";
 
 /**
  * A review card is waiting on something that happens outside Zelio: the pull
@@ -15,19 +15,22 @@ import { removeWorktree, worktreePath } from "./worktree.js";
  *
  * The outcomes:
  *
- * - **merged** — `done`, the checkout goes, the branch stays. The card stops
- *   pretending the ticket is still someone's job without a person clicking.
+ * - **merged** — `done`, the checkout and its branch go, locally and on
+ *   `origin`. The card stops pretending the ticket is still someone's job
+ *   without a person clicking.
  * - **closed without merging** — the work is not landing, so the card is deleted
- *   rather than parked. There is no diff to review and no merge to approve, and
- *   leaving it would fill the review column with cards that can never leave it.
+ *   rather than parked, and its checkout and branch go with it. There is no diff
+ *   to review and no merge to approve, and leaving it would fill the review
+ *   column with cards that can never leave it.
  *
  * This is a read-only observer. It asks `gh` about the ticket's own branch, and
- * only the facts it needs come back. It never merges, never pushes, never
- * touches the local base branch, and it never deletes `zelio/T-<id>`, so the
- * branch still explains what the ticket did.
+ * only the facts it needs come back. It never merges, never pushes the ticket's
+ * work, and never touches the local base branch. The close it writes is the
+ * card's ending and the retirement of the checkout and branch that went with it.
  *
- * One outcome is not read-only: a pull request that no longer merges into main
- * is a conflict the board can hand to an agent in the ticket's own worktree. It
+ * The one outcome that runs anything is a pull request that no longer merges
+ * into main: that conflict is work the board can hand to an agent in the
+ * ticket's own worktree. It
  * starts one run per main commit, records what happened from the run's own
  * trace, and leaves the card in Review either way. It never rebases, never
  * force-pushes, and never merges the pull request itself.
@@ -334,10 +337,11 @@ export class MergeWatcher {
     this.repair(current, pr, path);
   }
 
-  /** The merge already happened on GitHub; the card says so and the checkout goes. */
+  /** The merge already happened on GitHub; the card says so and the ticket retires. */
   private async finish(ticket: Ticket, pr: PullRequest): Promise<void> {
+    let closed: Ticket;
     try {
-      this.db.transition(ticket.id, "done");
+      closed = this.db.transition(ticket.id, "done");
     } catch {
       // Another actor won the race, or the state machine refused. Either way
       // the ticket is not ours to move, and a background pass must not throw.
@@ -351,9 +355,8 @@ export class MergeWatcher {
       text: `Pull request merged: ${pr.url ?? "the ticket branch"}`,
     });
 
-    // The merge is the review, so the checkout has served its purpose. The
-    // branch stays: removing it would erase what actually landed.
-    await removeWorktree(this.root, ticket.id).catch(() => false);
+    // The merge is the review, so there is nothing left to check out or review.
+    await retireWorktree(this.root, ticket.id, closed.branch);
   }
 
   /**
@@ -461,16 +464,16 @@ export class MergeWatcher {
   /**
    * Somebody closed the pull request, which is the person saying this work is
    * not landing. The card was waiting for a diff, so it stops waiting: the row
-   * goes and the checkout goes with it.
+   * goes and the checkout and branch go with it.
    *
-   * The branch stays, exactly as it does for a merge, and it matters more here:
-   * the row is gone, so `git log zelio/T-<id>` is all that is left of what the
-   * ticket did. A checkout git refuses to remove is not worth failing a
-   * background pass over — the card has already stopped lying either way.
+   * The branch is retired too. With the row gone nothing on the board would ever
+   * point at it again, and a close is the person saying this work is not landing.
+   * A checkout git refuses to remove is not worth failing a background pass over
+   * — retiring is quiet by design.
    */
   private async discard(ticket: Ticket): Promise<void> {
     const removed = this.db.deleteTicket(ticket.id);
     if (!removed) return;
-    await removeWorktree(this.root, ticket.id).catch(() => false);
+    await retireWorktree(this.root, ticket.id, removed.branch);
   }
 }

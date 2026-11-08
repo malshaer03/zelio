@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, MoreHorizontal, NotebookPen, Plus } from "lucide-react";
+import { Archive, Bot, MoreHorizontal, NotebookPen, Plus } from "lucide-react";
 
 import type { AgentRunRecord, Comment, RunStatus, StageWorkflow, State } from "../lib/api";
 import { hasWorkflow } from "../../run/workflow.js";
@@ -10,17 +10,19 @@ import type { ColumnConfig } from "./columns";
 
 /**
  * The column's one settings menu. It holds the workflow and the agent that
- * runs it: the two things a column owns rather than a card.
+ * runs it, or the one bulk action Complete owns.
  */
 function ColumnMenu({
   label,
   custom,
   onEditWorkflow,
+  onArchive,
   onEditAgent,
 }: {
   label: string;
   custom: boolean;
-  onEditWorkflow: () => void;
+  onEditWorkflow?: () => void;
+  onArchive?: () => void;
   onEditAgent?: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -50,7 +52,13 @@ function ColumnMenu({
         aria-label={`${label} options`}
         aria-haspopup="menu"
         aria-expanded={open}
-        title={custom ? "Edit this column's workflow" : "Set up this column's workflow"}
+        title={
+          onEditWorkflow
+            ? custom
+              ? "Edit this column's workflow"
+              : "Set up this column's workflow"
+            : "Archive this column's cards"
+        }
         className={cn(
           "relative grid size-7 place-items-center rounded-md transition-colors hover:bg-surface/70 hover:text-ink-soft",
           custom ? "accent-text" : "text-ink-faint/70",
@@ -67,18 +75,34 @@ function ColumnMenu({
           aria-label={`${label} options`}
           className="absolute top-full right-0 z-30 mt-1 w-48 rounded-lg border border-line bg-surface p-1 shadow-[0_12px_30px_-16px_rgb(0_0_0_/_0.35)]"
         >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              onEditWorkflow();
-            }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[12.5px] font-medium text-ink-soft hover:bg-muted hover:text-ink"
-          >
-            <NotebookPen className="size-4 text-ink-faint" strokeWidth={1.8} />
-            Edit workflow
-          </button>
+          {onEditWorkflow && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onEditWorkflow();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[12.5px] font-medium text-ink-soft hover:bg-muted hover:text-ink"
+            >
+              <NotebookPen className="size-4 text-ink-faint" strokeWidth={1.8} />
+              Edit workflow
+            </button>
+          )}
+          {onArchive && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onArchive();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[12.5px] font-medium text-ink-soft hover:bg-muted hover:text-ink"
+            >
+              <Archive className="size-4 text-ink-faint" strokeWidth={1.8} />
+              Archive completed
+            </button>
+          )}
           {onEditAgent && (
             <button
               type="button"
@@ -111,6 +135,7 @@ export function Column({
   onMove,
   workflow,
   onEditWorkflow,
+  onArchive,
   onEditAgent,
 }: {
   column: ColumnConfig;
@@ -130,6 +155,8 @@ export function Column({
   /** The saved instructions for this column, when it can carry any. */
   workflow?: StageWorkflow;
   onEditWorkflow?: () => void;
+  /** Present only on Complete: it takes every done card off the board. */
+  onArchive?: () => void;
   /** Present only on the column that starts runs: it opens that agent's editor. */
   onEditAgent?: () => void;
 }) {
@@ -151,12 +178,13 @@ export function Column({
         {cards.length > 0 && (
           <span className="accent-text text-[15px] font-medium tabular-nums">{cards.length}</span>
         )}
-        {column.workflow && onEditWorkflow && (
+        {((column.workflow && onEditWorkflow) || onArchive) && (
           <div className="ml-auto">
             <ColumnMenu
               label={column.label}
               custom={workflow ? hasWorkflow(workflow) : false}
               onEditWorkflow={onEditWorkflow}
+              onArchive={onArchive}
               onEditAgent={onEditAgent}
             />
           </div>
