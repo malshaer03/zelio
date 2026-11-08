@@ -18,10 +18,11 @@ import { promisify } from "node:util";
  * existing checkout is read back rather than renamed, so a checkout made before
  * title branches (on `zelio/T-12`) keeps the name it already has.
  *
- * Removal happens when the ticket is merged, not when it is done being worked
- * on: until then the checkout is the review surface. Removing it takes the
- * directory and the registration, never the branch — the branch is the record
- * of what landed.
+ * Removal happens when the ticket closes: a merge, a move to Done, or a row
+ * deleted because its pull request was closed. Until then the checkout is the
+ * review surface. Closing takes the directory, the registration, the local
+ * branch and the branch on `origin`, so the ticket leaves no claim behind. A
+ * cancelled ticket is not closed this way: it keeps both.
  */
 
 export type WorktreeFailure = "not-a-repo" | "no-commits" | "path-conflict" | "git";
@@ -286,10 +287,10 @@ export async function ensureWorktree(
 }
 
 /**
- * Drops the ticket's checkout once its pull request is merged. The branch
- * survives on purpose: `git log <branch>` still answers what the ticket did.
- * A checkout that is already gone, or one git refuses to remove, is not worth
- * failing a background pass over.
+ * Drops the ticket's checkout and registration, leaving its branch alone. This
+ * is the half of retirement that `retireWorktree` builds on; a checkout that is
+ * already gone, or one git refuses to remove, is not worth failing a background
+ * pass over.
  */
 export async function removeWorktree(root: string, ticketId: string): Promise<boolean> {
   const id = safeId(ticketId);
@@ -307,4 +308,84 @@ export async function removeWorktree(root: string, ticketId: string): Promise<bo
   } catch {
     return false;
   }
+}
+
+/** The branch a checkout is on, or null when there is no checkout to read. */
+async function checkoutBranch(path: string): Promise<string | null> {
+  if (!existsSync(join(path, ".git"))) return null;
+  try {
+    return (await git(path, ["branch", "--show-current"])).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** A ref the person's repository can be asked to delete without options. */
+function usableBranch(branch: string): boolean {
+  return /^[A-Za-z0-9._/-]+$/.test(branch) && !branch.startsWith("-");
+}
+
+/**
+ * Deletes the branch locally, ignoring a ref that is already gone. `-D` is
+ * deliberate: a closing ticket's work is often unmerged, and a branch that is
+ * kept because git calls it unmerged is the leftover this function exists to
+ * remove.
+ */
+async function deleteLocalBranch(root: string, branch: string): Promise<void> {
+  if (!usableBranch(branch)) return;
+  await git(root, ["branch", "-D", "--", branch]).catch(() => "");
+}
+
+/**
+ * Deletes the branch on `origin`. A board with no origin, or one reached from a
+ * machine that is offline, is still a board: the local close already happened,
+ * so a remote that cannot answer is not an error the person has to clear.
+ */
+async function deleteRemoteBranch(root: string, branch: string): Promise<void> {
+  if (!usableBranch(branch)) return;
+  await exec("git", ["-C", root, "push", "--quiet", "origin", "--delete", branch], {
+    timeout: GIT_TIMEOUT_MS,
+  }).catch(() => undefined);
+}
+
+/**
+ * Retires everything a closing ticket owns: its checkout, its local branch and
+ * its branch on origin. This is the Done ending and the deleted-row ending —
+ * a merged pull request, a Review card dragged to Done, a person's delete, and
+ * the watcher dropping a row whose PR was closed.
+ *
+ * It is deliberately quiet. The card has already closed, so a worktree git will
+ * not remove, a missing origin or an unreachable one must not turn the close
+ * into an error for the person to clear.
+ */
+export async function retireWorktree(
+  root: string,
+  ticketId: string,
+  recordedBranch?: string | null,
+): Promise<boolean> {
+  let id: string;
+  try {
+    id = safeId(ticketId);
+  } catch {
+    return false;
+  }
+
+  const path = worktreePath(root, id);
+  // Read the branch from the checkout before removing it: a ticket written
+  // before branches were recorded still has to have its branch retired.
+  const branches = new Set<string>();
+  const checkedOut = await checkoutBranch(path);
+  if (checkedOut) branches.add(checkedOut);
+  const recorded = recordedBranch?.trim();
+  if (recorded) branches.add(recorded);
+
+  const removed = await removeWorktree(root, id).catch(() => false);
+  for (const branch of branches) {
+    // The checkout is gone now, so the branch is no longer checked out.
+    // oxlint-disable-next-line no-await-in-loop
+    await deleteLocalBranch(root, branch);
+    // oxlint-disable-next-line no-await-in-loop
+    await deleteRemoteBranch(root, branch);
+  }
+  return removed;
 }
