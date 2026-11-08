@@ -562,6 +562,21 @@ export function App() {
     });
   };
 
+  /**
+   * Empties Complete without deleting anything. Like a move, the board drops
+   * the cards when the server's next snapshot arrives.
+   */
+  const archiveDone = () => {
+    if (offline) {
+      setMoveError("Writes are disabled while the Mac is offline.");
+      return;
+    }
+    setMoveError(null);
+    void api.archiveDone().catch((cause: unknown) => {
+      setMoveError(cause instanceof Error ? cause.message : "could not archive completed tickets");
+    });
+  };
+
   const byColumn = useMemo(
     () =>
       COLUMNS.map((column) => ({
@@ -680,6 +695,7 @@ export function App() {
                           ? () => setWorkflowStage("in_progress")
                           : undefined
                       }
+                      onArchive={column.id === "done" ? archiveDone : undefined}
                       onEditAgent={
                         column.id === "in_progress" ? () => setAgentOpen(true) : undefined
                       }

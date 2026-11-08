@@ -87,6 +87,8 @@ export interface Ticket {
    * before one exists. The web prints it verbatim: it never derives a name.
    */
   branch?: string | null;
+  /** When the card left the board, or null while it is still shown. */
+  archived_at?: string | null;
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;
@@ -1002,6 +1004,22 @@ export function createApi(token: string) {
         );
       }
       return ((await response.json()) as { ticket: Ticket }).ticket;
+    },
+
+    /**
+     * Empties Complete. The rows, their comments and their runs stay; the next
+     * snapshot simply stops carrying them. Emptying an empty column is a no-op.
+     */
+    async archiveDone(): Promise<number> {
+      const response = await write("/api/tickets/archive-done", { method: "POST", headers });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not archive completed tickets (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { archived: number }).archived;
     },
 
     /**
