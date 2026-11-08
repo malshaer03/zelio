@@ -1,10 +1,23 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { WorktreeError, ensureWorktree, removeWorktree } from "../src/run/worktree.js";
+import {
+  WorktreeError,
+  ensureWorktree,
+  removeWorktree,
+  retireWorktree,
+} from "../src/run/worktree.js";
 
 /**
  * A worktree is a claim about disk and a branch, so these tests use a real git
@@ -39,6 +52,15 @@ function repo(): string {
   git(dir, "add", ".");
   git(dir, "commit", "-qm", "init");
   return dir;
+}
+
+function repoWithOrigin(): { root: string; origin: string } {
+  const root = repo();
+  const origin = tempDir();
+  git(origin, "init", "-q", "--bare");
+  git(root, "remote", "add", "origin", origin);
+  git(root, "push", "-q", "-u", "origin", "main");
+  return { root, origin };
 }
 
 afterEach(() => {
@@ -221,6 +243,117 @@ describe("ensureWorktree", () => {
     await expect(ensureWorktree(root, "../../etc")).rejects.toBeInstanceOf(WorktreeError);
     expect(existsSync(join(root, ".zelio"))).toBe(false);
   });
+});
+
+describe("retireWorktree", () => {
+  it("removes the checkout, the local branch and the branch on origin", async () => {
+    const { root } = repoWithOrigin();
+    const tree = await ensureWorktree(root, "T-4f4f27ad", "Add title search to the board");
+    git(tree.path, "push", "-q", "-u", "origin", "HEAD");
+    expect(git(root, "ls-remote", "--heads", "origin", tree.branch)).toContain(tree.branch);
+
+    expect(await retireWorktree(root, "T-4f4f27ad", tree.branch)).toBe(true);
+
+    expect(existsSync(tree.path)).toBe(false);
+    expect(git(root, "worktree", "list", "--porcelain")).not.toContain(tree.path);
+    expect(git(root, "branch", "--list", tree.branch)).toBe("");
+    await vi.waitFor(
+      () => expect(git(root, "ls-remote", "--heads", "origin", tree.branch)).toBe(""),
+      { timeout: 5_000 },
+    );
+  });
+
+  it("removes the checkout and branch even without an origin", async () => {
+    const root = repo();
+    const tree = await ensureWorktree(root, "T-4f4f27ad", "Add title search to the board");
+
+    expect(await retireWorktree(root, "T-4f4f27ad", tree.branch)).toBe(true);
+
+    expect(existsSync(tree.path)).toBe(false);
+    expect(git(root, "branch", "--list", tree.branch)).toBe("");
+  });
+
+  it("removes the local checkout and branch when origin is unreachable", async () => {
+    const root = repo();
+    git(root, "remote", "add", "origin", join(tempDir(), "missing.git"));
+    const tree = await ensureWorktree(root, "T-4f4f27ad", "Add title search to the board");
+
+    expect(await retireWorktree(root, "T-4f4f27ad", tree.branch)).toBe(true);
+
+    expect(existsSync(tree.path)).toBe(false);
+    expect(git(root, "branch", "--list", tree.branch)).toBe("");
+  });
+
+  it("reads the branch from the checkout when the ticket never recorded one", async () => {
+    const root = repo();
+    // A ticket from before the branch column was on the id-derived branch.
+    const tree = await ensureWorktree(root, "T-4f4f27ad");
+
+    expect(await retireWorktree(root, "T-4f4f27ad")).toBe(true);
+
+    expect(git(root, "branch", "--list", tree.branch)).toBe("");
+  });
+
+  it("does not delete a branch the checkout drifted to", async () => {
+    const { root } = repoWithOrigin();
+    const tree = await ensureWorktree(root, "T-4f4f27ad", "Add title search to the board");
+    git(tree.path, "checkout", "-b", "feat/other-work");
+    git(tree.path, "push", "-q", "-u", "origin", "feat/other-work");
+
+    expect(await retireWorktree(root, "T-4f4f27ad", tree.branch)).toBe(true);
+
+    expect(git(root, "branch", "--list", "feat/other-work")).toContain("feat/other-work");
+    expect(git(root, "ls-remote", "--heads", "origin", "feat/other-work")).toContain(
+      "feat/other-work",
+    );
+    expect(git(root, "branch", "--list", tree.branch)).toBe("");
+  });
+
+  it("does not use a drifted checkout as the ticket branch when none is recorded", async () => {
+    const { root } = repoWithOrigin();
+    const tree = await ensureWorktree(root, "T-4f4f27ad");
+    git(tree.path, "checkout", "-b", "feat/other-work");
+    git(tree.path, "push", "-q", "-u", "origin", "feat/other-work");
+
+    expect(await retireWorktree(root, "T-4f4f27ad")).toBe(true);
+
+    expect(git(root, "branch", "--list", "feat/other-work")).toContain("feat/other-work");
+    expect(git(root, "ls-remote", "--heads", "origin", "feat/other-work")).toContain(
+      "feat/other-work",
+    );
+  });
+
+  it("never deletes the default branch, even when it is recorded", async () => {
+    const { root } = repoWithOrigin();
+    const tree = await ensureWorktree(root, "T-4f4f27ad", "Add title search to the board");
+
+    expect(await retireWorktree(root, "T-4f4f27ad", "main")).toBe(true);
+
+    expect(git(root, "branch", "--list", "main")).toContain("main");
+    expect(git(root, "ls-remote", "--heads", "origin", "main")).toContain("main");
+    expect(git(root, "branch", "--list", tree.branch)).toContain(tree.branch);
+  });
+
+  it("does not wait for a slow origin before retiring locally", async () => {
+    const { root, origin } = repoWithOrigin();
+    const tree = await ensureWorktree(root, "T-4f4f27ad", "Add title search to the board");
+    git(tree.path, "push", "-q", "-u", "origin", "HEAD");
+    mkdirSync(join(origin, "hooks"), { recursive: true });
+    const hook = join(origin, "hooks", "pre-receive");
+    writeFileSync(hook, "#!/bin/sh\nsleep 3\n");
+    chmodSync(hook, 0o755);
+
+    expect(await retireWorktree(root, "T-4f4f27ad", tree.branch)).toBe(true);
+
+    // The checkout and local branch are done; the remote push is still sleeping.
+    expect(existsSync(tree.path)).toBe(false);
+    expect(git(root, "branch", "--list", tree.branch)).toBe("");
+    expect(git(root, "ls-remote", "--heads", "origin", tree.branch)).toContain(tree.branch);
+    await vi.waitFor(
+      () => expect(git(root, "ls-remote", "--heads", "origin", tree.branch)).toBe(""),
+      { timeout: 8_000 },
+    );
+  }, 12_000);
 });
 
 describe("removeWorktree", () => {

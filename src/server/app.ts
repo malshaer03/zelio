@@ -82,7 +82,7 @@ import {
   normaliseWorkflow,
   type WorkflowStage,
 } from "../run/workflow.js";
-import { WorktreeError, ensureWorktree, type Worktree } from "../run/worktree.js";
+import { WorktreeError, ensureWorktree, retireWorktree, type Worktree } from "../run/worktree.js";
 import { MAX_AUDIO_BYTES, VoiceError, createVoice, type Voice } from "../voice/index.js";
 import { createAuth, type AuthEnv } from "./auth.js";
 import { createIdempotency } from "./idempotency.js";
@@ -500,8 +500,8 @@ export function createApp({
 
   // Observing a merge is not running anything: the card is in `review`, no
   // process is alive, and the only question is whether GitHub finished the
-  // step the person owns. The watcher moves the card and drops the checkout;
-  // it never merges, so `main` still only changes by a human's hand.
+  // step the person owns. The watcher moves the card and retires the checkout
+  // and branch; it never merges, so `main` still only changes by a human's hand.
   //
   // A pull request that no longer merges is the one case the board repairs: it
   // starts one run in the ticket's own worktree, which merges main and pushes.
@@ -1356,15 +1356,30 @@ export function createApp({
     });
   });
 
+  /** Stop a live run and wait for its process before touching its worktree. */
+  async function stopRun(ticketId: string, mode: "settle" | "cancel"): Promise<void> {
+    if (!runs.isRunning(ticketId)) return;
+    const settled = runs.whenSettled(ticketId);
+    if (mode === "settle") runs.settle(ticketId);
+    else runs.cancel(ticketId);
+    await settled;
+  }
+
   /**
    * A person's own way off the board. The card, its comments and its runs go
-   * in one step; the worktree and the `zelio/<id>` branch deliberately stay on
-   * disk, because the branch is the only record of what the work did.
+   * in one step, and the ticket's checkout and branch go with them: a row nobody
+   * can open must not keep a claim on disk or on origin. A cancelled ticket is
+   * the ending that keeps its checkout.
    */
-  app.delete("/api/tickets/:id", (c) => {
-    const ticket = db.deleteTicket(c.req.param("id"));
+  app.delete("/api/tickets/:id", async (c) => {
+    const id = c.req.param("id");
+    const ticket = db.getTicket(id);
     if (!ticket) return c.json({ error: "no such ticket" }, 404);
-    return c.json({ ticket });
+    await stopRun(id, "cancel");
+    const removed = db.deleteTicket(id);
+    if (!removed) return c.json({ error: "no such ticket" }, 404);
+    await retireWorktree(root, removed.id, removed.branch);
+    return c.json({ ticket: removed });
   });
 
   app.get("/api/tickets/:id/diff", (c) => {
@@ -2070,6 +2085,15 @@ export function createApp({
     return c.json({ conversation: db.setPlan(null, conversation.id) });
   });
 
+  /**
+   * Empties Complete without deleting anything. It is a second, narrower write
+   * beside the state machine: only done goes, and the rows stay.
+   */
+  app.post("/api/tickets/archive-done", (c) => {
+    const archived = db.archiveDone();
+    return c.json({ archived: archived.length });
+  });
+
   app.post("/api/tickets/:id/transition", async (c) => {
     const body = await c.req
       .json<Record<string, unknown>>()
@@ -2108,9 +2132,14 @@ export function createApp({
 
     // Cancel is a board action, so it also stops the process behind it. Review
     // and blocked mean the agent has said what happened, so its process stops
-    // too; the worktree is kept either way.
+    // too; those endings keep the checkout. Done and a delete are endings that
+    // retire it: the ticket's claim on disk and on origin goes with the card.
     if (to === "cancelled") runs.cancel(id);
     else if (to === "review" || to === "blocked") runs.settle(id);
+    if (to === "done") {
+      await stopRun(id, "settle");
+      await retireWorktree(root, id, moved.branch);
+    }
     const run = to === "in_progress" && worktree ? runs.start(moved, worktree) : null;
     if (to === "queued") await scheduleTickets();
     return c.json({ ticket: db.getTicket(id) ?? moved, worktree, run });

@@ -973,7 +973,8 @@ export function createApi(token: string) {
 
     /**
      * Deletes the ticket with its comments and runs. Its worktree and its
-     * branch stay on disk, so the answer is the card that left.
+     * branch go with it, locally and on origin, so the answer is the card that
+     * left.
      */
     async deleteTicket(id: string): Promise<Ticket> {
       const response = await write(`/api/tickets/${encodeURIComponent(id)}`, {
@@ -1009,6 +1010,22 @@ export function createApi(token: string) {
         );
       }
       return ((await response.json()) as { ticket: Ticket }).ticket;
+    },
+
+    /**
+     * Empties Complete. The rows, their comments and their runs stay; the next
+     * snapshot simply stops carrying them. Emptying an empty column is a no-op.
+     */
+    async archiveDone(): Promise<number> {
+      const response = await write("/api/tickets/archive-done", { method: "POST", headers });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not archive completed tickets (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { archived: number }).archived;
     },
 
     /**

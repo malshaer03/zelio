@@ -73,12 +73,6 @@ async function tokenRequest(
     accept: "application/json",
   };
 
-  // A confidential client authenticates with `client_secret_basic`; a public
-  // one (the right shape for a CLI you hand to someone) sends nothing.
-  if (config.clientSecret) {
-    headers.authorization = `Basic ${Buffer.from(`${config.clientId}:${config.clientSecret}`).toString("base64")}`;
-  }
-
   let response: Response;
   try {
     response = await fetchImpl(`${config.issuer}/oauth2/token`, {

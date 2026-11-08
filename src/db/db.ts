@@ -1023,6 +1023,34 @@ export class ZelioDb {
   }
 
   /**
+   * Takes every completed card off the board without deleting anything: the
+   * rows, their comments and their runs stay, and only listTickets() stops
+   * returning them. Done is the only state this touches.
+   */
+  archiveDone(): Ticket[] {
+    const rows = this.db
+      .prepare("SELECT * FROM tickets WHERE state = 'done' AND archived_at IS NULL")
+      .all() as Row[];
+    if (rows.length === 0) return [];
+
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        "UPDATE tickets SET archived_at = ?, updated_at = ? WHERE state = 'done' AND archived_at IS NULL",
+      )
+      .run(now, now);
+
+    const archived = rows.map((row) => {
+      const ticket = toTicket(row);
+      ticket.archived_at = now;
+      ticket.updated_at = now;
+      return ticket;
+    });
+    for (const ticket of archived) this.emit({ type: "ticket_updated", ticket });
+    return archived;
+  }
+
+  /**
    * Removes a ticket and everything hanging off it. Almost nothing earns this:
    * the board is the record, so a card that simply stopped being interesting is
    * `cancelled`, and one whose work landed is `done`. The one case is a pull
