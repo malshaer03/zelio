@@ -25,6 +25,9 @@ gitleaks-report.json
 # Screenshots from `pnpm verify:ui`
 artifacts/
 
+# Temporary Superdesign component templates
+.superdesign/*
+
 # OS / editor
 .DS_Store
 .idea/

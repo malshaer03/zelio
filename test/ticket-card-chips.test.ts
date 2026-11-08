@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { TicketCard } from "../src/web/components/ticket-card.js";
-import type { RunStatus, State, Ticket } from "../src/web/lib/api.js";
+import type { AgentRunRecord, RunStatus, State, Ticket } from "../src/web/lib/api.js";
 
 function ticket(patch: Partial<Ticket> = {}): Ticket {
   return {
@@ -38,41 +38,90 @@ function live(patch: Partial<RunStatus> = {}): RunStatus {
   };
 }
 
-function card(patch: Partial<Ticket> = {}, run?: RunStatus): string {
-  return renderToStaticMarkup(createElement(TicketCard, { ticket: ticket(patch), run }));
+function storedRun(state: AgentRunRecord["state"] = "completed"): AgentRunRecord {
+  return {
+    id: "run-1",
+    ticket_id: "T-1",
+    attempt: 1,
+    state,
+    started_at: "2026-01-01T00:00:00.000Z",
+    ended_at: "2026-01-01T00:01:00.000Z",
+    exit_code: 0,
+    git_status: "clean",
+    git_diff: null,
+    error: null,
+    input_tokens: 100,
+    output_tokens: 50,
+    cost: 0.06,
+  };
 }
 
-describe("the card's meta row", () => {
-  it("is gone, so no chip and no icon box is emitted", () => {
-    const html = card();
+function card(
+  patch: Partial<Ticket> = {},
+  run?: RunStatus,
+  metadata: { runRecord?: AgentRunRecord | null; runCost?: number } = {},
+): string {
+  return renderToStaticMarkup(
+    createElement(TicketCard, { ticket: ticket(patch), run, ...metadata }),
+  );
+}
 
-    expect(html).not.toContain("data-chip");
-    expect(html).not.toContain("size-8");
+describe("the ticket card brief", () => {
+  it("shows the PR, latest run, profile, branch, and aggregate cost in the reference structure", () => {
+    const html = card(
+      { pr_url: "https://github.com/example/repo/pull/122" },
+      live({ phase: "done" }),
+      { runRecord: storedRun(), runCost: 0.06 },
+    );
+
+    expect(html).toContain('data-ticket-pr="122"');
+    expect(html).toContain("PR #122");
+    expect(html).toContain('data-run-status="done"');
+    expect(html).toContain("Run complete");
+    expect(html).toContain('data-ticket-assignee="developer"');
+    expect(html).toContain(">D</span>");
+    expect(html).toContain('data-ticket-branch="zelio/T-1"');
+    expect(html).toContain('data-ticket-cost="0.06"');
+    expect(html).toContain("$0.06");
   });
 
-  it("takes the assignee, timer, cost, created-date and likely-files hover text with it", () => {
-    // A card with a run and a profile has every fact the old chips read.
-    const html = card({ state: "done", profile: "developer" }, live({ phase: "done" }));
-
-    expect(html).not.toContain("Unassigned");
-    expect(html).not.toContain('title="developer"');
-    expect(html).not.toContain("No run yet");
-    expect(html).not.toContain("Cost not reported");
-    expect(html).not.toContain("Created ");
-    expect(html).not.toContain("likely file");
-  });
-
-  it("leaves no hover title on a plain card at all", () => {
+  it("shows only metadata with a source value and does not invent a date or zero cost", () => {
     const html = card();
 
-    expect(html).not.toContain("title=");
-  });
-
-  it("still shows the title and no invented fact under it", () => {
-    const html = card();
-
-    expect(html).toContain("Add a settings rail tab");
+    expect(html).toContain('data-ticket-assignee="developer"');
+    expect(html).not.toContain("PR #");
+    expect(html).not.toContain("Nov 7");
+    expect(html).not.toContain("data-ticket-branch");
+    expect(html).not.toContain("data-run-status");
+    expect(html).not.toContain("data-ticket-cost");
     expect(html).not.toContain("$0.00");
+  });
+
+  it("derives a branch from an existing PR and renders status from a stored run", () => {
+    const html = card(
+      { state: "done", profile: null, pr_url: "https://ghe.example.com/org/repo/pull/9" },
+      undefined,
+      { runRecord: storedRun(), runCost: 0.42 },
+    );
+
+    expect(html).toContain("PR #9");
+    expect(html).toContain('data-run-status="done"');
+    expect(html).toContain('data-ticket-branch="zelio/T-1"');
+    expect(html).toContain('data-ticket-cost="0.42"');
+    expect(html).not.toContain("data-ticket-assignee");
+    expect(html).not.toContain("Cost not reported");
+  });
+
+  it("uses live run cost when the aggregate snapshot has not reported one yet", () => {
+    const html = card(
+      { state: "in_progress" },
+      live({ tokens: { input: 10, output: 2, cost: 0.08 } }),
+      { runCost: 0 },
+    );
+
+    expect(html).toContain('data-ticket-cost="0.08"');
+    expect(html).toContain("$0.08");
+    expect(html).toContain("Running pnpm check");
   });
 });
 
