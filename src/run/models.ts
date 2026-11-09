@@ -1,26 +1,39 @@
 import { spawn } from "node:child_process";
+import { stripVTControlCharacters } from "node:util";
 
 /** A stuck harness must not make the Agents page hang forever. */
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_STDERR = 400;
 
 export interface ModelList {
-  /** Model ids as the harness printed them, one per line. */
+  /** Selectable model IDs; Pi table rows become provider/model references. */
   models: string[];
   /** Why discovery failed, when it did. The endpoint reports it, never throws. */
   error: string | null;
 }
 
 /**
- * `<harness> --list-models` prints one model id per line. A wrapper may also
- * print a table, so only the first whitespace-separated column is kept: the id
- * is the part a person can type into the model field.
+ * Pi prints a provider/model table, not a list of bare IDs. Keep both columns
+ * so models from the same provider remain distinct and --model selects the
+ * intended provider. Custom wrappers may still print IDs in the first column.
  */
 export function parseModelList(stdout: string): string[] {
+  const lines = stripVTControlCharacters(stdout)
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.some((line) => /^No models (?:available|matching)\b/.test(line))) return [];
+
+  const header = lines.findIndex((line) => /^provider\s+model(?:\s|$)/.test(line));
   const seen = new Set<string>();
-  for (const line of stdout.split("\n")) {
-    const id = line.trim().split(/\s+/)[0] ?? "";
-    if (id && !seen.has(id)) seen.add(id);
+  for (const line of header < 0 ? lines : lines.slice(header + 1)) {
+    const [first, model] = line.split(/\s+/);
+    if (!first) continue;
+    if (header >= 0) {
+      if (model) seen.add(`${first}/${model}`);
+    } else {
+      seen.add(first);
+    }
   }
   return [...seen];
 }
