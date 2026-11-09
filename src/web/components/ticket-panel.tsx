@@ -233,6 +233,14 @@ export function TicketFields({ ticket }: { ticket: Ticket }) {
         </section>
       )}
 
+      <details className="mx-4 mb-3 rounded-xl border border-line bg-surface p-3">
+        <summary className="cursor-pointer text-xs font-medium text-ink-soft">
+          View spec as Markdown
+        </summary>
+        <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-3 font-mono text-xs leading-relaxed text-ink">
+          {markdown}
+        </pre>
+      </details>
       <section aria-label="Task spec" className="rounded-xl border border-line bg-surface p-4">
         <h2 className="mb-3 text-lg font-semibold leading-snug text-ink">{ticket.title}</h2>
         <Field label="Goal">
