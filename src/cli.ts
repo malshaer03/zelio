@@ -2,7 +2,7 @@
 import { serve } from "@hono/node-server";
 import { execFile } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
@@ -21,6 +21,7 @@ import { watchPushNudges } from "./cloud/push-nudge.js";
 import { createBoardRelay } from "./cloud/relay.js";
 import { readHead } from "./repo/index.js";
 import { reviewRunWithManager } from "./run/retro.js";
+import { checkHarnessAuth, detectHarnesses, installHarness } from "./run/harnesses.js";
 import { ZelioDb } from "./db/db.js";
 import { summariseTurns } from "./metrics.js";
 import { createApp } from "./server/app.js";
@@ -29,6 +30,8 @@ import { seedDemoBoard } from "./server/demo.js";
 import { createKeepAwake } from "./run/keep-awake.js";
 import { parseThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "./run/thinking.js";
 import { ticketCommand } from "./ticket-cli.js";
+import { defaultSetupPath, fileSetupStore, loadSetup, saveSetup } from "./setup/config.js";
+import { ensureSetup } from "./setup/onboarding.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 
@@ -93,6 +96,7 @@ function usage(): string {
     "zelio — supervise a crew of coding agents from a kanban board",
     "",
     "Usage: zelio [options]",
+    "       zelio setup [--root <dir>]",
     "       zelio reset [--root <dir>] [--yes]",
     "       zelio metrics [--root <dir>] [--limit <n>] [--json]",
     "       zelio login [--issuer <url>] [--client-id <id>] [--resource <url>] [--api-url <url>] [--no-open]",
@@ -111,6 +115,8 @@ function usage(): string {
     "  --no-open      don't try to open a browser",
     "",
     "  The board opens only after a login: a first run signs you in, then starts it.",
+    "",
+    "zelio setup      choose the harness for this machine",
     "",
     "zelio reset      delete every ticket, comment and orchestrator chat on this board",
     "  --yes          skip the confirmation prompt",
@@ -306,7 +312,58 @@ function openBrowser(url: string): void {
   });
 }
 
+function setupRoot(argv: string[]): string {
+  let root = process.cwd();
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--root") root = resolve(argv[++i] ?? root);
+  }
+  return root;
+}
+
+/**
+ * The terminal setup is deliberately before login: the browser login tab is a
+ * distraction while a harness is installing or waiting for a sign-in check.
+ */
+async function runSetup(options: {
+  root: string;
+  demo: boolean;
+  explicitHarness?: string;
+  force: boolean;
+}): Promise<void> {
+  const zelioDir = join(options.root, ".zelio");
+  const file = defaultSetupPath();
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    await ensureSetup({
+      isTTY: Boolean(process.stdin.isTTY),
+      existingBoard: existsSync(join(zelioDir, "zelio.db")),
+      demo: options.demo,
+      explicitHarness: options.explicitHarness,
+      force: options.force,
+      load: () => loadSetup(file),
+      save: (patch) => saveSetup(patch, file),
+      detect: () => detectHarnesses(),
+      install: installHarness,
+      auth: (id) => checkHarnessAuth(id),
+      ask: (question) => rl.question(question),
+      log: (message) => console.log(message),
+    });
+  } finally {
+    rl.close();
+  }
+}
+
 const argv = process.argv.slice(2);
+if (argv[0] === "setup") {
+  try {
+    await runSetup({ root: setupRoot(argv.slice(1)), demo: false, force: true });
+    console.log("\n  Setup saved. Run zelio.\n");
+  } catch (error) {
+    console.error(`\n  ${error instanceof Error ? error.message : "setup failed"}\n`);
+    process.exit(1);
+  }
+  process.exit(0);
+}
 if (argv[0] === "ticket") {
   process.exitCode = await ticketCommand(argv.slice(1));
   process.exit(process.exitCode);
@@ -381,6 +438,17 @@ async function hasUsableLogin(args: string[]): Promise<boolean> {
 const options = parseArgs(argv);
 
 const zelioDir = join(options.root, ".zelio");
+try {
+  await runSetup({
+    root: options.root,
+    demo: options.demo,
+    explicitHarness: options.harness ?? process.env.ZELIO_HARNESS,
+    force: false,
+  });
+} catch (error) {
+  console.error(`\n  ${error instanceof Error ? error.message : "setup failed"}\n`);
+  process.exit(1);
+}
 const token = loadOrCreateToken(zelioDir);
 
 mkdirSync(zelioDir, { recursive: true });
@@ -410,6 +478,7 @@ const app = createApp({
   webRoot: existsSync(webRoot) ? webRoot : undefined,
   repoRoot: options.root,
   harness: options.harness,
+  setup: fileSetupStore(),
   plannerThinking: options.plannerThinking,
   plannerToolBudget: options.plannerBudget,
   agentPath,
@@ -419,9 +488,9 @@ const app = createApp({
     process.env.ZELIO_RETRO === "off"
       ? undefined
       : (input) =>
-          reviewRunWithManager(input, {
-            command: options.harness ?? process.env.ZELIO_HARNESS ?? "pi",
-          }),
+          basename(input.harness) === "pi"
+            ? reviewRunWithManager(input, { command: input.harness })
+            : Promise.resolve(null),
   phone: { pair: () => relay?.pair() ?? null },
   onLiveChange: () => relay?.notifyChange(db.revision()),
   onRunsChange: keepAwake
