@@ -98,6 +98,14 @@ export function TicketCard({
             >
               <GitPullRequest className="size-4 shrink-0" strokeWidth={1.8} aria-hidden="true" />
               <span>PR #{prNumber}</span>
+              {ticket.state === "review" && (
+                <span
+                  className="ml-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-ink-soft"
+                  data-mergeability={ticket.mergeability ?? "unknown"}
+                >
+                  {ticket.mergeability ?? "Unknown"}
+                </span>
+              )}
             </span>
           ) : (
             <span className="min-w-0 flex-1" aria-hidden="true" />
