@@ -230,7 +230,7 @@ describe("the agent status contract", () => {
 
     const evidence = await agentComment(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", {
       type: "done",
-      text: "Digests implemented. Verification: pnpm test test/digest.test.ts — 3 passed.",
+      text: "Digests implemented. Verification: pnpm test test/digest.test.ts — 3 passed. Publishing failed: push was rejected by the remote. Branch: fix/digests; commit: abc1234. Retry: retry the branch push and create the PR.",
     });
     expect(evidence.status).toBe(201);
 
@@ -239,6 +239,7 @@ describe("the agent status contract", () => {
     });
     expect(response.status).toBe(200);
     expect(db.getTicket(ticket.id)?.state).toBe("review");
+    expect(db.getTicket(ticket.id)?.pr_url).toBeNull();
     expect(runtime.aborted()).toBe(true);
 
     const run = await waitForRun(db, ticket.id);

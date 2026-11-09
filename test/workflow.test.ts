@@ -8,7 +8,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb, type Ticket } from "../src/db/db.js";
 import { buildPrompt } from "../src/orchestrator/runtime.js";
-import { CODING_AGENT_PROMPT, REVIEW_AGENT_PROMPT } from "../src/run/prompt.js";
+import {
+  CODING_AGENT_PROMPT,
+  PUBLISHING_FAILURE_RULE,
+  REVIEW_AGENT_PROMPT,
+} from "../src/run/prompt.js";
 import type { AgentEvent, AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
 import {
   buildRunSystemPrompt,
@@ -220,6 +224,7 @@ describe("the workflow's run prompt", () => {
     expect(prompt).toContain("A check fails twice.");
     expect(prompt).toContain("Skipped");
     expect(prompt).toContain("Never merge.");
+    expect(prompt).toContain(PUBLISHING_FAILURE_RULE);
     // The last word is the board's, not the person's: a workflow cannot edit
     // away the worktree or status rules by writing over them.
     expect(prompt.indexOf("Do not touch the lockfile")).toBeLessThan(

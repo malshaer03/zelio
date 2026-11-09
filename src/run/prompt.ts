@@ -1,5 +1,8 @@
 import type { Comment, Ticket } from "../db/db.js";
 
+export const PUBLISHING_FAILURE_RULE =
+  "If changes are committed on the ticket branch and implementation and required verification are complete but only push or PR publishing fails, record a concise, credential-free description of the actual failure, branch name, commit SHA, and retry or unblock steps in the done comment, then report Review. Redact tokens, credentials, and credential-bearing URLs from errors. A PR URL is not required in this case, and do not claim a push or PR succeeded if it did not. If commit fails, implementation is incomplete, or acceptance is unverified, report Blocked.";
+
 /**
  * The ticket is the whole brief. The agent gets one worktree and one job; the
  * surrounding board, other tickets and the person's conversation are not its
@@ -62,7 +65,7 @@ Stage files by path; \`git add -A\` can commit secrets, binaries, or another pro
 
 If the branch already has a pull request, reuse it instead of opening another. Never merge it, never push to main, and never force-push over someone else's work. A person reviews and merges.
 
-After you open or update the pull request, leave a \`done\` comment with its URL before reporting the ticket for review.
+After you open or update the pull request, leave a \`done\` comment with its URL before reporting the ticket for review. ${PUBLISHING_FAILURE_RULE}
 
 ## Report what happened
 
@@ -83,6 +86,9 @@ zelio ticket comment "$ZELIO_TICKET_ID" --type blocker --blocker-kind decision -
 
 # The implementation is complete, including the verification and PR URL.
 zelio ticket comment "$ZELIO_TICKET_ID" --type done --text "Dark theme implemented. Verification: pnpm test src/theme.test.ts — 12 passed. PR: https://github.com/org/repo/pull/12"
+
+# The changes are committed and implementation and verification are complete, but publishing failed.
+zelio ticket comment "$ZELIO_TICKET_ID" --type done --text "Dark theme implemented. Verification: pnpm test src/theme.test.ts — 12 passed. Publishing failed: git push was rejected by the remote. Branch: <branch>; commit: <sha>. Retry: <step to resume push and PR creation>."
 \`\`\`
 
 Do not write free-form chat into comments. A blocker comment records the problem; report the ticket status separately so the card moves. Commits and pull requests are also recorded automatically when the run settles.
@@ -98,7 +104,7 @@ curl -fsS -X POST "$ZELIO_STATUS_URL" \
   -d '{"to":"review"}'
 \`\`\`
 
-If you cannot proceed, report a blocker instead. A reason is required; an unblock condition is strongly preferred:
+If implementation cannot proceed, or required acceptance is unverified, report a blocker instead. A reason is required; an unblock condition is strongly preferred:
 
 \`\`\`bash
 curl -fsS -X POST "$ZELIO_STATUS_URL" \
@@ -141,7 +147,7 @@ function screenshotBrief(attachments: string[]): string[] {
  */
 export const RESUME_PROMPT = `Your earlier turn on this ticket was cut off: the process running you was interrupted, because the board restarted or the machine slept. Nothing about the job changed. It is the same ticket, the same worktree and the same branch, and your earlier conversation is loaded.
 
-Continue from the step you were on. Do not re-read the repository from the top, and do not repeat a command whose result you already have: the work in the tree is yours, and a check you had not finished is the only one worth running again. Then finish the ticket the usual way: commit, push, open or update the pull request, leave the done comment, and report the status.`;
+Continue from the step you were on. Do not re-read the repository from the top, and do not repeat a command whose result you already have: the work in the tree is yours, and a check you had not finished is the only one worth running again. Inspect the latest run's finish reporting and trace to learn what happened. Then finish the ticket the usual way: commit, push, open or update the pull request, leave the done comment, and report the status. ${PUBLISHING_FAILURE_RULE}`;
 
 export function buildTicketPrompt(
   ticket: Ticket,
@@ -154,7 +160,7 @@ export function buildTicketPrompt(
     attempt.number > 1
       ? [
           "## This is a retry",
-          "An earlier attempt at this ticket ended without reporting a status. Its work is still in this worktree, so read `git log` and `git diff main...HEAD` before you start and continue from there instead of starting over. If the ticket is too large to finish in one run, report blocked and say that, rather than running out of room.",
+          `An earlier attempt at this ticket ended without reporting a status. Its work is still in this worktree, so read \`git log\` and \`git diff main...HEAD\` before you start and continue from there instead of starting over. Inspect the prior run's finish reporting and trace to learn what happened. ${PUBLISHING_FAILURE_RULE} Report Blocked with the actual obstacle when this rule does not apply; do not guess that the ticket is too large.`,
         ]
       : [];
   const notes = comments
@@ -179,7 +185,7 @@ export function buildTicketPrompt(
     ...(notes
       ? [`The person left these comments while the ticket was not running:\n${notes}`]
       : []),
-    "Implement this ticket in the current worktree, then complete the board's ticket lifecycle. The board explicitly authorizes you to commit this ticket's changes on its current branch, push that branch, and open or update its pull request against main; this authorization does not include merging the pull request, pushing to main, or taking over the person's review. Leave the required done comment and report the ticket for review. If you cannot proceed, report a blocker with the reason and what would unblock you. Do not stop after implementation without reporting the ticket status.",
+    `Implement this ticket in the current worktree, then complete the board's ticket lifecycle. The board explicitly authorizes you to commit this ticket's changes on its current branch, push that branch, and open or update its pull request against main; this authorization does not include merging the pull request, pushing to main, or taking over the person's review. Leave the required done comment and report the ticket for review. ${PUBLISHING_FAILURE_RULE} If implementation cannot proceed, report a blocker with the reason and what would unblock you. Do not stop after implementation without reporting the ticket status.`,
   ].join("\n\n");
 }
 
@@ -266,7 +272,7 @@ A person commented on the ticket while it was between runs. Act on that comment,
 
 - If the comment asks a question, answer it from the code.
 - If the comment asks for a change, make it, keep it inside the ticket's scope, and run the relevant checks.
-- If you made changes, commit them on the ticket's current branch. Push that branch even when no new code changes were needed. Reuse the existing pull request, or create one against main if this branch has none. The board explicitly authorizes this branch push and pull request work; it does not authorize merging, pushing to main, or taking over the person's review.
+- If you made changes, commit them on the ticket's current branch. Push that branch even when no new code changes were needed. Reuse the existing pull request, or create one against main if this branch has none. The board explicitly authorizes this branch push and pull request work; it does not authorize merging, pushing to main, or taking over the person's review. ${PUBLISHING_FAILURE_RULE}
 
 When you are done, post a done comment and begin it with the person's handle. The board refuses a review with no evidence, so include the command you ran and what it showed:
 
@@ -317,6 +323,6 @@ export function buildCommentPrompt(
     `Acceptance: ${ticket.acceptance}`,
     ...screenshotBrief(attachments),
     `The person wrote: ${comment.text}`,
-    `Do what the comment asks in this worktree. Answer a question, or make the requested change. Reply to @${comment.author} when done, then report the ticket for review.`,
+    `Do what the comment asks in this worktree. Answer a question, or make the requested change. Reply to @${comment.author} when done, then report the ticket for review. ${PUBLISHING_FAILURE_RULE}`,
   ].join("\n\n");
 }
