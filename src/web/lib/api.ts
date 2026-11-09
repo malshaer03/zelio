@@ -50,6 +50,19 @@ export interface AgentModelList {
   error: string | null;
 }
 
+export interface SetupConfig {
+  version: 1;
+  harness: string;
+  model: string;
+  plannerModel: string;
+  developerModel: string;
+  modelChosen: boolean;
+  completedAt: string | null;
+  /** Runtime-resolved defaults; present on server responses, never persisted. */
+  effectiveHarness?: string;
+  effectiveDeveloperModel?: string;
+}
+
 export type State =
   | "proposed"
   | "todo"
@@ -820,6 +833,27 @@ export function createApi(token: string) {
       if (!response.ok)
         throw new BoardError(`could not load profiles (${response.status})`, response.status);
       return ((await response.json()) as { profiles: AgentProfile[] }).profiles;
+    },
+
+    async setup(): Promise<SetupConfig> {
+      const response = await fetch("/api/setup", { headers });
+      if (!response.ok)
+        throw new BoardError(`could not load setup (${response.status})`, response.status);
+      return ((await response.json()) as { setup: SetupConfig }).setup;
+    },
+
+    async saveSetup(
+      models: string | { plannerModel: string; developerModel: string },
+    ): Promise<SetupConfig> {
+      const body = typeof models === "string" ? { model: models } : models;
+      const response = await write("/api/setup", {
+        method: "PUT",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok)
+        throw new BoardError(`could not save setup (${response.status})`, response.status);
+      return ((await response.json()) as { setup: SetupConfig }).setup;
     },
 
     /** Board-scoped settings: allocator ceiling and planner default thinking. */
