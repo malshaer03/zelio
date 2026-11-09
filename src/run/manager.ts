@@ -672,12 +672,20 @@ export class RunManager {
     if (facts.prUrl && facts.prUrl !== active.emittedPrUrl) {
       active.emittedPrUrl = facts.prUrl;
       this.db.setPullRequest(ticketId, facts.prUrl);
-      this.db.addComment({
-        ticket_id: ticketId,
-        type: "system",
-        author: "github",
-        text: `Pull request opened: ${facts.prUrl}`,
-      });
+      const text = `Pull request opened: ${facts.prUrl}`;
+      // Run-local state resets on retries, resumes, and server restarts. The
+      // timeline is the durable record of which PRs were already announced.
+      const announced = this.db
+        .listComments(ticketId)
+        .some((comment) => comment.type === "system" && comment.text === text);
+      if (!announced) {
+        this.db.addComment({
+          ticket_id: ticketId,
+          type: "system",
+          author: "github",
+          text,
+        });
+      }
     }
   }
 
