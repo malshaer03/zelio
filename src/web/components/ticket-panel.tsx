@@ -233,39 +233,42 @@ export function TicketFields({ ticket }: { ticket: Ticket }) {
         </section>
       )}
 
-      <Field label="Goal">
-        <FieldText text={ticket.goal || "No goal recorded."} />
-      </Field>
-      {(ticket.context ?? []).length > 0 && (
-        <Field label="Context">
-          <div className="space-y-0.5 text-[12px] leading-relaxed" data-field-text="">
-            {(ticket.context ?? []).map((line) => (
-              <p key={line} className="whitespace-pre-wrap break-words">
-                {line}
-              </p>
-            ))}
-          </div>
+      <section aria-label="Task spec" className="rounded-xl border border-line bg-surface p-4">
+        <h2 className="mb-3 text-lg font-semibold leading-snug text-ink">{ticket.title}</h2>
+        <Field label="Goal">
+          <FieldText text={ticket.goal || "No goal recorded."} />
         </Field>
-      )}
-      <Field label="Out of scope">
-        <FieldText text={ticket.out_of_scope || "Nothing recorded."} />
-      </Field>
-      <Field label="Acceptance">
-        <FieldText text={ticket.acceptance || "Nothing recorded."} />
-      </Field>
-      <Field label="Likely files">
-        {ticket.likely_files.length > 0 ? (
-          <div className="space-y-0.5 font-mono text-[11.5px]" data-field-text="">
-            {ticket.likely_files.map((file) => (
-              <p key={file} className="whitespace-pre-wrap break-words">
-                {file}
-              </p>
-            ))}
-          </div>
-        ) : (
-          <FieldText text="None predicted." />
+        {(ticket.context ?? []).length > 0 && (
+          <Field label="Context">
+            <div className="space-y-0.5 text-[12px] leading-relaxed" data-field-text="">
+              {(ticket.context ?? []).map((line) => (
+                <p key={line} className="whitespace-pre-wrap break-words">
+                  {line}
+                </p>
+              ))}
+            </div>
+          </Field>
         )}
-      </Field>
+        <Field label="Out of scope">
+          <FieldText text={ticket.out_of_scope || "Nothing recorded."} />
+        </Field>
+        <Field label="Acceptance">
+          <FieldText text={ticket.acceptance || "Nothing recorded."} />
+        </Field>
+        <Field label="Likely files">
+          {ticket.likely_files.length > 0 ? (
+            <div className="space-y-0.5 font-mono text-[11.5px]" data-field-text="">
+              {ticket.likely_files.map((file) => (
+                <p key={file} className="whitespace-pre-wrap break-words">
+                  {file}
+                </p>
+              ))}
+            </div>
+          ) : (
+            <FieldText text="None predicted." />
+          )}
+        </Field>
+      </section>
     </div>
   );
 }
