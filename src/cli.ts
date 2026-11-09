@@ -32,6 +32,7 @@ import { parseThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "./run/t
 import { ticketCommand } from "./ticket-cli.js";
 import { defaultSetupPath, fileSetupStore, loadSetup, saveSetup } from "./setup/config.js";
 import { ensureSetup } from "./setup/onboarding.js";
+import { chooseHarness, confirmSetup, waitForSetupInput } from "./setup/wizard.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 
@@ -332,25 +333,23 @@ async function runSetup(options: {
 }): Promise<void> {
   const zelioDir = join(options.root, ".zelio");
   const file = defaultSetupPath();
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    await ensureSetup({
-      isTTY: Boolean(process.stdin.isTTY),
-      existingBoard: existsSync(join(zelioDir, "zelio.db")),
-      demo: options.demo,
-      explicitHarness: options.explicitHarness,
-      force: options.force,
-      load: () => loadSetup(file),
-      save: (patch) => saveSetup(patch, file),
-      detect: () => detectHarnesses(),
-      install: installHarness,
-      auth: (id) => checkHarnessAuth(id),
-      ask: (question) => rl.question(question),
-      log: (message) => console.log(message),
-    });
-  } finally {
-    rl.close();
-  }
+  await ensureSetup({
+    isTTY: Boolean(process.stdin.isTTY),
+    existingBoard: existsSync(join(zelioDir, "zelio.db")),
+    demo: options.demo,
+    explicitHarness: options.explicitHarness,
+    force: options.force,
+    load: () => loadSetup(file),
+    save: (patch) => saveSetup(patch, file),
+    detect: () => detectHarnesses(),
+    install: installHarness,
+    auth: (id) => checkHarnessAuth(id),
+    ask: async () => "",
+    chooseHarness,
+    confirm: confirmSetup,
+    waitForInput: waitForSetupInput,
+    log: (message) => console.log(message),
+  });
 }
 
 const argv = process.argv.slice(2);

@@ -50,9 +50,11 @@
   "dependencies": {
     "@hono/node-server": "^2.1.5",
     "hono": "^4.13.14",
+    "ink": "^8.0.0",
     "node-pty": "1.1.0",
     "qrcode": "^1.5.4",
     "qrcode-terminal": "^0.12.0",
+    "react": "^19.3.1",
     "ws": "^8.22.1"
   },
   "devDependencies": {
@@ -74,7 +76,6 @@
     "lucide-react": "^1.65.0",
     "oxfmt": "^0.75.0",
     "oxlint": "^1.90.0",
-    "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwind-merge": "^3.7.0",
     "tailwindcss": "^4.3.3",

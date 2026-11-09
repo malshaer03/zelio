@@ -20,6 +20,9 @@ export interface EnsureSetupOptions {
   detect: () => Promise<HarnessDetection[]>;
   install: (id: string) => Promise<void>;
   auth: (id: string) => Promise<HarnessAuth>;
+  chooseHarness?: (detected: HarnessDetection[]) => Promise<HarnessDetection | null>;
+  confirm?: (question: string) => Promise<boolean>;
+  waitForInput?: (question: string) => Promise<void>;
   ask: (question: string) => Promise<string>;
   log: (line: string) => void;
 }
@@ -57,7 +60,8 @@ async function waitForCodex(options: EnsureSetupOptions, allowRetry: boolean): P
     options.log(auth.message);
     if (!allowRetry || !options.isTTY) throw new Error(auth.message);
     // oxlint-disable-next-line no-await-in-loop
-    await options.ask("Press Enter to check again.");
+    if (options.waitForInput) await options.waitForInput("Press Enter to check again.");
+    else await options.ask("Press Enter to check again.");
   }
 }
 
@@ -70,10 +74,12 @@ async function readyHarness(
 
   if (!chosen.installed) {
     if (!allowPrompt) throw new Error(manualInstall(chosen.id));
-    const answer = (await options.ask("Install " + chosen.label + " now? [Y/n] "))
-      .trim()
-      .toLowerCase();
-    if (answer === "n" || answer === "no") throw new Error(manualInstall(chosen.id));
+    const confirmed = options.confirm
+      ? await options.confirm("Install " + chosen.label + " now?")
+      : !["n", "no"].includes(
+          (await options.ask("Install " + chosen.label + " now? [Y/n] ")).trim().toLowerCase(),
+        );
+    if (!confirmed) throw new Error(manualInstall(chosen.id));
     options.log("Installing " + chosen.label + "...");
     await options.install(chosen.id);
     chosen = (await options.detect()).find((item) => item.id === chosen.id) ?? chosen;
@@ -82,8 +88,12 @@ async function readyHarness(
 
   if (chosen.id === "codex" && !checkHarnessVersion(chosen.version)) {
     if (!allowPrompt) throw new Error(manualUpgrade());
-    const answer = (await options.ask("Upgrade Codex now? [Y/n] ")).trim().toLowerCase();
-    if (answer === "n" || answer === "no") throw new Error(manualUpgrade());
+    const confirmed = options.confirm
+      ? await options.confirm("Upgrade Codex now?")
+      : !["n", "no"].includes(
+          (await options.ask("Upgrade Codex now? [Y/n] ")).trim().toLowerCase(),
+        );
+    if (!confirmed) throw new Error(manualUpgrade());
     options.log("Upgrading Codex...");
     await options.install("codex");
     chosen = (await options.detect()).find((item) => item.id === "codex") ?? chosen;
@@ -153,28 +163,31 @@ export async function ensureSetup(options: EnsureSetupOptions): Promise<SetupCon
   }
 
   const detected = await options.detect();
-  options.log("Zelio setup");
-  options.log("");
-  options.log("Which harness should run the planner and agents?");
-  options.log("");
-  detected.forEach((item, index) => {
-    const state = item.installed
-      ? "installed (" + (item.version ?? "version unknown") + ")"
-      : "not installed";
-    options.log("  " + (index + 1) + ". " + item.label.padEnd(5) + " " + state);
-  });
-  options.log("");
-
-  let answer = "";
-  for (;;) {
-    // oxlint-disable-next-line no-await-in-loop
-    answer = (await options.ask("Choice [1]: ")).trim();
-    if (!answer) answer = "1";
-    if (answer === "1" || answer === "2") break;
-    options.log("Choose 1 or 2.");
+  let picked: HarnessDetection | null | undefined;
+  if (options.chooseHarness) {
+    picked = await options.chooseHarness(detected);
+  } else {
+    options.log("Zelio setup");
+    options.log("");
+    options.log("Which harness should run the planner and agents?");
+    options.log("");
+    detected.forEach((item, index) => {
+      const state = item.installed
+        ? "installed (" + (item.version ?? "version unknown") + ")"
+        : "not installed";
+      options.log("  " + (index + 1) + ". " + item.label.padEnd(5) + " " + state);
+    });
+    options.log("");
+    let answer = "";
+    for (;;) {
+      // oxlint-disable-next-line no-await-in-loop
+      answer = (await options.ask("Choice [1]: ")).trim();
+      if (!answer) answer = "1";
+      if (answer === "1" || answer === "2") break;
+      options.log("Choose 1 or 2.");
+    }
+    picked = detected[answer === "1" ? 0 : 1] ?? detected[0];
   }
-
-  const picked = detected[answer === "1" ? 0 : 1] ?? detected[0];
   if (!picked) throw new Error("No harness is available. Reinstall Zelio.");
   const ready = await readyHarness(options, picked, true);
 
