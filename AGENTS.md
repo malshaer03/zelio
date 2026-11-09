@@ -11,6 +11,19 @@ budgets, conventions.
 Planner cards are capped at four acceptance checks. Work that needs a fifth is
 split into cards, not packed onto one.
 
+## Interactive agent delegation
+
+For implementation work in Codex, the coordinating agent plans and reviews;
+delegate bounded development tasks to `gpt-6-luna` when available. Start the
+developer with no conversation history and provide only the relevant context,
+requirements, constraints, affected paths, and specific verification steps.
+The developer reports changes, check results, and unresolved issues. The
+coordinator reviews the result and handles integration and final reporting.
+Avoid extra agents and unnecessary tools or instructions. Handle small direct
+tasks without delegation. If the requested model is unavailable, say so and
+use the available default. This rule does not require Zelio board agents to
+spawn their own subagents.
+
 ## Install
 
 ```bash
