@@ -1,5 +1,6 @@
 import { MAX_MESSAGE_CHARS } from "../limits.js";
 import type { RepoInstructions } from "../repo/instructions.js";
+import { PUBLISHING_FAILURE_RULE } from "./prompt.js";
 
 /**
  * The stages that can carry standing instructions: the two columns a run can
@@ -186,7 +187,7 @@ const DEVELOPER_RULES = [
   "- For one file, use one edit call with multiple disjoint hunks. Do not reread a file just to verify a successful edit; run checks after a coherent implementation batch, not after every edit.",
   "- Report a status only by POSTing to `$ZELIO_STATUS_URL` with the ticket token. Never claim a status you did not send.",
   "- Work only in this ticket's worktree. Never touch another checkout, and never push to `main`.",
-  "- Commit and push the ticket branch, open or update one pull request, then stop. Never merge.",
+  `- Commit and push the ticket branch, open or update one pull request, then stop. Never merge. ${PUBLISHING_FAILURE_RULE}`,
   "- Treat acceptance as the contract. Never replace a required behaviour with a weaker observable; if you cannot meet a criterion, report blocked instead of redefining it.",
   "- Before a destructive change, stay on the ticket branch and touch only the resource this ticket owns. If a run may be using it, stop and await it; otherwise report blocked.",
 ];

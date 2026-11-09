@@ -492,7 +492,16 @@ describe("starting a ticket", () => {
       },
     };
 
-    const app = createApp({ db, token, port: PORT, repoRoot, runtime, ghCommand: gh });
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      runtime,
+      ghCommand: gh,
+      // Observe this run's facts without starting the single-use fixture again.
+      retryPolicy: { breakerStalls: 1 },
+    });
     const response = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
       to: "in_progress",
     });
@@ -640,6 +649,7 @@ describe("starting a ticket", () => {
       repoRoot,
       runtime,
       factsPollMs: 20,
+      retryPolicy: { breakerStalls: 1 },
     });
     const started = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
       to: "in_progress",
@@ -795,7 +805,14 @@ describe("starting a ticket", () => {
       },
     };
 
-    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      runtime,
+      retryPolicy: { breakerStalls: 1 },
+    });
     const started = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
       to: "in_progress",
     });
@@ -980,7 +997,11 @@ describe("retrying a stall", () => {
           abort() {},
           events: (async function* events() {
             writeFileSync(join(cwd, "README.md"), `attempt ${attempt}\n`);
-            // Neither attempt reports: the ticket is what does not fit.
+            if (attempt === 2) {
+              git(cwd, "add", "README.md");
+              git(cwd, "commit", "-qm", "feat: preserve partial work");
+            }
+            // Neither attempt reports, including after a useful commit.
             yield { type: "exit" as const, code: 0, stderr: "", timedOut: false };
           })(),
         };
@@ -1008,17 +1029,23 @@ describe("retrying a stall", () => {
     expect(git(worktrees[0] ?? repoRoot, "log", "--oneline")).toContain(
       "wip: attempt 1 ended without reporting",
     );
+    expect(git(worktrees[0] ?? repoRoot, "log", "--oneline")).toContain(
+      "feat: preserve partial work",
+    );
 
     expect(record?.attempt).toBe(2);
     expect(record?.state).toBe("stalled");
 
-    // Two attempts and no report: the ticket is the obstacle, so the card asks a
-    // question the person can answer rather than showing a stall badge.
+    // Two attempts and no report: preserve the work and describe the observed
+    // reporting failure without guessing at its cause.
     const blocked = db.getTicket(ticket.id);
     expect(blocked?.state).toBe("blocked");
     expect(blocked?.blocker_kind).toBe("decision");
-    expect(blocked?.blocker_reason).toContain("too large for one run");
-    expect(blocked?.blocker_unblock).toContain("Split the ticket");
+    expect(blocked?.blocker_reason).toContain("ended 2 times without reporting a status");
+    expect(blocked?.blocker_reason).not.toContain("too large");
+    expect(blocked?.blocker_unblock).toContain("worktree is preserved");
+    expect(blocked?.blocker_unblock).toContain("run's finish reporting and trace");
+    expect(blocked?.blocker_unblock).toContain("resume the ticket");
 
     const comments = db.listComments(ticket.id);
     expect(comments.some((comment) => comment.text.includes("Attempt 1 of 2"))).toBe(true);

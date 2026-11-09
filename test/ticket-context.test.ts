@@ -3,7 +3,14 @@ import { describe, expect, it } from "vitest";
 import { ZelioDb } from "../src/db/db.js";
 import { MAX_CARD_CONTEXT, MAX_CONTEXT_CHARS } from "../src/orchestrator/contract.js";
 import { normaliseCard } from "../src/orchestrator/runtime.js";
-import { buildTicketPrompt } from "../src/run/prompt.js";
+import {
+  CODING_AGENT_PROMPT,
+  COMMENT_AGENT_PROMPT,
+  PUBLISHING_FAILURE_RULE,
+  RESUME_PROMPT,
+  buildCommentPrompt,
+  buildTicketPrompt,
+} from "../src/run/prompt.js";
 
 const context = [
   "src/auth/validate.ts:42 — Session.user is undefined when the token outlives the session",
@@ -42,7 +49,7 @@ describe("the planner's context handoff", () => {
     expect(prompt).toContain("push that branch, and open or update its pull request against main");
     expect(prompt).toContain("does not include merging the pull request, pushing to main");
     expect(prompt).toContain("Leave the required done comment and report the ticket for review");
-    expect(prompt).toContain("If you cannot proceed, report a blocker with the reason");
+    expect(prompt).toContain("If implementation cannot proceed, report a blocker with the reason");
     expect(prompt).not.toContain("stop so the person can review the diff");
   });
 
@@ -52,6 +59,36 @@ describe("the planner's context handoff", () => {
     expect(prompt).toContain(
       "Do not stop after implementation without reporting the ticket status",
     );
+    expect(prompt).toContain(PUBLISHING_FAILURE_RULE);
+  });
+
+  it("keeps publishing-failure reporting consistent across developer prompt paths", () => {
+    const ticket = made();
+    const comment = { author: "person", text: "Please update this" } as const;
+    const commentPrompt = buildCommentPrompt(ticket, {
+      id: "comment-1",
+      ticket_id: ticket.id,
+      author: comment.author,
+      type: "comment",
+      text: comment.text,
+      blocker_kind: null,
+      created_at: new Date().toISOString(),
+    });
+
+    for (const prompt of [
+      CODING_AGENT_PROMPT,
+      RESUME_PROMPT,
+      COMMENT_AGENT_PROMPT,
+      commentPrompt,
+    ]) {
+      expect(prompt).toContain(PUBLISHING_FAILURE_RULE);
+      expect(prompt).toContain("report Review");
+      expect(prompt).toContain("report Blocked");
+      expect(prompt).toContain("commit SHA");
+    }
+    expect(RESUME_PROMPT).toContain("finish reporting and trace");
+    expect(buildTicketPrompt(ticket, { number: 2, of: 2 })).toContain("finish reporting and trace");
+    expect(buildTicketPrompt(ticket)).toContain(PUBLISHING_FAILURE_RULE);
   });
 
   it("clamps the planner's context at the parser, not in the prompt", () => {

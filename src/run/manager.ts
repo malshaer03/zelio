@@ -1090,11 +1090,9 @@ export class RunManager {
     const ticket = this.db.getTicket(ticketId);
     if (!ticket || ticket.state !== "in_progress") return;
 
-    const reason =
-      attempt === 1
-        ? "the agent ended without reporting a status, so the ticket may be too large for one run"
-        : `the agent ended ${attempt} times without reporting a status, so the ticket may be too large for one run`;
-    const unblock = "Split the ticket, or send it back with a narrower scope.";
+    const reason = `the agent ended ${attempt} ${attempt === 1 ? "time" : "times"} without reporting a status`;
+    const unblock =
+      "The ticket worktree is preserved with any work and commits already there. Inspect the latest run's finish reporting and trace, then resume the ticket; split the scope only if that evidence shows it is too large.";
 
     this.db.addComment({
       ticket_id: ticketId,
