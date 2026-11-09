@@ -112,7 +112,7 @@ function panel({
   comments = [],
   currentRun,
   storedRun,
-  rail = "comments",
+  rail,
   changes,
   openWorkflows,
   profiles,

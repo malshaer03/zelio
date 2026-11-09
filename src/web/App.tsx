@@ -162,7 +162,7 @@ export function App() {
   }, [api, token]);
 
   useEffect(() => {
-    if (!token) return;
+    if (!token && !remote) return;
     let live = true;
     api
       .profiles()
@@ -175,7 +175,7 @@ export function App() {
     return () => {
       live = false;
     };
-  }, [api, token]);
+  }, [api, token, remote]);
 
   // The changes card is lazy: opening a ticket should not pay for its diff, and
   // a reviewer run can be newer than the developer run that actually changed it.

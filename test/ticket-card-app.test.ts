@@ -73,7 +73,18 @@ function apiResponse(input: RequestInfo | URL): Response {
     case "/api/snapshot":
       return json(snapshot, { etag: '"board-1"' });
     case "/api/profiles":
-      return json({ profiles: [] });
+      return json({
+        profiles: [
+          {
+            name: "developer",
+            model: "test-model",
+            harness: "codex",
+            thinking: "low",
+            touchesRepo: true,
+            extraPrompt: "",
+          },
+        ],
+      });
     case "/api/orchestrator":
       return json({ conversation: { messages: [], plan: null } });
     case "/api/workflows":
@@ -85,7 +96,13 @@ function apiResponse(input: RequestInfo | URL): Response {
     case "/api/tickets/T-122":
       return json({ ticket, comments: [], run: runRecord });
     case "/api/tickets/T-122/diff":
-      return json({ files: [], added: 0, removed: 0 });
+      return json({
+        files: [
+          { path: "src/example.ts", additions: 1, deletions: 0, patch: "@@ -1 +1 @@\n+example" },
+        ],
+        additions: 1,
+        deletions: 0,
+      });
     default:
       throw new Error(`Unexpected API request: ${pathname}`);
   }
@@ -174,6 +191,46 @@ describe("ticket brief on the board route", () => {
     expect(document.querySelector('[role="dialog"][aria-label="Search tickets"]')).not.toBeNull();
   });
 
+  it("keeps ticket sections available while switching between them", async () => {
+    await act(async () => {
+      root.render(createElement(App));
+    });
+    await vi.waitFor(
+      () => expect(container.querySelector('[data-ticket-pr="122"]')).not.toBeNull(),
+      { timeout: 15_000 },
+    );
+    act(() =>
+      container
+        .querySelector<Element>('[data-ticket-pr="122"]')
+        ?.closest<HTMLElement>('[role="button"]')
+        ?.click(),
+    );
+    await vi.waitFor(() => expect(document.querySelector("[data-ticket-panel]")).not.toBeNull(), {
+      timeout: 15_000,
+    });
+    await vi.waitFor(
+      () =>
+        expect(
+          document.querySelector<HTMLButtonElement>(
+            'nav[aria-label="Ticket sections"] button:nth-child(2)',
+          )?.disabled,
+        ).toBe(false),
+      { timeout: 15_000 },
+    );
+    const nav = document.querySelector('nav[aria-label="Ticket sections"]')!;
+    const tab = (label: string) =>
+      Array.from(nav.querySelectorAll("button")).find((button) =>
+        button.textContent?.includes(label),
+      )!;
+    expect(document.querySelector("[data-ticket-panel] aside")).toBeNull();
+    for (const label of ["Code changes", "Activity", "Comments", "Spec", "Settings", "Overview"]) {
+      act(() => tab(label).click());
+      expect(tab(label).getAttribute("aria-current")).toBe("page");
+      expect(nav.isConnected).toBe(true);
+    }
+    expect(document.querySelector('[aria-label="Brief"]')).not.toBeNull();
+  });
+
   it("prints the same recorded branch in the drawer App opens", async () => {
     await act(async () => {
       root.render(createElement(App));
@@ -196,6 +253,8 @@ describe("ticket brief on the board route", () => {
     });
     const drawerBranch = document.querySelector("[data-ticket-panel] [data-ticket-branch]");
     expect(drawerBranch?.getAttribute("data-ticket-branch")).toBe("docs/ticket-render");
+    expect(document.querySelector("[data-ticket-panel]")?.textContent).toContain("test-model");
+    expect(document.querySelector("[data-ticket-panel]")?.textContent).toContain("codex");
     expect(document.body.textContent).not.toContain("zelio/T-122");
   });
 });
