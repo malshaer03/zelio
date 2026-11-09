@@ -179,7 +179,7 @@ export function buildTicketPrompt(
     ...(notes
       ? [`The person left these comments while the ticket was not running:\n${notes}`]
       : []),
-    "Implement this ticket in the current worktree. When you are done, stop so the person can review the diff.",
+    "Implement this ticket in the current worktree, then complete the board's ticket lifecycle. The board explicitly authorizes you to commit this ticket's changes on its current branch, push that branch, and open or update its pull request against main; this authorization does not include merging the pull request, pushing to main, or taking over the person's review. Leave the required done comment and report the ticket for review. If you cannot proceed, report a blocker with the reason and what would unblock you. Do not stop after implementation without reporting the ticket status.",
   ].join("\n\n");
 }
 
@@ -266,7 +266,7 @@ A person commented on the ticket while it was between runs. Act on that comment,
 
 - If the comment asks a question, answer it from the code.
 - If the comment asks for a change, make it, keep it inside the ticket's scope, and run the relevant checks.
-- Commit on the ticket's current branch and push it. Reuse the existing pull request; do not open a second one.
+- If you made changes, commit them on the ticket's current branch. Push that branch even when no new code changes were needed. Reuse the existing pull request, or create one against main if this branch has none. The board explicitly authorizes this branch push and pull request work; it does not authorize merging, pushing to main, or taking over the person's review.
 
 When you are done, post a done comment and begin it with the person's handle. The board refuses a review with no evidence, so include the command you ran and what it showed:
 
