@@ -17,6 +17,7 @@ import {
   type DiffSummary,
   type ProfilePatch,
   type RepoStatus,
+  type SetupConfig,
   type State,
   type WorkflowSuggestion,
 } from "./lib/api";
@@ -38,6 +39,7 @@ import { NewTaskDialog, type TaskTurn } from "./components/new-task";
 import { OfflineBanner } from "./components/offline-banner";
 import { PairGate } from "./components/pair-gate";
 import { PairPhoneDialog } from "./components/pair-phone";
+import { FirstRunModelDialog } from "./components/first-run-model";
 import {
   AgentEditor,
   AgentsPage,
@@ -127,6 +129,7 @@ export function App() {
   const [planError, setPlanError] = useState<string | null>(null);
   const [repo, setRepo] = useState<RepoStatus | null>(null);
   const [profiles, setProfiles] = useState<AgentProfile[]>([]);
+  const [setup, setSetup] = useState<SetupConfig | null>(null);
   const [ticketDiff, setTicketDiff] = useState<DiffSummary | null>(null);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [pairOpen, setPairOpen] = useState(false);
@@ -141,6 +144,22 @@ export function App() {
   const [settings, setSettings] = useState<BoardSettings | null>(null);
   const [workflowStage, setWorkflowStage] = useState<WorkflowStage | null>(null);
   const [agentOpen, setAgentOpen] = useState(false);
+
+  useEffect(() => {
+    if (!token) return;
+    let live = true;
+    api
+      .setup()
+      .then((loaded) => {
+        if (live) setSetup(loaded);
+      })
+      .catch(() => {
+        // Older servers and transient setup reads should not break the board.
+      });
+    return () => {
+      live = false;
+    };
+  }, [api, token]);
 
   useEffect(() => {
     if (!token) return;
@@ -794,7 +813,13 @@ export function App() {
           )}
           {page === "insights" && <InsightsPage api={api} />}
           {page === "integrations" && <IntegrationsPage />}
-          {page === "agents" && <AgentsPage api={api} />}
+          {page === "agents" && (
+            <AgentsPage
+              api={api}
+              effectiveHarness={setup?.effectiveHarness ?? setup?.harness ?? "pi"}
+              effectiveModel={setup?.effectiveDeveloperModel ?? setup?.developerModel ?? ""}
+            />
+          )}
           {page === "profile" && <ProfilePage />}
           {page === "settings" && (
             <SettingsPage api={api} settings={settings} onSettings={setSettings} />
@@ -813,6 +838,14 @@ export function App() {
         <MobileNav page={page} onNavigate={navigate} unread={notifications.unread} />
 
         {pairOpen && <PairPhoneDialog api={api} onClose={() => setPairOpen(false)} />}
+
+        {setup && !setup.modelChosen && (
+          <FirstRunModelDialog
+            api={api}
+            harness={setup.harness || "pi"}
+            onSaved={(saved) => setSetup(saved)}
+          />
+        )}
 
         {newTaskOpen && (
           <NewTaskDialog
@@ -846,6 +879,8 @@ export function App() {
           <AgentEditor
             api={api}
             profile={developerProfile}
+            effectiveHarness={setup?.effectiveHarness ?? setup?.harness ?? "pi"}
+            effectiveModel={setup?.effectiveDeveloperModel ?? setup?.developerModel ?? ""}
             onSave={(patch) => saveProfile(developerProfile.name, patch)}
             onClose={() => setAgentOpen(false)}
           />

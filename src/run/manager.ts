@@ -26,6 +26,7 @@ import {
 } from "./prompt.js";
 import { readRepoInstructions } from "../repo/instructions.js";
 import { buildDeveloperContextPack } from "./context.js";
+import type { HarnessDefaults } from "./harness-runtime.js";
 import { profileFor } from "./profiles.js";
 import { wasteSignals, type RetroReviewer } from "./retro.js";
 import type {
@@ -92,6 +93,8 @@ export interface RunJob {
 interface ActiveRun {
   run: AgentRun;
   job: RunJob;
+  /** The harness this run actually launched, for the retro gate. */
+  command: string;
   status: RunStatus;
   statusToken: string;
   startHead: string | null;
@@ -209,6 +212,7 @@ export class RunManager {
      * tests and a board without a harness must not spawn one.
      */
     private readonly retro?: RetroReviewer,
+    private readonly defaults: () => HarnessDefaults = () => ({ harness: "pi", model: "" }),
   ) {
     this.retry = { ...DEFAULT_RETRY, ...retry };
   }
@@ -421,6 +425,12 @@ export class RunManager {
     // actually uses. The static profile is only the fallback for a name that
     // predates the table.
     const profile = this.db.getProfile(resolvedJob.profile) ?? profileFor(resolvedJob.profile);
+    const defaults = this.defaults();
+    const command = profile.harness.trim() || defaults.harness;
+    const model = profile.model.trim() || (command === defaults.harness ? defaults.model : "");
+    // A pi run can seed its own session id before the process starts. Codex
+    // returns a thread id instead, so its row stays open until that arrives.
+    const seedId = !this.runtime.sessionIdFromHarness?.(command);
 
     // The workflow belongs to the stage, not to the ticket. Every writer run in
     // In Progress gets it: a first start, a retry, an unblock, a send-back, and
@@ -441,6 +451,7 @@ export class RunManager {
       id: resolvedJob.sessionId ?? null,
       resumeCount: resolvedJob.resumes ?? 0,
       profile: resolvedJob.profile,
+      seedId,
     });
     const statusToken = randomBytes(24).toString("hex");
     const basePrompt = resolvedJob.systemPrompt ?? CODING_AGENT_PROMPT;
@@ -500,13 +511,14 @@ export class RunManager {
       run = this.runtime.spawn(worktree.path, prompt, {
         env,
         thinking: ticket.thinking ?? profile.thinking,
-        model: profile.model.trim() || undefined,
-        command: profile.harness.trim() || undefined,
+        model: model || undefined,
+        command,
+        readOnly: !profile.touchesRepo,
         systemPrompt,
         shellGuard: resolvedJob.profile === "developer",
         // The session lives beside the board's database, never in the person's
         // home directory: a board is one repo, and its conversations go with it.
-        sessionId: record.session_id ?? record.id,
+        sessionId: record.session_id ?? (seedId ? record.id : undefined),
         sessionDir,
       });
     } catch (cause) {
@@ -527,6 +539,7 @@ export class RunManager {
     const active: ActiveRun = {
       run,
       job: resolvedJob,
+      command,
       status,
       statusToken,
       startHead: worktreeHead(worktree.path),
@@ -659,12 +672,20 @@ export class RunManager {
     if (facts.prUrl && facts.prUrl !== active.emittedPrUrl) {
       active.emittedPrUrl = facts.prUrl;
       this.db.setPullRequest(ticketId, facts.prUrl);
-      this.db.addComment({
-        ticket_id: ticketId,
-        type: "system",
-        author: "github",
-        text: `Pull request opened: ${facts.prUrl}`,
-      });
+      const text = `Pull request opened: ${facts.prUrl}`;
+      // Run-local state resets on retries, resumes, and server restarts. The
+      // timeline is the durable record of which PRs were already announced.
+      const announced = this.db
+        .listComments(ticketId)
+        .some((comment) => comment.type === "system" && comment.text === text);
+      if (!announced) {
+        this.db.addComment({
+          ticket_id: ticketId,
+          type: "system",
+          author: "github",
+          text,
+        });
+      }
     }
   }
 
@@ -734,6 +755,7 @@ export class RunManager {
     attempt: number,
     actions: AgentAction[],
     durationMs: number,
+    harness: string,
   ): void {
     if (!this.retro) return;
     const signals = wasteSignals(actions, durationMs);
@@ -749,6 +771,7 @@ export class RunManager {
       actions,
       workflow,
       signals,
+      harness,
     })
       .then((result) => {
         if (!result) return;
@@ -842,6 +865,8 @@ export class RunManager {
           });
         } else if (event.type === "text") {
           this.appendText(ticketId, active, event.text);
+        } else if (event.type === "session") {
+          this.db.setAgentRunSessionId(runId, event.id);
         } else if (event.type === "usage") {
           // The harness may report usage more than once per run; the run is the
           // sum of what it said, never a guess from the transcript.
@@ -985,6 +1010,7 @@ export class RunManager {
         attempt,
         final.actions ?? [],
         Math.max(0, (final.endedAt ?? Date.now()) - active.status.startedAt),
+        active.command,
       );
     }
 

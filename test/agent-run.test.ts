@@ -530,6 +530,75 @@ describe("starting a ticket", () => {
     expect(body.worktree.path).toContain(ticket.id);
   });
 
+  it.each([
+    { name: "a new PR across retries", previous: false, stored: false, number: 9, count: 1 },
+    { name: "an existing PR", previous: true, stored: true, number: 9, count: 1 },
+    {
+      name: "a legacy timeline without pr_url",
+      previous: true,
+      stored: false,
+      number: 9,
+      count: 1,
+    },
+    { name: "a different PR", previous: true, stored: true, number: 10, count: 2 },
+  ])(
+    "deduplicates persisted announcements for $name",
+    async ({ previous, stored, number, count }) => {
+      const repoRoot = repo();
+      const remote = tempDir("zelio-run-remote-");
+      git(remote, "init", "--bare", "-q");
+      git(repoRoot, "remote", "add", "origin", remote);
+      const url = `https://github.com/example/repo/pull/${number}`;
+      const previousUrl = "https://github.com/example/repo/pull/9";
+      const gh = join(tempDir(), "gh");
+      writeFileSync(gh, `#!/bin/sh\necho ${url}\n`);
+      chmodSync(gh, 0o755);
+
+      const db = new ZelioDb(":memory:");
+      const token = generateToken();
+      const ticket = queued(db);
+      // These facts predate this manager, just as they would after a restart.
+      if (previous) {
+        db.addComment({
+          ticket_id: ticket.id,
+          type: "system",
+          author: "github",
+          text: `Pull request opened: ${previousUrl}`,
+        });
+      }
+      if (stored) db.setPullRequest(ticket.id, previousUrl);
+
+      const runtime: AgentRuntime = {
+        spawn(cwd) {
+          git(cwd, "push", "-q", "-u", "origin", "HEAD");
+          return { aborted: false, abort() {}, events: silentEvents() };
+        },
+      };
+      const app = createApp({
+        db,
+        token,
+        port: PORT,
+        repoRoot,
+        runtime,
+        ghCommand: gh,
+        retryPolicy: { maxAttempts: previous ? 1 : 2 },
+      });
+      const response = await post(app, `/api/tickets/${ticket.id}/transition`, token, {
+        to: "in_progress",
+      });
+      expect(response.status).toBe(200);
+      await waitFor(() => db.getTicket(ticket.id)?.state === "blocked", "all attempts to settle");
+      expect(db.latestAgentRun(ticket.id)?.attempt).toBe(previous ? 1 : 2);
+
+      const announcements = db
+        .listComments(ticket.id)
+        .filter((comment) => comment.type === "system" && comment.author === "github");
+      expect(announcements).toHaveLength(count);
+      expect(announcements.at(-1)?.text).toBe(`Pull request opened: ${url}`);
+      expect(db.getTicket(ticket.id)?.pr_url).toBe(url);
+    },
+  );
+
   it("records a commit while the run is still active, not only at the end", async () => {
     const repoRoot = repo();
     const db = new ZelioDb(":memory:");

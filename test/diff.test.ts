@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 
 import { ZelioDb } from "../src/db/db.js";
-import { parseUnifiedDiff } from "../src/run/diff.js";
+import { captureRunFacts, parseUnifiedDiff } from "../src/run/diff.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
 
@@ -23,6 +27,41 @@ deleted file mode 100644
 `;
 
 describe("the stored diff", () => {
+  it("finds an existing PR when a retry made no new commits", async () => {
+    const root = mkdtempSync(join(tmpdir(), "zelio-run-facts-"));
+    const repo = join(root, "repo");
+    const remote = join(root, "remote.git");
+    const gh = join(root, "gh");
+    try {
+      execFileSync("git", ["init", "-q", "-b", "main", repo]);
+      execFileSync("git", ["-C", repo, "config", "user.name", "Test"]);
+      execFileSync("git", ["-C", repo, "config", "user.email", "test@example.com"]);
+      writeFileSync(join(repo, "README.md"), "seed\n");
+      execFileSync("git", ["-C", repo, "add", "."]);
+      execFileSync("git", ["-C", repo, "commit", "-qm", "seed"]);
+      execFileSync("git", ["init", "-q", "--bare", remote]);
+      execFileSync("git", ["-C", repo, "remote", "add", "origin", remote]);
+      execFileSync("git", ["-C", repo, "checkout", "-qb", "feature/retry"]);
+      execFileSync("git", ["-C", repo, "push", "-qu", "origin", "feature/retry"]);
+      writeFileSync(gh, "#!/bin/sh\nprintf '%s\\n' 'https://github.com/example/repo/pull/9'\n");
+      chmodSync(gh, 0o755);
+
+      const facts = await captureRunFacts(
+        repo,
+        execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+        gh,
+      );
+
+      expect(facts).toEqual({
+        branch: "feature/retry",
+        commits: [],
+        prUrl: "https://github.com/example/repo/pull/9",
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("splits files and counts the added and removed lines", () => {
     const parsed = parseUnifiedDiff(sample);
 

@@ -64,10 +64,6 @@ export async function captureRunFacts(
       return { sha, subject: subject.join("\t") };
     });
 
-  // A run that made no commits has nothing to report and cannot have opened a
-  // PR on a fresh branch; skip the extra git and network calls.
-  if (commits.length === 0) return { branch: null, commits, prUrl: null };
-
   const branch = await git(path, ["branch", "--show-current"])
     .then((value) => value.trim() || null)
     .catch(() => null);

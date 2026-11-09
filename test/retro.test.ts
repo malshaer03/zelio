@@ -78,6 +78,7 @@ describe("the manager pass", () => {
   it("returns a proposal from the harness", async () => {
     const input: RetroInput = {
       ticketId: "T-1",
+      harness: "pi",
       state: "done",
       attempt: 1,
       durationMs: 90_000,

@@ -108,6 +108,8 @@ function useAgentModels(api: ReturnType<typeof createApi>, harness: string) {
 function AgentFields({
   name,
   draft,
+  effectiveHarness,
+  effectiveModel,
   onChange,
   harnessRef,
   models,
@@ -115,12 +117,22 @@ function AgentFields({
 }: {
   name: string;
   draft: AgentDraft;
+  effectiveHarness: string;
+  effectiveModel: string;
   onChange: (patch: Partial<AgentDraft>) => void;
   harnessRef?: RefObject<HTMLInputElement | null>;
   models: string[];
   modelHint: string;
 }) {
-  const listId = `agent-models-${name}`;
+  const [customModel, setCustomModel] = useState(false);
+  const [customHarness, setCustomHarness] = useState(false);
+  const standardHarnesses = ["pi", "codex"];
+  const shownHarness = draft.harness || effectiveHarness;
+  const shownModel = draft.model || (shownHarness === effectiveHarness ? effectiveModel : "");
+  const inheritedModel = shownHarness === effectiveHarness ? effectiveModel : "";
+  const knownHarness = standardHarnesses.includes(shownHarness);
+  const knownModel =
+    models.includes(shownModel) || (inheritedModel !== "" && shownModel === inheritedModel);
 
   return (
     <>
@@ -129,33 +141,99 @@ function AgentFields({
           <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
             Harness
           </span>
-          <input
-            ref={harnessRef}
-            value={draft.harness}
-            onChange={(event) => onChange({ harness: event.target.value })}
-            placeholder="ZELIO_HARNESS or pi"
+          <select
+            value={customHarness ? "__custom__" : draft.harness || "__default__"}
+            onChange={(event) => {
+              if (event.target.value === "__custom__") setCustomHarness(true);
+              else if (event.target.value === "__default__") {
+                setCustomHarness(false);
+                onChange({ harness: "" });
+              } else {
+                setCustomHarness(false);
+                onChange({ harness: event.target.value });
+              }
+            }}
             aria-label={`${name} harness`}
-            className="mt-1.5 w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[12.5px] text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
-          />
+            className="mt-1.5 w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[12.5px] text-ink"
+          >
+            <option value="__default__">Use setup default ({effectiveHarness})</option>
+            {standardHarnesses.map((harness) => (
+              <option key={harness} value={harness}>
+                {harness}
+              </option>
+            ))}
+            {!knownHarness && shownHarness && (
+              <option value={shownHarness}>{shownHarness} (saved custom)</option>
+            )}
+            <option value="__custom__">Custom command…</option>
+          </select>
+          {(customHarness || (!knownHarness && shownHarness)) && (
+            <input
+              ref={harnessRef}
+              value={draft.harness}
+              onChange={(event) => onChange({ harness: event.target.value })}
+              placeholder="Harness command"
+              aria-label={`${name} custom harness`}
+              className="mt-2 w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[12.5px] text-ink"
+            />
+          )}
         </label>
 
         <label className="block min-w-0">
           <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
             Model
           </span>
-          <input
-            value={draft.model}
-            onChange={(event) => onChange({ model: event.target.value })}
-            list={listId}
-            placeholder="harness default"
+          <select
+            value={
+              customModel || (draft.model && !knownModel)
+                ? "__custom__"
+                : draft.model
+                  ? draft.model
+                  : inheritedModel
+                    ? "__setup_default__"
+                    : ""
+            }
+            onChange={(event) => {
+              if (event.target.value === "__custom__") {
+                setCustomModel(true);
+                onChange({ model: "" });
+              } else if (event.target.value === "__setup_default__" || event.target.value === "") {
+                setCustomModel(false);
+                onChange({ model: "" });
+              } else {
+                setCustomModel(false);
+                onChange({ model: event.target.value });
+              }
+            }}
             aria-label={`${name} model`}
-            className="mt-1.5 w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[12.5px] text-ink outline-none placeholder:italic placeholder:text-ink-faint focus:border-line-strong"
-          />
-          <datalist id={listId}>
+            className="mt-1.5 w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[12.5px] text-ink"
+          >
+            {!inheritedModel && <option value="">Harness default</option>}
+            {inheritedModel && (
+              <option value="__setup_default__">Use setup default ({inheritedModel})</option>
+            )}
             {models.map((model) => (
-              <option key={model} value={model} />
+              <option key={model} value={model}>
+                {model}
+              </option>
             ))}
-          </datalist>
+            {inheritedModel && !models.includes(inheritedModel) && (
+              <option value={inheritedModel}>{inheritedModel} (setup default)</option>
+            )}
+            {shownModel && !knownModel && (
+              <option value={shownModel}>{shownModel} (saved custom)</option>
+            )}
+            <option value="__custom__">Custom model id…</option>
+          </select>
+          {(customModel || (shownModel !== "" && !knownModel)) && (
+            <input
+              value={customModel ? draft.model : draft.model || shownModel}
+              onChange={(event) => onChange({ model: event.target.value })}
+              placeholder="Model id"
+              aria-label={`${name} custom model`}
+              className="mt-2 w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[12.5px] text-ink"
+            />
+          )}
           <p className="mt-1.5 truncate text-[11px] leading-snug text-ink-faint" title={modelHint}>
             {modelHint}
           </p>
@@ -914,10 +992,14 @@ export function WorkflowsPage({
 function AgentCard({
   api,
   profile,
+  effectiveHarness,
+  effectiveModel,
   onSaved,
 }: {
   api: ReturnType<typeof createApi>;
   profile: AgentProfile;
+  effectiveHarness: string;
+  effectiveModel: string;
   onSaved: (profile: AgentProfile) => void;
 }) {
   const [draft, setDraft] = useState({
@@ -926,7 +1008,10 @@ function AgentCard({
     thinking: profile.thinking,
     extraPrompt: profile.extraPrompt,
   });
-  const { models, modelError, discovering } = useAgentModels(api, draft.harness);
+  const { models, modelError, discovering } = useAgentModels(
+    api,
+    draft.harness.trim() || effectiveHarness,
+  );
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const harnessRef = useRef<HTMLInputElement>(null);
@@ -993,6 +1078,8 @@ function AgentCard({
         <AgentFields
           name={profile.name}
           draft={draft}
+          effectiveHarness={effectiveHarness}
+          effectiveModel={effectiveModel}
           onChange={(patch) => setDraft({ ...draft, ...patch })}
           harnessRef={harnessRef}
           models={models}
@@ -1047,11 +1134,15 @@ function AgentCard({
 export function AgentEditor({
   api,
   profile,
+  effectiveHarness,
+  effectiveModel,
   onSave,
   onClose,
 }: {
   api: ReturnType<typeof createApi>;
   profile: AgentProfile;
+  effectiveHarness?: string;
+  effectiveModel?: string;
   /** Resolves with what the server stored; the drawer closes after it. */
   onSave: (patch: ProfilePatch) => Promise<AgentProfile>;
   onClose: () => void;
@@ -1061,7 +1152,10 @@ export function AgentEditor({
     harness: profile.harness,
     thinking: profile.thinking,
   }));
-  const { models, modelError, discovering } = useAgentModels(api, draft.harness);
+  const resolvedEffectiveHarness = effectiveHarness || "pi";
+  const resolvedEffectiveModel = effectiveModel || "";
+  const resolvedHarness = draft.harness.trim() || resolvedEffectiveHarness;
+  const { models, modelError, discovering } = useAgentModels(api, resolvedHarness);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1128,6 +1222,8 @@ export function AgentEditor({
             <AgentFields
               name={profile.name}
               draft={draft}
+              effectiveHarness={resolvedEffectiveHarness}
+              effectiveModel={resolvedEffectiveModel}
               onChange={(patch) => setDraft((current) => ({ ...current, ...patch }))}
               models={models}
               modelHint={modelHint}
@@ -1170,7 +1266,15 @@ export function AgentEditor({
   );
 }
 
-export function AgentsPage({ api }: { api: ReturnType<typeof createApi> }) {
+export function AgentsPage({
+  api,
+  effectiveHarness = "pi",
+  effectiveModel = "",
+}: {
+  api: ReturnType<typeof createApi>;
+  effectiveHarness?: string;
+  effectiveModel?: string;
+}) {
   const [profiles, setProfiles] = useState<AgentProfile[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [resetting, setResetting] = useState(false);
@@ -1253,7 +1357,14 @@ export function AgentsPage({ api }: { api: ReturnType<typeof createApi> }) {
           )}
           <div className="mt-4 grid items-start gap-4 sm:grid-cols-2">
             {profiles.map((profile) => (
-              <AgentCard key={profile.name} api={api} profile={profile} onSaved={replace} />
+              <AgentCard
+                key={profile.name}
+                api={api}
+                profile={profile}
+                effectiveHarness={effectiveHarness}
+                effectiveModel={effectiveModel}
+                onSaved={replace}
+              />
             ))}
           </div>
         </>

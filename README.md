@@ -46,6 +46,16 @@ npx zelio
 
 A board opens in your browser. Everything stays on your machine — your repo, your keys, your harness, your model.
 
+On a new machine, the terminal setup asks you to choose **pi** or **Codex** and
+installs the selected CLI if it is missing. The same harness runs the planner
+and profiles without an explicit harness. On the first board visit, choose one
+model for planning and agents, or select **Use harness default**. Run `zelio
+setup` any time to choose or check the harness again.
+
+Codex must already have a stored sign-in from `codex login` or
+`codex login --with-api-key`. Zelio checks that sign-in and never accepts an
+API key from an environment variable as Codex app-server authentication.
+
 **1. Capture.** Describe the work: "emails should have digests." No form, no schema — a sentence, or a paragraph. The planner reads the repo and asks the few decisions it cannot make for you, one at a time, each option carrying what it costs. Wishes are free-form on purpose; the cost of capturing should be near zero.
 
 **2. Promote.** The planner writes the ticket for you — goal, out of scope, acceptance criteria, likely files, and which profile should do it — and you confirm or discard it in the same dialog. Nothing is drafted from your taste alone, and no field is one you had to fill in.
@@ -133,13 +143,13 @@ the environment overrides.
 
 ## Harnesses
 
-Zelio doesn't bundle a model. It drives the coding agent you already have and already pay for — [pi](https://github.com/earendil-works/pi), Claude Code, Gemini CLI, and other [ACP](https://agentclientprotocol.com) agents. You pick the harness, provider, and model; keys stay where they already are.
+Zelio doesn't bundle a model. It currently supports [pi](https://github.com/earendil-works/pi) and [OpenAI Codex](https://github.com/openai/codex). You choose the harness and model; credentials stay with the harness. The adapter seam is ready for future harnesses, including ACP, but those are not supported yet.
 
 ## Requirements
 
 - Node.js 22+
 - git
-- one supported harness, already configured with your own API key
+- pi or Codex CLI; Codex requires a stored sign-in
 
 ## Non-goals
 
@@ -155,7 +165,7 @@ Zelio doesn't bundle a model. It drives the coding agent you already have and al
 - [ ] Worktrees, diff review, send-back
 - [ ] Blocked state and notifications
 - [ ] Multiple profiles, concurrency caps
-- [ ] Second harness via ACP
+- [x] Second harness (Codex)
 - [ ] Orchestrator and plan artifacts
 
 ## License

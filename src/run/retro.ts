@@ -48,6 +48,8 @@ export function wasteSignals(actions: AgentAction[], durationMs = 0): string[] {
 
 export interface RetroInput {
   ticketId: string;
+  /** The harness that produced the run. Retro only speaks pi today. */
+  harness: string;
   state: string;
   attempt: number;
   durationMs: number;
@@ -154,7 +156,11 @@ export async function reviewRunWithManager(
   options: { command?: string; timeoutMs?: number } = {},
 ): Promise<RetroResult | null> {
   const command =
-    options.command ?? process.env.ZELIO_RETRO_HARNESS ?? process.env.ZELIO_HARNESS ?? "pi";
+    options.command ??
+    input.harness ??
+    process.env.ZELIO_RETRO_HARNESS ??
+    process.env.ZELIO_HARNESS ??
+    "pi";
   const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
 
   return new Promise<RetroResult | null>((resolve) => {

@@ -655,6 +655,12 @@ export class ZelioDb {
     this.ensureColumn("planner_turns", "capped", "TEXT");
 
     this.seedProfiles();
+    // A model written before harnesses were paired to profiles belonged to the
+    // only runtime that existed then. Record that instead of letting a later
+    // machine default send a pi model to Codex.
+    this.db.exec(
+      "UPDATE agent_profiles SET harness = 'pi' WHERE model <> '' AND (harness IS NULL OR harness = '')",
+    );
   }
 
   /**
@@ -1319,7 +1325,12 @@ export class ZelioDb {
     ticketId: string,
     attempt = 1,
     snapshot: { stage: WorkflowStage; workflow: StageWorkflow } | null = null,
-    session: { id?: string | null; resumeCount?: number; profile?: string | null } = {},
+    session: {
+      id?: string | null;
+      resumeCount?: number;
+      profile?: string | null;
+      seedId?: boolean;
+    } = {},
   ): AgentRunRecord {
     const workflow = snapshot && hasWorkflow(snapshot.workflow) ? snapshot.workflow : null;
     const run: AgentRunRecord = {
@@ -1344,7 +1355,7 @@ export class ZelioDb {
     };
     // A fresh run is its own session: the id is written before the process
     // starts, so a crash one second later is still resumable.
-    if (!run.session_id) run.session_id = run.id;
+    if (!run.session_id && session.seedId !== false) run.session_id = run.id;
     this.db
       .prepare(
         `INSERT INTO agent_runs (id, ticket_id, attempt, state, started_at, ended_at, exit_code,
@@ -1422,6 +1433,13 @@ export class ZelioDb {
         "UPDATE agent_runs SET input_tokens = ?, output_tokens = ?, cost = ? WHERE id = ? AND state = 'running'",
       )
       .run(tokens.input, tokens.output, cost, id);
+  }
+
+  /** A harness-created conversation id, written before the process can die. */
+  setAgentRunSessionId(id: string, sessionId: string): void {
+    this.db
+      .prepare("UPDATE agent_runs SET session_id = ? WHERE id = ? AND state = 'running'")
+      .run(sessionId, id);
   }
 
   /**

@@ -62,7 +62,7 @@ import { MergeWatcher } from "../run/merge-watch.js";
 import { parseUnifiedDiff } from "../run/diff.js";
 import { pullRequestUrlIn } from "../run/pull-request.js";
 import { hasMentionInstruction, mentionedProfiles } from "../run/mentions.js";
-import { PiRpcRuntime } from "../run/pi-rpc.js";
+import { HarnessRuntime } from "../run/harness-runtime.js";
 import type { RetroReviewer } from "../run/retro.js";
 import {
   buildCommentPrompt,
@@ -72,7 +72,9 @@ import {
   CONFLICT_AGENT_PROMPT,
   REVIEW_AGENT_PROMPT,
 } from "../run/prompt.js";
-import { listAgentModels } from "../run/models.js";
+import { listCodexModels } from "../run/codex-client.js";
+import { listHarnessModels } from "../run/harnesses.js";
+import type { ModelList } from "../run/models.js";
 import { profileFor, type ProfilePatch } from "../run/profiles.js";
 import { asMaxAgents, asPlannerThinking, type BoardSettings } from "../run/settings.js";
 import { parseThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "../run/thinking.js";
@@ -84,6 +86,8 @@ import {
   type WorkflowStage,
 } from "../run/workflow.js";
 import { WorktreeError, ensureWorktree, retireWorktree, type Worktree } from "../run/worktree.js";
+import { createPlanner } from "../orchestrator/codex-session.js";
+import { memorySetupStore, type SetupStore } from "../setup/config.js";
 import { MAX_AUDIO_BYTES, VoiceError, createVoice, type Voice } from "../voice/index.js";
 import { createAuth, type AuthEnv } from "./auth.js";
 import { createIdempotency } from "./idempotency.js";
@@ -151,6 +155,10 @@ export interface AppOptions {
   prepareTicket?: PreparePass;
   /** Harness command for both passes. Defaults to ZELIO_HARNESS, then `pi`. */
   harness?: string;
+  /** Machine setup. Tests default to pi without reading the home directory. */
+  setup?: SetupStore;
+  /** Injected model discovery for tests. */
+  listModels?: (command: string) => Promise<ModelList>;
   /** Planner thinking level. Defaults to ZELIO_PLANNER_THINKING, then `high`. */
   plannerThinking?: ThinkingLevel;
   /** Tool calls a planning turn may make. Defaults to ZELIO_PLANNER_BUDGET, then 10. */
@@ -374,6 +382,8 @@ export function createApp({
   plan,
   summarize,
   harness,
+  setup,
+  listModels,
   plannerThinking,
   plannerToolBudget,
   summaryTimeoutMs,
@@ -404,6 +414,17 @@ export function createApp({
   const build = buildOption?.trim() || process.env.ZELIO_BUILD_HASH?.trim() || "dev";
   const voice = voiceOverride ?? createVoice();
   const root = repoRoot ?? process.cwd();
+  const setupStore = setup ?? memorySetupStore({ harness: "pi", modelChosen: true });
+  const effectiveHarness = (): string =>
+    harness?.trim() || process.env.ZELIO_HARNESS?.trim() || setupStore.read().harness || "pi";
+  const effectivePlannerModel = (): string => {
+    const saved = setupStore.read();
+    return effectiveHarness() === saved.harness ? saved.plannerModel : "";
+  };
+  const effectiveDeveloperModel = (): string => {
+    const saved = setupStore.read();
+    return effectiveHarness() === saved.harness ? saved.developerModel : "";
+  };
   // The bottom panel's shells live in the repo root, never in a worktree.
   const terminals = terminalOverride ?? new TerminalManager({ root });
   // Config, not a constant: the person can raise the ceiling while the board
@@ -464,7 +485,7 @@ export function createApp({
   };
   const runs = new RunManager(
     db,
-    runtime ?? new PiRpcRuntime({ command: harness, timeoutMs: runTimeoutMs }),
+    runtime ?? new HarnessRuntime({ timeoutMs: runTimeoutMs }),
     publishRun,
     `http://127.0.0.1:${port}`,
     agentPath,
@@ -474,6 +495,7 @@ export function createApp({
     tokenPublishMs,
     root,
     retro,
+    () => ({ harness: effectiveHarness(), model: effectiveDeveloperModel() }),
   );
 
   /**
@@ -862,7 +884,9 @@ export function createApp({
         mode,
         attachments,
         images,
-        command: harness,
+        command: effectiveHarness(),
+        planner: createPlanner(effectiveHarness(), effectivePlannerModel()),
+        model: effectivePlannerModel() || undefined,
         thinking: thinking ?? plannerThinkingForTurn(),
         budget: plannerToolBudget,
         // The planner and the run it writes for must agree on what "done" means;
@@ -888,7 +912,9 @@ export function createApp({
             plan: request.plan,
             board: request.board,
             priorSummary: request.priorSummary,
-            command: harness,
+            command: effectiveHarness(),
+            planner: createPlanner(effectiveHarness(), effectivePlannerModel()),
+            model: effectivePlannerModel() || undefined,
             timeoutMs: summaryTimeoutMs,
             thinking: plannerThinkingForTurn(),
             onStatus: request.onStatus,
@@ -992,6 +1018,36 @@ export function createApp({
    * planner turn, so a save takes effect without a restart.
    */
   app.get("/api/settings", (c) => c.json({ settings: db.getBoardSettings() }));
+
+  const setupResponse = () => ({
+    ...setupStore.read(),
+    effectiveHarness: effectiveHarness(),
+    effectiveDeveloperModel: effectiveDeveloperModel(),
+  });
+  app.get("/api/setup", (c) => c.json({ setup: setupResponse() }));
+
+  app.put("/api/setup", async (c) => {
+    const body = await c.req
+      .json<{ model?: unknown; plannerModel?: unknown; developerModel?: unknown }>()
+      .catch(() => ({}) as { model?: unknown; plannerModel?: unknown; developerModel?: unknown });
+    const legacy = typeof body.model === "string" ? body.model.trim() : undefined;
+    const plannerModel = typeof body.plannerModel === "string" ? body.plannerModel.trim() : legacy;
+    const developerModel =
+      typeof body.developerModel === "string" ? body.developerModel.trim() : legacy;
+    if (plannerModel === undefined || developerModel === undefined) {
+      return c.json({ error: "plannerModel and developerModel must be strings" }, 400);
+    }
+    if (plannerModel.length > 200 || developerModel.length > 200) {
+      return c.json({ error: "model is too long" }, 400);
+    }
+    setupStore.save({
+      ...(legacy === undefined ? {} : { model: legacy }),
+      plannerModel,
+      developerModel,
+      modelChosen: true,
+    });
+    return c.json({ setup: setupResponse() });
+  });
 
   app.put("/api/settings", async (c) => {
     const body = await c.req
@@ -1248,8 +1304,10 @@ export function createApp({
    * error payload and the page keeps its free-text field.
    */
   app.get("/api/agent-models", async (c) => {
-    const command = asText(c.req.query("harness")) || process.env.ZELIO_HARNESS?.trim() || "pi";
-    const result = await listAgentModels(command);
+    const command = asText(c.req.query("harness")) || effectiveHarness();
+    const result = await (
+      listModels ?? ((value) => listHarnessModels(value, { listCodex: listCodexModels }))
+    )(command);
     return c.json({ harness: command, models: result.models, error: result.error });
   });
 

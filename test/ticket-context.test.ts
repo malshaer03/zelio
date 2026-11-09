@@ -36,6 +36,24 @@ describe("the planner's context handoff", () => {
     expect(buildTicketPrompt(made())).not.toContain("Context:");
   });
 
+  it("directs the developer through the ticket finish lifecycle", () => {
+    const prompt = buildTicketPrompt(made());
+    expect(prompt).toContain("board explicitly authorizes you to commit this ticket's changes");
+    expect(prompt).toContain("push that branch, and open or update its pull request against main");
+    expect(prompt).toContain("does not include merging the pull request, pushing to main");
+    expect(prompt).toContain("Leave the required done comment and report the ticket for review");
+    expect(prompt).toContain("If you cannot proceed, report a blocker with the reason");
+    expect(prompt).not.toContain("stop so the person can review the diff");
+  });
+
+  it("keeps the finish lifecycle directive on retries", () => {
+    const prompt = buildTicketPrompt(made(), { number: 2, of: 2 });
+    expect(prompt).toContain("This is a retry");
+    expect(prompt).toContain(
+      "Do not stop after implementation without reporting the ticket status",
+    );
+  });
+
   it("clamps the planner's context at the parser, not in the prompt", () => {
     const card = normaliseCard({
       title: "A ticket",

@@ -13,6 +13,11 @@ export type AgentEvent =
    * cost is null when the harness reported tokens without a price.
    */
   | { type: "usage"; input: number; output: number; cost: number | null }
+  /**
+   * The session id the harness created. A runtime that seeds its own id before
+   * the process starts does not emit this; a server-created thread does.
+   */
+  | { type: "session"; id: string }
   | { type: "settled" }
   | { type: "exit"; code: number | null; stderr: string; timedOut: boolean; spawnError?: boolean };
 
@@ -34,6 +39,8 @@ export interface AgentSpawnOptions {
   model?: string;
   /** The profile's harness command, overriding the runtime's default. */
   command?: string;
+  /** Run without write access. The harness maps this to its own sandbox. */
+  readOnly?: boolean;
   /** Overrides the runtime's default system prompt for this run. */
   systemPrompt?: string;
   /** Load the developer shell guard extension for this run. */
@@ -48,6 +55,8 @@ export interface AgentSpawnOptions {
 }
 
 export interface AgentRuntime {
+  /** True when the harness creates the session id and reports it later. */
+  sessionIdFromHarness?(command?: string): boolean;
   spawn(cwd: string, prompt: string, options?: AgentSpawnOptions): AgentRun;
 }
 

@@ -181,12 +181,15 @@ describe("the developer agent editor", () => {
     profile: AgentProfile,
     api: ReturnType<typeof createApi>,
     onClose: () => void,
+    defaults: { effectiveHarness?: string; effectiveModel?: string } = {},
   ) => {
     act(() => {
       root.render(
         createElement(AgentEditor, {
           api,
           profile,
+          effectiveHarness: defaults.effectiveHarness ?? "pi",
+          effectiveModel: defaults.effectiveModel ?? "",
           onSave: async (patch) => {
             const saved = await api.updateProfile(profile.name, patch);
             return saved;
@@ -209,12 +212,12 @@ describe("the developer agent editor", () => {
     renderEditor(profile, api, onClose);
 
     expect(editor()).not.toBeNull();
-    expect(input("developer harness").value).toBe("my-harness");
-    expect(input("developer model").value).toBe("claude-sonnet-4");
+    expect(input("developer custom harness").value).toBe("my-harness");
+    expect(input("developer custom model").value).toBe("claude-sonnet-4");
     expect(select("developer thinking").value).toBe("high");
 
-    type(input("developer harness"), "other-harness");
-    type(input("developer model"), "claude-opus-4");
+    type(input("developer custom harness"), "other-harness");
+    type(input("developer custom model"), "claude-opus-4");
     type(select("developer thinking"), "max");
     await clickAsync(saveButton()!);
 
@@ -231,6 +234,98 @@ describe("the developer agent editor", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("offers discovered models in a selector and saves the chosen id", async () => {
+    const profile = developer({ harness: "codex", model: "" });
+    const { api, updateProfile } = fakeApi(profile);
+    vi.mocked(api.agentModels).mockResolvedValue({
+      harness: "codex",
+      models: ["gpt-fast", "gpt-smart"],
+      error: null,
+    });
+    renderEditor(profile, api, vi.fn());
+    const model = select("developer model");
+    await vi.waitFor(
+      () => expect([...model.options].map((option) => option.value)).toContain("gpt-smart"),
+      {
+        timeout: 15_000,
+      },
+    );
+    type(model, "gpt-smart");
+    await clickAsync(saveButton()!);
+    expect(updateProfile).toHaveBeenCalledWith("developer", {
+      harness: "codex",
+      model: "gpt-smart",
+      thinking: "low",
+    });
+  });
+
+  it("shows inherited defaults without masking profile harness or model overrides", async () => {
+    const inherited = developer();
+    const { api } = fakeApi(inherited);
+    renderEditor(inherited, api, vi.fn(), {
+      effectiveHarness: "codex",
+      effectiveModel: "gpt-setup",
+    });
+    expect(select("developer harness").value).toBe("__default__");
+    expect(select("developer model").value).toBe("__setup_default__");
+    await act(async () => {
+      await vi.waitFor(() => expect(api.agentModels).toHaveBeenCalledWith("codex"), {
+        timeout: 15_000,
+      });
+    });
+    act(() => root.unmount());
+
+    root = createRoot(container);
+    const harnessOverride = developer({ harness: "pi" });
+    const other = fakeApi(harnessOverride);
+    renderEditor(harnessOverride, other.api, vi.fn(), {
+      effectiveHarness: "codex",
+      effectiveModel: "gpt-setup",
+    });
+    expect(select("developer harness").value).toBe("pi");
+    expect(select("developer model").value).toBe("");
+    await act(async () => {
+      await vi.waitFor(() => expect(other.api.agentModels).toHaveBeenCalledWith("pi"), {
+        timeout: 15_000,
+      });
+    });
+    type(select("developer harness"), "__default__");
+    expect(select("developer harness").value).toBe("__default__");
+    await clickAsync(saveButton()!);
+    expect(other.updateProfile).toHaveBeenCalledWith("developer", {
+      harness: "",
+      model: "",
+      thinking: "low",
+    });
+    act(() => root.unmount());
+
+    root = createRoot(container);
+    const modelOverride = developer({ model: "gpt-profile" });
+    const custom = fakeApi(modelOverride);
+    renderEditor(modelOverride, custom.api, vi.fn(), {
+      effectiveHarness: "custom-codex-command",
+      effectiveModel: "gpt-setup",
+    });
+    expect(select("developer harness").value).toBe("__default__");
+    expect(input("developer custom model").value).toBe("gpt-profile");
+    const customHarness = input("developer custom harness");
+    expect(customHarness.value).toBe("");
+    type(customHarness, "replacement-command");
+    type(customHarness, "");
+    expect(input("developer custom harness").value).toBe("");
+    expect([...select("developer model").options].map((option) => option.value)).toContain(
+      "__setup_default__",
+    );
+    type(select("developer model"), "__setup_default__");
+    expect(select("developer model").value).toBe("__setup_default__");
+    await clickAsync(saveButton()!);
+    expect(custom.updateProfile).toHaveBeenCalledWith("developer", {
+      harness: "",
+      model: "",
+      thinking: "low",
+    });
+  });
+
   it("reopens with the saved values, and the Agents page card shows them too", async () => {
     const { api, stored } = fakeApi(
       developer({ harness: "old-harness", model: "old-model", thinking: "low" }),
@@ -238,8 +333,8 @@ describe("the developer agent editor", () => {
     const onClose = vi.fn();
 
     renderEditor(stored(), api, onClose);
-    type(input("developer harness"), "new-harness");
-    type(input("developer model"), "new-model");
+    type(input("developer custom harness"), "new-harness");
+    type(input("developer custom model"), "new-model");
     type(select("developer thinking"), "max");
     await clickAsync(saveButton()!);
     act(() => root.unmount());
@@ -247,8 +342,8 @@ describe("the developer agent editor", () => {
     // Reopening is a fresh mount with the row the board now holds.
     root = createRoot(container);
     renderEditor(stored(), api, onClose);
-    expect(input("developer harness").value).toBe("new-harness");
-    expect(input("developer model").value).toBe("new-model");
+    expect(input("developer custom harness").value).toBe("new-harness");
+    expect(input("developer custom model").value).toBe("new-model");
     expect(select("developer thinking").value).toBe("max");
     act(() => root.unmount());
 
@@ -258,8 +353,8 @@ describe("the developer agent editor", () => {
     });
     await act(async () => undefined);
     expect(card()).not.toBeNull();
-    expect(input("developer harness").value).toBe("new-harness");
-    expect(input("developer model").value).toBe("new-model");
+    expect(input("developer custom harness").value).toBe("new-harness");
+    expect(input("developer custom model").value).toBe("new-model");
     expect(select("developer thinking").value).toBe("max");
   });
 
@@ -296,8 +391,8 @@ describe("the developer agent editor", () => {
       root.render(createElement(AgentsPage, { api }));
     });
     await act(async () => undefined);
-    expect(input("developer harness").value).toBe("old-harness");
-    expect(input("developer model").value).toBe("old-model");
+    expect(input("developer custom harness").value).toBe("old-harness");
+    expect(input("developer custom model").value).toBe("old-model");
     expect(select("developer thinking").value).toBe("low");
   });
 });

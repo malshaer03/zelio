@@ -175,6 +175,32 @@ describe("discovering a harness's models", () => {
     });
   });
 
+  it("returns qualified Pi model IDs through the discovery endpoint", async () => {
+    const harness = join(tempDir(), "pi");
+    writeFileSync(
+      harness,
+      [
+        "#!/bin/sh",
+        '[ "$1" = "--list-models" ] || exit 1',
+        "printf '%s\\n' 'provider model context max-out thinking images' 'deepseek deepseek-flash 1M 384K yes yes' 'deepseek deepseek-v4-pro 1M 384K yes no' 'google gemini-2.5-pro 1M 65.5K yes yes'",
+        "",
+      ].join("\n"),
+    );
+    chmodSync(harness, 0o755);
+    const { app, token } = setup();
+    const response = await request(
+      app,
+      token,
+      `/api/agent-models?harness=${encodeURIComponent(harness)}`,
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      harness,
+      models: ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro", "google/gemini-2.5-pro"],
+      error: null,
+    });
+  });
+
   it("reports an error payload instead of throwing when the harness is missing", async () => {
     const missing = join(tempDir(), "not-a-harness");
     const previous = process.env.ZELIO_HARNESS;
