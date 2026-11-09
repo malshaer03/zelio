@@ -1,13 +1,6 @@
-import { spawn } from "node:child_process";
-
 import { absoluteAttachments, type AttachmentImage } from "../attachments.js";
-import { actionDetail, finishAction, startAction, toolResultText } from "../run/actions.js";
-import {
-  resolveThinkingLevel,
-  parseThinkingLevel,
-  thinkingArgs,
-  type ThinkingLevel,
-} from "../run/thinking.js";
+import { actionDetail, finishAction, startAction } from "../run/actions.js";
+import { resolveThinkingLevel, parseThinkingLevel, type ThinkingLevel } from "../run/thinking.js";
 import type { AgentAction } from "../run/types.js";
 import { renderWorkflowBrief, type StageWorkflow } from "../run/workflow.js";
 import { NEW_TASK_PROMPT } from "./new-task-prompt.js";
@@ -18,6 +11,8 @@ import {
   acceptanceChecks,
 } from "./contract.js";
 import { ORCHESTRATOR_PROMPT, SUMMARY_PROMPT } from "./prompt.js";
+import { PiPlannerSession } from "./pi-session.js";
+import type { PlannerFactory, PlannerRequest, PlannerSession } from "./session.js";
 import type {
   ChatMessage,
   DraftCard,
@@ -28,6 +23,8 @@ import type {
   PlanMode,
   TurnStatus,
 } from "./types.js";
+
+export { toolLabel } from "./pi-session.js";
 
 /**
  * Runs the orchestrator as a subprocess and returns its plan.
@@ -128,6 +125,10 @@ export interface RunOptions {
   mode?: PlanMode;
   /** Defaults to ZELIO_HARNESS or `pi`. */
   command?: string;
+  /** A harness-neutral planner session; the command is the fallback. */
+  planner?: PlannerFactory;
+  /** The selected model for this turn, when the harness takes one. */
+  model?: string;
   timeoutMs?: number;
   /** The planner's thinking level. Defaults to high; the spec is the product. */
   thinking?: ThinkingLevel;
@@ -161,6 +162,8 @@ export interface SummaryOptions {
   /** A summary this conversation inherited, so a second handoff does not lose it. */
   priorSummary?: string | null;
   command?: string;
+  planner?: PlannerFactory;
+  model?: string;
   timeoutMs?: number;
   /** Defaults to high for the same reason the planner does. */
   thinking?: ThinkingLevel;
@@ -172,15 +175,6 @@ export interface SummaryOptions {
 /** A summary is allowed to take a while, but never as long as a planning turn. */
 export const SUMMARY_TIMEOUT_MS = 30_000;
 
-// Read-only tools only. `bash`, `edit` and `write` are absent on purpose: a
-// planner that can run commands is a planner that can "just fix it". The web
-// and explore tools come from `web.ts`, shipped as a pi extension: looking
-// something up is a read, the repo scout is a read one level down, and pi has
-// neither of its own.
-const TOOLS = "read,grep,find,ls,web_search,web_fetch,explore";
-
-/** The compiled extension beside this file; a source run (tests) has no dist. */
-const EXTENSION = new URL("./web.js", import.meta.url);
 export const MAX_CARDS = 7;
 
 /**
@@ -270,58 +264,6 @@ export const BUDGET_STEER = `You have used all of this turn's tool calls. Do not
  * one model call, not a second tour of the repo.
  */
 export const BUDGET_WRAPUP = `The turn hit its tool budget and was stopped before it wrote the block. Write the json block now, from the conversation above. Do not call a tool. Every field you did not verify goes in \`assumed\`.`;
-
-/** Long paths and queries are clipped: a status line is one line, not a paragraph. */
-const clip = (value: string, max: number): string => {
-  const text = value.replace(/\s+/g, " ").trim();
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-};
-
-/**
- * The label for one tool call, built from the tool's own name and arguments.
- * pi emits `tool_execution_start` with both, so the panel can say what is
- * happening instead of guessing at a phase. An unknown tool keeps its raw
- * name: inventing a friendlier word for it would be the bug this replaced.
- */
-export function toolLabel(tool: string, args: unknown): string {
-  const fields = (args ?? {}) as Record<string, unknown>;
-  const text = (key: string): string =>
-    typeof fields[key] === "string" ? (fields[key] as string) : "";
-
-  switch (tool) {
-    case "read": {
-      const path = text("path") || text("file_path");
-      return path ? `Reading ${clip(path, 46)}` : "Reading a file";
-    }
-    case "grep": {
-      const pattern = text("pattern") || text("query");
-      return pattern ? `Searching the repo for “${clip(pattern, 32)}”` : "Searching the repo";
-    }
-    case "find": {
-      const pattern = text("pattern");
-      return pattern ? `Finding files matching “${clip(pattern, 32)}”` : "Finding files";
-    }
-    case "ls": {
-      const path = text("path");
-      return path ? `Listing ${clip(path, 46)}` : "Listing the repo";
-    }
-    case "web_search": {
-      const query = text("query") || text("q");
-      return query ? `Searching the web for “${clip(query, 32)}”` : "Searching the web";
-    }
-    case "web_fetch": {
-      const url = text("url");
-      if (!url) return "Fetching a page";
-      try {
-        return `Fetching ${clip(new URL(url).host, 40)}`;
-      } catch {
-        return `Fetching ${clip(url, 40)}`;
-      }
-    }
-    default:
-      return clip(tool, 40);
-  }
-}
 
 export function buildPrompt(
   messages: ChatMessage[],
@@ -696,6 +638,8 @@ function buildSummaryPrompt(options: SummaryOptions): string {
 interface HarnessOptions {
   repoRoot: string;
   command: string;
+  planner?: PlannerFactory;
+  model?: string;
   timeoutMs: number;
   thinking?: ThinkingLevel;
   systemPrompt: string;
@@ -709,233 +653,160 @@ interface HarnessOptions {
   onStats?: (stats: TurnStats) => void;
 }
 
-/** One harness process, one prompt, and the text it produced. */
-async function runHarness(options: HarnessOptions): Promise<string> {
-  const spawnedAt = Date.now();
+export interface PlannerLoopOptions {
+  id?: string;
+  command?: string;
+  systemPrompt?: string;
+  prompt?: string;
+  budget?: number;
+  timeoutMs: number;
+  onStatus?: (status: TurnStatus) => void;
+  onStats?: (stats: TurnStats) => void;
+}
+
+/** One session, one prompt, and the text it produced. */
+export async function runPlannerSession(
+  session: PlannerSession,
+  options: PlannerLoopOptions,
+): Promise<string> {
+  const startedAt = Date.now();
   let firstEventMs: number | null = null;
   let toolCalls = 0;
   let toolErrors = 0;
-  const spoken = () => {
-    // The first record the process writes is the only honest answer to "is it
-    // alive yet"; the synthetic `Thinking` below is ours, not the harness's.
-    if (firstEventMs === null) firstEventMs = Date.now() - spawnedAt;
-  };
-
-  const child = spawn(
-    options.command,
-    [
-      "--mode",
-      "rpc",
-      "--no-session",
-      "--no-mcp",
-      "--no-extensions",
-      "--no-skills",
-      "--no-prompt-templates",
-      "--no-context-files",
-      "--extension",
-      EXTENSION.href,
-      "--tools",
-      TOOLS,
-      "--system-prompt",
-      options.systemPrompt,
-      ...thinkingArgs(options.thinking),
-    ],
-    { cwd: options.repoRoot, stdio: ["pipe", "pipe", "pipe"] },
-  );
-
   let text = "";
-  let stderr = "";
-  let timedOut = false;
-  /** The trace of this turn, bounded and carried on every status event. */
   let actions: AgentAction[] = [];
-
+  let actionOutput = "";
+  let timedOut = false;
+  let exitCode: number | null = null;
+  let exitStderr = "";
   /** Zero means the turn is not bounded. */
   const budget = options.budget ?? 0;
   let steered = false;
   let stopped = false;
   let wrapped = false;
 
-  /**
-   * A turn can be steered and then stopped, so the stop is what gets recorded:
-   * `hard` is the only value that means the budget did not land.
-   */
-  const capped = (): BudgetStop | null => (stopped ? "hard" : steered ? "steer" : null);
-
-  /**
-   * One command to the live process. It stays open after `agent_settled`, which
-   * is the point: the conversation still holds every tool result, so a wrap-up
-   * costs one model call and no reads.
-   */
-  const send = (record: Record<string, unknown>): void => {
-    if (child.killed) return;
-    try {
-      child.stdin.write(`${JSON.stringify(record)}\n`);
-    } catch {
-      // The process is already gone; `exit` is where that is handled.
-    }
+  const spoken = () => {
+    if (firstEventMs === null) firstEventMs = Date.now() - startedAt;
   };
-
-  // A harness that dies between commands would otherwise throw EPIPE out of a
-  // write and become an unhandled error instead of the turn it belongs to.
-  child.stdin.on("error", () => {});
-
+  const capped = (): BudgetStop | null => (stopped ? "hard" : steered ? "steer" : null);
   const stats = (): TurnStats => ({
     firstEventMs,
-    harnessMs: Date.now() - spawnedAt,
+    harnessMs: Date.now() - startedAt,
     toolCalls,
     toolErrors,
-    promptChars: options.systemPrompt.length + options.prompt.length,
+    promptChars: (options.systemPrompt?.length ?? 0) + (options.prompt?.length ?? 0),
     outputChars: text.length,
     toolBudget: budget,
     capped: capped(),
   });
-
-  // The model is between tool calls or about to make one: that gap is the only
-  // honest meaning of "thinking", and it is where every turn starts. The status
-  // carries the trace so the panel and the wizard can fold the same rows open.
   const report = (label: string, tool: string | null): void => {
     options.onStatus?.({ label, tool, actions });
   };
   report("Thinking", null);
 
-  const done = new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGKILL");
-    }, options.timeoutMs);
+  const timer = setTimeout(() => {
+    timedOut = true;
+    session.abort();
+  }, options.timeoutMs);
 
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk: string) => {
-      stderr = (stderr + chunk).slice(-4000);
-    });
+  try {
+    for await (const event of session.events) {
+      if (event.type === "text") {
+        spoken();
+        text += event.text;
+      } else if (event.type === "tool_start") {
+        spoken();
+        toolCalls += 1;
+        actionOutput = "";
+        actions = startAction(actions, {
+          tool: event.tool,
+          label: event.label,
+          detail: actionDetail(event.tool, event.args),
+        });
+        report(event.label, event.tool);
 
-    // Split on LF only. `readline` also splits on U+2028/U+2029, which are
-    // legal inside JSON strings and would corrupt long messages.
-    let buffer = "";
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      buffer += chunk;
-      let newline: number;
-      while ((newline = buffer.indexOf("\n")) !== -1) {
-        const line = buffer.slice(0, newline).replace(/\r$/, "");
-        buffer = buffer.slice(newline + 1);
-        if (!line.trim()) continue;
-
-        let record: {
-          type?: string;
-          assistantMessageEvent?: { type?: string; delta?: string };
-          toolName?: string;
-          args?: unknown;
-          result?: unknown;
-          isError?: boolean;
-        };
-        try {
-          record = JSON.parse(line) as typeof record;
-        } catch {
-          continue;
+        if (budget > 0 && !steered && toolCalls >= budget) {
+          steered = true;
+          session.steer(BUDGET_STEER);
+          report("Budget spent — writing the card", null);
+        } else if (budget > 0 && !stopped && toolCalls > budget + BUDGET_OVERTUN) {
+          stopped = true;
+          session.interrupt();
+          report("Stopping the turn", null);
         }
-
-        // Text deltas are not status. The planner narrates before it calls a
-        // tool ("I'll read that file"), so mapping prose to a label makes the
-        // line flicker Writing → Reading → Thinking within one turn.
-        if (
-          record.type === "message_update" &&
-          record.assistantMessageEvent?.type === "text_delta"
-        ) {
-          spoken();
-          text += record.assistantMessageEvent.delta ?? "";
+      } else if (event.type === "tool_output") {
+        actionOutput = (actionOutput + event.text).slice(-4000);
+      } else if (event.type === "tool_end") {
+        if (event.isError) toolErrors += 1;
+        actions = finishAction(actions, {
+          isError: event.isError,
+          output: actionOutput,
+        });
+        actionOutput = "";
+        report("Thinking", null);
+      } else if (event.type === "settled") {
+        if (stopped && !wrapped && !hasPlanBlock(text)) {
+          wrapped = true;
+          report("Writing the card", null);
+          session.prompt(BUDGET_WRAPUP);
+        } else {
+          session.close();
         }
-
-        if (record.type === "tool_execution_start" && record.toolName) {
-          spoken();
-          toolCalls += 1;
-          const label = toolLabel(record.toolName, record.args);
-          actions = startAction(actions, {
-            tool: record.toolName,
-            label,
-            detail: actionDetail(record.toolName, record.args),
-          });
-          report(label, record.toolName);
-
-          // Counted on the start of the call, not its end: the model finishes
-          // this one and reads the steer at its next step, instead of being cut
-          // off in the middle of a read.
-          if (budget > 0 && !steered && toolCalls >= budget) {
-            steered = true;
-            send({ id: "budget-steer", type: "steer", message: BUDGET_STEER });
-            report("Budget spent — writing the card", null);
-          } else if (budget > 0 && !stopped && toolCalls > budget + BUDGET_OVERTUN) {
-            // A steer is a request. Three calls past it means it was not read,
-            // and the only guarantee left is the one the process cannot ignore.
-            stopped = true;
-            send({ id: "budget-stop", type: "abort" });
-            report("Stopping the turn", null);
-          }
-        }
-
-        // The tool is done and the model is thinking about what it found.
-        if (record.type === "tool_execution_end") {
-          if (record.isError) toolErrors += 1;
-          actions = finishAction(actions, {
-            isError: Boolean(record.isError),
-            output: record.isError ? toolResultText(record.result) : "",
-          });
-          report("Thinking", null);
-        }
-
-        // `agent_end` is not the end: retries and compaction can follow.
-        if (record.type === "agent_settled") {
-          // A stopped turn may have no block yet, and the process still holds
-          // the whole conversation: one no-tool prompt is cheaper than a new
-          // turn that reads the same files again.
-          if (stopped && !wrapped && !hasPlanBlock(text)) {
-            wrapped = true;
-            report("Writing the card", null);
-            send({ id: "budget-wrapup", type: "prompt", message: BUDGET_WRAPUP });
-          } else {
-            child.stdin.end();
-          }
-        }
+      } else if (event.type === "exit") {
+        exitCode = event.code;
+        exitStderr = event.stderr;
       }
-    });
+    }
+  } finally {
+    clearTimeout(timer);
+  }
 
-    child.on("error", (error) => {
-      clearTimeout(timer);
-      reject(new OrchestratorError("harness", `${options.command}: ${error.message}`));
-    });
-
-    child.on("exit", (code) => {
-      clearTimeout(timer);
-      if (timedOut) return reject(new OrchestratorError("timeout", "the orchestrator timed out"));
-      if (code !== 0 && !text.trim()) {
-        const tail = stderr.trim().split("\n").slice(-3).join(" ");
-        return reject(
-          new OrchestratorError("harness", `${options.command} exited ${code}: ${tail}`),
-        );
-      }
-      resolve();
-    });
-
-    child.stdin.write(
-      JSON.stringify({
-        id: options.id,
-        type: "prompt",
-        message: options.prompt,
-        ...(options.images && options.images.length > 0 ? { images: options.images } : {}),
-      }) + "\n",
+  if (timedOut) throw new OrchestratorError("timeout", "the orchestrator timed out");
+  if (exitCode !== 0 && !text.trim()) {
+    const tail = exitStderr.trim().split("\n").slice(-3).join(" ");
+    const command = options.command ?? "pi";
+    throw new OrchestratorError(
+      "harness",
+      command + " exited " + (exitCode ?? "without a code") + (tail ? ": " + tail : ""),
     );
-  });
-
-  await done;
+  }
   options.onStats?.(stats());
   return text;
 }
 
+/** Keep the pi factory as the fallback for tests and custom pi-compatible commands. */
+async function runHarness(options: HarnessOptions): Promise<string> {
+  const request: PlannerRequest = {
+    cwd: options.repoRoot,
+    systemPrompt: options.systemPrompt,
+    prompt: options.prompt,
+    id: options.id,
+    model: options.model,
+    thinking: options.thinking,
+    images: options.images,
+    timeoutMs: options.timeoutMs,
+  };
+  const session = options.planner
+    ? options.planner(request)
+    : new PiPlannerSession({ ...request, command: options.command });
+  return runPlannerSession(session, {
+    id: options.id,
+    command: options.command,
+    systemPrompt: options.systemPrompt,
+    prompt: options.prompt,
+    budget: options.budget,
+    timeoutMs: options.timeoutMs,
+    onStatus: options.onStatus,
+    onStats: options.onStats,
+  });
+}
 /** The dedicated compression pass, isolated from planning so it can fail safely. */
 export async function summarizeConversation(options: SummaryOptions): Promise<string> {
   const text = await runHarness({
     repoRoot: options.repoRoot,
     command: options.command ?? process.env.ZELIO_HARNESS ?? "pi",
+    planner: options.planner,
+    model: options.model,
     timeoutMs: options.timeoutMs ?? SUMMARY_TIMEOUT_MS,
     thinking:
       options.thinking ??
@@ -957,6 +828,8 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
   const text = await runHarness({
     repoRoot: options.repoRoot,
     command: options.command ?? process.env.ZELIO_HARNESS ?? "pi",
+    planner: options.planner,
+    model: options.model,
     timeoutMs: options.timeoutMs ?? 240_000,
     thinking:
       options.thinking ??
