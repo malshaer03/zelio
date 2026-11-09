@@ -130,11 +130,13 @@ export function readUsage(
  */
 export class PiRpcRuntime implements AgentRuntime {
   private readonly command: string;
+  private readonly fixedCommand: string | undefined;
   private readonly timeoutMs: number;
   private readonly fallbackThinking: ThinkingLevel;
 
   constructor(options: PiRpcOptions = {}) {
     this.command = options.command ?? process.env.ZELIO_HARNESS ?? "pi";
+    this.fixedCommand = options.command?.trim() || undefined;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.fallbackThinking =
       options.thinking ??
@@ -145,7 +147,7 @@ export class PiRpcRuntime implements AgentRuntime {
     const thinking = options.thinking ?? this.fallbackThinking;
     // A profile may name its own harness; an empty value means the server's
     // default (ZELIO_HARNESS, then `pi`).
-    const command = options.command?.trim() || this.command;
+    const command = this.fixedCommand || options.command?.trim() || this.command;
     // A session is how a run outlives the process that was running it: the
     // board opens the same id again after a restart, so the agent keeps its
     // conversation instead of being briefed a second time. `--no-session` is

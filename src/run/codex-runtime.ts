@@ -1,0 +1,413 @@
+import { CodexClient, type CodexNotification } from "./codex-client.js";
+import { CODING_AGENT_PROMPT } from "./prompt.js";
+import type { ThinkingLevel } from "./thinking.js";
+import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "./types.js";
+
+const DEFAULT_TIMEOUT_MS = 30 * 60_000;
+const KILL_GRACE_MS = 2_000;
+
+const CODEX_TOOLS_NOTE = `## Codex tools
+Use the tools available in this Codex session. When a named read, search, or edit tool is not available, use the shell or Codex's patch tool instead. References to Pi-specific tools or batching apply only when those tools are available; they do not prevent you from inspecting, editing, verifying, and reporting this ticket.`;
+
+interface CodexRuntimeOptions {
+  command?: string;
+  timeoutMs?: number;
+}
+
+interface Item {
+  id?: string;
+  type?: string;
+  command?: string;
+  changes?: { path?: string }[];
+  query?: string;
+  tool?: string;
+  arguments?: unknown;
+  text?: string;
+  status?: string;
+  exitCode?: number | null;
+  aggregatedOutput?: string | null;
+  error?: { message?: string } | string | null;
+}
+
+interface TokenBreakdown {
+  inputTokens?: number;
+  cachedInputTokens?: number;
+  cacheWriteInputTokens?: number;
+  outputTokens?: number;
+}
+
+const clip = (value: string, max: number): string => {
+  const text = value.replace(/\s+/g, " ").trim();
+  return text.length > max ? text.slice(0, max - 1) + "…" : text;
+};
+
+function effort(level: ThinkingLevel | undefined): string | undefined {
+  if (!level) return undefined;
+  if (level === "off" || level === "minimal" || level === "low") return "low";
+  return level;
+}
+
+function labelFor(item: Item): string {
+  switch (item.type) {
+    case "commandExecution":
+      return item.command ? "Running " + clip(item.command, 44) : "Running a command";
+    case "fileChange": {
+      const path = item.changes?.find((change) => change.path)?.path;
+      return path ? "Editing " + clip(path, 46) : "Editing files";
+    }
+    case "webSearch":
+      return item.query
+        ? "Searching the web for “" + clip(item.query, 32) + "”"
+        : "Searching the web";
+    case "mcpToolCall":
+      return item.tool ? "Using " + clip(item.tool, 40) : "Using a tool";
+    default:
+      return item.type ? clip(item.type, 40) : "Working";
+  }
+}
+
+function toolName(item: Item): string {
+  if (item.type === "commandExecution") return "bash";
+  if (item.type === "fileChange") return "edit";
+  if (item.type === "webSearch") return "web_search";
+  return item.tool ?? item.type ?? "tool";
+}
+
+function toolArgs(item: Item): unknown {
+  if (item.type === "commandExecution") return { command: item.command ?? "" };
+  if (item.type === "fileChange") {
+    return { path: item.changes?.find((change) => change.path)?.path ?? "" };
+  }
+  if (item.type === "webSearch") return { query: item.query ?? "" };
+  if (item.type === "mcpToolCall") return item.arguments ?? {};
+  return {};
+}
+
+function isToolItem(item: Item): boolean {
+  return (
+    item.type === "commandExecution" ||
+    item.type === "fileChange" ||
+    item.type === "webSearch" ||
+    item.type === "mcpToolCall"
+  );
+}
+
+class EventQueue {
+  private readonly items: AgentEvent[] = [];
+  private wake: (() => void) | undefined;
+  private done = false;
+
+  readonly events: AsyncIterable<AgentEvent> = this.iterate();
+
+  push(event: AgentEvent): void {
+    this.items.push(event);
+    const wake = this.wake;
+    this.wake = undefined;
+    wake?.();
+  }
+
+  finish(): void {
+    this.done = true;
+    const wake = this.wake;
+    this.wake = undefined;
+    wake?.();
+  }
+
+  private async *iterate(): AsyncGenerator<AgentEvent> {
+    for (;;) {
+      if (this.items.length === 0) {
+        if (this.done) return;
+        // oxlint-disable-next-line no-await-in-loop
+        await new Promise<void>((resolve) => {
+          this.wake = resolve;
+        });
+      }
+      const event = this.items.shift();
+      if (!event) continue;
+      yield event;
+      if (event.type === "exit") return;
+    }
+  }
+}
+
+/**
+ * Codex over app-server. One process per ticket run, one thread, one turn; the
+ * board sees the same normalized events as pi.
+ */
+export class CodexRuntime implements AgentRuntime {
+  private readonly command: string;
+  private readonly fixedCommand: string | undefined;
+  private readonly timeoutMs: number;
+
+  constructor(options: CodexRuntimeOptions = {}) {
+    this.command = options.command?.trim() || process.env.ZELIO_HARNESS?.trim() || "codex";
+    this.fixedCommand = options.command?.trim() || undefined;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  }
+
+  sessionIdFromHarness(): boolean {
+    return true;
+  }
+
+  spawn(cwd: string, prompt: string, options: AgentSpawnOptions = {}): AgentRun {
+    const queue = new EventQueue();
+    const client = new CodexClient(
+      this.fixedCommand || options.command?.trim() || this.command,
+      cwd,
+      options.env ? { ...process.env, ...options.env } : process.env,
+    );
+    let threadId: string | null = options.sessionId?.trim() || null;
+    let turnId: string | null = null;
+    let aborted = false;
+    let finished = false;
+    let timedOut = false;
+    let usage: { input: number; output: number } | null = null;
+    let killTimer: NodeJS.Timeout | undefined;
+    const textDeltas = new Set<string>();
+
+    const finish = (event: AgentEvent): void => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      queue.push(event);
+      queue.finish();
+    };
+
+    const clearKillTimer = (): void => {
+      clearTimeout(killTimer);
+      killTimer = undefined;
+    };
+
+    const stopProcess = (): void => {
+      client.close();
+      killTimer = setTimeout(() => client.kill(), KILL_GRACE_MS);
+    };
+
+    const abortedExit = (): void => {
+      if (threadId && turnId) {
+        void client.request("turn/interrupt", { threadId, turnId }).catch(() => {});
+      }
+      stopProcess();
+      finish({ type: "exit", code: null, stderr: "", timedOut, spawnError: false });
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      aborted = true;
+      abortedExit();
+    }, this.timeoutMs);
+
+    const run = async (): Promise<void> => {
+      try {
+        await client.initialize();
+        const instructions = `${options.systemPrompt ?? CODING_AGENT_PROMPT}\n\n${CODEX_TOOLS_NOTE}`;
+        const sandbox = options.readOnly ? "read-only" : "danger-full-access";
+        const thread = (
+          threadId
+            ? await client.request("thread/resume", {
+                threadId,
+                cwd,
+                developerInstructions: instructions,
+                model: options.model?.trim() || undefined,
+                sandbox,
+                approvalPolicy: "never",
+              })
+            : await client.request("thread/start", {
+                ephemeral: false,
+                cwd,
+                developerInstructions: instructions,
+                model: options.model?.trim() || undefined,
+                sandbox,
+                approvalPolicy: "never",
+              })
+        ) as { thread?: { id?: string } };
+
+        threadId = thread.thread?.id ?? threadId;
+        if (!threadId) throw new Error("Codex did not return a thread id");
+        queue.push({ type: "session", id: threadId });
+
+        const started = (await client.request("turn/start", {
+          threadId,
+          input: [{ type: "text", text: prompt }],
+          model: options.model?.trim() || undefined,
+          effort: effort(options.thinking),
+          sandboxPolicy: options.readOnly
+            ? { type: "readOnly", networkAccess: true }
+            : { type: "dangerFullAccess" },
+        })) as { turn?: { id?: string } };
+        turnId = started.turn?.id ?? null;
+
+        for await (const notification of client.events) {
+          if (notification.method === "__exit") {
+            clearKillTimer();
+            const exit = notification.params as {
+              code: number | null;
+              stderr: string;
+              spawnError?: boolean;
+            };
+            finish({
+              type: "exit",
+              code: exit.code,
+              stderr: exit.stderr,
+              timedOut,
+              spawnError: exit.spawnError,
+            });
+            return;
+          }
+          if (notification.method === "turn/completed") {
+            const params = notification.params as {
+              turn?: { status?: string; error?: { message?: string } | null };
+            };
+            const status = params.turn?.status;
+            if (status === "completed") {
+              if (usage) {
+                queue.push({
+                  type: "usage",
+                  input: usage.input,
+                  output: usage.output,
+                  cost: null,
+                });
+              }
+              queue.push({ type: "settled" });
+              stopProcess();
+            } else if (status === "interrupted") {
+              stopProcess();
+              finish({ type: "exit", code: null, stderr: "", timedOut: false });
+            } else {
+              stopProcess();
+              finish({
+                type: "exit",
+                code: 1,
+                stderr: params.turn?.error?.message ?? "Codex turn failed",
+                timedOut: false,
+              });
+            }
+            continue;
+          }
+          this.handle(notification, {
+            queue,
+            textDeltas,
+            setUsage: (next) => {
+              usage = next;
+            },
+            finish,
+            stopProcess,
+          });
+        }
+      } catch (error) {
+        stopProcess();
+        finish({
+          type: "exit",
+          code: null,
+          stderr: error instanceof Error ? error.message : "Codex failed to start",
+          timedOut,
+          spawnError: true,
+        });
+      }
+    };
+
+    void run();
+
+    return {
+      events: queue.events,
+      get aborted() {
+        return aborted;
+      },
+      abort: () => {
+        if (finished || aborted) return;
+        aborted = true;
+        abortedExit();
+      },
+    };
+  }
+
+  private handle(
+    notification: CodexNotification,
+    context: {
+      queue: EventQueue;
+      textDeltas: Set<string>;
+      setUsage: (usage: { input: number; output: number } | null) => void;
+      finish: (event: AgentEvent) => void;
+      stopProcess: () => void;
+    },
+  ): void {
+    if (notification.method === "error") {
+      const params = notification.params as { error?: { message?: string }; willRetry?: boolean };
+      if (params.willRetry) return;
+      context.stopProcess();
+      context.finish({
+        type: "exit",
+        code: 1,
+        stderr: params.error?.message ?? "Codex reported an error",
+        timedOut: false,
+      });
+      return;
+    }
+
+    if (notification.method === "item/started" || notification.method === "item/completed") {
+      const item = (notification.params as { item?: Item }).item;
+      if (!item) return;
+
+      if (notification.method === "item/started" && isToolItem(item)) {
+        context.queue.push({
+          type: "tool_start",
+          tool: toolName(item),
+          args: toolArgs(item),
+          label: labelFor(item),
+        });
+        return;
+      }
+
+      if (notification.method === "item/completed" && isToolItem(item)) {
+        const failed =
+          item.status === "failed" ||
+          (typeof item.exitCode === "number" && item.exitCode !== 0) ||
+          Boolean(item.error);
+        const output =
+          typeof item.aggregatedOutput === "string"
+            ? item.aggregatedOutput
+            : typeof item.error === "string"
+              ? item.error
+              : (item.error?.message ?? "");
+        if (failed && output) {
+          context.queue.push({ type: "tool_output", tool: toolName(item), text: output });
+        }
+        context.queue.push({
+          type: "tool_end",
+          tool: toolName(item),
+          isError: failed,
+        });
+        return;
+      }
+
+      if (item.type === "agentMessage" && item.id && item.text) {
+        if (!context.textDeltas.has(item.id)) context.queue.push({ type: "text", text: item.text });
+      }
+      return;
+    }
+
+    if (notification.method === "item/agentMessage/delta") {
+      const params = notification.params as { itemId?: string; delta?: string };
+      if (params.itemId) context.textDeltas.add(params.itemId);
+      if (params.delta) context.queue.push({ type: "text", text: params.delta });
+      return;
+    }
+
+    if (notification.method === "thread/tokenUsage/updated") {
+      const params = notification.params as {
+        tokenUsage?: { last?: TokenBreakdown };
+      };
+      const last = params.tokenUsage?.last;
+      if (last) {
+        context.setUsage({
+          input:
+            (last.inputTokens ?? 0) +
+            (last.cachedInputTokens ?? 0) +
+            (last.cacheWriteInputTokens ?? 0),
+          output: last.outputTokens ?? 0,
+        });
+      }
+      return;
+    }
+  }
+}
