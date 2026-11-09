@@ -381,6 +381,25 @@ export function TicketPanel({
   );
   const [diffOpen, setDiffOpen] = useState(false);
   const [diffPath, setDiffPath] = useState<string | null>(null);
+  const [copyMessage, setCopyMessage] = useState("");
+  const markdown = `# ${ticket.title}\n\n${[
+    ["Goal", ticket.goal],
+    ["Context", ticket.context?.join("\n")],
+    ["Out of scope", ticket.out_of_scope],
+    ["Acceptance", ticket.acceptance],
+    ["Likely files", ticket.likely_files.join("\n")],
+  ]
+    .filter(([, value]) => value?.trim())
+    .map(([label, value]) => `## ${label}\n\n${value}`)
+    .join("\n\n")}`;
+  const copyMarkdown = async () => {
+    try {
+      await navigator.clipboard.writeText(markdown);
+      setCopyMessage("Markdown copied");
+    } catch {
+      setCopyMessage("Could not access clipboard. Copy the Markdown below.");
+    }
+  };
   const openDiff = (path?: string) => {
     if (!diff || diff.files.length === 0) return;
     setDiffPath(path ?? diff.files[0]?.path ?? null);
@@ -413,6 +432,13 @@ export function TicketPanel({
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <button
             type="button"
+            onClick={copyMarkdown}
+            className="rounded-lg px-2 py-1 text-xs text-ink-soft hover:bg-muted"
+          >
+            Copy as Markdown
+          </button>
+          <button
+            type="button"
             onClick={onClose}
             aria-label="Close ticket panel"
             className="grid size-8 place-items-center rounded-lg text-ink-faint hover:bg-muted hover:text-ink"
@@ -421,6 +447,22 @@ export function TicketPanel({
           </button>
         </div>
       </header>
+      {copyMessage && (
+        <div
+          role={copyMessage === "Markdown copied" ? "status" : "alert"}
+          className="border-b border-line px-4 py-2 text-sm text-ink-soft"
+        >
+          {copyMessage}
+          {copyMessage !== "Markdown copied" && (
+            <textarea
+              aria-label="Markdown for manual copying"
+              readOnly
+              value={markdown}
+              className="mt-2 block min-h-32 w-full rounded border border-line bg-surface p-2 font-mono text-xs"
+            />
+          )}
+        </div>
+      )}
 
       {onMove ? (
         <div className="flex items-center gap-2 overflow-x-auto border-b border-line px-4 py-2 sm:hidden">
