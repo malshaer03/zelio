@@ -448,7 +448,7 @@ export function TicketPanel({
         {ticket.title}
       </h1>
 
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
         <main className={cn("min-w-0 flex-1", diffOpen ? "overflow-hidden" : "overflow-y-auto")}>
           {diffOpen && diff ? (
             <DiffView diff={diff} initialPath={diffPath} onBack={() => setDiffOpen(false)} />
@@ -536,7 +536,7 @@ function Overview({
   );
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-5 py-6 sm:px-8 sm:py-7">
+    <div className="mx-auto w-full max-w-5xl px-4 py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-8 sm:py-7">
       <h2 className="max-w-3xl text-[24px] leading-[1.2] font-semibold tracking-[-0.02em] text-ink">
         {ticket.title}
       </h2>
@@ -1260,7 +1260,12 @@ function TicketRail({
   };
 
   return (
-    <aside className="flex min-h-0 shrink-0 border-l border-line bg-sunken">
+    <aside
+      className={cn(
+        "flex min-h-0 shrink-0 border-l border-line bg-sunken",
+        open && "absolute inset-0 z-10 sm:static",
+      )}
+    >
       <div className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-line bg-surface py-3">
         <RailButton
           label="Comments"
@@ -1291,7 +1296,7 @@ function TicketRail({
       </div>
 
       {open && (
-        <section className="flex w-[330px] min-w-0 flex-col">
+        <section className="flex min-w-0 flex-1 flex-col sm:w-[330px] sm:flex-none">
           <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4">
             <h3 className="text-[12px] font-semibold text-ink">{title}</h3>
             {rail === "comments" && conversationCount > 0 && (

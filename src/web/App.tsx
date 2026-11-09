@@ -31,6 +31,7 @@ import type { Dictation } from "./lib/voice";
 import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
 import { MobileNav } from "./components/mobile-nav";
+import { MobileTickets } from "./components/mobile-tickets";
 import { NewTaskDialog, type TaskTurn } from "./components/new-task";
 import { OfflineBanner } from "./components/offline-banner";
 import { PairGate } from "./components/pair-gate";
@@ -675,7 +676,16 @@ export function App() {
                * hidden behind the panel while you are reading a ticket.
                */}
               <div className="flex min-h-0 flex-1 overflow-hidden">
-                <main className="board-columns flex min-h-0 min-w-0 flex-1 items-start gap-5 overflow-auto p-6">
+                <MobileTickets
+                  tickets={tickets}
+                  profiles={profiles}
+                  runs={runStatuses}
+                  records={runRecords}
+                  costs={runCosts}
+                  onSelect={openTicket}
+                  onSearch={() => setSearchOpen(true)}
+                />
+                <main className="board-columns hidden min-h-0 min-w-0 flex-1 items-start gap-5 overflow-auto p-6 md:flex">
                   {byColumn.map(({ column, cards, incoming }) => (
                     <Column
                       key={column.id}
