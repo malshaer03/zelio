@@ -16,6 +16,7 @@ const ticket: Ticket = {
   attachments: [],
   state: "done",
   profile: "developer",
+  thinking: "high",
   blocker_kind: null,
   blocker_reason: null,
   blocker_unblock: null,
@@ -129,9 +130,48 @@ describe("ticket brief on the board route", () => {
     expect(container.textContent).toContain("developer");
     expect(container.querySelector('[data-ticket-branch="docs/ticket-render"]')).not.toBeNull();
     expect(container.textContent).not.toContain("zelio/T-122");
-    expect(container.querySelector('[data-run-status="done"]')).not.toBeNull();
+    expect(container.querySelector('[data-run-status="done"]')).toBeNull();
+    expect(container.querySelector('[data-ticket-status="done"]')).not.toBeNull();
+    expect(container.querySelector('[data-thinking-level="high"]')).not.toBeNull();
     expect(container.querySelector('[data-ticket-cost="0.06"]')).not.toBeNull();
     expect(container.textContent).toContain("$0.06");
+  });
+
+  it("reaches mobile Home, Inbox, More pages and search through the bottom navigation", async () => {
+    await act(async () => {
+      root.render(createElement(App));
+    });
+    await vi.waitFor(
+      () => expect(container.querySelector('[aria-label="Primary"]')).not.toBeNull(),
+      { timeout: 15_000 },
+    );
+    const click = (label: string) =>
+      act(() => {
+        container
+          .querySelector<HTMLButtonElement>(
+            `nav[aria-label="Primary"] button[aria-label="${label}"]`,
+          )
+          ?.click();
+      });
+    click("More");
+    expect(container.querySelector('main[aria-label="More"]')?.textContent).toContain("Workflows");
+    expect(container.querySelector('main[aria-label="More"]')?.textContent).toContain("Settings");
+    click("Inbox");
+    expect(
+      container.querySelector('[aria-label="Notifications"][role="region"]')?.textContent,
+    ).toContain("Nothing moved yet");
+    click("Home");
+    expect(container.querySelector('main[aria-label="Home"]')?.textContent).toContain(
+      "Your board at a glance",
+    );
+    act(() =>
+      container
+        .querySelector<HTMLButtonElement>(
+          'main[aria-label="Home"] button[aria-label="Search tickets"]',
+        )
+        ?.click(),
+    );
+    expect(document.querySelector('[role="dialog"][aria-label="Search tickets"]')).not.toBeNull();
   });
 
   it("prints the same recorded branch in the drawer App opens", async () => {

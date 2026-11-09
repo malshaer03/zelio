@@ -13,7 +13,7 @@ import type { LucideIcon } from "lucide-react";
 import type { Page } from "../lib/pages";
 import { cn } from "../lib/utils";
 
-const NAV: { id: Page; label: string; icon: LucideIcon }[] = [
+export const NAV: { id: Page; label: string; icon: LucideIcon }[] = [
   { id: "board", label: "Board", icon: LayoutDashboard },
   { id: "workflows", label: "Workflows", icon: NotebookPen },
   { id: "insights", label: "Insights", icon: ChartNoAxesColumnIncreasing },

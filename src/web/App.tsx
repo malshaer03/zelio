@@ -31,6 +31,8 @@ import type { Dictation } from "./lib/voice";
 import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
 import { MobileNav } from "./components/mobile-nav";
+import { MobileHome, MobileMore } from "./components/mobile-pages";
+import { NotificationBell } from "./components/notification-bell";
 import { MobileTickets } from "./components/mobile-tickets";
 import { NewTaskDialog, type TaskTurn } from "./components/new-task";
 import { OfflineBanner } from "./components/offline-banner";
@@ -752,6 +754,35 @@ export function App() {
             </>
           )}
 
+          {page === "home" && (
+            <MobileHome
+              tickets={tickets}
+              onNavigate={navigate}
+              onSearch={() => setSearchOpen(true)}
+            />
+          )}
+          {page === "more" && <MobileMore onNavigate={navigate} />}
+          {page === "inbox" && (
+            <NotificationBell
+              inline
+              connected={connected}
+              items={notifications.items}
+              unread={notifications.unread}
+              permission={notifications.permission}
+              canPush={remote}
+              push={notifications.push}
+              pushUnavailable={notifications.pushUnavailable}
+              iosInstallRequired={notifications.iosInstallRequired}
+              onMarkAllRead={notifications.markAllRead}
+              onClear={notifications.clear}
+              onEnable={() => void notifications.enableWebNotifications()}
+              onEnablePush={() => void notifications.enablePush()}
+              onDisablePush={() => void notifications.disablePush()}
+              onTestPush={() => void notifications.sendTestPush()}
+              onSelect={openTicket}
+            />
+          )}
+
           {page === "workflows" && (
             <WorkflowsPage
               workflows={workflows}
@@ -779,7 +810,7 @@ export function App() {
           )}
         </div>
 
-        <MobileNav page={page} onNavigate={navigate} onSearch={() => setSearchOpen(true)} />
+        <MobileNav page={page} onNavigate={navigate} unread={notifications.unread} />
 
         {pairOpen && <PairPhoneDialog api={api} onClose={() => setPairOpen(false)} />}
 

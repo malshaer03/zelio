@@ -1,4 +1,7 @@
 export type Page =
+  | "home"
+  | "inbox"
+  | "more"
   | "board"
   | "workflows"
   | "insights"
@@ -8,6 +11,9 @@ export type Page =
   | "settings";
 
 export const PAGES: readonly Page[] = [
+  "home",
+  "inbox",
+  "more",
   "board",
   "workflows",
   "insights",

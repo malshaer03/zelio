@@ -39,6 +39,25 @@ const RUN_LABELS: Record<RunStatus["phase"], string> = {
   stalled: "Run stalled",
 };
 
+const STATE_COLORS: Record<State, string> = {
+  proposed: "bg-muted text-ink-soft",
+  todo: "bg-brand-soft text-brand-soft-ink",
+  queued: "bg-brand-soft text-brand-soft-ink",
+  in_progress: "bg-brand-soft text-brand-soft-ink",
+  blocked: "bg-danger-soft text-danger-ink",
+  review: "bg-warning-soft text-warning-ink",
+  done: "bg-success-soft text-success-ink",
+  cancelled: "bg-muted text-ink-soft",
+};
+
+function thinkingColor(level: string): string {
+  if (level === "high" || level === "xhigh" || level === "max")
+    return "bg-danger-soft text-danger-ink";
+  if (level === "medium") return "bg-warning-soft text-warning-ink";
+  if (level === "low" || level === "minimal") return "bg-success-soft text-success-ink";
+  return "bg-muted text-ink-soft";
+}
+
 function relativeTime(iso: string): string {
   const time = Date.parse(iso);
   if (!Number.isFinite(time)) return "Unknown";
@@ -81,7 +100,7 @@ export function TicketCard({
   return (
     <Card
       className={cn(
-        "group cursor-pointer p-4 transition-shadow focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
+        "group cursor-pointer p-3 transition-shadow focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
         isDraft && "card-draft",
         !isDraft && "hover:card-surface-hover",
       )}
@@ -96,7 +115,33 @@ export function TicketCard({
       }}
       aria-label={`Open ${ticket.id} timeline`}
     >
-      <p className="text-[12px] font-medium text-ink-faint">{ticket.id}</p>
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <p className="text-[12px] font-medium text-ink-faint">{ticket.id}</p>
+        <div className="ml-auto flex flex-wrap justify-end gap-1.5">
+          <span
+            className={cn(
+              "rounded-md px-2 py-1 text-[11.5px] font-medium",
+              STATE_COLORS[ticket.state],
+            )}
+            data-ticket-status={ticket.state}
+          >
+            {STATE_LABELS[ticket.state]}
+          </span>
+          {thinking && (
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium",
+                thinkingColor(thinking),
+              )}
+              title="Thinking level"
+              data-thinking-level={thinking}
+            >
+              <Brain className="size-3.5 shrink-0" aria-hidden="true" />
+              {thinking}
+            </span>
+          )}
+        </div>
+      </div>
       <h3 className="mt-1 text-[16.5px] leading-snug font-semibold tracking-[-0.01em] break-words text-ink">
         {ticket.title}
       </h3>
@@ -104,32 +149,21 @@ export function TicketCard({
         <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-ink-soft">{ticket.goal}</p>
       )}
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <span className={chip} data-ticket-status={ticket.state}>
-          {STATE_LABELS[ticket.state]}
-        </span>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
         {ticket.profile && (
           <span className={chip} data-ticket-assignee={ticket.profile}>
             <Bot className="size-3.5 shrink-0" aria-hidden="true" />
             {ticket.profile}
           </span>
         )}
-        {phase && (
+        {phase && phase !== "done" && (
           <span className={chip} data-run-status={phase}>
             {RUN_LABELS[phase]}
           </span>
         )}
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
         {agentProfile?.model && (
           <span className={chip} title="Model">
             {agentProfile.model}
-          </span>
-        )}
-        {thinking && (
-          <span className={chip} title="Thinking level">
-            <Brain className="size-3.5 shrink-0" aria-hidden="true" />
-            {thinking}
           </span>
         )}
         {cost !== null && (
@@ -190,7 +224,7 @@ export function TicketCard({
         </p>
       )}
 
-      <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line pt-3 text-[11.5px] text-ink-faint">
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2 text-[11.5px] text-ink-faint">
         <span className="inline-flex items-center gap-1.5" title={ticket.updated_at}>
           <Clock className="size-3.5" aria-hidden="true" />
           Updated {relativeTime(ticket.updated_at)}

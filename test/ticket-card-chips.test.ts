@@ -79,8 +79,8 @@ describe("the ticket card brief", () => {
 
     expect(html).toContain('data-ticket-pr="122"');
     expect(html).toContain("PR #122");
-    expect(html).toContain('data-run-status="done"');
-    expect(html).toContain("Run complete");
+    expect(html).not.toContain('data-run-status="done"');
+    expect(html).not.toContain("Run complete");
     expect(html).toContain('data-ticket-assignee="developer"');
     expect(html).toContain("developer</span>");
     expect(html).toContain('data-ticket-branch="fix/stop-mobile-zoom"');
@@ -98,6 +98,10 @@ describe("the ticket card brief", () => {
     });
     expect(html.indexOf("T-1")).toBeLessThan(html.indexOf("Add a settings rail tab"));
     expect(html).toContain('data-ticket-status="todo"');
+    expect(html).toContain('data-thinking-level="high"');
+    expect(html.indexOf('data-thinking-level="high"')).toBeLessThan(
+      html.indexOf("Add a settings rail tab"),
+    );
     expect(html).toContain("high</span>");
     expect(html).toContain("Updated ");
     expect(html).toContain("PR #42");
@@ -130,7 +134,7 @@ describe("the ticket card brief", () => {
     );
 
     expect(html).toContain("PR #9");
-    expect(html).toContain('data-run-status="done"');
+    expect(html).not.toContain('data-run-status="done"');
     expect(html).toContain('data-ticket-branch="docs/ticket-render"');
     expect(html).not.toContain("zelio/T-1");
     expect(html).toContain('data-ticket-cost="0.42"');
@@ -161,6 +165,12 @@ describe("the ticket card brief", () => {
 });
 
 describe("what the card still says", () => {
+  it("retains actionable failed run status", () => {
+    expect(card({ state: "review" }, live({ phase: "failed" }))).toContain(
+      'data-run-status="failed"',
+    );
+  });
+
   it("keeps a blocked ticket's reason line", () => {
     const needsHuman = card({
       state: "blocked",

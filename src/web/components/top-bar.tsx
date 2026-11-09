@@ -59,7 +59,9 @@ export function TopBar({
 
         <span className="hidden h-6 w-px bg-line sm:block" />
 
-        <NotificationBell connected={connected} {...notifications} />
+        <span className="hidden md:block">
+          <NotificationBell connected={connected} {...notifications} />
+        </span>
       </div>
     </header>
   );
