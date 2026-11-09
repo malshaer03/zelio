@@ -1144,16 +1144,17 @@ export function createApp({
     if (c.req.header("if-none-match") === etag) {
       return c.body(null, 304, { ETag: etag, "Cache-Control": "no-store" });
     }
+    const commentCounts = db.ticketCommentCounts();
     return c.json(
       {
         rev,
-        tickets: db
-          .listTickets()
-          .map((ticket) =>
-            ticket.state === "review" && ticket.pr_url
-              ? { ...ticket, mergeability: mergeWatcher.getMergeability(ticket.id) }
-              : ticket,
-          ),
+        tickets: db.listTickets().map((ticket) => ({
+          ...ticket,
+          comment_count: commentCounts[ticket.id] ?? 0,
+          ...(ticket.state === "review" && ticket.pr_url
+            ? { mergeability: mergeWatcher.getMergeability(ticket.id) }
+            : {}),
+        })),
         // Off the board, but still readable: ⌘K searches these and opens one
         // in the same read-only drawer.
         archived: db.listArchivedTickets(),

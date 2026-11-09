@@ -685,6 +685,7 @@ export function App() {
                       runStatuses={runStatuses}
                       runRecords={runRecords}
                       runCosts={runCosts}
+                      profiles={profiles}
                       comments={comments}
                       onSelect={openTicket}
                       onNewTask={() => setNewTaskOpen(true)}

@@ -93,6 +93,8 @@ export interface Ticket {
   branch?: string | null;
   /** When Complete took the card off the board, or null while it is still shown. */
   archived_at?: string | null;
+  /** Included in board snapshots; absent on ticket detail responses. */
+  comment_count?: number;
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;

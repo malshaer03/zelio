@@ -775,6 +775,14 @@ export class ZelioDb {
     this.db.prepare("DELETE FROM idempotency_keys WHERE created_at < ?").run(before);
   }
 
+  /** Comment counts for board cards, including tickets whose timeline is unopened. */
+  ticketCommentCounts(): Record<string, number> {
+    const rows = this.db
+      .prepare("SELECT ticket_id, count(*) AS count FROM comments GROUP BY ticket_id")
+      .all() as { ticket_id: string; count: number }[];
+    return Object.fromEntries(rows.map((row) => [row.ticket_id, row.count]));
+  }
+
   listTickets(): Ticket[] {
     const rows = this.db
       .prepare("SELECT * FROM tickets WHERE archived_at IS NULL ORDER BY created_at ASC, id ASC")

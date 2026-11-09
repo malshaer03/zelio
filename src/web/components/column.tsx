@@ -130,6 +130,7 @@ export function Column({
   runStatuses,
   runRecords,
   runCosts,
+  profiles,
   onSelect,
   onNewTask,
   onMove,
@@ -147,7 +148,8 @@ export function Column({
   runRecords?: Record<string, AgentRunRecord | null>;
   /** Aggregate spend per ticket, displayed in the card footer when reported. */
   runCosts?: Record<string, number>;
-  /** The board's typed timelines, kept in the column's contract though no card reads them. */
+  profiles?: import("../lib/api").AgentProfile[];
+  /** The board's typed timelines. */
   comments: Record<string, Comment[]>;
   onSelect: (ticketId: string) => void;
   onNewTask: () => void;
@@ -217,6 +219,7 @@ export function Column({
               run={runStatuses[ticket.id]}
               runRecord={runRecords?.[ticket.id]}
               runCost={runCosts?.[ticket.id]}
+              agentProfile={profiles?.find((profile) => profile.name === ticket.profile)}
               onOpen={() => onSelect(ticket.id)}
               onMove={(to) => onMove(ticket.id, to)}
             />

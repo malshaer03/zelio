@@ -1,7 +1,17 @@
-import { Coins, Eye, GitBranch, GitPullRequest } from "lucide-react";
+import {
+  Bot,
+  Brain,
+  Clock,
+  Coins,
+  Eye,
+  GitBranch,
+  GitPullRequest,
+  MessageSquare,
+} from "lucide-react";
 
 import {
   checkSpecGaps,
+  type AgentProfile,
   type AgentRunRecord,
   type RunStatus,
   type State,
@@ -11,6 +21,16 @@ import { cn, formatRunCost } from "../lib/utils";
 import { RunActivity } from "./run-activity";
 import { Card } from "./ui/card";
 
+const STATE_LABELS: Record<State, string> = {
+  proposed: "Draft",
+  todo: "To do",
+  queued: "Queued",
+  in_progress: "In progress",
+  blocked: "Blocked",
+  review: "In review",
+  done: "Done",
+  cancelled: "Cancelled",
+};
 const RUN_LABELS: Record<RunStatus["phase"], string> = {
   running: "Run in progress",
   done: "Run complete",
@@ -19,25 +39,14 @@ const RUN_LABELS: Record<RunStatus["phase"], string> = {
   stalled: "Run stalled",
 };
 
-const RUN_TONES: Record<RunStatus["phase"], string> = {
-  running: "bg-info-soft text-info-ink",
-  done: "bg-success-soft text-success-ink",
-  failed: "bg-danger-soft text-danger-ink",
-  cancelled: "bg-muted text-ink-soft",
-  stalled: "bg-warning-soft text-warning-ink",
-};
-
-function pullRequestNumber(url?: string | null): string | null {
-  return url?.match(/\/pull\/(\d+)(?:[/?#]|$)/)?.[1] ?? null;
-}
-
-function cardRunPhase(
-  run?: RunStatus,
-  runRecord?: AgentRunRecord | null,
-): RunStatus["phase"] | null {
-  const phase = run?.phase ?? runRecord?.state;
-  if (!phase) return null;
-  return phase === "completed" ? "done" : phase;
+function relativeTime(iso: string): string {
+  const time = Date.parse(iso);
+  if (!Number.isFinite(time)) return "Unknown";
+  const seconds = Math.max(0, Math.floor((Date.now() - time) / 1000));
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  return `${Math.floor(seconds / 86400)}d ago`;
 }
 
 export function TicketCard({
@@ -45,37 +54,34 @@ export function TicketCard({
   run,
   runRecord,
   runCost,
+  agentProfile,
   onOpen,
   onMove,
 }: {
   ticket: Ticket;
   run?: RunStatus;
   runRecord?: AgentRunRecord | null;
-  /** Aggregate ticket spend from the board snapshot. */
   runCost?: number;
+  agentProfile?: AgentProfile;
   onOpen?: () => void;
   onMove?: (to: State) => void;
 }) {
   const isDraft = ticket.state === "proposed";
   const gaps = isDraft ? checkSpecGaps(ticket) : [];
-  const blocked = ticket.state === "blocked" && Boolean(ticket.blocker_reason);
-  const prNumber = pullRequestNumber(ticket.pr_url);
-  const runPhase = cardRunPhase(run, runRecord);
-  const profile = ticket.profile?.trim() || null;
-  // The recorded value only: a ticket with no branch yet shows no chip rather
-  // than the guess this card used to print.
-  const branch = ticket.branch ? ticket.branch : null;
+  const prNumber = ticket.pr_url?.match(/\/pull\/(\d+)(?:[/?#]|$)/)?.[1];
+  const phase = run?.phase ?? (runRecord?.state === "completed" ? "done" : runRecord?.state);
   const reportedCosts = [runCost, run?.tokens?.cost].filter(
     (cost): cost is number => typeof cost === "number" && Number.isFinite(cost) && cost >= 0,
   );
-  const cost = reportedCosts.length > 0 ? Math.max(...reportedCosts) : null;
-  const hasMetadata = Boolean(profile || branch || cost !== null);
+  const cost = reportedCosts.length ? Math.max(...reportedCosts) : null;
+  const thinking = ticket.thinking ?? agentProfile?.thinking;
+  const chip =
+    "inline-flex min-w-0 items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-[11.5px] text-ink-soft";
 
   return (
     <Card
       className={cn(
-        "group cursor-pointer p-4 transition-shadow",
-        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
+        "group cursor-pointer p-4 transition-shadow focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
         isDraft && "card-draft",
         !isDraft && "hover:card-surface-hover",
       )}
@@ -83,67 +89,80 @@ export function TicketCard({
       tabIndex={0}
       onClick={onOpen}
       onKeyDown={(event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        onOpen?.();
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onOpen?.();
+        }
       }}
       aria-label={`Open ${ticket.id} timeline`}
     >
-      {(prNumber || runPhase) && (
-        <div className="mb-3 flex min-w-0 items-center justify-between gap-3">
-          {prNumber ? (
-            <span
-              className="flex min-w-0 items-center gap-1.5 text-[12.5px] font-medium text-ink-soft"
-              data-ticket-pr={prNumber}
-            >
-              <GitPullRequest className="size-4 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-              <span>PR #{prNumber}</span>
-              {ticket.state === "review" && (
-                <span
-                  className="ml-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-ink-soft"
-                  data-mergeability={ticket.mergeability ?? "unknown"}
-                >
-                  {ticket.mergeability ?? "Unknown"}
-                </span>
-              )}
-            </span>
-          ) : (
-            <span className="min-w-0 flex-1" aria-hidden="true" />
-          )}
-          {runPhase && (
-            <span
-              className={cn(
-                "shrink-0 rounded-full px-2.5 py-1 text-[11.5px] leading-none font-medium",
-                RUN_TONES[runPhase],
-              )}
-              data-run-status={runPhase}
-            >
-              {RUN_LABELS[runPhase]}
-            </span>
-          )}
-        </div>
-      )}
-
-      <h3 className="text-[16.5px] leading-snug font-semibold tracking-[-0.01em] break-words text-ink">
+      <p className="text-[12px] font-medium text-ink-faint">{ticket.id}</p>
+      <h3 className="mt-1 text-[16.5px] leading-snug font-semibold tracking-[-0.01em] break-words text-ink">
         {ticket.title}
       </h3>
+      {ticket.goal && (
+        <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-ink-soft">{ticket.goal}</p>
+      )}
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <span className={chip} data-ticket-status={ticket.state}>
+          {STATE_LABELS[ticket.state]}
+        </span>
+        {ticket.profile && (
+          <span className={chip} data-ticket-assignee={ticket.profile}>
+            <Bot className="size-3.5 shrink-0" aria-hidden="true" />
+            {ticket.profile}
+          </span>
+        )}
+        {phase && (
+          <span className={chip} data-run-status={phase}>
+            {RUN_LABELS[phase]}
+          </span>
+        )}
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {agentProfile?.model && (
+          <span className={chip} title="Model">
+            {agentProfile.model}
+          </span>
+        )}
+        {thinking && (
+          <span className={chip} title="Thinking level">
+            <Brain className="size-3.5 shrink-0" aria-hidden="true" />
+            {thinking}
+          </span>
+        )}
+        {cost !== null && (
+          <span
+            className={chip}
+            data-ticket-cost={cost}
+            title={`Total run spend: ${formatRunCost(cost)}`}
+          >
+            <Coins className="size-3.5 shrink-0" aria-hidden="true" />
+            {formatRunCost(cost)}
+          </span>
+        )}
+        {ticket.branch && (
+          <span
+            className={chip}
+            data-ticket-branch={ticket.branch}
+            aria-label={`Branch ${ticket.branch}`}
+          >
+            <GitBranch className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="max-w-[112px] truncate font-mono">{ticket.branch}</span>
+          </span>
+        )}
+      </div>
 
       {ticket.state === "review" && run?.phase === "running" && (
         <p className="mt-3 flex items-center gap-1.5 text-[11.5px] text-ink-faint">
-          <Eye className="size-3.5" strokeWidth={1.8} />
+          <Eye className="size-3.5" />
           {run.profile === "reviewer" ? "The reviewer is taking a look" : run.label}
         </p>
       )}
-
       {ticket.state === "in_progress" && run && (
         <div className="mt-3">
           <RunActivity run={run} showCost={false} />
-          {/*
-           * The card is in progress and nothing is running on it. That is not a
-           * ticket state to invent (a stall is not a blocker), so the card offers
-           * the one move a person can make: send the work to review, where the
-           * diff is waiting, and let its own timeline say why.
-           */}
           {run.phase !== "running" && onMove && (
             <button
               type="button"
@@ -159,60 +178,44 @@ export function TicketCard({
           )}
         </div>
       )}
-
-      {blocked && (
+      {ticket.state === "blocked" && ticket.blocker_reason && (
         <p className="mt-3 line-clamp-2 rounded-md bg-danger-soft px-2.5 py-1.5 text-[12px] leading-snug text-danger-ink">
           {ticket.blocker_kind === "needs_human" ? "Needs you: " : "Question: "}
           {ticket.blocker_reason}
         </p>
       )}
-
       {isDraft && (
         <p className="mt-3 text-[11.5px] leading-snug text-ink-faint">
           Draft · {gaps.length ? `needs ${gaps.join(", ")}` : "needs confirming"}
         </p>
       )}
 
-      {hasMetadata && (
-        <div className="mt-4 flex min-w-0 items-center gap-3 border-t border-line pt-3">
-          {profile && (
-            <div className="flex min-w-0 shrink items-center gap-2" data-ticket-assignee={profile}>
-              <span
-                className="grid size-7 shrink-0 place-items-center rounded-full bg-brand text-[11px] font-semibold text-white"
-                aria-hidden="true"
-              >
-                {profile.slice(0, 1).toUpperCase()}
+      <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line pt-3 text-[11.5px] text-ink-faint">
+        <span className="inline-flex items-center gap-1.5" title={ticket.updated_at}>
+          <Clock className="size-3.5" aria-hidden="true" />
+          Updated {relativeTime(ticket.updated_at)}
+        </span>
+        {prNumber && (
+          <span className="inline-flex items-center gap-1.5" data-ticket-pr={prNumber}>
+            <GitPullRequest className="size-3.5" aria-hidden="true" />
+            PR #{prNumber}
+            {ticket.state === "review" && (
+              <span data-mergeability={ticket.mergeability ?? "unknown"}>
+                {ticket.mergeability ?? "Unknown"}
               </span>
-              <span className="truncate text-[12.5px] text-ink-soft">{profile}</span>
-            </div>
-          )}
-
-          {(branch || cost !== null) && (
-            <div className="ml-auto flex min-w-0 items-center gap-3 text-[11.5px] text-ink-faint">
-              {branch && (
-                <span
-                  className="flex min-w-0 items-center gap-1.5"
-                  data-ticket-branch={branch}
-                  aria-label={`Branch ${branch}`}
-                >
-                  <GitBranch className="size-4 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-                  <span className="max-w-[112px] truncate font-mono">{branch}</span>
-                </span>
-              )}
-              {cost !== null && (
-                <span
-                  className="flex shrink-0 items-center gap-1.5 tabular-nums"
-                  data-ticket-cost={cost}
-                  title={`Total run spend: ${formatRunCost(cost)}`}
-                >
-                  <Coins className="size-4 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-                  <span>{formatRunCost(cost)}</span>
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+            )}
+          </span>
+        )}
+        {ticket.comment_count !== undefined && (
+          <span
+            className="ml-auto inline-flex items-center gap-1.5"
+            aria-label={`${ticket.comment_count} comments`}
+          >
+            <MessageSquare className="size-3.5" aria-hidden="true" />
+            {ticket.comment_count}
+          </span>
+        )}
+      </div>
     </Card>
   );
 }

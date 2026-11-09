@@ -82,12 +82,26 @@ describe("the ticket card brief", () => {
     expect(html).toContain('data-run-status="done"');
     expect(html).toContain("Run complete");
     expect(html).toContain('data-ticket-assignee="developer"');
-    expect(html).toContain(">D</span>");
+    expect(html).toContain("developer</span>");
     expect(html).toContain('data-ticket-branch="fix/stop-mobile-zoom"');
     expect(html).toContain("fix/stop-mobile-zoom");
     expect(html).not.toContain("zelio/T-1");
     expect(html).toContain('data-ticket-cost="0.06"');
     expect(html).toContain("$0.06");
+  });
+
+  it("shows the ticket details and footer in reference order", () => {
+    const html = card({
+      comment_count: 3,
+      thinking: "high",
+      pr_url: "https://github.com/example/repo/pull/42",
+    });
+    expect(html.indexOf("T-1")).toBeLessThan(html.indexOf("Add a settings rail tab"));
+    expect(html).toContain('data-ticket-status="todo"');
+    expect(html).toContain("high</span>");
+    expect(html).toContain("Updated ");
+    expect(html).toContain("PR #42");
+    expect(html).toContain('aria-label="3 comments"');
   });
 
   it("shows only metadata with a source value and does not invent a date or zero cost", () => {
