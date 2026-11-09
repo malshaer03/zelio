@@ -97,6 +97,8 @@ export interface Ticket {
   prepare_error?: string | null;
   /** The pull request this ticket opened, when the board has seen one. */
   pr_url?: string | null;
+  /** Latest live GitHub mergeability observation for a Review card. */
+  mergeability?: "mergeable" | "conflicting" | "unknown";
   /**
    * The branch recorded on the ticket when its checkout was made, or null
    * before one exists. The web prints it verbatim: it never derives a name.

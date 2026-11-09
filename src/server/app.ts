@@ -534,6 +534,10 @@ export function createApp({
     root,
     ghCommand,
     intervalMs: mergePollMs,
+    onMergeabilityChange: () => {
+      liveRev += 1;
+      onLiveChange?.();
+    },
     isBusy: (ticketId) => runs.isRunning(ticketId),
     resolveConflict: async (ticket, conflict) => {
       // A repair is a run like any other: it waits for a slot rather than
@@ -1199,7 +1203,13 @@ export function createApp({
     return c.json(
       {
         rev,
-        tickets: db.listTickets(),
+        tickets: db
+          .listTickets()
+          .map((ticket) =>
+            ticket.state === "review" && ticket.pr_url
+              ? { ...ticket, mergeability: mergeWatcher.getMergeability(ticket.id) }
+              : ticket,
+          ),
         // Off the board, but still readable: ⌘K searches these and opens one
         // in the same read-only drawer.
         archived: db.listArchivedTickets(),
