@@ -287,6 +287,7 @@ describe("what a run cost", () => {
       port: PORT,
       repoRoot,
       runtime: new PiRpcRuntime({ command: harness, timeoutMs: 20_000 }),
+      retryPolicy: { breakerStalls: 1 },
     });
 
     const started = await post(app, `/api/tickets/${ticket.id}/transition`, token, {

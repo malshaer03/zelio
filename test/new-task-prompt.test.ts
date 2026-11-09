@@ -61,6 +61,36 @@ describe("what both planners share", () => {
     expect(OUTPUT_CONTRACT).toContain("a failed query keeps the previous list");
   });
 
+  it("handles run handoffs without turning uncertain status into ticket scope", () => {
+    for (const prompt of [ORCHESTRATOR_PROMPT, NEW_TASK_PROMPT]) {
+      expect(prompt).toContain(
+        "A missing status or exhausted retry means only that no status was reported",
+      );
+      expect(prompt).toContain("the board may not expose run logs");
+      expect(prompt).toContain("cheapest existing relevant verification command");
+      expect(prompt).toContain("put unknown facts and guessed causes in `assumed`");
+      expect(prompt).toContain(
+        "add those lifecycle steps to acceptance only when the person explicitly asks",
+      );
+      expect(prompt).toContain(
+        "If that committed work is complete and verified and only remote push or PR publishing fails",
+      );
+    }
+    expect(PLANNING_METHOD).toContain("Do not invent completed work, a credentials failure");
+    expect(TICKET_RULES).toContain(
+      "A person reviews the work and decides whether a pull request should land.",
+    );
+    expect(TICKET_RULES).toContain(
+      "the developer commits the work on the ticket branch, completes implementation and required verification",
+    );
+    expect(TICKET_RULES).toContain(
+      "the developer reports Review with the observed failure, branch, commit, and recovery steps",
+    );
+    expect(TICKET_RULES).toContain(
+      "If implementation is incomplete or required acceptance is unverified, the developer reports Blocked",
+    );
+  });
+
   it("keeps the example, the field rules, and the parser in sync", () => {
     // The example is the shape the model copies, so it goes through the same
     // parser the real answer does. A field added to the prose and forgotten in

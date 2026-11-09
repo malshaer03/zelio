@@ -89,6 +89,26 @@ describe("developer runtime support", () => {
     expect(DEVELOPER_TOOLS).toEqual(["read", "bash", "edit", "write", "grep", "find", "ls"]);
   });
 
+  it("ties completion claims to observed checks, publishing results, and an explicit status POST", () => {
+    expect(CODING_AGENT_PROMPT).toContain(
+      "A local commit proves only that the commit exists locally, not that a push or pull request exists",
+    );
+    expect(CODING_AGENT_PROMPT).toContain(
+      "The agent/harness process exit, even code 0, does not prove a verification command passed",
+    );
+    expect(CODING_AGENT_PROMPT).toContain(
+      "Missing status or exhausted retries show only that no status was reported",
+    );
+    expect(CODING_AGENT_PROMPT).toContain(
+      "A comment or terminal prose alone never moves the ticket",
+    );
+    expect(CODING_AGENT_PROMPT).toContain("explicitly POST the status");
+    expect(CODING_AGENT_PROMPT).toContain("--type done --text");
+    expect(CODING_AGENT_PROMPT).toContain("--type blocker --blocker-kind");
+    expect(CODING_AGENT_PROMPT).toContain('"to":"review"');
+    expect(CODING_AGENT_PROMPT).toContain('"to":"blocked"');
+  });
+
   it("passes the explicit tool allowlist in PiRpcRuntime spawn argv", async () => {
     const cwd = root();
     const argsFile = join(cwd, "argv.txt");

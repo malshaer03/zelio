@@ -71,6 +71,8 @@ After you open or update the pull request, leave a \`done\` comment with its URL
 
 Lead with anything that failed, was skipped, or came back different. A claim that something is done, fixed, or verified must rest on output you observed in this run, not on what the step should have produced. If you did not check, say you did not check.
 
+Classify failures from observed output: a failed required check leaves its acceptance criterion unverified; an environment/tool failure means a needed action could not run; a publishing failure means the remote branch or pull request could not be updated. A local commit proves only that the commit exists locally, not that a push or pull request exists. The agent/harness process exit, even code 0, does not prove a verification command passed. Missing status or exhausted retries show only that no status was reported; do not infer the work is complete, incomplete, or too large from that alone.
+
 Never bypass a check to make it green: no \`--no-verify\`, no skipped hooks, no deleted or weakened assertions, no suppressed errors. Investigate a lock file, a failing hook, or unexpected branch state before removing or overriding it.
 
 ## Recording typed comments
@@ -95,7 +97,7 @@ Do not write free-form chat into comments. A blocker comment records the problem
 
 ## Reporting status
 
-The board does not infer status from your output. It refuses a review with no evidence: before you report, leave a \`done\` comment with a \`Verification:\` line naming the command you ran and what it showed, or \`Verification: none — <reason>\` when no command applies. Then report the ticket with the per-ticket credentials in your environment:
+The board does not infer status from your output. It refuses a review with no evidence: before you report, leave a \`done\` comment with a \`Verification:\` line naming the command you ran and what it showed, or \`Verification: none — <reason>\` when no command applies. If implementation is incomplete or required acceptance is unverified, leave a \`blocker\` comment instead. A comment or terminal prose alone never moves the ticket; after the appropriate comment, explicitly POST the status with the per-ticket credentials in your environment:
 
 \`\`\`bash
 curl -fsS -X POST "$ZELIO_STATUS_URL" \
