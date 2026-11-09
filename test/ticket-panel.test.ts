@@ -142,6 +142,17 @@ function panel({
 }
 
 describe("the ticket surface", () => {
+  it("organizes the overview around the ticket brief and real review data", () => {
+    const html = panel({ ticketPatch: { pr_url: "https://github.com/example/repo/pull/42" } });
+    expect(html).toContain('aria-label="Ticket sections"');
+    expect(html).toContain('aria-label="Brief"');
+    expect(html).toContain('aria-label="Acceptance criteria"');
+    expect(html).toContain('aria-label="Review summary"');
+    expect(html).toContain("PR #42");
+    expect(html).toContain("Run details");
+    expect(html).toContain("Updated ");
+  });
+
   it("is a page with a breadcrumb, not a narrow drawer", () => {
     const html = panel();
 

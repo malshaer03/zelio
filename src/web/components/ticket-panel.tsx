@@ -462,6 +462,10 @@ export function TicketPanel({
               workflow={workflow}
               profiles={profiles}
               onOpenDiff={openDiff}
+              onOpenRail={(tab) => {
+                setRail(tab);
+                setRailOpen(true);
+              }}
             />
           )}
         </main>
@@ -496,6 +500,7 @@ function Overview({
   workflow,
   profiles,
   onOpenDiff,
+  onOpenRail,
 }: {
   ticket: Ticket;
   comments: Comment[];
@@ -505,6 +510,7 @@ function Overview({
   workflow?: StageWorkflow;
   profiles: AgentProfile[];
   onOpenDiff: () => void;
+  onOpenRail: (tab: RailTab) => void;
 }) {
   const prUrl = pullRequestUrl(ticket, comments);
   // Printed verbatim from the ticket: no `zelio/<id>` guess when nothing is recorded.
@@ -559,10 +565,93 @@ function Overview({
         </div>
       )}
 
-      <div className="mt-6 overflow-hidden rounded-xl border border-line bg-surface">
+      <div className="mt-4 flex flex-wrap items-center gap-2 text-[12px] text-ink-soft">
+        <Badge variant="soft">{ticket.state.replaceAll("_", " ")}</Badge>
+        {ticket.profile && (
+          <span className="rounded-full border border-line px-2.5 py-1">{ticket.profile}</span>
+        )}
+        {assignedProfile?.model && (
+          <span className="rounded-full border border-line px-2.5 py-1">
+            {assignedProfile.model}
+          </span>
+        )}
+        <span>Updated {relativeTime(ticket.updated_at)}</span>
+      </div>
+
+      <nav aria-label="Ticket sections" className="mt-6 flex flex-wrap gap-1 border-b border-line">
+        <span
+          aria-current="page"
+          className="border-b-2 border-brand px-3 py-2 text-[13px] font-medium text-ink"
+        >
+          Overview
+        </span>
+        <button
+          type="button"
+          onClick={onOpenDiff}
+          disabled={!diff?.files.length}
+          className="px-3 py-2 text-[13px] text-ink-soft hover:text-ink disabled:opacity-40"
+        >
+          Code changes
+        </button>
+        <button
+          type="button"
+          onClick={() => onOpenRail("activity")}
+          className="px-3 py-2 text-[13px] text-ink-soft hover:text-ink"
+        >
+          Activity
+        </button>
+        <button
+          type="button"
+          onClick={() => onOpenRail("comments")}
+          className="px-3 py-2 text-[13px] text-ink-soft hover:text-ink"
+        >
+          Comments ({comments.filter(isConversation).length})
+        </button>
+      </nav>
+
+      <div className="mt-4 grid gap-3">
+        {prUrl && (
+          <section
+            className="rounded-xl border border-line bg-surface p-4"
+            aria-label="Review summary"
+          >
+            <h3 className="text-[14px] font-semibold text-ink">Review summary</h3>
+            <a
+              href={prUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-2 inline-block text-[13px] font-medium text-brand-soft-ink hover:underline"
+            >
+              {prUrl.match(/\/pull\/(\d+)/)?.[1]
+                ? `PR #${prUrl.match(/\/pull\/(\d+)/)?.[1]}`
+                : "Open pull request"}{" "}
+              ↗
+            </a>
+          </section>
+        )}
+        <section className="rounded-xl border border-line bg-surface p-4" aria-label="Brief">
+          <h3 className="text-[14px] font-semibold text-ink">Brief</h3>
+          <div className="mt-2 text-[13px] leading-relaxed text-ink-soft">
+            <FieldText text={ticket.goal || "No goal recorded."} />
+          </div>
+        </section>
+        <section
+          className="rounded-xl border border-line bg-surface p-4"
+          aria-label="Acceptance criteria"
+        >
+          <h3 className="text-[14px] font-semibold text-ink">Acceptance criteria</h3>
+          <div className="mt-2 text-[13px] leading-relaxed text-ink-soft">
+            <FieldText text={ticket.acceptance || "Nothing recorded."} />
+          </div>
+        </section>
+      </div>
+
+      <div className="mt-4 overflow-hidden rounded-xl border border-line bg-surface">
         <section aria-label="Work" className="px-4 py-4 sm:px-5">
           <div className="flex items-baseline justify-between gap-3">
-            <h3 className="text-[13px] font-semibold tracking-wide text-ink uppercase">Work</h3>
+            <h3 className="text-[13px] font-semibold tracking-wide text-ink uppercase">
+              Run details
+            </h3>
             <p className="text-right text-[12px] text-ink-soft">Changes and ownership</p>
           </div>
           <dl className="mt-5 grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2 md:grid-cols-3">
@@ -571,6 +660,8 @@ function Overview({
                 ? `${diff.files.length} changed`
                 : `${predicted} predicted`}
             </Fact>
+            {assignedProfile?.model && <Fact label="Model">{assignedProfile.model}</Fact>}
+            {assignedProfile?.harness && <Fact label="Harness">{assignedProfile.harness}</Fact>}
             <Fact label="Assignee">
               <span className="flex items-center gap-2">
                 <span
