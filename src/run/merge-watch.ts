@@ -208,6 +208,7 @@ export interface MergeWatcherOptions {
    * manager use.
    */
   resolveConflict?: ConflictResolver;
+  onMergeabilityChange?: () => void;
 }
 
 /**
@@ -223,6 +224,7 @@ export class MergeWatcher {
   private readonly intervalMs: number;
   private readonly isBusy: (ticketId: string) => boolean;
   private readonly resolveConflict?: ConflictResolver;
+  private readonly onMergeabilityChange?: () => void;
   private polling: Promise<void> | null = null;
   private timer?: NodeJS.Timeout;
   /**
@@ -241,6 +243,11 @@ export class MergeWatcher {
    * two passes is treated as the person saying the work is not landing.
    */
   private readonly closedOnce = new Set<string>();
+  private readonly observations = new Map<string, "mergeable" | "conflicting" | "unknown">();
+
+  getMergeability(ticketId: string): "mergeable" | "conflicting" | "unknown" {
+    return this.observations.get(ticketId) ?? "unknown";
+  }
 
   constructor({
     db,
@@ -249,6 +256,7 @@ export class MergeWatcher {
     intervalMs = MERGE_POLL_MS,
     isBusy = () => false,
     resolveConflict,
+    onMergeabilityChange,
   }: MergeWatcherOptions) {
     this.db = db;
     this.root = root;
@@ -256,6 +264,7 @@ export class MergeWatcher {
     this.intervalMs = intervalMs;
     this.isBusy = isBusy;
     this.resolveConflict = resolveConflict;
+    this.onMergeabilityChange = onMergeabilityChange;
   }
 
   /** Starts the background poll. Unref'd, so a board does not pin the process. */
@@ -295,6 +304,11 @@ export class MergeWatcher {
   }
 
   private async observe(ticket: Ticket): Promise<void> {
+    const setObservation = (value: "mergeable" | "conflicting" | "unknown") => {
+      if (this.observations.get(ticket.id) === value) return;
+      this.observations.set(ticket.id, value);
+      this.onMergeabilityChange?.();
+    };
     let path: string;
     try {
       path = worktreePath(this.root, ticket.id);
@@ -303,15 +317,29 @@ export class MergeWatcher {
     }
     // `gh` run from the repo root would answer about whatever branch the person
     // has checked out. Only the ticket's own checkout is the ticket's PR.
-    if (!existsSync(join(path, ".git"))) return;
+    if (!existsSync(join(path, ".git"))) {
+      setObservation("unknown");
+      return;
+    }
 
     const pr = await readPullRequest(path, this.ghCommand);
-    if (!pr) return;
+    if (!pr) {
+      setObservation("unknown");
+      return;
+    }
 
     // `gh` took a moment; the person may have sent the card back meanwhile, in
     // which case the PR is no longer this board's to reconcile.
     const current = this.db.getTicket(ticket.id);
     if (!current || current.state !== "review") return;
+
+    setObservation(
+      pr.mergeable === "MERGEABLE" && pr.mergeStateStatus !== "DIRTY"
+        ? "mergeable"
+        : hasMergeConflict(pr)
+          ? "conflicting"
+          : "unknown",
+    );
 
     // A close is destructive, so it needs two passes: a merged PR can report
     // `CLOSED` for one poll and `MERGED` on the next, and the card must not be
