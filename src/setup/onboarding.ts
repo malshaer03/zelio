@@ -65,25 +65,59 @@ async function waitForCodex(options: EnsureSetupOptions, allowRetry: boolean): P
 
 async function readyPi(options: EnsureSetupOptions, harness: HarnessDetection): Promise<void> {
   let chosen = harness;
-  if (!chosen.installed) {
-    const answer = (await options.ask("Install pi now? [Y/n] ")).trim().toLowerCase();
-    if (answer === "n" || answer === "no") throw new Error(manualInstall("pi"));
-    options.log("Installing pi...");
-    await options.install("pi");
-    chosen = (await options.detect()).find((item) => item.id === "pi") ?? chosen;
-    if (!chosen.installed) throw new Error(manualInstall("pi"));
-  }
-
   for (;;) {
+    if (!chosen.installed) {
+      // oxlint-disable-next-line no-await-in-loop
+      const action = (await options.ask("pi is not installed. Choose install or cancel."))
+        .trim()
+        .toLowerCase();
+      if (["n", "no", "cancel", "q"].includes(action)) throw new Error(manualInstall("pi"));
+      options.log("Installing pi...");
+      // oxlint-disable-next-line no-await-in-loop
+      await options.install("pi");
+      // oxlint-disable-next-line no-await-in-loop
+      chosen = (await options.detect()).find((item) => item.id === "pi") ?? chosen;
+      if (!chosen.installed) throw new Error(manualInstall("pi"));
+    }
+
     // oxlint-disable-next-line no-await-in-loop
     const providers = await options.providerAuth();
     options.log(`Claude Code: ${providers.claude.ok ? "connected" : "not connected"}.`);
     options.log(`Codex: ${providers.codex.ok ? "connected" : "not connected"}.`);
-    if (providers.claude.ok || providers.codex.ok) return;
-    options.log(providers.claude.message);
-    options.log(providers.codex.message);
+    const connected = providers.claude.ok || providers.codex.ok;
+    if (!connected) {
+      options.log(providers.claude.ok ? "Claude Code connected." : providers.claude.message);
+      options.log(providers.codex.ok ? "Codex connected." : providers.codex.message);
+    }
+    // The menu is shown even when ready so users can inspect and explicitly continue.
     // oxlint-disable-next-line no-await-in-loop
-    await options.ask("Sign in with pi, then press Enter to check again.");
+    const action = (
+      await options.ask(
+        `pi ${chosen.version ?? "version unknown"}; Claude Code ${providers.claude.ok ? "connected" : "not connected"}; Codex ${providers.codex.ok ? "connected" : "not connected"}. Choose install, recheck, continue or cancel.`,
+      )
+    )
+      .trim()
+      .toLowerCase();
+    if (action === "cancel" || action === "q") throw new Error("Setup cancelled.");
+    if (action === "continue" || action === "c") {
+      if (connected) return;
+      throw new Error(
+        "Neither provider is connected. Sign in with pi for Claude Code or Codex, then run zelio and recheck.",
+      );
+    }
+    if (action === "install" || action === "i") {
+      options.log("pi is already installed. No installation needed.");
+    }
+    if (
+      !connected &&
+      action !== "recheck" &&
+      action !== "r" &&
+      action !== "install" &&
+      action !== "i" &&
+      action !== ""
+    )
+      continue;
+    if (connected && action === "") return;
   }
 }
 
