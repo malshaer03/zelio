@@ -6,7 +6,7 @@ const DEFAULT_PAGE: Page = "board";
 
 /** `#/board`, `#/settings`, or nothing at all. Unknown hashes fall back to the board. */
 function pageFromHash(): Page {
-  const raw = window.location.hash.replace(/^#\/?/, "");
+  const raw = window.location.hash.replace(/^#\/?/, "").split("?", 1)[0] ?? "";
   return isPage(raw) ? raw : DEFAULT_PAGE;
 }
 

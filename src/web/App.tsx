@@ -95,6 +95,7 @@ export function App() {
   const canWrite = !offline && (!remote || capabilities.includes("board:write"));
 
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  const [page, navigate] = usePage();
 
   const openTicket = useCallback(
     (ticketId: string) => {
@@ -135,7 +136,6 @@ export function App() {
     }),
     [api],
   );
-  const [page, navigate] = usePage();
   const [panelOpen, setPanelOpen] = usePanelOpen();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -545,6 +545,35 @@ export function App() {
 
   const selectedTicket =
     [...tickets, ...archived].find((ticket) => ticket.id === selectedTicketId) ?? null;
+
+  useEffect(() => {
+    const openFromHash = () => {
+      const query = window.location.hash.split("?", 2)[1];
+      const ticketId = query ? new URLSearchParams(query).get("ticket") : null;
+      if (!ticketId) {
+        if (window.location.hash.startsWith("#/board")) setSelectedTicketId(null);
+        return;
+      }
+      if (remote !== true || unauthorized || !sessionChecked || !connected) return;
+      if ([...tickets, ...archived].some((ticket) => ticket.id === ticketId)) openTicket(ticketId);
+      else setSelectedTicketId(null);
+    };
+    const message = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.data?.type !== "zelio-notification")
+        return;
+      const target = new URL(event.data.url, window.location.origin);
+      if (target.origin !== window.location.origin) return;
+      window.location.hash = target.hash;
+      openFromHash();
+    };
+    window.addEventListener("hashchange", openFromHash);
+    window.addEventListener("message", message);
+    openFromHash();
+    return () => {
+      window.removeEventListener("hashchange", openFromHash);
+      window.removeEventListener("message", message);
+    };
+  }, [remote, unauthorized, sessionChecked, connected, tickets, archived, openTicket]);
   const developerProfile = profiles.find((profile) => profile.name === "developer") ?? null;
 
   /**

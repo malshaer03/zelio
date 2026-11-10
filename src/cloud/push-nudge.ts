@@ -34,6 +34,7 @@ export const NUDGE_TITLE_CHARS = 60;
  * notification can name the card instead of saying "a card moved".
  */
 export interface PushNudge {
+  ticketId: string;
   title: string;
   from: State;
   to: State;
@@ -76,7 +77,7 @@ export function watchPushNudges(
     const to = event.ticket.state;
     if (from === undefined || from === to) return;
     if (crossesPanel(from, to)) {
-      nudge({ title: nudgeTitle(event.ticket.title), from, to });
+      nudge({ ticketId: event.ticket.id, title: nudgeTitle(event.ticket.title), from, to });
     }
   });
 }

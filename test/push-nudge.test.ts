@@ -44,8 +44,18 @@ describe("watchPushNudges", () => {
     db.transition(ticket, "in_progress");
     db.transition(ticket, "review");
     expect(moves).toHaveLength(2);
-    expect(moves[0]).toEqual({ title: "Move me", from: "queued", to: "in_progress" });
-    expect(moves[1]).toEqual({ title: "Move me", from: "in_progress", to: "review" });
+    expect(moves[0]).toEqual({
+      ticketId: ticket,
+      title: "Move me",
+      from: "queued",
+      to: "in_progress",
+    });
+    expect(moves[1]).toEqual({
+      ticketId: ticket,
+      title: "Move me",
+      from: "in_progress",
+      to: "review",
+    });
   });
 
   it("clips a long title to one line and leaves a 60-character one alone", () => {
