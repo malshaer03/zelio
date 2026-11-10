@@ -73,8 +73,14 @@ async function readyPi(options: EnsureSetupOptions, harness: HarnessDetection): 
         .toLowerCase();
       if (["n", "no", "cancel", "q"].includes(action)) throw new Error(manualInstall("pi"));
       options.log("Installing pi...");
-      // oxlint-disable-next-line no-await-in-loop
-      await options.install("pi");
+      try {
+        // oxlint-disable-next-line no-await-in-loop
+        await options.install("pi");
+      } catch (error) {
+        throw new Error(
+          `${error instanceof Error ? error.message : "pi installation failed"}\n${manualInstall("pi")}`,
+        );
+      }
       // oxlint-disable-next-line no-await-in-loop
       chosen = (await options.detect()).find((item) => item.id === "pi") ?? chosen;
       if (!chosen.installed) throw new Error(manualInstall("pi"));
