@@ -45,7 +45,8 @@
     "secrets": "gitleaks git --redact --verbose",
     "check": "pnpm run fmt:check && pnpm run lint && pnpm run typecheck",
     "prepublishOnly": "pnpm run build",
-    "prepare": "lefthook install"
+    "prepare": "lefthook install",
+    "zelio:refresh": "git pull && pnpm build && pnpm start"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.5",
