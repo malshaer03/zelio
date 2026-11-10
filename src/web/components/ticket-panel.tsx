@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   Activity,
@@ -32,6 +32,8 @@ import type {
   Comment,
   DiffFile,
   DiffSummary,
+  MergeOptions,
+  MergeMethod,
   RunStatus,
   Ticket,
 } from "../lib/api";
@@ -312,6 +314,11 @@ export interface TicketPanelProps {
   canWrite?: boolean;
   /** False on a phone: the tunnel allowlist does not include ticket deletion. */
   canDelete?: boolean;
+  /** Merge is a local-only action; the server repeats this permission check. */
+  canMerge?: boolean;
+  onLoadMergeOptions?: () => Promise<MergeOptions>;
+  onMerge?: (method: MergeMethod, headSha: string) => Promise<void>;
+  mergeRefreshKey?: number;
   /** Tests can open the actions popover initially. */
   initialActionsOpen?: boolean;
   /** Where a manager suggestion goes to be applied. Absent in tests. */
@@ -368,6 +375,10 @@ export function TicketPanel({
   onDelete,
   canWrite = true,
   canDelete = true,
+  canMerge = false,
+  onLoadMergeOptions,
+  onMerge,
+  mergeRefreshKey,
   onClose,
   initialActionsOpen = false,
   onOpenWorkflows,
@@ -375,6 +386,8 @@ export function TicketPanel({
   const [diffOpen, setDiffOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(initialActionsOpen);
   const column = columnForState(ticket.state);
+  const canShowMerge =
+    ticket.state === "review" && canMerge && Boolean(onLoadMergeOptions && onMerge);
   return (
     <div
       data-ticket-panel={ticket.id}
@@ -395,7 +408,17 @@ export function TicketPanel({
         <span className="text-[13px] font-medium text-ink-soft">Agent tickets</span>
         <span className="text-ink-faint">/</span>
         <span className="truncate font-mono text-[12px] text-ink-soft">{ticket.id}</span>
-        <div className="relative ml-auto">
+        {canShowMerge && onLoadMergeOptions && onMerge && (
+          <MergeControl
+            key={ticket.id}
+            ticketId={ticket.id}
+            busy={run?.phase === "running"}
+            refreshKey={mergeRefreshKey}
+            loadOptions={onLoadMergeOptions}
+            onMerge={onMerge}
+          />
+        )}
+        <div className={cn("relative", !canShowMerge && "ml-auto")}>
           <button
             type="button"
             aria-label="Ticket actions"
@@ -698,6 +721,212 @@ function Overview({
           onOpenWorkflows={onOpenWorkflows}
         />
       </aside>
+    </div>
+  );
+}
+
+const METHOD_LABEL: Record<MergeMethod, string> = {
+  merge: "Merge commit",
+  squash: "Squash and merge",
+  rebase: "Rebase and merge",
+};
+
+function MergeControl({
+  ticketId,
+  busy,
+  refreshKey,
+  loadOptions,
+  onMerge,
+}: {
+  ticketId: string;
+  busy: boolean;
+  refreshKey?: number;
+  loadOptions: () => Promise<MergeOptions>;
+  onMerge: (method: MergeMethod, headSha: string) => Promise<void>;
+}) {
+  const [options, setOptions] = useState<MergeOptions | null>(null);
+  const [method, setMethod] = useState<MergeMethod>("squash");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [merging, setMerging] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [merged, setMerged] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const refreshing = useRef(false);
+  const mergingRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    if (merged) return;
+    refreshing.current = true;
+    setLoading(true);
+    void loadOptions()
+      .then((next) => {
+        if (!active) return;
+        setOptions(next);
+        setMethod((current) =>
+          next.methods.includes(current)
+            ? current
+            : (next.defaultMethod ?? next.methods[0] ?? "squash"),
+        );
+        setError(null);
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setOptions(null);
+          setError(cause instanceof Error ? cause.message : "Could not read merge status");
+        }
+      })
+      .finally(() => {
+        refreshing.current = false;
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [loadOptions, refreshKey, ticketId, merged]);
+
+  useEffect(() => {
+    if (merged) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "hidden" || refreshing.current || mergingRef.current) {
+        return;
+      }
+      refreshing.current = true;
+      void loadOptions()
+        .then((next) => {
+          setOptions(next);
+          setMethod((current) =>
+            next.methods.includes(current)
+              ? current
+              : (next.defaultMethod ?? next.methods[0] ?? "squash"),
+          );
+          setError(null);
+        })
+        .catch((cause: unknown) => {
+          setOptions(null);
+          setError(cause instanceof Error ? cause.message : "Could not read merge status");
+        })
+        .finally(() => {
+          refreshing.current = false;
+        });
+    }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [loadOptions, merged]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [menuOpen]);
+
+  const allowed = options?.methods ?? [];
+  const disabled =
+    loading ||
+    merging ||
+    merged ||
+    busy ||
+    Boolean(error) ||
+    !options?.ready ||
+    !allowed.includes(method);
+  const status = merged ? "Merged" : busy ? "A run is still using this ticket" : options?.reason;
+
+  return (
+    <div
+      ref={menuRef}
+      className="relative ml-auto flex shrink-0 items-center gap-2"
+      data-merge-control=""
+    >
+      <span
+        role="status"
+        aria-live="polite"
+        className={cn(
+          "hidden max-w-52 truncate text-[11px] sm:inline",
+          options?.ready && !busy ? "text-success-ink" : "text-ink-faint",
+        )}
+        title={error ?? status ?? "Ready to merge"}
+      >
+        {merged
+          ? "Merged"
+          : loading
+            ? "Checking merge status…"
+            : (error ?? status ?? "Ready to merge")}
+      </span>
+      <div className="inline-flex overflow-hidden rounded-md bg-[#238636] text-white shadow-sm">
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            if (!options?.headSha) return;
+            setMerging(true);
+            mergingRef.current = true;
+            setError(null);
+            void onMerge(method, options.headSha)
+              .then(() => setMerged(true))
+              .catch((cause: unknown) => {
+                setError(
+                  cause instanceof Error
+                    ? cause.message
+                    : "GitHub could not merge this pull request",
+                );
+              })
+              .finally(() => {
+                mergingRef.current = false;
+                setMerging(false);
+              });
+          }}
+          className="inline-flex h-8 items-center gap-1.5 px-2.5 text-[11px] font-semibold hover:bg-[#2ea043] disabled:cursor-not-allowed disabled:opacity-50"
+          aria-label={`Merge pull request using ${METHOD_LABEL[method]}`}
+          title={error ?? status ?? "Merge pull request"}
+        >
+          <svg viewBox="0 0 24 24" className="size-3.5" fill="currentColor" aria-hidden="true">
+            <path d="M5 3a3 3 0 1 0 2.83 4H9v4H7.83A3 3 0 1 0 8 13h3a1 1 0 0 0 1-1V7h3.17a3 3 0 1 0 0-2H11a1 1 0 0 0-1 1v3H8V7a3 3 0 0 0-3-4Zm0 2a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm14 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2ZM5 11a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z" />
+          </svg>
+          {merging ? "Merging…" : loading ? "Checking…" : METHOD_LABEL[method]}
+        </button>
+        <button
+          type="button"
+          aria-label="Choose merge method"
+          aria-expanded={menuOpen}
+          disabled={loading || merging || allowed.length < 2}
+          onClick={() => setMenuOpen((open) => !open)}
+          className="grid h-8 w-8 place-items-center border-l border-white/25 hover:bg-[#2ea043] disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <span aria-hidden="true">▾</span>
+        </button>
+      </div>
+      {menuOpen && (
+        <div
+          role="menu"
+          aria-label="Merge method"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              setMenuOpen(false);
+            }
+          }}
+          className="absolute top-full right-0 z-30 mt-1 min-w-48 rounded-lg border border-line bg-surface p-1 text-ink shadow-xl"
+        >
+          {allowed.map((available) => (
+            <button
+              key={available}
+              type="button"
+              role="menuitemradio"
+              aria-checked={method === available}
+              onClick={() => {
+                setMethod(available);
+                setMenuOpen(false);
+              }}
+              className="block w-full rounded-md px-3 py-2 text-left text-[12px] hover:bg-muted"
+            >
+              {METHOD_LABEL[available]}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

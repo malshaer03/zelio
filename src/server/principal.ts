@@ -96,6 +96,7 @@ export function capabilitiesFor(principal: Principal): string[] {
       "config:write",
       "cloud:pair",
       "agent:run",
+      "pr:merge",
       // A real shell on the Mac. The phone never gets one: the routes are not
       // in the allowlist below, and the panel hides itself without this.
       "terminal:write",

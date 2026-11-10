@@ -112,6 +112,20 @@ export function App() {
   }, [boardTick, selectedTicketId, loadComments]);
 
   const api = useMemo(() => createApi(token), [token]);
+  const loadSelectedMergeOptions = useCallback(
+    () =>
+      selectedTicketId
+        ? api.mergeOptions(selectedTicketId)
+        : Promise.reject(new Error("No ticket is selected")),
+    [api, selectedTicketId],
+  );
+  const mergeSelectedTicket = useCallback(
+    (method: Parameters<typeof api.mergeTicket>[1], headSha: string) =>
+      selectedTicketId
+        ? api.mergeTicket(selectedTicketId, method, headSha)
+        : Promise.reject(new Error("No ticket is selected")),
+    [api, selectedTicketId],
+  );
   const notifications = useNotifications(openTicket, { canPush: remote, api });
   const dictation = useMemo<Dictation>(
     () => ({
@@ -914,6 +928,10 @@ export function App() {
             onComment={(text) => addComment(selectedTicket.id, text)}
             canWrite={canWrite && !selectedTicket.archived_at}
             canDelete={!remote}
+            canMerge={!remote && capabilities.includes("pr:merge") && !offline}
+            onLoadMergeOptions={loadSelectedMergeOptions}
+            onMerge={mergeSelectedTicket}
+            mergeRefreshKey={boardTick}
             onDelete={async () => {
               // The delete removes the card from the board too; closing here means
               // the drawer is gone even when the live connection is down.

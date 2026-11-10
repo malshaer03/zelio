@@ -113,6 +113,17 @@ export interface Ticket {
   confirmed_at: string | null;
 }
 
+export type MergeMethod = "merge" | "squash" | "rebase";
+
+export interface MergeOptions {
+  ready: boolean;
+  reason: string | null;
+  headSha: string;
+  mergeStateStatus: string;
+  methods: MergeMethod[];
+  defaultMethod: MergeMethod | null;
+}
+
 export interface Comment {
   id: string;
   ticket_id: string;
@@ -1051,6 +1062,33 @@ export function createApi(token: string) {
         );
       }
       return ((await response.json()) as { ticket: Ticket }).ticket;
+    },
+
+    async mergeOptions(id: string): Promise<MergeOptions> {
+      const response = await fetch(`/api/tickets/${encodeURIComponent(id)}/merge`, { headers });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not read merge status (${response.status})`,
+          response.status,
+        );
+      }
+      return (await response.json()) as MergeOptions;
+    },
+
+    async mergeTicket(id: string, method: MergeMethod, headSha: string): Promise<void> {
+      const response = await write(`/api/tickets/${encodeURIComponent(id)}/merge`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ method, headSha }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not merge pull request (${response.status})`,
+          response.status,
+        );
+      }
     },
 
     /**

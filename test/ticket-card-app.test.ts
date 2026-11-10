@@ -53,6 +53,12 @@ const snapshot: Snapshot = {
   serverTime: "2026-11-07T00:01:00.000Z",
 };
 
+let principalKind: "local" | "tunnel" = "local";
+let capabilities: string[] = [];
+let mergeBody: string | null = null;
+let mergeBlocked = false;
+let mergeReads = 0;
+
 class QuietEventSource {
   addEventListener(): void {}
   close(): void {}
@@ -65,12 +71,15 @@ function json(body: unknown, headers: Record<string, string> = {}): Response {
   });
 }
 
-function apiResponse(input: RequestInfo | URL): Response {
+function apiResponse(input: RequestInfo | URL, init?: RequestInit): Response {
   const { pathname } = new URL(String(input), window.location.href);
   switch (pathname) {
     case "/api/me":
-      return json({ principal: { kind: "local" }, capabilities: [], build: "test" });
+      return json({ principal: { kind: principalKind }, capabilities, build: "test" });
     case "/api/snapshot":
+      if (new Headers(init?.headers).has("if-none-match")) {
+        return new Response(null, { status: 304, headers: { etag: '"board-1"' } });
+      }
       return json(snapshot, { etag: '"board-1"' });
     case "/api/profiles":
       return json({
@@ -126,6 +135,20 @@ function apiResponse(input: RequestInfo | URL): Response {
         additions: 1,
         deletions: 0,
       });
+    case "/api/tickets/T-122/merge":
+      if (init?.method === "POST") {
+        mergeBody = String(init.body ?? "");
+        return json({ merged: true, mergedAt: "2026-11-10T12:00:00.000Z", headSha: "abc1234" });
+      }
+      mergeReads += 1;
+      return json({
+        ready: !mergeBlocked,
+        reason: mergeBlocked ? "Required reviews or checks are still pending" : null,
+        headSha: "abc1234",
+        mergeStateStatus: "CLEAN",
+        methods: ["merge", "squash"],
+        defaultMethod: "squash",
+      });
     default:
       throw new Error(`Unexpected API request: ${pathname}`);
   }
@@ -136,14 +159,23 @@ describe("ticket brief on the board route", () => {
   let root: Root;
 
   beforeEach(() => {
+    ticket.state = "done";
+    principalKind = "local";
+    capabilities = [];
+    mergeBody = null;
+    mergeBlocked = false;
+    mergeReads = 0;
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
     window.sessionStorage.setItem("zelio.token", "test-token");
     window.location.hash = "#/board";
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
     vi.stubGlobal(
       "fetch",
-      vi.fn((input: RequestInfo | URL) => Promise.resolve(apiResponse(input))),
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+        Promise.resolve(apiResponse(input, init)),
+      ),
     );
     container = document.createElement("div");
     document.body.append(container);
@@ -345,5 +377,109 @@ describe("ticket brief on the board route", () => {
       ticket.pr_url,
     );
     expect(document.body.textContent).not.toContain("zelio/T-122");
+  });
+
+  it("reaches the local merge control through App and only offers repository methods", async () => {
+    ticket.state = "review";
+    capabilities = ["board:read", "pr:merge"];
+    await act(async () => {
+      root.render(createElement(App));
+    });
+    await vi.waitFor(() =>
+      expect(container.querySelector('[data-ticket-pr="122"]')).not.toBeNull(),
+    );
+    act(() => {
+      container
+        .querySelector('[data-ticket-pr="122"]')
+        ?.closest<HTMLElement>('[role="button"]')
+        ?.click();
+    });
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-merge-control] [role="status"]')?.textContent).toContain(
+        "Ready to merge",
+      ),
+    );
+    const main = document.querySelector<HTMLButtonElement>(
+      '[data-merge-control] button[aria-label^="Merge pull request"]',
+    );
+    expect(main?.disabled).toBe(false);
+    expect(main?.textContent).toContain("Squash and merge");
+    act(() =>
+      document.querySelector<HTMLButtonElement>('[aria-label="Choose merge method"]')?.click(),
+    );
+    expect(document.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent).toBe(
+      "Squash and merge",
+    );
+    expect(document.querySelectorAll('[role="menuitemradio"]')).toHaveLength(2);
+    expect(document.body.textContent).not.toContain("Rebase and merge");
+    act(() => document.querySelector<HTMLButtonElement>('[role="menuitemradio"]')?.click());
+    act(() => main?.click());
+    await vi.waitFor(() => expect(mergeBody).not.toBeNull());
+    expect(JSON.parse(mergeBody ?? "{}")).toEqual({ method: "merge", headSha: "abc1234" });
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-merge-control]")?.textContent).toContain("Merged"),
+    );
+  });
+
+  it("hides the merge control when the session lacks local merge capability", async () => {
+    ticket.state = "review";
+    principalKind = "tunnel";
+    capabilities = ["board:read", "board:write"];
+    await act(async () => {
+      root.render(createElement(App));
+    });
+    await vi.waitFor(() =>
+      expect(container.querySelector('[data-ticket-pr="122"]')).not.toBeNull(),
+    );
+    act(() => {
+      container
+        .querySelector('[data-ticket-pr="122"]')
+        ?.closest<HTMLElement>('[role="button"]')
+        ?.click();
+    });
+    await vi.waitFor(() => expect(document.querySelector("[data-ticket-panel]")).not.toBeNull());
+    expect(document.querySelector("[data-merge-control]")).toBeNull();
+  });
+
+  it("keeps the merge button disabled while GitHub reports required checks pending", async () => {
+    ticket.state = "review";
+    capabilities = ["board:read", "pr:merge"];
+    mergeBlocked = true;
+    await act(async () => {
+      root.render(createElement(App));
+    });
+    await vi.waitFor(() =>
+      expect(container.querySelector('[data-ticket-pr="122"]')).not.toBeNull(),
+    );
+    act(() => {
+      container
+        .querySelector('[data-ticket-pr="122"]')
+        ?.closest<HTMLElement>('[role="button"]')
+        ?.click();
+    });
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-merge-control] [role="status"]')?.textContent).toContain(
+        "Required reviews or checks are still pending",
+      ),
+    );
+    expect(
+      document.querySelector<HTMLButtonElement>(
+        '[data-merge-control] button[aria-label^="Merge pull request"]',
+      )?.disabled,
+    ).toBe(true);
+    mergeBlocked = false;
+    await vi.waitFor(() => expect(mergeReads).toBeGreaterThan(1), {
+      timeout: 8_000,
+      interval: 100,
+    });
+    await vi.waitFor(
+      () =>
+        expect(
+          document.querySelector<HTMLButtonElement>(
+            '[data-merge-control] button[aria-label^="Merge pull request"]',
+          )?.disabled,
+        ).toBe(false),
+      { timeout: 8_000, interval: 100 },
+    );
   });
 });
