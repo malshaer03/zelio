@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   checkHarnessAuth,
+  checkPiProviderAuth,
   checkHarnessVersion,
   detectHarnesses,
   listHarnessModels,
@@ -84,8 +85,47 @@ describe("harness registry", () => {
     ).resolves.toMatchObject({ ok: false });
   });
 
-  it("treats pi as ready without a Zelio-managed login", async () => {
-    await expect(checkHarnessAuth("pi")).resolves.toEqual({ ok: true, method: "none" });
+  it("checks Claude and Codex authentication through pi, not external CLI status", async () => {
+    const checked: string[] = [];
+    await expect(
+      checkPiProviderAuth({
+        resolve: async () => "/tmp/pi",
+        piAuthCheck: async (_command, model) => {
+          checked.push(model);
+          return model.startsWith("anthropic/") ? "ready" : "not_ready";
+        },
+      }),
+    ).resolves.toMatchObject({ claude: { ok: true }, codex: { ok: false } });
+    expect(checked).toEqual(["anthropic/claude-sonnet-4-5", "openai-codex/gpt-5"]);
+  });
+
+  it("does not accept external Codex CLI login as pi provider readiness", async () => {
+    const result = await checkPiProviderAuth({
+      resolve: async () => "/tmp/pi",
+      piAuthCheck: async () => "not_ready",
+      loginStatus: async () => ({ stdout: "Logged in using ChatGPT", stderr: "" }),
+    });
+    expect(result).toMatchObject({ claude: { ok: false }, codex: { ok: false } });
+  });
+
+  it("turns unsupported pi auth checks into actionable errors", async () => {
+    await expect(
+      checkPiProviderAuth({
+        resolve: async () => "/tmp/pi",
+        piAuthCheck: async () => {
+          throw new Error("unsupported");
+        },
+      }),
+    ).resolves.toMatchObject({
+      claude: {
+        ok: false,
+        message: expect.stringContaining("ensure this pi version supports auth check"),
+      },
+      codex: {
+        ok: false,
+        message: expect.stringContaining("ensure this pi version supports auth check"),
+      },
+    });
   });
 
   it("checks the Codex version floor", () => {

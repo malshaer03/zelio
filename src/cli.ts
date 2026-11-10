@@ -21,7 +21,12 @@ import { watchPushNudges } from "./cloud/push-nudge.js";
 import { createBoardRelay } from "./cloud/relay.js";
 import { readHead } from "./repo/index.js";
 import { reviewRunWithManager } from "./run/retro.js";
-import { checkHarnessAuth, detectHarnesses, installHarness } from "./run/harnesses.js";
+import {
+  checkHarnessAuth,
+  checkPiProviderAuth,
+  detectHarnesses,
+  installHarness,
+} from "./run/harnesses.js";
 import { ZelioDb } from "./db/db.js";
 import { summariseTurns } from "./metrics.js";
 import { createApp } from "./server/app.js";
@@ -345,6 +350,7 @@ async function runSetup(options: {
       detect: () => detectHarnesses(),
       install: installHarness,
       auth: (id) => checkHarnessAuth(id),
+      providerAuth: () => checkPiProviderAuth(),
       ask: (question) => rl.question(question),
       log: (message) => console.log(message),
     });
