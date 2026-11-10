@@ -3,7 +3,7 @@ import { AlertCircle, CheckCircle2, Loader2, Square, TriangleAlert } from "lucid
 
 import type { RunStatus } from "../lib/api";
 import { cn, formatElapsed, formatRunCost } from "../lib/utils";
-import { TurnLine } from "./turn-line";
+import { ActionIcon, TurnLine } from "./turn-line";
 
 function useNow(intervalMs: number): number {
   const [now, setNow] = useState(() => Date.now());
@@ -113,7 +113,8 @@ export function RunTrace({ run }: { run?: RunStatus }) {
       <div className="mt-2 space-y-1 border-t border-line pt-2">
         <ul className="space-y-1" aria-label="Observed actions">
           {(run.actions ?? []).map((action) => (
-            <li key={action.id} className="text-[11.5px] text-ink-soft">
+            <li key={action.id} className="flex items-center gap-1.5 text-[11.5px] text-ink-soft">
+              <ActionIcon action={action} />
               {action.label} · {action.state}
             </li>
           ))}

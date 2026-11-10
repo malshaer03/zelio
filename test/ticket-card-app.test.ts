@@ -309,6 +309,35 @@ describe("ticket brief on the board route", () => {
         phase: "running",
         profile: "developer",
         requestCommentId: "c-user",
+        actions: [
+          {
+            id: "read",
+            tool: "read",
+            name: "Read",
+            detail: "src/a.ts",
+            label: "Read src/a.ts",
+            state: "done",
+            startedAt: Date.now(),
+          },
+          {
+            id: "grep",
+            tool: "grep",
+            name: "Grep",
+            detail: "needle",
+            label: "Grep needle",
+            state: "done",
+            startedAt: Date.now(),
+          },
+          {
+            id: "bash",
+            tool: "bash",
+            name: "Bash",
+            detail: "pnpm test",
+            label: "Run pnpm test",
+            state: "done",
+            startedAt: Date.now(),
+          },
+        ],
       } satisfies RunStatus,
     ];
     await act(async () => {
@@ -343,9 +372,18 @@ describe("ticket brief on the board route", () => {
     expect(document.querySelector("[data-ticket-panel]")?.textContent).toContain("test-model");
     expect(document.querySelector("[data-ticket-panel]")?.textContent).toContain("codex");
     expect(document.querySelector("[data-ticket-panel] [data-run-trace]")?.tagName).toBe("DETAILS");
-    expect(
-      document.querySelector("[data-ticket-panel] [data-run-trace]")?.getAttribute("open"),
-    ).toBeNull();
+    const runTrace = document.querySelector<HTMLDetailsElement>(
+      "[data-ticket-panel] [data-run-trace]",
+    )!;
+    expect(runTrace.getAttribute("open")).toBeNull();
+    await act(async () => {
+      runTrace.open = true;
+    });
+    const observed = runTrace.querySelector('[aria-label="Observed actions"]')!;
+    expect(observed.querySelector(".lucide-file-text")).not.toBeNull();
+    expect(observed.querySelector(".lucide-search")).not.toBeNull();
+    expect(observed.querySelector(".lucide-terminal")).not.toBeNull();
+    expect(observed.textContent).toContain("Read src/a.ts");
     for (const label of ["Acceptance criteria"]) {
       const section = document.querySelector(`section[aria-label="${label}"]`);
       expect(section).not.toBeNull();
