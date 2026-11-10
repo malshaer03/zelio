@@ -50,6 +50,7 @@
   "dependencies": {
     "@hono/node-server": "^2.1.5",
     "hono": "^4.13.14",
+    "ink": "^6.8.0",
     "node-pty": "1.1.0",
     "qrcode": "^1.5.4",
     "qrcode-terminal": "^0.12.0",

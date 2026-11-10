@@ -8,6 +8,7 @@ import {
   type HarnessDetection,
 } from "../run/harnesses.js";
 import type { SetupConfig } from "./config.js";
+import { pickHarness } from "./terminal.js";
 
 export interface EnsureSetupOptions {
   isTTY: boolean;
@@ -22,6 +23,8 @@ export interface EnsureSetupOptions {
   auth: (id: string) => Promise<HarnessAuth>;
   ask: (question: string) => Promise<string>;
   log: (line: string) => void;
+  pick?: (harnesses: HarnessDetection[]) => Promise<string>;
+  readiness?: (message: string, work: () => Promise<void>) => Promise<void>;
 }
 
 const now = (): string => new Date().toISOString();
@@ -75,7 +78,10 @@ async function readyHarness(
       .toLowerCase();
     if (answer === "n" || answer === "no") throw new Error(manualInstall(chosen.id));
     options.log("Installing " + chosen.label + "...");
-    await options.install(chosen.id);
+    await (options.readiness ?? (async (_message, work) => work()))(
+      "Installing " + chosen.label + "...",
+      () => options.install(chosen.id),
+    );
     chosen = (await options.detect()).find((item) => item.id === chosen.id) ?? chosen;
     if (!chosen.installed) throw new Error(manualInstall(chosen.id));
   }
@@ -85,7 +91,9 @@ async function readyHarness(
     const answer = (await options.ask("Upgrade Codex now? [Y/n] ")).trim().toLowerCase();
     if (answer === "n" || answer === "no") throw new Error(manualUpgrade());
     options.log("Upgrading Codex...");
-    await options.install("codex");
+    await (options.readiness ?? (async (_message, work) => work()))("Upgrading Codex...", () =>
+      options.install("codex"),
+    );
     chosen = (await options.detect()).find((item) => item.id === "codex") ?? chosen;
     if (!checkHarnessVersion(chosen.version)) throw new Error(manualUpgrade());
   }
@@ -153,28 +161,8 @@ export async function ensureSetup(options: EnsureSetupOptions): Promise<SetupCon
   }
 
   const detected = await options.detect();
-  options.log("Zelio setup");
-  options.log("");
-  options.log("Which harness should run the planner and agents?");
-  options.log("");
-  detected.forEach((item, index) => {
-    const state = item.installed
-      ? "installed (" + (item.version ?? "version unknown") + ")"
-      : "not installed";
-    options.log("  " + (index + 1) + ". " + item.label.padEnd(5) + " " + state);
-  });
-  options.log("");
-
-  let answer = "";
-  for (;;) {
-    // oxlint-disable-next-line no-await-in-loop
-    answer = (await options.ask("Choice [1]: ")).trim();
-    if (!answer) answer = "1";
-    if (answer === "1" || answer === "2") break;
-    options.log("Choose 1 or 2.");
-  }
-
-  const picked = detected[answer === "1" ? 0 : 1] ?? detected[0];
+  const selected = await (options.pick ?? pickHarness)(detected);
+  const picked = detected.find((item) => item.id === selected);
   if (!picked) throw new Error("No harness is available. Reinstall Zelio.");
   const ready = await readyHarness(options, picked, true);
 

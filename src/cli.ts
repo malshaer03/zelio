@@ -347,6 +347,15 @@ async function runSetup(options: {
       auth: (id) => checkHarnessAuth(id),
       ask: (question) => rl.question(question),
       log: (message) => console.log(message),
+      readiness: async (message, work) => {
+        rl.close();
+        const { showReadiness } = await import("./setup/terminal.js");
+        try {
+          await showReadiness(message, work);
+        } finally {
+          // Restore readline for the later Codex auth retry prompt.
+        }
+      },
     });
   } finally {
     rl.close();
