@@ -124,12 +124,13 @@ describe("the new-task wizard", () => {
     expect(html).not.toContain('maxLength="120"');
   });
 
-  it("offers Quick beside the attach and voice controls", () => {
+  it("keeps attachment, voice, and thinking controls without Quick", () => {
     const html = wizard();
 
-    expect(html).toContain(">Quick</button>");
-    // No description yet, so the one-click path has nothing to start.
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Quick<\/button>/);
+    expect(html).not.toContain(">Quick</button>");
+    expect(html).toContain('aria-label="Attach a screenshot"');
+    expect(html).toContain('aria-label="Dictate the description"');
+    expect(html).toContain('aria-label="Planner effort: High"');
   });
 
   it("knows when a keystroke belongs to something else", () => {
