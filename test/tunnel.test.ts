@@ -201,6 +201,18 @@ describe("tunnel principal", () => {
     expect(answer.status).toBe(403);
     expect(JSON.parse(String(answer.body))).toMatchObject({ code: "forbidden" });
     expect(seen).toEqual([]);
+    sockets[0]?.receive({
+      t: "req",
+      id: "r3",
+      method: "POST",
+      path: "/api/tickets/T-1/merge",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ method: "squash", headSha: "abc1234" }),
+    });
+    const merge = await waitForResponse(sockets[0] as FakeSocket, "r3");
+    expect(merge.status).toBe(403);
+    expect(JSON.parse(String(merge.body))).toMatchObject({ code: "forbidden" });
+    expect(seen).toEqual([]);
     client.stop();
   });
 

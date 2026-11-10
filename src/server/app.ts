@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import QRCode from "qrcode";
@@ -59,6 +60,13 @@ import {
   type RunJob,
 } from "../run/manager.js";
 import { MergeWatcher } from "../run/merge-watch.js";
+import {
+  mergeBlockReason,
+  mergePullRequest,
+  readMergeOptions,
+  readPullRequestSnapshot,
+  type MergeMethod,
+} from "../run/pr-merge.js";
 import { parseUnifiedDiff } from "../run/diff.js";
 import { pullRequestUrlIn } from "../run/pull-request.js";
 import { hasMentionInstruction, mentionedProfiles } from "../run/mentions.js";
@@ -85,7 +93,13 @@ import {
   normaliseWorkflow,
   type WorkflowStage,
 } from "../run/workflow.js";
-import { WorktreeError, ensureWorktree, retireWorktree, type Worktree } from "../run/worktree.js";
+import {
+  WorktreeError,
+  ensureWorktree,
+  retireWorktree,
+  worktreePath,
+  type Worktree,
+} from "../run/worktree.js";
 import { createPlanner } from "../orchestrator/codex-session.js";
 import { memorySetupStore, type SetupStore } from "../setup/config.js";
 import { MAX_AUDIO_BYTES, VoiceError, createVoice, type Voice } from "../voice/index.js";
@@ -577,6 +591,7 @@ export function createApp({
       return runs.whenSettled(current.id);
     },
   });
+  const mergeInFlight = new Set<string>();
   if (mergePollMs !== 0) mergeWatcher.start();
 
   let scheduling: Promise<void> | null = null;
@@ -2177,6 +2192,139 @@ export function createApp({
   app.post("/api/tickets/archive-done", (c) => {
     const archived = db.archiveDone();
     return c.json({ archived: archived.length });
+  });
+
+  app.get("/api/tickets/:id/merge", async (c) => {
+    if (c.get("principal").kind !== "local") {
+      return c.json({ error: "merging is available from the local board only" }, 403);
+    }
+    const ticket = db.getTicket(c.req.param("id"));
+    if (!ticket) return c.json({ error: "no such ticket" }, 404);
+    if (ticket.state !== "review") return c.json({ error: `ticket is ${ticket.state}` }, 409);
+    if (runs.isRunning(ticket.id)) return c.json({ error: "ticket has a run in progress" }, 409);
+    if (!ticket.pr_url || !ticket.branch) {
+      return c.json({ error: "ticket has no linked pull request and branch" }, 409);
+    }
+    const checkout = worktreePath(root, ticket.id);
+    if (!existsSync(join(checkout, ".git")))
+      return c.json({ error: "ticket checkout is missing" }, 409);
+    try {
+      const [pr, options] = await Promise.all([
+        readPullRequestSnapshot(checkout, ticket.pr_url, ghCommand),
+        readMergeOptions(checkout, ticket.pr_url, ghCommand),
+      ]);
+      if (pr.headRefName !== ticket.branch) {
+        return c.json({ error: "linked pull request does not match the ticket branch" }, 409);
+      }
+      const current = db.getTicket(ticket.id);
+      if (
+        !current ||
+        current.state !== "review" ||
+        runs.isRunning(ticket.id) ||
+        current.branch !== ticket.branch ||
+        current.pr_url !== ticket.pr_url
+      ) {
+        return c.json({ error: "ticket changed while merge status was loading" }, 409);
+      }
+      const reason = mergeBlockReason(pr);
+      return c.json({
+        ready: reason === null && options.methods.length > 0,
+        reason:
+          reason ??
+          (options.methods.length === 0 ? "Repository has disabled all merge methods" : null),
+        headSha: pr.headRefOid,
+        mergeStateStatus: pr.mergeStateStatus,
+        methods: options.methods,
+        defaultMethod: options.defaultMethod,
+      });
+    } catch (cause) {
+      return c.json(
+        { error: cause instanceof Error ? cause.message : "could not read pull request status" },
+        502,
+      );
+    }
+  });
+
+  app.post("/api/tickets/:id/merge", async (c) => {
+    if (c.get("principal").kind !== "local") {
+      return c.json({ error: "merging is available from the local board only" }, 403);
+    }
+    const ticket = db.getTicket(c.req.param("id"));
+    if (!ticket) return c.json({ error: "no such ticket" }, 404);
+    if (ticket.state !== "review") return c.json({ error: `ticket is ${ticket.state}` }, 409);
+    if (runs.isRunning(ticket.id)) return c.json({ error: "ticket has a run in progress" }, 409);
+    if (!ticket.pr_url || !ticket.branch) {
+      return c.json({ error: "ticket has no linked pull request and branch" }, 409);
+    }
+    if (mergeInFlight.has(ticket.id))
+      return c.json({ error: "a merge is already in progress" }, 409);
+    const checkout = worktreePath(root, ticket.id);
+    if (!existsSync(join(checkout, ".git")))
+      return c.json({ error: "ticket checkout is missing" }, 409);
+    const body = await c.req
+      .json<{ method?: unknown; headSha?: unknown }>()
+      .catch(() => ({}) as { method?: unknown; headSha?: unknown });
+    const method = body.method;
+    const headSha = typeof body.headSha === "string" ? body.headSha : "";
+    if (method !== "merge" && method !== "squash" && method !== "rebase") {
+      return c.json({ error: "choose a supported merge method" }, 400);
+    }
+    if (!/^[a-f0-9]{7,64}$/i.test(headSha)) {
+      return c.json({ error: "refresh the pull request status before merging" }, 400);
+    }
+    if (mergeInFlight.has(ticket.id))
+      return c.json({ error: "a merge is already in progress" }, 409);
+    mergeInFlight.add(ticket.id);
+    try {
+      const before = await readPullRequestSnapshot(checkout, ticket.pr_url, ghCommand);
+      if (before.headRefName !== ticket.branch) {
+        return c.json({ error: "linked pull request does not match the ticket branch" }, 409);
+      }
+      const current = db.getTicket(ticket.id);
+      if (
+        !current ||
+        current.state !== "review" ||
+        runs.isRunning(ticket.id) ||
+        current.branch !== ticket.branch ||
+        current.pr_url !== ticket.pr_url
+      ) {
+        return c.json({ error: "ticket changed while merge status was loading" }, 409);
+      }
+      const merged = await mergePullRequest(
+        checkout,
+        ticket.pr_url,
+        method as MergeMethod,
+        headSha,
+        ghCommand,
+        () => {
+          const latest = db.getTicket(ticket.id);
+          if (
+            !latest ||
+            latest.state !== "review" ||
+            runs.isRunning(ticket.id) ||
+            latest.branch !== ticket.branch ||
+            latest.pr_url !== ticket.pr_url ||
+            !mergeInFlight.has(ticket.id)
+          ) {
+            throw new Error("ticket changed before the pull request could be merged");
+          }
+        },
+      );
+      // The watcher remains the only writer of Review -> Done. It independently
+      // observes GitHub's merged state before retiring the checkout and branch.
+      await mergeWatcher.poll().catch(() => {});
+      return c.json({ merged: true, mergedAt: merged.mergedAt, headSha: merged.headRefOid });
+    } catch (cause) {
+      return c.json(
+        {
+          error:
+            cause instanceof Error ? cause.message : "GitHub could not merge this pull request",
+        },
+        409,
+      );
+    } finally {
+      mergeInFlight.delete(ticket.id);
+    }
   });
 
   app.post("/api/tickets/:id/transition", async (c) => {

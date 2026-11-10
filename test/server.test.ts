@@ -1,11 +1,20 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
 import type { AgentEvent, AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
+import { ensureWorktree } from "../src/run/worktree.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken, loadOrCreateToken } from "../src/server/auth.js";
 
@@ -244,6 +253,125 @@ describe("local server guard", () => {
     expect(api.status).toBe(401);
 
     rmSync(webRoot, { recursive: true, force: true });
+  });
+});
+
+describe("pull request merging", () => {
+  it("offers allowed methods, rejects a stale head, and completes only after GitHub confirms merge", async () => {
+    const root = gitRepo();
+    const db = new ZelioDb(":memory:");
+    const created = queued(db);
+    const worktree = await ensureWorktree(root, created.id, created.title);
+    db.setBranch(created.id, worktree.branch);
+    db.transition(created.id, "in_progress");
+    db.transition(created.id, "review");
+    const prUrl = "https://github.com/example/repo/pull/42";
+    db.setPullRequest(created.id, prUrl);
+    const mergedFlag = join(worktree.path, ".fake-merged");
+    const attemptedFlag = join(worktree.path, ".fake-attempted");
+    const blockedFlag = join(worktree.path, ".fake-blocked");
+    const wrongBranchFlag = join(worktree.path, ".fake-wrong-branch");
+    const ghCommand = join(root, "fake-gh");
+    writeFileSync(
+      ghCommand,
+      `#!/bin/sh
+if [ "$1" = "api" ]; then
+  printf '%s\\n' '{"allow_merge_commit":true,"allow_squash_merge":true,"allow_rebase_merge":false}'
+elif [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+  state=OPEN; mergedAt=""; mergeStateStatus=CLEAN; headRefName=${JSON.stringify(worktree.branch)}
+  if [ -f ${JSON.stringify(mergedFlag)} ]; then state=MERGED; mergedAt=2026-11-10T12:00:00Z; fi
+  if [ -f ${JSON.stringify(blockedFlag)} ]; then mergeStateStatus=BLOCKED; fi
+  if [ -f ${JSON.stringify(wrongBranchFlag)} ]; then headRefName=someone-elses-branch; fi
+  printf '{"state":"%s","mergedAt":"%s","url":"%s","headRefOid":"abc1234","headRefName":"%s","baseRefName":"main","mergeable":"MERGEABLE","mergeStateStatus":"%s"}\\n' "$state" "$mergedAt" ${JSON.stringify(prUrl)} "$headRefName" "$mergeStateStatus"
+elif [ "$1" = "pr" ] && [ "$2" = "merge" ]; then
+  touch ${JSON.stringify(attemptedFlag)}
+  if [ "$5" != "--match-head-commit" ] || [ "$6" != "abc1234" ]; then exit 3; fi
+  if [ "$4" = "--merge" ]; then exit 0; fi
+  if [ "$4" != "--squash" ]; then exit 3; fi
+  touch ${JSON.stringify(mergedFlag)}
+else
+  exit 4
+fi
+`,
+    );
+    chmodSync(ghCommand, 0o755);
+    const token = generateToken();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot: root,
+      ghCommand,
+      mergePollMs: 0,
+      runtime: idleRuntime(),
+    });
+    const options = await call(app, `/api/tickets/${created.id}/merge`, token);
+    expect(options.status).toBe(200);
+    expect(await options.json()).toMatchObject({
+      ready: true,
+      methods: ["merge", "squash"],
+      defaultMethod: "squash",
+      headSha: "abc1234",
+    });
+
+    writeFileSync(wrongBranchFlag, "wrong branch");
+    const wrongBranch = await call(app, `/api/tickets/${created.id}/merge`, token);
+    expect(wrongBranch.status).toBe(409);
+    expect(await wrongBranch.json()).toMatchObject({
+      error: "linked pull request does not match the ticket branch",
+    });
+    expect(existsSync(attemptedFlag)).toBe(false);
+    rmSync(wrongBranchFlag);
+
+    writeFileSync(blockedFlag, "blocked");
+    const blockedOptions = await call(app, `/api/tickets/${created.id}/merge`, token);
+    expect(await blockedOptions.json()).toMatchObject({
+      ready: false,
+      reason: "Required reviews or checks are still pending",
+    });
+    const blockedMerge = await post(app, `/api/tickets/${created.id}/merge`, token, {
+      method: "squash",
+      headSha: "abc1234",
+    });
+    expect(blockedMerge.status).toBe(409);
+    expect(existsSync(attemptedFlag)).toBe(false);
+    rmSync(blockedFlag);
+
+    const stale = await post(app, `/api/tickets/${created.id}/merge`, token, {
+      method: "squash",
+      headSha: "deadbee",
+    });
+    expect(stale.status).toBe(409);
+    expect(existsSync(mergedFlag)).toBe(false);
+    expect(db.getTicket(created.id)?.state).toBe("review");
+
+    const forbiddenMethod = await post(app, `/api/tickets/${created.id}/merge`, token, {
+      method: "rebase",
+      headSha: "abc1234",
+    });
+    expect(forbiddenMethod.status).toBe(409);
+    expect(existsSync(attemptedFlag)).toBe(false);
+
+    const noConfirmation = await post(app, `/api/tickets/${created.id}/merge`, token, {
+      method: "merge",
+      headSha: "abc1234",
+    });
+    expect(noConfirmation.status).toBe(409);
+    expect((await noConfirmation.json()).error).toContain("did not confirm");
+    expect(existsSync(mergedFlag)).toBe(false);
+    expect(db.getTicket(created.id)?.state).toBe("review");
+
+    const merged = await post(app, `/api/tickets/${created.id}/merge`, token, {
+      method: "squash",
+      headSha: "abc1234",
+    });
+    expect(merged.status).toBe(200);
+    expect(await merged.json()).toMatchObject({ merged: true, headSha: "abc1234" });
+    expect(db.getTicket(created.id)?.state).toBe("done");
+    expect(
+      db.listComments(created.id).some((comment) => comment.text.includes("Pull request merged")),
+    ).toBe(true);
+    expect(existsSync(worktree.path)).toBe(false);
   });
 });
 
