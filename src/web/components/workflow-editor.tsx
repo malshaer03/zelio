@@ -19,6 +19,7 @@ const BOARD_RULES = [
   "The ticket reports its own status with the per-ticket token; the agent never claims a status it did not send.",
   "One ticket, one worktree. No other checkout, and never a push to main.",
   "Push the branch, open or update one pull request, then stop. A person merges.",
+  "When committed work is complete and verified and only publishing fails, record the failure, branch, commit and retry steps, then report Review.",
 ];
 
 function askLines(text: string): string[] {
