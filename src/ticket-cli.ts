@@ -7,10 +7,11 @@
 type BlockerKind = "decision" | "needs_human";
 
 const USAGE = `Usage:
-  zelio ticket comment <ticket-id> --type <decision|blocker|done|review> --text "..."
+  zelio ticket comment <ticket-id> --type <comment|decision|blocker|done|review> --text "..."
 
 Options:
-  --blocker-kind <decision|needs_human>  required for blocker comments; defaults to decision`;
+  --blocker-kind <decision|needs_human>  required for blocker comments; defaults to decision
+  --reply-to <comment-id>                 link a reply to the comment it answers`;
 
 function option(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);
@@ -42,9 +43,16 @@ export async function ticketCommand(
   const type = option(rest, "--type");
   const text = option(rest, "--text");
   const requestedKind = option(rest, "--blocker-kind");
+  const replyTo = option(rest, "--reply-to");
 
-  if (type !== "decision" && type !== "blocker" && type !== "done" && type !== "review") {
-    console.error("--type must be decision, blocker, done or review");
+  if (
+    type !== "comment" &&
+    type !== "decision" &&
+    type !== "blocker" &&
+    type !== "done" &&
+    type !== "review"
+  ) {
+    console.error("--type must be comment, decision, blocker, done or review");
     return 1;
   }
   if (!text?.trim()) {
@@ -89,6 +97,7 @@ export async function ticketCommand(
       body: JSON.stringify({
         type,
         text: text.trim(),
+        ...(replyTo ? { reply_to: replyTo } : {}),
         ...(type === "blocker"
           ? { blocker_kind: (requestedKind as BlockerKind | undefined) ?? "decision" }
           : {}),

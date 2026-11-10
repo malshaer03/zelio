@@ -754,9 +754,21 @@ export function createApp({
     }
 
     if (runs.isRunning(ticket.id)) {
-      note(
-        `@${name} is already working on this ticket. Your comment was saved but was not delivered to the active run; mention @${name} again after it finishes.`,
+      const delivered = await runs.sendMessage(
+        ticket.id,
+        profile.name,
+        `${comment.text}\n\nReply in the shared thread using zelio ticket comment "$ZELIO_TICKET_ID" --type comment --reply-to "${comment.id}" --text "...". This is an intermediate update; keep working and do not change ticket status just because you replied.`,
+        comment.id,
       );
+      if (delivered) {
+        note(
+          `Mention delivered to @${name}; awaiting response. The agent continues its current task.`,
+        );
+      } else {
+        note(
+          `@${name} cannot receive messages during this run. Your comment is saved; mention @${name} again after the current run finishes.`,
+        );
+      }
       return;
     }
     if (runs.runningCount() >= maxConcurrentRuns()) {
@@ -804,6 +816,7 @@ export function createApp({
       label: reviewer ? "Reviewing the diff" : "Working on your comment",
       retry: !reviewer,
       source: "comment",
+      sourceCommentId: comment.id,
     };
 
     let status: RunStatus;
@@ -1139,12 +1152,25 @@ export function createApp({
     }
 
     const body = await c.req
-      .json<{ type?: unknown; text?: unknown; blocker_kind?: unknown }>()
-      .catch(() => ({}) as { type?: unknown; text?: unknown; blocker_kind?: unknown });
+      .json<{ type?: unknown; text?: unknown; blocker_kind?: unknown; reply_to?: unknown }>()
+      .catch(
+        () =>
+          ({}) as { type?: unknown; text?: unknown; blocker_kind?: unknown; reply_to?: unknown },
+      );
     const type = body.type;
     const text = typeof body.text === "string" ? body.text.trim() : "";
-    if (type !== "decision" && type !== "blocker" && type !== "done" && type !== "review") {
-      return c.json({ error: "type must be decision, blocker, done or review" }, 400);
+    if (
+      type !== "comment" &&
+      type !== "decision" &&
+      type !== "blocker" &&
+      type !== "done" &&
+      type !== "review"
+    ) {
+      return c.json({ error: "type must be comment, decision, blocker, done or review" }, 400);
+    }
+    const replyTo = typeof body.reply_to === "string" ? body.reply_to : null;
+    if (replyTo && !db.listComments(id).some((candidate) => candidate.id === replyTo)) {
+      return c.json({ error: "reply_to must identify a comment on this ticket" }, 400);
     }
     if (!text) return c.json({ error: "text is required" }, 400);
 
@@ -1155,13 +1181,17 @@ export function createApp({
 
     const ticket = db.getTicket(id);
     if (!ticket) return c.json({ error: "no such ticket" }, 404);
+    const identity = runs.activeIdentity(id);
+    if (!identity) return c.json({ error: "the run has finished" }, 409);
 
     const comment = db.addComment({
       ticket_id: id,
       type,
       text,
-      author: "agent",
+      author: identity.profile,
       blocker_kind: type === "blocker" ? blockerKind : null,
+      reply_to: replyTo,
+      run_id: identity.runId,
     });
     notePullRequest(id, text);
     return c.json({ comment }, 201);

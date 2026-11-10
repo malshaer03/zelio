@@ -25,6 +25,8 @@ export interface AgentRun {
   readonly events: AsyncIterable<AgentEvent>;
   readonly aborted: boolean;
   abort(): void;
+  /** Queue a message in the current harness turn when the adapter supports it. */
+  sendMessage?(text: string): Promise<boolean>;
 }
 
 import type { ThinkingLevel } from "./thinking.js";
@@ -113,6 +115,8 @@ export interface RunStatus {
   executionPhase?: DeveloperExecutionPhase;
   /** Which profile the run belongs to, so the UI can say who is looking. */
   profile?: string;
+  /** Comment currently steering this run, when started or steered from a mention. */
+  requestCommentId?: string;
   /** Which attempt this is, and how many the board will allow. */
   attempt?: number;
   attempts?: number;

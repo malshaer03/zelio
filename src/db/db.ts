@@ -101,6 +101,8 @@ export interface Comment {
   /** Only blockers carry a kind; the rest are null. */
   blocker_kind: "decision" | "needs_human" | null;
   created_at: string;
+  reply_to?: string | null;
+  run_id?: string | null;
 }
 
 export interface AgentRunRecord {
@@ -502,6 +504,8 @@ function toComment(row: Row): Comment {
         ? row.blocker_kind
         : null,
     created_at: String(row.created_at),
+    reply_to: typeof row.reply_to === "string" ? row.reply_to : null,
+    run_id: typeof row.run_id === "string" ? row.run_id : null,
   };
 }
 
@@ -642,6 +646,8 @@ export class ZelioDb {
     this.ensureColumn("conversations", "kind", "TEXT NOT NULL DEFAULT 'panel'");
     this.ensureColumn("orchestrator_messages", "kind", "TEXT NOT NULL DEFAULT 'message'");
     this.ensureColumn("comments", "blocker_kind", "TEXT");
+    this.ensureColumn("comments", "reply_to", "TEXT");
+    this.ensureColumn("comments", "run_id", "TEXT");
     this.ensureColumn("agent_runs", "attempt", "INTEGER NOT NULL DEFAULT 1");
     this.ensureColumn("agent_runs", "input_tokens", "INTEGER");
     this.ensureColumn("agent_runs", "output_tokens", "INTEGER");
@@ -1128,6 +1134,8 @@ export class ZelioDb {
     text: string;
     author?: string;
     blocker_kind?: Comment["blocker_kind"];
+    reply_to?: string | null;
+    run_id?: string | null;
   }): Comment {
     const comment: Comment = {
       id: randomUUID(),
@@ -1137,11 +1145,13 @@ export class ZelioDb {
       author: input.author ?? "orchestrator",
       blocker_kind: input.type === "blocker" ? (input.blocker_kind ?? "decision") : null,
       created_at: new Date().toISOString(),
+      reply_to: input.reply_to ?? null,
+      run_id: input.run_id ?? null,
     };
     this.db
       .prepare(
-        `INSERT INTO comments (id, ticket_id, type, text, author, blocker_kind, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO comments (id, ticket_id, type, text, author, blocker_kind, created_at, reply_to, run_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         comment.id,
@@ -1151,6 +1161,8 @@ export class ZelioDb {
         comment.author,
         comment.blocker_kind,
         comment.created_at,
+        comment.reply_to ?? null,
+        comment.run_id ?? null,
       );
     this.emit({ type: "comment_added", comment });
     return comment;

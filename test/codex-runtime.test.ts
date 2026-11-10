@@ -159,6 +159,76 @@ describe("Codex ticket runtime", () => {
     expect(events).not.toContainEqual({ type: "settled" });
   });
 
+  it("steers the active turn in the same app-server process", async () => {
+    const capture = join(tmpdir(), `zelio-codex-${randomUUID()}.jsonl`);
+    try {
+      const run = runtime().spawn(process.cwd(), "do it", {
+        env: { CODEX_FIXTURE_MODE: "steering", CODEX_FIXTURE_CAPTURE: capture },
+      });
+      const iterator = run.events[Symbol.asyncIterator]();
+      for (;;) {
+        const next = await iterator.next();
+        if (next.done) throw new Error("Codex turn ended before becoming steerable");
+        if (next.value.type === "tool_start") break;
+      }
+      expect(await run.sendMessage?.("keep the diff focused")).toBe(true);
+      await collect({
+        ...run,
+        events: {
+          async *[Symbol.asyncIterator]() {
+            for (;;) {
+              const next = await iterator.next();
+              if (next.done) return;
+              yield next.value;
+            }
+          },
+        },
+      });
+
+      const messages = readFileSync(capture, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
+      expect(messages.find((message) => message.method === "turn/steer")?.params).toMatchObject({
+        threadId: "thr_test",
+        expectedTurnId: "turn-1",
+        input: [{ type: "text", text: "keep the diff focused" }],
+      });
+    } finally {
+      rmSync(capture, { force: true });
+    }
+  });
+
+  it("returns false when Codex rejects a steer or the run has ended", async () => {
+    const rejected = runtime().spawn(process.cwd(), "do it", {
+      env: { CODEX_FIXTURE_MODE: "steer-reject" },
+    });
+    const iterator = rejected.events[Symbol.asyncIterator]();
+    for (;;) {
+      const next = await iterator.next();
+      if (next.done) throw new Error("Codex turn ended before becoming steerable");
+      if (next.value.type === "tool_start") break;
+    }
+    expect(await rejected.sendMessage?.("wrong turn")).toBe(false);
+    await collect({
+      ...rejected,
+      events: {
+        async *[Symbol.asyncIterator]() {
+          for (;;) {
+            const next = await iterator.next();
+            if (next.done) return;
+            yield next.value;
+          }
+        },
+      },
+    });
+    expect(await rejected.sendMessage?.("after end")).toBe(false);
+
+    const aborted = runtime().spawn(process.cwd(), "stop");
+    aborted.abort();
+    expect(await aborted.sendMessage?.("after abort")).toBe(false);
+  });
+
   it("marks an abort as aborted and still ends the event stream", async () => {
     const run = runtime().spawn(process.cwd(), "stop");
     const events: AgentEvent[] = [];

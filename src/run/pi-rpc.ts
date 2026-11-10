@@ -54,6 +54,8 @@ export interface PiRpcOptions {
   /** Defaults to ZELIO_HARNESS or `pi`. */
   command?: string;
   timeoutMs?: number;
+  /** Maximum time to wait for pi to acknowledge a steer request. */
+  messageTimeoutMs?: number;
   /**
    * Fallback thinking level for a spawn that does not name one. Ticket runs
    * pass their profile's level; tests and direct callers use this.
@@ -62,7 +64,9 @@ export interface PiRpcOptions {
 }
 
 interface RpcRecord {
+  id?: string | number;
   type?: string;
+  success?: boolean;
   assistantMessageEvent?: { type?: string; delta?: string };
   toolCallId?: string;
   toolName?: string;
@@ -132,12 +136,14 @@ export class PiRpcRuntime implements AgentRuntime {
   private readonly command: string;
   private readonly fixedCommand: string | undefined;
   private readonly timeoutMs: number;
+  private readonly messageTimeoutMs: number;
   private readonly fallbackThinking: ThinkingLevel;
 
   constructor(options: PiRpcOptions = {}) {
     this.command = options.command ?? process.env.ZELIO_HARNESS ?? "pi";
     this.fixedCommand = options.command?.trim() || undefined;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.messageTimeoutMs = options.messageTimeoutMs ?? 2_000;
     this.fallbackThinking =
       options.thinking ??
       resolveThinkingLevel(process.env.ZELIO_AGENT_THINKING, "ZELIO_AGENT_THINKING", "low");
@@ -191,6 +197,20 @@ export class PiRpcRuntime implements AgentRuntime {
     let stderr = "";
     let timedOut = false;
     let aborted = false;
+    let turnSettled = false;
+    let nextMessageId = 1;
+    const pendingMessages = new Map<
+      string,
+      { resolve: (accepted: boolean) => void; timer: NodeJS.Timeout }
+    >();
+
+    const settleMessages = (accepted: boolean) => {
+      for (const pending of pendingMessages.values()) {
+        clearTimeout(pending.timer);
+        pending.resolve(accepted);
+      }
+      pendingMessages.clear();
+    };
     let killTimer: NodeJS.Timeout | undefined;
 
     const signal = () => {
@@ -226,6 +246,7 @@ export class PiRpcRuntime implements AgentRuntime {
       if (terminal) return;
       terminal = true;
       finished = true;
+      settleMessages(false);
       clearTimeout(timer);
       clearTimeout(killTimer);
       push(event);
@@ -261,6 +282,14 @@ export class PiRpcRuntime implements AgentRuntime {
         try {
           record = JSON.parse(line) as RpcRecord;
         } catch {
+          continue;
+        }
+
+        if (typeof record.id === "string" && pendingMessages.has(record.id)) {
+          const pending = pendingMessages.get(record.id)!;
+          pendingMessages.delete(record.id);
+          clearTimeout(pending.timer);
+          pending.resolve(record.type === "response" && record.success === true);
           continue;
         }
 
@@ -302,6 +331,8 @@ export class PiRpcRuntime implements AgentRuntime {
         }
 
         if (record.type === "agent_settled") {
+          turnSettled = true;
+          settleMessages(false);
           push({ type: "settled" });
           child.stdin.end();
         }
@@ -329,6 +360,7 @@ export class PiRpcRuntime implements AgentRuntime {
     const abort = () => {
       if (finished || aborted) return;
       aborted = true;
+      settleMessages(false);
       child.kill("SIGTERM");
       killTimer = setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS);
     };
@@ -356,6 +388,45 @@ export class PiRpcRuntime implements AgentRuntime {
         return aborted;
       },
       abort,
+      sendMessage: (text: string) => {
+        if (
+          finished ||
+          aborted ||
+          turnSettled ||
+          !text.trim() ||
+          child.stdin.destroyed ||
+          !child.stdin.writable
+        ) {
+          return Promise.resolve(false);
+        }
+        const id = `mention-${nextMessageId++}`;
+        return new Promise<boolean>((resolve) => {
+          const timer = setTimeout(() => {
+            pendingMessages.delete(id);
+            resolve(false);
+          }, this.messageTimeoutMs);
+          pendingMessages.set(id, { resolve, timer });
+          try {
+            child.stdin.write(
+              JSON.stringify({ id, type: "steer", message: text }) + "\n",
+              (error) => {
+                if (!error) return;
+                const pending = pendingMessages.get(id);
+                if (!pending) return;
+                pendingMessages.delete(id);
+                clearTimeout(pending.timer);
+                pending.resolve(false);
+              },
+            );
+          } catch {
+            const pending = pendingMessages.get(id);
+            if (!pending) return;
+            pendingMessages.delete(id);
+            clearTimeout(pending.timer);
+            pending.resolve(false);
+          }
+        });
+      },
     };
   }
 }

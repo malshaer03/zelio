@@ -308,6 +308,7 @@ export function buildReviewPrompt(
     `Acceptance: ${ticket.acceptance}`,
     ...screenshotBrief(attachments),
     `The person wrote: ${comment.text}`,
+    `Reply to this request in the shared comment thread using \`zelio ticket comment "$ZELIO_TICKET_ID" --type comment --reply-to "${comment.id}" --text "..."\`. A reply is an intermediate update and does not finish the ticket or move its status. Continue the requested work after replying.`,
     prUrl
       ? `The pull request is ${prUrl}.`
       : "No pull request URL is on the ticket. Find it from this branch with `gh pr view --json url --jq .url`.",
@@ -327,9 +328,10 @@ export function buildCommentPrompt(
     `Acceptance: ${ticket.acceptance}`,
     ...screenshotBrief(attachments),
     `The person wrote: ${comment.text}`,
+    `Reply to this request in the shared thread using \`zelio ticket comment "$ZELIO_TICKET_ID" --type comment --reply-to "${comment.id}" --text "..."\`. A reply is an intermediate update and does not finish the ticket or move its status. Continue the requested work after replying.`,
     ...(ticket.state === "blocked"
       ? [
-          `This ticket was blocked. If the person is unblocking the work or asking you to continue, apply their instruction and continue implementing the original ticket and its acceptance criteria; do not treat the comment alone as the whole task. A failed check is feedback: investigate and fix ordinary implementation or build failures, then rerun the relevant checks. Do not stop at acknowledging the instruction or describing a fix. Reply to @${comment.author} with the outcome. Report Review only after implementation and required verification are complete; if a genuine obstacle prevents completion, report Blocked with the reason and unblock condition. A comment or final message is not a status report. ${PUBLISHING_FAILURE_RULE}`,
+          `This ticket was blocked. If the person is unblocking the work or asking you to continue, apply their instruction and continue implementing the original ticket and its acceptance criteria; do not treat the comment alone as the whole task. Do not stop until you finish the original ticket and its acceptance criteria. A failed check is feedback: investigate and fix ordinary implementation or build failures, then rerun the relevant checks. Do not stop at acknowledging the instruction or describing a fix. Reply to @${comment.author} with the outcome. Report Review only after implementation and required verification are complete; if a genuine obstacle prevents completion, report Blocked with the reason and unblock condition. A comment or final message is not a status report. ${PUBLISHING_FAILURE_RULE}`,
         ]
       : [
           `Do what the comment asks in this worktree. Answer a question, or make the requested change. Reply to @${comment.author} when done, then report the ticket for review. ${PUBLISHING_FAILURE_RULE}`,

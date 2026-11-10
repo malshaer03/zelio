@@ -88,6 +88,7 @@ export interface RunJob {
   sessionId?: string;
   /** How many times this attempt has already been resumed, carried forward. */
   resumes?: number;
+  sourceCommentId?: string;
 }
 
 interface ActiveRun {
@@ -482,6 +483,7 @@ export class RunManager {
       phase: "running",
       ...(resolvedJob.profile === "developer" ? { executionPhase: "inspect" as const } : {}),
       profile: resolvedJob.profile,
+      ...(resolvedJob.sourceCommentId ? { requestCommentId: resolvedJob.sourceCommentId } : {}),
       attempt,
       attempts: this.retry.maxAttempts,
       tail: [],
@@ -588,6 +590,48 @@ export class RunManager {
     const expected = this.active.get(ticketId)?.statusToken;
     if (!expected || !token || expected.length !== token.length) return false;
     return timingSafeEqual(Buffer.from(expected), Buffer.from(token));
+  }
+
+  /** Deliver only when the current run belongs to the mentioned profile and its adapter accepts steering. */
+  async sendMessage(
+    ticketId: string,
+    profile: string,
+    text: string,
+    commentId: string,
+  ): Promise<boolean> {
+    const active = this.active.get(ticketId);
+    if (
+      !active ||
+      active.status.profile !== profile ||
+      active.status.phase !== "running" ||
+      active.cancelled ||
+      active.settled ||
+      !active.run.sendMessage
+    )
+      return false;
+    try {
+      const accepted = await active.run.sendMessage(text);
+      if (accepted) {
+        if (
+          this.active.get(ticketId) === active &&
+          active.status.phase === "running" &&
+          !active.cancelled &&
+          !active.settled
+        ) {
+          this.update(ticketId, active, { requestCommentId: commentId });
+        }
+      }
+      return accepted;
+    } catch {
+      return false;
+    }
+  }
+
+  activeIdentity(ticketId: string): { profile: string; runId: string } | null {
+    const active = this.active.get(ticketId);
+    return active
+      ? { profile: active.status.profile ?? "agent", runId: active.status.runId }
+      : null;
   }
 
   private tailOf(active: ActiveRun): string[] {
