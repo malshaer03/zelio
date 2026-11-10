@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 
 import { clip, stripWorktreeCd, toolResultText } from "./actions.js";
 import { BASH_GUARD_EXTENSION } from "./bash-guard.js";
+import { RESULT_TOOL_EXTENSION } from "./result-tool.js";
 import { CODING_AGENT_PROMPT } from "./prompt.js";
 import { resolveThinkingLevel, thinkingArgs, type ThinkingLevel } from "./thinking.js";
 import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "./types.js";
@@ -152,6 +153,7 @@ export class PiRpcRuntime implements AgentRuntime {
 
   spawn(cwd: string, prompt: string, options: AgentSpawnOptions = {}): AgentRun {
     const thinking = options.thinking ?? this.fallbackThinking;
+    const reporting = options.reporting === true && !options.readOnly;
     // A profile may name its own harness; an empty value means the server's
     // default (ZELIO_HARNESS, then `pi`).
     const command = this.fixedCommand || options.command?.trim() || this.command;
@@ -174,9 +176,12 @@ export class PiRpcRuntime implements AgentRuntime {
         ...sessionArgs,
         "--no-mcp",
         "--no-extensions",
+        // RunManager already supplies repository instructions and the resolved workflow.
+        ...(reporting ? ["--no-context-files"] : []),
         ...(options.shellGuard ? ["--extension", BASH_GUARD_EXTENSION.href] : []),
+        ...(reporting ? ["--extension", RESULT_TOOL_EXTENSION.href] : []),
         "--tools",
-        DEVELOPER_TOOLS.join(","),
+        [...DEVELOPER_TOOLS, ...(reporting ? ["report_result"] : [])].join(","),
         "--no-skills",
         "--no-prompt-templates",
         "--system-prompt",
@@ -241,7 +246,13 @@ export class PiRpcRuntime implements AgentRuntime {
       const cumulative = text.startsWith(seen);
       const delta = cumulative ? text.slice(seen.length) : text;
       toolOutputs.set(id, cumulative ? text : seen + text);
-      if (delta) push({ type: "tool_output", tool, text: delta });
+      if (delta)
+        push({
+          type: "tool_output",
+          tool,
+          text: delta,
+          ...(record.toolCallId ? { callId: record.toolCallId } : {}),
+        });
     };
 
     const finish = (event: AgentEvent) => {
@@ -334,6 +345,7 @@ export class PiRpcRuntime implements AgentRuntime {
             tool: record.toolName,
             args: record.args,
             label: runToolLabel(record.toolName, record.args),
+            ...(record.toolCallId ? { callId: record.toolCallId } : {}),
           });
         }
 
@@ -358,6 +370,7 @@ export class PiRpcRuntime implements AgentRuntime {
             type: "tool_end",
             tool: record.toolName,
             isError: Boolean(record.isError),
+            ...(record.toolCallId ? { callId: record.toolCallId } : {}),
           });
         }
 

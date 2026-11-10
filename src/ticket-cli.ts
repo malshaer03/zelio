@@ -4,10 +4,13 @@
  * cannot comment on another ticket.
  */
 
+import { reportResultFile } from "./run/result-tool.js";
+
 type BlockerKind = "decision" | "needs_human";
 
 const USAGE = `Usage:
   zelio ticket comment <ticket-id> --type <comment|decision|blocker|done|review> --text "..."
+  zelio ticket report <ticket-id> --file <result.json>
 
 Options:
   --blocker-kind <decision|needs_human>  required for blocker comments; defaults to decision
@@ -35,6 +38,24 @@ export async function ticketCommand(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<number> {
   const [subcommand, ticketId, ...rest] = argv;
+  if (subcommand === "report" && ticketId) {
+    const file = option(rest, "--file");
+    if (!file) {
+      console.error("--file must name a JSON result report");
+      return 1;
+    }
+    if (env.ZELIO_TICKET_ID !== ticketId) {
+      console.error("this report must belong to the active ticket run");
+      return 1;
+    }
+    try {
+      await reportResultFile(file, env);
+      return 0;
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "result report failed");
+      return 1;
+    }
+  }
   if (subcommand !== "comment" || !ticketId) {
     console.error(USAGE);
     return 1;

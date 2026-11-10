@@ -234,19 +234,21 @@ setTimeout(() => process.exit(0), 5000);
         tool: "read",
         args: { path: "README.md" },
         label: "Reading README.md",
+        callId: "c1",
       },
-      { type: "tool_output", tool: "read", text: "file body" },
-      { type: "tool_end", tool: "read", isError: false },
+      { type: "tool_output", tool: "read", text: "file body", callId: "c1" },
+      { type: "tool_end", tool: "read", isError: false, callId: "c1" },
       {
         type: "tool_start",
         tool: "bash",
         args: { command: "cd /repo/.zelio/worktrees/T-1 && pnpm test" },
         label: "Running pnpm test",
+        callId: "c2",
       },
-      { type: "tool_output", tool: "bash", text: "line one\n" },
-      { type: "tool_output", tool: "bash", text: "line two\n" },
-      { type: "tool_output", tool: "bash", text: "done\n" },
-      { type: "tool_end", tool: "bash", isError: false },
+      { type: "tool_output", tool: "bash", text: "line one\n", callId: "c2" },
+      { type: "tool_output", tool: "bash", text: "line two\n", callId: "c2" },
+      { type: "tool_output", tool: "bash", text: "done\n", callId: "c2" },
+      { type: "tool_end", tool: "bash", isError: false, callId: "c2" },
       { type: "settled" },
       { type: "exit", code: 0, stderr: "", timedOut: false },
     ]);
@@ -607,7 +609,12 @@ describe("starting a ticket", () => {
         to: "in_progress",
       });
       expect(response.status).toBe(200);
-      await waitFor(() => db.getTicket(ticket.id)?.state === "blocked", "all attempts to settle");
+      await waitFor(
+        () =>
+          db.latestAgentRun(ticket.id)?.state === "stalled" &&
+          db.latestAgentRun(ticket.id)?.attempt === (previous ? 1 : 2),
+        "all attempts to settle",
+      );
       expect(db.latestAgentRun(ticket.id)?.attempt).toBe(previous ? 1 : 2);
 
       const announcements = db
@@ -693,13 +700,17 @@ describe("starting a ticket", () => {
     const ticket = queued(db);
     let ticketToken = "";
     let release: (() => void) | undefined;
+    let aborted = false;
 
     const runtime: AgentRuntime = {
       spawn(_cwd, _prompt, options) {
         ticketToken = options?.env?.ZELIO_TICKET_TOKEN ?? "";
         return {
-          aborted: false,
+          get aborted() {
+            return aborted;
+          },
           abort() {
+            aborted = true;
             release?.();
           },
           events: gatedEvents(
@@ -713,6 +724,7 @@ describe("starting a ticket", () => {
             { type: "exit", code: 143, stderr: "", timedOut: false },
             (resolve) => {
               release = resolve;
+              if (aborted) resolve();
             },
             "pnpm test",
           ),
@@ -1134,23 +1146,20 @@ describe("retrying a stall", () => {
 
     // Two attempts and no report: preserve the work and describe the observed
     // reporting failure without guessing at its cause.
-    const blocked = db.getTicket(ticket.id);
-    expect(blocked?.state).toBe("blocked");
-    expect(blocked?.blocker_kind).toBe("decision");
-    expect(blocked?.blocker_reason).toContain("ended 2 times without reporting a status");
-    expect(blocked?.blocker_reason).not.toContain("too large");
-    expect(blocked?.blocker_unblock).toContain("worktree is preserved");
-    expect(blocked?.blocker_unblock).toContain("run's finish reporting and trace");
-    expect(blocked?.blocker_unblock).toContain("resume the ticket");
-    expect(blocked?.blocker_unblock).toContain("continue its original acceptance criteria");
-    expect(blocked?.blocker_unblock).not.toMatch(/split|too large/);
-
+    expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+    expect(db.getTicket(ticket.id)?.blocker_reason).toBeNull();
     const comments = db.listComments(ticket.id);
     expect(comments.some((comment) => comment.text.includes("Attempt 1 of 2"))).toBe(true);
-    const blocker = comments.find((comment) => comment.type === "blocker");
-    expect(blocker?.author).toBe("zelio");
-    expect(blocker?.blocker_kind).toBe("decision");
-    expect(blocker?.text).not.toMatch(/split|too large/);
+    expect(comments.filter((comment) => comment.type === "blocker")).toHaveLength(0);
+    const notice = comments.find((comment) =>
+      comment.text.startsWith("Execution needs attention:"),
+    );
+    expect(notice?.author).toBe("zelio");
+    expect(notice?.text).toContain("ended 2 times without reporting a status");
+    expect(notice?.text).toContain("worktree is preserved");
+    expect(notice?.text).toContain("run's finish reporting and trace");
+    expect(notice?.text).toContain("continue its original acceptance criteria");
+    expect(notice?.text).not.toMatch(/split|too large/);
   });
 
   it("stops retrying when the board itself looks unhealthy", async () => {
@@ -1319,13 +1328,19 @@ describe("a restart", () => {
       mergePollMs: 0,
     });
 
-    await waitFor(() => db.getTicket(ticket.id)?.state === "blocked", "the ticket to be escalated");
+    await waitFor(
+      () =>
+        db
+          .listComments(ticket.id)
+          .some((comment) => comment.text.startsWith("Execution needs attention:")),
+      "the execution notice",
+    );
     // Nothing is running on the ticket, so runningCount() stays 0.
     expect(spawns).toBe(0);
     expect(db.latestAgentRun(ticket.id)?.attempt).toBe(2);
-    const blocked = db.getTicket(ticket.id);
-    expect(blocked?.blocker_kind).toBe("decision");
-    expect(db.listComments(ticket.id).some((comment) => comment.type === "blocker")).toBe(true);
+    expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+    expect(db.getTicket(ticket.id)?.blocker_kind).toBeNull();
+    expect(db.listComments(ticket.id).some((comment) => comment.type === "blocker")).toBe(false);
   });
 
   it("does not resume a run that already failed or was cancelled", async () => {
@@ -1875,7 +1890,7 @@ describe("profile prompts", () => {
     const extraAt = system.indexOf("<extra-instructions>");
     expect(extraAt).toBeGreaterThan(CODING_AGENT_PROMPT.length);
     expect(system.indexOf("You own exactly one ticket in one git worktree")).toBeLessThan(extraAt);
-    expect(system.indexOf("ZELIO_STATUS_URL")).toBeLessThan(extraAt);
+    expect(system.indexOf("report_result")).toBeLessThan(extraAt);
     expect(system).toContain("Prefer the existing mailer queue.");
   });
 

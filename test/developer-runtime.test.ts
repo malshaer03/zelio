@@ -90,16 +90,14 @@ describe("developer runtime support", () => {
   });
 
   it("authorizes necessary supporting changes without weakening ticket boundaries", () => {
-    expect(CODING_AGENT_PROMPT).toContain(
-      "minimal supporting changes needed to implement and verify",
-    );
+    expect(CODING_AGENT_PROMPT).toContain("ticket authorizes necessary supporting changes");
     expect(CODING_AGENT_PROMPT).toContain("build configuration, dependencies, and tests");
     expect(CODING_AGENT_PROMPT).toContain("Respect explicit exclusions and board safety rules");
-    expect(CODING_AGENT_PROMPT).toContain("resolve ordinary implementation and build failures");
+    expect(CODING_AGENT_PROMPT).toContain("failures require investigation and focused fixes");
     expect(CODING_AGENT_PROMPT).toContain("has material product or architectural consequences");
   });
 
-  it("ties completion claims to observed checks, publishing results, and an explicit status POST", () => {
+  it("ties completion claims to observed checks, publishing results, and controller-owned reporting", () => {
     expect(CODING_AGENT_PROMPT).toContain(
       "A local commit proves only that the commit exists locally, not that a push or pull request exists",
     );
@@ -109,14 +107,12 @@ describe("developer runtime support", () => {
     expect(CODING_AGENT_PROMPT).toContain(
       "Missing status or exhausted retries show only that no status was reported",
     );
-    expect(CODING_AGENT_PROMPT).toContain(
-      "A comment or terminal prose alone never moves the ticket",
-    );
-    expect(CODING_AGENT_PROMPT).toContain("explicitly POST the status");
-    expect(CODING_AGENT_PROMPT).toContain("--type done --text");
-    expect(CODING_AGENT_PROMPT).toContain("--type blocker --blocker-kind");
-    expect(CODING_AGENT_PROMPT).toContain('"to":"review"');
-    expect(CODING_AGENT_PROMPT).toContain('"to":"blocked"');
+    expect(CODING_AGENT_PROMPT).toContain("Use report_result");
+    expect(CODING_AGENT_PROMPT).toContain("writes the human-readable done/blocker report");
+    expect(CODING_AGENT_PROMPT).toContain("zelio ticket report");
+    expect(CODING_AGENT_PROMPT).not.toContain("curl -");
+    expect(CODING_AGENT_PROMPT).toContain("remaining_assurance");
+    expect(CODING_AGENT_PROMPT).toContain("passing tests is not a proof of security");
   });
 
   it("passes the explicit tool allowlist in PiRpcRuntime spawn argv", async () => {
@@ -144,6 +140,7 @@ describe("developer runtime support", () => {
     chmodSync(harness, 0o755);
     const run = new PiRpcRuntime({ command: harness }).spawn(cwd, "prompt", {
       shellGuard: true,
+      reporting: true,
     });
     for await (const event of run.events) {
       if (event.type === "exit") break;
@@ -152,6 +149,9 @@ describe("developer runtime support", () => {
     const extensionIndex = args.indexOf("--extension");
     expect(extensionIndex).toBeGreaterThanOrEqual(0);
     expect(args[extensionIndex + 1]).toMatch(/bash-guard\.js$/);
+    expect(args.filter((arg) => arg.endsWith("result-tool.js"))).toHaveLength(1);
+    expect(args).toContain("--no-context-files");
+    expect(args[args.indexOf("--tools") + 1]).toBe([...DEVELOPER_TOOLS, "report_result"].join(","));
   });
 
   it("tracks inspect, implement, validate, finish, and reopens implementation on failed validation", () => {

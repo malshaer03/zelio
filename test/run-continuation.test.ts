@@ -197,20 +197,22 @@ describe("continuing an idle developer through the board", () => {
     expect((await post(`/api/tickets/${ticket.id}/transition`, { to: "in_progress" })).status).toBe(
       200,
     );
-    await waitFor(() => db.getTicket(ticket.id)?.state === "blocked");
+    await waitFor(() => db.latestAgentRun(ticket.id)?.state === "stalled");
     expect(spawns).toHaveLength(1);
     expect(prompts()).toHaveLength(1 + MAX_TURN_CONTINUATIONS);
     expect(new Set(prompts().map((prompt) => prompt.pid)).size).toBe(1);
     expect(db.latestAgentRun(ticket.id)?.state).toBe("stalled");
     expect(db.latestAgentRun(ticket.id)?.attempt).toBe(1);
     expect(db.latestAgentRun(ticket.id)?.input_tokens).toBe(10 * (1 + MAX_TURN_CONTINUATIONS));
-    const blocked = db.getTicket(ticket.id);
-    expect(blocked?.blocker_reason).toContain("without reporting a status");
-    expect(blocked?.blocker_unblock).toContain("continue its original acceptance criteria");
-    expect(blocked?.blocker_unblock).not.toMatch(/split|too large/);
-    expect(
-      db.listComments(ticket.id).find((comment) => comment.type === "blocker")?.text,
-    ).not.toMatch(/split|too large/);
+    expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+    expect(db.getTicket(ticket.id)?.blocker_reason).toBeNull();
+    expect(db.listComments(ticket.id).some((comment) => comment.type === "blocker")).toBe(false);
+    const notice = db
+      .listComments(ticket.id)
+      .find((comment) => comment.text.startsWith("Execution needs attention:"));
+    expect(notice?.text).toContain("without reporting a status");
+    expect(notice?.text).toContain("continue its original acceptance criteria");
+    expect(notice?.text).not.toMatch(/split|too large/);
   });
 
   it("stops continuation after a genuine authenticated Blocked report", async () => {

@@ -12,6 +12,7 @@ import type {
 import { attachmentPaths } from "../attachments.js";
 import type { RepoIndex } from "../repo/index.js";
 import { PROFILES, type AgentProfile, type ProfilePatch } from "../run/profiles.js";
+import { normaliseRunResult, type RunResult, type CommandEvidence } from "../run/result.js";
 import {
   asMaxAgents,
   asPlannerThinking,
@@ -163,6 +164,8 @@ export interface AgentRunRecord {
   job_source: "ticket" | "comment" | "conflict";
   job_prompt: string | null;
   job_system_prompt: string | null;
+  result_report?: RunResult | null;
+  command_evidence?: CommandEvidence[];
 }
 
 /**
@@ -547,7 +550,37 @@ function toAgentRun(row: Row): AgentRunRecord {
       row.job_system_prompt === null || row.job_system_prompt === undefined
         ? null
         : String(row.job_system_prompt),
+    result_report: parseResult(row.result_report),
+    command_evidence: parseCommandEvidence(row.command_evidence),
   };
+}
+
+function parseResult(value: unknown): RunResult | null {
+  try {
+    const parsed = normaliseRunResult(JSON.parse(String(value)));
+    return parsed.ok ? parsed.report : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseCommandEvidence(value: unknown): CommandEvidence[] {
+  try {
+    const rows: unknown = JSON.parse(String(value));
+    if (!Array.isArray(rows)) return [];
+    return rows
+      .filter(
+        (row): row is CommandEvidence =>
+          row &&
+          typeof row.id === "string" &&
+          typeof row.command === "string" &&
+          ["passed", "failed"].includes(row.outcome) &&
+          (typeof row.revision === "string" || row.revision === null),
+      )
+      .slice(-64);
+  } catch {
+    return [];
+  }
 }
 
 function parseWorkflowStage(value: unknown): WorkflowStage | null {
@@ -670,6 +703,8 @@ export class ZelioDb {
     this.ensureColumn("agent_runs", "job_source", "TEXT NOT NULL DEFAULT 'ticket'");
     this.ensureColumn("agent_runs", "job_prompt", "TEXT");
     this.ensureColumn("agent_runs", "job_system_prompt", "TEXT");
+    this.ensureColumn("agent_runs", "result_report", "TEXT");
+    this.ensureColumn("agent_runs", "command_evidence", "TEXT");
     this.ensureColumn("agent_runs", "workflow_stage", "TEXT");
     this.ensureColumn("agent_runs", "workflow", "TEXT");
     this.ensureColumn("planner_turns", "tool_budget", "INTEGER NOT NULL DEFAULT 0");
@@ -1472,6 +1507,80 @@ export class ZelioDb {
         "UPDATE agent_runs SET input_tokens = ?, output_tokens = ?, cost = ? WHERE id = ? AND state = 'running'",
       )
       .run(tokens.input, tokens.output, cost, id);
+  }
+
+  recordCommandEvidence(id: string, evidence: CommandEvidence[]): void {
+    this.db
+      .prepare("UPDATE agent_runs SET command_evidence = ? WHERE id = ? AND state = 'running'")
+      .run(JSON.stringify(evidence.slice(-64)), id);
+  }
+
+  /** Persist the declaration, human report, and ticket move as one transaction. */
+  recordAgentResult(runId: string, report: RunResult, text: string): Ticket {
+    const run = this.getAgentRun(runId);
+    const ticket = run ? this.getTicket(run.ticket_id) : null;
+    const to = report.outcome === "ready_for_review" ? "review" : "blocked";
+    if (!run || run.state !== "running" || run.result_report || ticket?.state !== "in_progress") {
+      throw new Error("the active run cannot accept this result");
+    }
+    const now = new Date().toISOString();
+    const next: Ticket = {
+      ...ticket,
+      state: to,
+      updated_at: now,
+      blocker_kind: to === "blocked" ? "decision" : null,
+      blocker_reason: to === "blocked" ? (report.reason ?? null) : null,
+      blocker_unblock: to === "blocked" ? (report.unblock ?? null) : null,
+    };
+    const comment: Comment = {
+      id: randomUUID(),
+      ticket_id: ticket.id,
+      type: to === "review" ? "done" : "blocker",
+      text,
+      author: run.profile ?? "developer",
+      created_at: now,
+      blocker_kind: to === "blocked" ? "decision" : null,
+      run_id: runId,
+      reply_to: null,
+    };
+    this.db.exec("BEGIN");
+    try {
+      this.db
+        .prepare("UPDATE agent_runs SET result_report = ? WHERE id = ?")
+        .run(JSON.stringify(report), runId);
+      this.db
+        .prepare(`INSERT INTO comments (id, ticket_id, type, text, author, blocker_kind, created_at, run_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(
+          comment.id,
+          ticket.id,
+          comment.type,
+          text,
+          comment.author,
+          comment.blocker_kind,
+          now,
+          runId,
+        );
+      this.db
+        .prepare(
+          `UPDATE tickets SET state = ?, blocker_kind = ?, blocker_reason = ?, blocker_unblock = ?, updated_at = ? WHERE id = ?`,
+        )
+        .run(
+          next.state,
+          next.blocker_kind,
+          next.blocker_reason,
+          next.blocker_unblock,
+          now,
+          ticket.id,
+        );
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    this.emit({ type: "comment_added", comment });
+    this.emit({ type: "ticket_updated", ticket: next });
+    return next;
   }
 
   /** A harness-created conversation id, written before the process can die. */

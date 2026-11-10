@@ -367,6 +367,7 @@ export class CodexRuntime implements AgentRuntime {
           tool: toolName(item),
           args: toolArgs(item),
           label: labelFor(item),
+          ...(item.id ? { callId: item.id } : {}),
         });
         return;
       }
@@ -383,12 +384,18 @@ export class CodexRuntime implements AgentRuntime {
               ? item.error
               : (item.error?.message ?? "");
         if (failed && output) {
-          context.queue.push({ type: "tool_output", tool: toolName(item), text: output });
+          context.queue.push({
+            type: "tool_output",
+            tool: toolName(item),
+            text: output,
+            ...(item.id ? { callId: item.id } : {}),
+          });
         }
         context.queue.push({
           type: "tool_end",
           tool: toolName(item),
           isError: failed,
+          ...(item.id ? { callId: item.id } : {}),
         });
         return;
       }

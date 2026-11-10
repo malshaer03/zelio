@@ -4,9 +4,9 @@
  */
 export type AgentEvent =
   | { type: "text"; text: string }
-  | { type: "tool_start"; tool: string; args: unknown; label: string }
-  | { type: "tool_output"; tool: string; text: string }
-  | { type: "tool_end"; tool: string; isError: boolean }
+  | { type: "tool_start"; tool: string; args: unknown; label: string; callId?: string }
+  | { type: "tool_output"; tool: string; text: string; callId?: string }
+  | { type: "tool_end"; tool: string; isError: boolean; callId?: string }
   /**
    * What one completed message cost, as the harness reported it. A run with no
    * usage records no event at all; nothing is estimated from prompt size. The
@@ -53,6 +53,8 @@ export interface AgentSpawnOptions {
   systemPrompt?: string;
   /** Load the developer shell guard extension for this run. */
   shellGuard?: boolean;
+  /** Expose the run-scoped report_result tool in adapters that support it. */
+  reporting?: boolean;
   /** After a normal idle turn, return a prompt to continue in the same process/session. */
   continuationPrompt?: () => string | undefined;
   /**

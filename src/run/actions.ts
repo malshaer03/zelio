@@ -172,18 +172,19 @@ export function toolResultText(result: unknown, max = 8_000): string {
 let sequence = 0;
 
 /**
- * Start a row. A tool that started while another still looks live is closed as
- * done first: the harness runs one call at a time, so an unclosed row is stale
- * evidence rather than a second job.
+ * Correlated calls may run in parallel. Adapters without call IDs retain the
+ * legacy sequential behavior, closing the preceding row before starting one.
  */
 export function startAction(
   actions: AgentAction[],
-  start: { tool: string; label: string; detail?: string; startedAt?: number },
+  start: { tool: string; label: string; detail?: string; startedAt?: number; callId?: string },
 ): AgentAction[] {
   const startedAt = start.startedAt ?? Date.now();
-  const closed = finishAction(actions, { endedAt: startedAt, isError: false });
+  const closed = start.callId
+    ? actions
+    : finishAction(actions, { endedAt: startedAt, isError: false });
   const action: AgentAction = {
-    id: `action-${++sequence}`,
+    id: start.callId ?? `action-${++sequence}`,
     tool: start.tool,
     name: actionName(start.tool),
     detail: start.detail || "",
@@ -195,15 +196,17 @@ export function startAction(
 }
 
 /**
- * Close the live row. Only a failure keeps output: everything else is already
+ * Close the correlated row, or the latest legacy row. Only a failure keeps output: everything else is already
  * said by the row itself, and a trace that carries every file body is a tail
  * with extra steps.
  */
 export function finishAction(
   actions: AgentAction[],
-  end: { endedAt?: number; isError: boolean; output?: string },
+  end: { endedAt?: number; isError: boolean; output?: string; callId?: string },
 ): AgentAction[] {
-  const index = actions.findLastIndex((action) => action.state === "running");
+  const index = actions.findLastIndex(
+    (action) => action.state === "running" && (!end.callId || action.id === end.callId),
+  );
   if (index === -1) return actions;
   const action = actions[index];
   if (!action) return actions;

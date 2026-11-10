@@ -47,6 +47,9 @@ import {
   type WorkflowStage,
 } from "./workflow.js";
 import type { Worktree } from "./worktree.js";
+import { evidenceRevision } from "./evidence.js";
+import { resultComment, type RunResult, type CommandEvidence } from "./result.js";
+import { stripWorktreeCd } from "./actions.js";
 
 export class RunAlreadyActiveError extends Error {
   constructor(ticketId: string) {
@@ -93,6 +96,8 @@ export interface RunJob {
   sessionId?: string;
   /** How many times this attempt has already been resumed, carried forward. */
   resumes?: number;
+  /** Observations from the interrupted session, still subject to worktree validation. */
+  resumeEvidence?: CommandEvidence[];
   sourceCommentId?: string;
 }
 
@@ -116,7 +121,9 @@ interface ActiveRun {
   /** The bounded trace of tool calls, already shaped for the board. */
   actions: AgentAction[];
   /** The tail of the call that is running, kept only to explain a failure. */
-  actionOutput: string;
+  toolCalls: Map<string, { output: string; command?: string }>;
+  commandEvidence: CommandEvidence[];
+  worktreePath: string;
   verification?: VerificationOutcome;
   /** Null until the harness reports usage; zeros are a real report, and a
    * reported cost of null means the harness priced nothing. */
@@ -160,7 +167,7 @@ export const MAX_TURN_CONTINUATIONS = 2;
 
 const CONTINUATION_PROMPT = `Your last turn ended without an accepted ticket status. This is the same run, session, worktree, and branch. Continue the original ticket and its acceptance criteria from the work already done; do not restart inspection or repeat passing checks on unchanged code.
 
-A summary, partial commit, or pull request is not completion. Finish the remaining implementation and required verification, then record the required evidence and explicitly report status. Do not stop because work remains or ask to split the ticket; the planner owns decomposition. Report Blocked only for a concrete obstacle preventing further safe progress that requires an external resource, human decision, or resolution of a safety/explicit-constraint conflict. Name that obstacle and the specific unblock condition. Never claim Review for incomplete or unverified acceptance.`;
+A summary, partial commit, or pull request is not completion. Finish the remaining implementation and required verification, then use report_result with the required evidence, limitations, and any previously agreed later assurance gates. Do not stop because work remains or ask to split the ticket; the planner owns decomposition. Report Blocked only for a concrete obstacle preventing further safe progress that requires an external resource, human decision, or resolution of a safety/explicit-constraint conflict. Name that obstacle and the specific unblock condition. Never claim Review for incomplete or unverified acceptance.`;
 
 /**
  * How many times one ticket may be tried, and when the board stops trying.
@@ -402,6 +409,7 @@ export class RunManager {
           retry: true,
           sessionId: latest.session_id ?? undefined,
           resumes: resumes + 1,
+          resumeEvidence: latest.command_evidence,
           source: latest.job_source,
           command: latest.harness ?? undefined,
           systemPrompt: latest.job_system_prompt ?? undefined,
@@ -558,6 +566,7 @@ export class RunManager {
         readOnly: !profile.touchesRepo,
         systemPrompt,
         shellGuard: resolvedJob.profile === "developer",
+        reporting: resolvedJob.profile === "developer" && !resolvedJob.outsideStage,
         ...(resolvedJob.profile === "developer" &&
         stage === "in_progress" &&
         !resolvedJob.outsideStage
@@ -598,10 +607,14 @@ export class RunManager {
       output: [],
       partial: "",
       actions: [],
-      actionOutput: "",
+      toolCalls: new Map(),
+      commandEvidence: [...(resolvedJob.resumeEvidence ?? [])],
+      worktreePath: worktree.path,
       tokens: null,
       ...(resolvedJob.profile === "developer" ? { executionPhase: "inspect" as const } : {}),
     };
+    if (active.commandEvidence.length)
+      this.db.recordCommandEvidence(record.id, active.commandEvidence);
     this.active.set(ticket.id, active);
     this.statuses.set(ticket.id, status);
     this.onStatus(status);
@@ -649,6 +662,60 @@ export class RunManager {
     this.update(ticketId, active, { label: "Finishing", tool: null });
     active.run.abort();
     return true;
+  }
+
+  async reportResult(
+    ticketId: string,
+    report: RunResult,
+  ): Promise<{ ok: true; ticket: Ticket } | { ok: false; error: string }> {
+    const active = this.active.get(ticketId);
+    if (!active || active.cancelled || active.job.outsideStage || active.job.stage === "review") {
+      return { ok: false, error: "no writable ticket run is accepting results" };
+    }
+    const recorded = this.db.getAgentRun(active.status.runId)?.result_report;
+    if (recorded) {
+      const ticket = this.db.getTicket(ticketId);
+      return JSON.stringify(recorded) === JSON.stringify(report) && ticket
+        ? { ok: true, ticket }
+        : { ok: false, error: "this run already accepted a different result" };
+    }
+    if (active.settled || this.db.getTicket(ticketId)?.state !== "in_progress") {
+      return { ok: false, error: "this run is no longer In Progress" };
+    }
+    if (report.outcome === "ready_for_review") {
+      const revision = await evidenceRevision(active.worktreePath);
+      if (!revision)
+        return {
+          ok: false,
+          error:
+            "could not identify current worktree inputs; verification evidence cannot be confirmed",
+        };
+      for (const item of report.required_evidence) {
+        if (!item.command) continue;
+        const command = stripWorktreeCd(item.command);
+        const observed = active.commandEvidence.findLast((entry) => entry.command === command);
+        if (!observed || observed.outcome !== "passed" || observed.revision !== revision) {
+          return {
+            ok: false,
+            error: `No current passed evidence for: ${command}. A running, failed, stale, or unobserved command cannot establish this requirement. Continue the required implementation/verification.`,
+          };
+        }
+      }
+    }
+    // Hashing yields; cancellation or another accepted report must still win.
+    if (
+      this.active.get(ticketId) !== active ||
+      active.cancelled ||
+      active.settled ||
+      this.db.getTicket(ticketId)?.state !== "in_progress"
+    ) {
+      return { ok: false, error: "the run changed while this result was being validated" };
+    }
+    const ticket = this.db.recordAgentResult(active.status.runId, report, resultComment(report));
+    active.settled = true;
+    this.update(ticketId, active, { label: "Finishing", tool: null });
+    // Let the reporting tool receive its receipt; tool_end/settled then stops the process.
+    return { ok: true, ticket };
   }
 
   /** Current-run verification only; a successful command is not acceptance by itself. */
@@ -972,8 +1039,20 @@ export class RunManager {
             tool: event.tool,
             label: event.label,
             detail: actionDetail(event.tool, event.args),
+            callId: event.callId,
           });
-          active.actionOutput = "";
+          const id = active.actions.at(-1)?.id;
+          if (id) {
+            const args = event.args as { command?: unknown } | null;
+            active.toolCalls.set(id, {
+              output: "",
+              ...(event.tool === "bash" &&
+              typeof args?.command === "string" &&
+              args.command.length <= 3_000
+                ? { command: stripWorktreeCd(args.command) }
+                : {}),
+            });
+          }
           this.update(ticketId, active, {
             label: event.label,
             tool: event.tool,
@@ -983,23 +1062,52 @@ export class RunManager {
         } else if (event.type === "tool_output") {
           // Only the failed row keeps this; the cap is the memory the run pays
           // for evidence it may never need.
-          active.actionOutput = (active.actionOutput + event.text).slice(-MAX_ACTION_OUTPUT);
+          const id =
+            event.callId ??
+            active.actions.findLast(
+              (action) => action.state === "running" && action.tool === event.tool,
+            )?.id;
+          const call = id ? active.toolCalls.get(id) : undefined;
+          if (call) call.output = (call.output + event.text).slice(-MAX_ACTION_OUTPUT);
           this.appendText(ticketId, active, event.text);
         } else if (event.type === "tool_end") {
           if (active.executionPhase) {
             active.executionPhase = phaseForTool(active.executionPhase, "", {}, event.isError);
           }
+          const id =
+            event.callId ??
+            active.actions.findLast(
+              (action) => action.state === "running" && action.tool === event.tool,
+            )?.id;
+          const call = id ? active.toolCalls.get(id) : undefined;
           active.actions = finishAction(active.actions, {
             isError: event.isError,
-            output: active.actionOutput,
+            output: call?.output,
+            callId: id,
           });
-          active.actionOutput = "";
+          if (call?.command && id) {
+            active.commandEvidence.push({
+              id,
+              command: call.command,
+              outcome: event.isError ? "failed" : "passed",
+              revision: event.isError ? null : await evidenceRevision(worktree.path),
+            });
+            active.commandEvidence = active.commandEvidence.slice(-64);
+            this.db.recordCommandEvidence(runId, active.commandEvidence);
+          }
+          if (id) active.toolCalls.delete(id);
           this.update(ticketId, active, {
             label: "Thinking",
             tool: null,
             actions: active.actions,
             ...(active.executionPhase ? { executionPhase: active.executionPhase } : {}),
           });
+          const reported =
+            event.tool === "report_result" ||
+            (event.tool === "bash" && /\bzelio\s+ticket\s+report\b/.test(call?.command ?? ""));
+          if (active.settled && !active.cancelled && reported) active.run.abort();
+        } else if (event.type === "settled") {
+          if (active.settled && !active.cancelled) active.run.abort();
         } else if (event.type === "text") {
           this.appendText(ticketId, active, event.text);
         } else if (event.type === "session") {
@@ -1251,11 +1359,7 @@ export class RunManager {
     }
   }
 
-  /**
-   * Attempts are spent and the agent still never reported. `blocked` is the right
-   * state here, unlike after a first stall: the obstacle has a reason and an
-   * unblock the person can act on. Nothing resumes on its own.
-   */
+  /** Exhaustion is an execution stall, not an agent-declared human blocker. */
   private escalate(ticketId: string, attempt: number): void {
     const ticket = this.db.getTicket(ticketId);
     if (!ticket || ticket.state !== "in_progress") return;
@@ -1266,20 +1370,9 @@ export class RunManager {
 
     this.db.addComment({
       ticket_id: ticketId,
-      type: "blocker",
+      type: "system",
       author: "zelio",
-      blocker_kind: "decision",
-      text: `${reason} ${unblock}`,
+      text: `Execution needs attention: ${reason}. ${unblock} Mention @developer to continue the preserved work.`,
     });
-
-    try {
-      this.db.transition(ticketId, "blocked", {
-        blocker_kind: "decision",
-        blocker_reason: reason,
-        blocker_unblock: unblock,
-      });
-    } catch {
-      // The card moved between the read and the write: nothing to escalate.
-    }
   }
 }

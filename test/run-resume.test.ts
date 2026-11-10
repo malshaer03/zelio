@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb, type Ticket } from "../src/db/db.js";
+import { evidenceRevision } from "../src/run/evidence.js";
 import { MAX_RESUMES, RunManager } from "../src/run/manager.js";
 import { CodexRuntime } from "../src/run/codex-runtime.js";
 import { PiRpcRuntime } from "../src/run/pi-rpc.js";
@@ -112,6 +113,39 @@ function interrupted(source: string, session: { resumeCount?: number } = {}) {
 }
 
 describe("a restart resumes the run it killed", () => {
+  it("retains observed evidence on resume but rejects it when the worktree changes", async () => {
+    const source = repo();
+    const { db, ticket, worktree } = interrupted(source);
+    const killed = db.startAgentRun(ticket.id, 1, null, { profile: "developer" });
+    const revision = await evidenceRevision(source);
+    expect(revision).not.toBeNull();
+    const evidence = [{ id: "check", command: "pnpm check", outcome: "passed" as const, revision }];
+    db.recordCommandEvidence(killed.id, evidence);
+    const runs = manager(db, recordingRuntime([]), source);
+
+    await runs.reconcileOrphans(async () => worktree);
+    expect(db.latestAgentRun(ticket.id)?.command_evidence).toEqual(evidence);
+    const report = {
+      outcome: "ready_for_review" as const,
+      summary: "Ready for review",
+      required_evidence: [
+        {
+          requirement: "Checks pass",
+          result: "met" as const,
+          evidence: "Passed",
+          command: "pnpm check",
+        },
+      ],
+      remaining_assurance: [],
+    };
+    writeFileSync(join(source, "README.md"), "changed after the check\n");
+    expect(await runs.reportResult(ticket.id, report)).toMatchObject({ ok: false });
+    writeFileSync(join(source, "README.md"), "a repo\n");
+    expect(await runs.reportResult(ticket.id, report)).toMatchObject({ ok: true });
+    expect(db.getTicket(ticket.id)?.state).toBe("review");
+    runs.cancel(ticket.id);
+  });
+
   it("reopens the same conversation instead of briefing the ticket again", async () => {
     const source = repo();
     const { db, ticket, worktree } = interrupted(source);
@@ -199,7 +233,8 @@ describe("a restart resumes the run it killed", () => {
       session_id: sessionId,
       resume_count: 1,
     });
-    expect(db.getTicket(ticket.id)?.state).toBe("blocked");
+    expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+    expect(db.latestAgentRun(ticket.id)?.state).toBe("stalled");
   });
 
   it("reopens Pi's stored session for an interrupted developer mention", async () => {
@@ -252,7 +287,8 @@ describe("a restart resumes the run it killed", () => {
       resume_count: 1,
       state: "stalled",
     });
-    expect(db.getTicket(ticket.id)?.state).toBe("blocked");
+    expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+    expect(db.getTicket(ticket.id)?.blocker_reason).toBeNull();
   });
 
   it("does not spend an attempt on the restart", async () => {
@@ -285,8 +321,13 @@ describe("a restart resumes the run it killed", () => {
     await runs.reconcileOrphans(async () => worktree);
 
     expect(spawns).toHaveLength(0);
-    expect(db.getTicket(ticket.id)?.state).toBe("blocked");
-    expect(db.getTicket(ticket.id)?.blocker_reason).toContain("without reporting a status");
+    expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+    expect(db.getTicket(ticket.id)?.blocker_reason).toBeNull();
+    expect(
+      db
+        .listComments(ticket.id)
+        .some((comment) => comment.text.includes("Execution needs attention:")),
+    ).toBe(true);
   });
 
   it("falls back to the next cold attempt when the row has no session", async () => {

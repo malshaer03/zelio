@@ -89,6 +89,23 @@ describe("the trace a turn accumulates", () => {
     expect(actions[1]).toMatchObject({ name: "Bash", state: "running", detail: "pnpm test" });
   });
 
+  it("keeps parallel calls live and finishes the matching call rather than its sibling", () => {
+    let actions = startAction([], { tool: "bash", label: "fuzz", callId: "fuzz" });
+    actions = startAction(actions, { tool: "bash", label: "analyze", callId: "analysis" });
+    expect(actions.map((action) => action.state)).toEqual(["running", "running"]);
+    actions = finishAction(actions, {
+      callId: "analysis",
+      isError: true,
+      output: "analysis failure",
+    });
+    expect(actions[0]?.state).toBe("running");
+    expect(actions[1]).toMatchObject({ state: "failed", output: "analysis failure" });
+    actions = finishAction(actions, { callId: "fuzz", isError: false });
+    expect(actions[0]).toMatchObject({ state: "done" });
+    expect(actions[0]?.output).toBeUndefined();
+    expect(actions[1]).toMatchObject({ state: "failed", output: "analysis failure" });
+  });
+
   it("keeps output only for a failure, from the end where the cause is", () => {
     let actions = start([]);
     actions = finishAction(actions, { isError: true, output: "one\ntwo\nboom" });

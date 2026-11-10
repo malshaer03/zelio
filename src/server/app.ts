@@ -60,6 +60,7 @@ import {
   type RunJob,
 } from "../run/manager.js";
 import { MergeWatcher } from "../run/merge-watch.js";
+import { normaliseRunResult } from "../run/result.js";
 import {
   mergeBlockReason,
   mergePullRequest,
@@ -1110,6 +1111,19 @@ export function createApp({
    * only to a state it is allowed to claim. Status is never inferred from
    * stdout; this request is the status.
    */
+  app.post("/api/tickets/:id/report", async (c) => {
+    const id = c.req.param("id");
+    if (!runs.verifyStatusToken(id, c.req.header("x-zelio-ticket-token") ?? "")) {
+      return c.json({ error: "invalid ticket token" }, 401);
+    }
+    const parsed = normaliseRunResult(await c.req.json().catch(() => null));
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    const result = await runs.reportResult(id, parsed.report);
+    if (!result.ok) return c.json({ error: result.error }, 409);
+    notePullRequest(id, parsed.report.summary);
+    return c.json({ accepted: true, state: result.ticket.state, ticket: result.ticket });
+  });
+
   app.post("/api/tickets/:id/status", async (c) => {
     const id = c.req.param("id");
     const ticketToken = c.req.header("x-zelio-ticket-token") ?? "";
@@ -1122,7 +1136,16 @@ export function createApp({
       .catch(() => ({}) as { to?: unknown; reason?: unknown; unblock?: unknown });
     const to = body.to;
     if (to !== "review" && to !== "blocked") {
-      return c.json({ error: "status must be review or blocked" }, 400);
+      return c.json(
+        {
+          error:
+            "status must be review or blocked. Starting a run already establishes In Progress; no progress/keepalive update is needed. Use report_result to report completion or a genuine blocker. Done belongs to human review.",
+          code: "invalid_status_target",
+          allowed: ["review", "blocked"],
+          current_state: db.getTicket(id)?.state ?? null,
+        },
+        400,
+      );
     }
 
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";

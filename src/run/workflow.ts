@@ -173,7 +173,7 @@ const bullets = (values: string[]): string => values.map((value) => `- ${value}`
 const DEVELOPER_RULES = [
   "- Use the explicit read/search tools, not `cat`, `sed`, or shell-based grep. Put independent tool calls in one turn.",
   "- For one file, use one edit call with multiple disjoint hunks. Do not reread a file just to verify a successful edit; run checks after a coherent implementation batch, not after every edit.",
-  "- Report a status only by POSTing to `$ZELIO_STATUS_URL` with the ticket token. Never claim a status you did not send.",
+  "- Use report_result (or the scoped zelio ticket report CLI) for final outcomes. The controller authenticates, validates evidence, records the report, and moves only this ticket. Never claim acceptance of a rejected result.",
   "- Work only in this ticket's worktree. Never touch another checkout, and never push to `main`.",
   `- Commit and push the ticket branch, open or update one pull request, then stop. Never merge. ${PUBLISHING_FAILURE_RULE}`,
   "- Treat acceptance as the contract. Never replace a required behaviour with a weaker observable. Continue useful, authorized implementation and verification, including normal supporting dependency, configuration, build, and test work unless explicitly excluded. Incomplete or unverified work prohibits Review but is not by itself grounds to stop; investigate and fix ordinary failures.",
@@ -182,7 +182,7 @@ const DEVELOPER_RULES = [
 ];
 
 const REVIEWER_RULES = [
-  "- Report a status only by POSTing to `$ZELIO_STATUS_URL` with the ticket token. Never claim a status you did not send.",
+  "- A reviewer reports findings, not ticket status; never move the card or submit a developer completion report.",
   "- Read the worktree and the pull request. Never edit a file, never commit, never push, never rebase, and never touch another ticket.",
   "- Leave one comment on the ticket timeline and stop. Never approve, never request changes, never merge.",
   "- Do not run the checks or the test suite. Reading a diff is the job; a command that writes to the checkout is not yours to run.",

@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../src/web/App.js";
+import { resultComment } from "../src/run/result.js";
 import type { AgentRunRecord, RunStatus, Snapshot, Ticket } from "../src/web/lib/api.js";
 
 const ticket: Ticket = {
@@ -197,6 +198,74 @@ describe("ticket brief on the board route", () => {
     container.remove();
     window.sessionStorage.clear();
     vi.unstubAllGlobals();
+  });
+
+  it("shows accepted evidence, limitations, and pending assurance through App's ticket drawer", async () => {
+    ticket.state = "review";
+    const text = resultComment({
+      outcome: "ready_for_review",
+      summary: "Implementation ready for human review",
+      required_evidence: [
+        {
+          requirement: "Balance conservation",
+          result: "met",
+          evidence: "100000 fuzz cases passed",
+          command: "forge test",
+          limitations: "Not a proof of oracle safety",
+        },
+      ],
+      remaining_assurance: [
+        {
+          requirement: "Independent audit",
+          owner: "security reviewer",
+          next_step: "Audit before deployment",
+        },
+      ],
+    });
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (new URL(String(input), window.location.href).pathname === "/api/tickets/T-122") {
+        return json({
+          ticket,
+          run: runRecord,
+          comments: [
+            {
+              id: "result",
+              ticket_id: ticket.id,
+              type: "done",
+              text,
+              author: "developer",
+              blocker_kind: null,
+              created_at: ticket.updated_at,
+            },
+          ],
+        });
+      }
+      return apiResponse(input, init);
+    });
+    await act(async () => root.render(createElement(App)));
+    await vi.waitFor(
+      () => expect(container.querySelector('[data-ticket-pr="122"]')).not.toBeNull(),
+      { timeout: 15_000 },
+    );
+    await act(async () => {
+      container
+        .querySelector('[data-ticket-pr="122"]')
+        ?.closest('[role="button"]')
+        ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await vi.waitFor(
+      () =>
+        expect(document.querySelector("[data-ticket-panel]")?.textContent).toContain(
+          "owner: security reviewer",
+        ),
+      { timeout: 15_000 },
+    );
+    const panel = document.querySelector("[data-ticket-panel]")!;
+    expect(panel.textContent).toContain("Not a proof of oracle safety");
+    expect(panel.textContent).toContain("Remaining assurance (not completed)");
+    expect(panel.textContent).toContain(
+      "not a guarantee of correctness/security or authorization to deploy",
+    );
   });
 
   it("reaches the optional additional-checks editor through App", async () => {

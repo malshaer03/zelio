@@ -213,10 +213,11 @@ async function startedTicket(db: ZelioDb, app: ReturnType<typeof createApp>, tok
 
 describe("the agent status contract", () => {
   it("tells the agent how to report status without parsing its output", () => {
-    expect(CODING_AGENT_PROMPT).toContain("ZELIO_STATUS_URL");
-    expect(CODING_AGENT_PROMPT).toContain("ZELIO_TICKET_TOKEN");
-    expect(CODING_AGENT_PROMPT).toContain('{"to":"review"}');
-    expect(CODING_AGENT_PROMPT).toContain('{"to":"blocked"');
+    expect(CODING_AGENT_PROMPT).toContain("Use report_result");
+    expect(CODING_AGENT_PROMPT).toContain("Zelio handles scoped authentication");
+    expect(CODING_AGENT_PROMPT).toContain("ready_for_review");
+    expect(CODING_AGENT_PROMPT).toContain("Blocked requires a concrete obstacle");
+    expect(CODING_AGENT_PROMPT).not.toContain("curl -");
     expect(CODING_AGENT_PROMPT).toContain(
       "The board does not infer status from your output, comments",
     );

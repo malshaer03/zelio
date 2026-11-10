@@ -48,7 +48,8 @@ describe("the planner's context handoff", () => {
     expect(prompt).toContain("board explicitly authorizes you to commit this ticket's changes");
     expect(prompt).toContain("push that branch, and open or update its pull request against main");
     expect(prompt).toContain("does not include merging the pull request, pushing to main");
-    expect(prompt).toContain("Leave the required done comment and report the ticket for review");
+    expect(prompt).toContain("Use report_result to report the ticket for review");
+    expect(prompt).toContain("controller writes the final comment and transition");
     expect(prompt).not.toContain("stop so the person can review the diff");
     expect(prompt).toContain(
       "Continue while useful, authorized implementation or verification remains",

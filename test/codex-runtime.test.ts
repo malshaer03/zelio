@@ -31,6 +31,7 @@ describe("Codex ticket runtime", () => {
       tool: "bash",
       args: { command: "ls 1" },
       label: "Running ls 1",
+      callId: "item-1",
     });
     expect(events).toContainEqual({ type: "usage", input: 17, output: 3, cost: null });
     expect(events).toContainEqual({ type: "settled" });
