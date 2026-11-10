@@ -235,7 +235,18 @@ describe("comments from the person", () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
     const { calls, runtime } = recordingRuntime();
-    const app = createApp({ db, token, port: PORT, repoRoot: root, runtime, mergePollMs: 0 });
+    let runFinished = false;
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot: root,
+      runtime,
+      mergePollMs: 0,
+      onRunsChange: (count) => {
+        runFinished = count === 0;
+      },
+    });
     const ticket = seed(db);
 
     try {
@@ -254,35 +265,30 @@ describe("comments from the person", () => {
       expect(calls[0]?.prompt).toContain(
         "continue implementing the original ticket and its acceptance criteria",
       );
-      expect(calls[0]?.options?.systemPrompt).toContain(
-        "acknowledge the instruction without claiming completion",
-      );
+      expect(calls[0]?.options?.systemPrompt).toContain("an acknowledgement is not completion");
       expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
-      await vi.waitFor(() => expect(db.getTicket(ticket.id)?.state).toBe("blocked"), {
-        timeout: 15_000,
-        interval: 10,
-      });
       await vi.waitFor(
         () => {
-          const run = db.latestAgentRun(ticket.id);
-          if (!run || run.state === "running") throw new Error("the retry is still running");
+          expect(runFinished).toBe(true);
+          expect(
+            db
+              .listComments(ticket.id)
+              .some((comment) => comment.text.startsWith("Execution needs attention:")),
+          ).toBe(true);
         },
         { timeout: 15_000, interval: 10 },
       );
+      expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+      expect(db.listComments(ticket.id).some((comment) => comment.type === "blocker")).toBe(false);
+      expect(db.latestAgentRun(ticket.id)).toMatchObject({ attempt: 2, state: "stalled" });
       expect(calls).toHaveLength(2);
       expect(calls[1]?.prompt).toContain("use the existing helper and continue the ticket");
       expect(calls[1]?.prompt).toContain("ended without an accepted status");
       expect(calls[1]?.prompt).toContain("Worktree and commits are preserved");
     } finally {
-      await vi
-        .waitFor(
-          () => {
-            const run = db.latestAgentRun(ticket.id);
-            if (run?.state === "running") throw new Error("the comment writer is still running");
-          },
-          { timeout: 15_000, interval: 10 },
-        )
-        .catch(() => {});
+      if (calls.length) {
+        await vi.waitFor(() => expect(runFinished).toBe(true), { timeout: 15_000, interval: 10 });
+      }
       db.close();
       rmSync(root, { recursive: true, force: true });
     }

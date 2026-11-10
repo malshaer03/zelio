@@ -243,17 +243,23 @@ describe("archived tickets on the board route", () => {
 
     // The read-only switch reached the panel: its one destructive write is off.
     act(() => {
-      panel.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')?.click();
+      const actions = panel.querySelector<HTMLButtonElement>('button[aria-label="Ticket actions"]');
+      expect(actions).not.toBeNull();
+      actions!.click();
     });
     act(() => {
       panel.querySelector<HTMLButtonElement>("[data-delete-ticket]")?.click();
     });
-    await vi.waitFor(
-      () =>
-        expect(panel.querySelector<HTMLButtonElement>("[data-delete-confirm]")?.disabled).toBe(
-          true,
-        ),
+    const confirm = await vi.waitFor(
+      () => {
+        const button = panel.querySelector<HTMLButtonElement>("[data-delete-confirm]");
+        expect(button).not.toBeNull();
+        expect(button?.disabled).toBe(true);
+        return button!;
+      },
       { timeout: 15_000 },
     );
+    act(() => confirm.click());
+    expect(requests.filter((entry) => entry.startsWith("DELETE "))).toEqual([]);
   });
 });
