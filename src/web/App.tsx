@@ -707,34 +707,39 @@ export function App() {
                   onSearch={() => setSearchOpen(true)}
                 />
                 <main className="board-columns hidden min-h-0 min-w-0 flex-1 items-start gap-5 overflow-auto p-6 md:flex">
-                  {byColumn.map(({ column, cards, incoming }) => (
-                    <Column
-                      key={column.id}
-                      column={column}
-                      cards={cards}
-                      incoming={incoming}
-                      runStatuses={runStatuses}
-                      runRecords={runRecords}
-                      runCosts={runCosts}
-                      profiles={profiles}
-                      comments={comments}
-                      onSelect={openTicket}
-                      onNewTask={() => setNewTaskOpen(true)}
-                      onMove={move}
-                      workflow={
-                        column.id === "in_progress" ? stageWorkflow("in_progress") : undefined
-                      }
-                      onEditWorkflow={
-                        column.id === "in_progress"
-                          ? () => setWorkflowStage("in_progress")
-                          : undefined
-                      }
-                      onArchive={column.id === "done" ? archiveDone : undefined}
-                      onEditAgent={
-                        column.id === "in_progress" ? () => setAgentOpen(true) : undefined
-                      }
-                    />
-                  ))}
+                  {byColumn
+                    .filter(
+                      ({ column, cards, incoming }) =>
+                        column.id !== "blocked" || cards.length > 0 || incoming > 0,
+                    )
+                    .map(({ column, cards, incoming }) => (
+                      <Column
+                        key={column.id}
+                        column={column}
+                        cards={cards}
+                        incoming={incoming}
+                        runStatuses={runStatuses}
+                        runRecords={runRecords}
+                        runCosts={runCosts}
+                        profiles={profiles}
+                        comments={comments}
+                        onSelect={openTicket}
+                        onNewTask={() => setNewTaskOpen(true)}
+                        onMove={move}
+                        workflow={
+                          column.id === "in_progress" ? stageWorkflow("in_progress") : undefined
+                        }
+                        onEditWorkflow={
+                          column.id === "in_progress"
+                            ? () => setWorkflowStage("in_progress")
+                            : undefined
+                        }
+                        onArchive={column.id === "done" ? archiveDone : undefined}
+                        onEditAgent={
+                          column.id === "in_progress" ? () => setAgentOpen(true) : undefined
+                        }
+                      />
+                    ))}
                 </main>
 
                 {SHOW_ORCHESTRATOR &&
@@ -905,8 +910,8 @@ export function App() {
             runRecord={runRecords[selectedTicket.id]}
             diff={ticketDiff}
             profiles={profiles}
+            effectiveHarness={setup?.effectiveHarness || setup?.harness || "pi"}
             onComment={(text) => addComment(selectedTicket.id, text)}
-            onMove={(to) => move(selectedTicket.id, to)}
             canWrite={canWrite && !selectedTicket.archived_at}
             canDelete={!remote}
             onDelete={async () => {

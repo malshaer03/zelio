@@ -29,24 +29,15 @@ function render(canWrite: boolean) {
       ticket,
       comments: [],
       onClose: () => undefined,
-      onMove: () => undefined,
       canWrite,
     }),
   );
 }
 
-describe("mobile move controls", () => {
-  it("offers the state machine's next states as touch targets", () => {
-    const html = render(true);
-    expect(html).toContain('data-move-to="blocked"');
-    expect(html).toContain('data-move-to="review"');
-    expect(html).not.toContain('data-move-to="done"');
-  });
-
-  it("disables every move while the Mac is offline", () => {
-    const html = render(false);
-    expect(html).toMatch(/data-move-to="review"[^>]*disabled/);
-    expect(html).toContain('data-move-to="blocked"');
+describe("ticket status controls", () => {
+  it("does not offer status-changing buttons online or offline", () => {
+    expect(render(true)).not.toContain("data-move-to");
+    expect(render(false)).not.toContain("data-move-to");
   });
 });
 
@@ -58,7 +49,7 @@ describe("ticket delete capability", () => {
         comments: [],
         onClose: () => undefined,
         canDelete: false,
-        initialRail: "settings",
+        initialActionsOpen: true,
       }),
     );
     expect(html).toContain("only available on the Mac");

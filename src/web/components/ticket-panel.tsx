@@ -1,26 +1,31 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   Activity,
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
+  Circle,
+  Ellipsis,
   Bot,
+  Brain,
   CheckCircle2,
-  ChevronDown,
+  Clock,
+  Coins,
+  ExternalLink,
+  GitPullRequest,
   Eye,
   FileCode2,
   FileText,
   GitBranch,
   MessageSquare,
-  NotebookPen,
-  Settings,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
 
-import { canTransition } from "../../db/lifecycle.js";
 import { pullRequestUrlIn } from "../../run/pull-request.js";
-import { hasWorkflow, type StageWorkflow } from "../../run/workflow.js";
+import type { StageWorkflow } from "../../run/workflow.js";
 import type {
   AgentProfile,
   AgentRunRecord,
@@ -28,14 +33,13 @@ import type {
   DiffFile,
   DiffSummary,
   RunStatus,
-  State,
   Ticket,
 } from "../lib/api";
 import { cn, formatRunCost } from "../lib/utils";
 import { CommentComposer } from "./comment-composer";
+import { Markdown } from "./markdown";
 import { columnForState } from "./columns";
 import { RunTrace } from "./run-activity";
-import { Badge } from "./ui/badge";
 
 /** Keep PR and issue URLs clickable without turning comments into HTML. */
 function TextWithLinks({ text }: { text: string }) {
@@ -269,8 +273,6 @@ export function TicketFields({ ticket }: { ticket: Ticket }) {
   );
 }
 
-type RailTab = "comments" | "activity" | "spec" | "settings";
-
 const CONVERSATION_TYPES = new Set<Comment["type"]>(["comment", "review"]);
 
 const isConversation = (comment: Comment) => CONVERSATION_TYPES.has(comment.type);
@@ -300,25 +302,25 @@ export interface TicketPanelProps {
   onClose: () => void;
   /** Agents a comment can mention; omitted in tests that do not render the composer. */
   profiles?: AgentProfile[];
+  /** Setup default inherited by profiles without their own harness. */
+  effectiveHarness?: string;
   /** Posting a comment is a server round-trip, so the composer can show it. */
   onComment?: (text: string) => Promise<Comment>;
   /** Deleting is the one destructive write this panel can make. */
   onDelete?: () => Promise<void>;
-  /** A touch move control; the panel is the only place a phone can move a card. */
-  onMove?: (to: State) => void;
   /** False while the Mac is offline; the move row and delete are disabled. */
   canWrite?: boolean;
   /** False on a phone: the tunnel allowlist does not include ticket deletion. */
   canDelete?: boolean;
-  /** Tests can choose the first rail tab. */
-  initialRail?: RailTab;
+  /** Tests can open the actions popover initially. */
+  initialActionsOpen?: boolean;
   /** Where a manager suggestion goes to be applied. Absent in tests. */
   onOpenWorkflows?: () => void;
 }
 
 /**
- * A near-full-screen ticket surface: the ticket is the page, the comments and
- * events are a rail, and the diff takes over the main area when opened.
+ * A near-full-screen ticket document with inline conversation and a separate
+ * diff view. Properties are facts, not another navigation rail.
  */
 export function TicketDrawer(props: TicketPanelProps) {
   useEffect(() => {
@@ -360,28 +362,19 @@ export function TicketPanel({
   run,
   runRecord,
   diff,
-  workflow,
   profiles = [],
+  effectiveHarness,
   onComment,
   onDelete,
-  onMove,
   canWrite = true,
   canDelete = true,
   onClose,
-  initialRail,
+  initialActionsOpen = false,
   onOpenWorkflows,
 }: TicketPanelProps) {
+  const [diffOpen, setDiffOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(initialActionsOpen);
   const column = columnForState(ticket.state);
-  const [section, setSection] = useState<"overview" | "changes" | RailTab>(
-    initialRail ?? "overview",
-  );
-  const [diffPath, setDiffPath] = useState<string | null>(null);
-  const openDiff = (path?: string) => {
-    if (!diff || diff.files.length === 0) return;
-    setDiffPath(path ?? diff.files[0]?.path ?? null);
-    setSection("changes");
-  };
-
   return (
     <div
       data-ticket-panel={ticket.id}
@@ -390,140 +383,43 @@ export function TicketPanel({
       aria-labelledby="ticket-panel-title"
       className="flex min-h-0 flex-1 flex-col bg-surface"
     >
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-4">
+      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line/60 px-4 sm:px-6">
         <button
           type="button"
-          onClick={onClose}
-          aria-label="Back to board"
-          className="grid size-8 shrink-0 place-items-center rounded-lg text-ink-faint hover:bg-muted hover:text-ink"
+          onClick={diffOpen ? () => setDiffOpen(false) : onClose}
+          aria-label={diffOpen ? "Back to ticket" : "Back to board"}
+          className="grid size-8 shrink-0 place-items-center rounded-lg text-ink-soft hover:bg-muted"
         >
-          <ArrowLeft className="size-4" strokeWidth={1.8} />
+          <ArrowLeft className="size-4" />
         </button>
-        <span className="shrink-0 text-[12.5px] font-medium text-ink-faint">Board</span>
-        <span className="text-[12.5px] text-line-strong">/</span>
-        <span className="truncate font-mono text-[11.5px] text-ink-soft">{ticket.id}</span>
-        <Badge variant="soft" size="sm" className="shrink-0 uppercase tracking-wide">
-          {ticket.state.replaceAll("_", " ")}
-        </Badge>
-        <div className="ml-auto flex shrink-0 items-center gap-2">
+        <span className="text-[13px] font-medium text-ink-soft">Agent tickets</span>
+        <span className="text-ink-faint">/</span>
+        <span className="truncate font-mono text-[12px] text-ink-soft">{ticket.id}</span>
+        <div className="relative ml-auto">
           <button
             type="button"
-            onClick={onClose}
-            aria-label="Close ticket panel"
-            className="grid size-8 place-items-center rounded-lg text-ink-faint hover:bg-muted hover:text-ink"
+            aria-label="Ticket actions"
+            aria-expanded={menuOpen}
+            aria-haspopup="dialog"
+            onClick={() => setMenuOpen(!menuOpen)}
+            className="grid size-9 place-items-center rounded-lg text-ink-soft hover:bg-muted"
           >
-            <X className="size-4" />
+            <Ellipsis className="size-5" />
           </button>
-        </div>
-      </header>
-
-      {onMove ? (
-        <div className="flex items-center gap-2 overflow-x-auto border-b border-line px-4 py-2 sm:hidden">
-          <span className="shrink-0 text-[10.5px] font-semibold tracking-[0.08em] text-ink-faint uppercase">
-            Move
-          </span>
-          {(["todo", "in_progress", "blocked", "review", "done"] as State[])
-            .filter((to) => canTransition(ticket.state, to))
-            .map((to) => (
+          {menuOpen && (
+            <div
+              role="dialog"
+              aria-label="Ticket actions"
+              className="absolute top-full right-0 z-20 mt-1 w-72 rounded-xl border border-line bg-surface p-4 shadow-xl"
+            >
               <button
-                key={to}
                 type="button"
-                data-move-to={to}
-                disabled={!canWrite}
-                onClick={() => onMove(to)}
-                className="shrink-0 rounded-lg border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium text-ink-soft active:bg-picked disabled:opacity-40"
+                aria-label="Close ticket actions"
+                onClick={() => setMenuOpen(false)}
+                className="mb-3 text-[12px] text-ink-faint hover:text-ink"
               >
-                {columnForState(to)?.label ?? to}
+                Close
               </button>
-            ))}
-        </div>
-      ) : null}
-
-      <h1 id="ticket-panel-title" className="sr-only">
-        {ticket.title}
-      </h1>
-
-      <nav
-        aria-label="Ticket sections"
-        className="flex shrink-0 gap-0 overflow-x-auto border-b border-line px-1 sm:gap-1 sm:px-4"
-      >
-        {(
-          [
-            { id: "overview", label: "Overview", icon: FileText },
-            { id: "changes", label: "Code changes", icon: FileCode2 },
-            { id: "activity", label: "Activity", icon: Activity },
-            {
-              id: "comments",
-              label: `Comments (${comments.filter(isConversation).length})`,
-              icon: MessageSquare,
-            },
-            { id: "spec", label: "Spec", icon: NotebookPen },
-            { id: "settings", label: "Settings", icon: Settings },
-          ] as const
-        ).map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            type="button"
-            aria-label={label}
-            aria-current={section === id ? "page" : undefined}
-            disabled={id === "changes" && !diff?.files.length}
-            onClick={() => setSection(id)}
-            className={cn(
-              "flex shrink-0 items-center gap-1 border-b-2 px-2 py-3 text-[11px] font-medium disabled:opacity-40 sm:gap-2 sm:px-3 sm:text-[13px]",
-              section === id
-                ? "border-brand text-brand-soft-ink"
-                : "border-transparent text-ink-soft hover:text-ink",
-            )}
-          >
-            <Icon className="size-3.5 sm:size-4" aria-hidden="true" />
-            {label}
-          </button>
-        ))}
-      </nav>
-      <div className="relative flex min-h-0 flex-1">
-        <main
-          className={cn(
-            "min-w-0 flex-1",
-            section === "changes" ? "overflow-hidden" : "overflow-y-auto",
-          )}
-        >
-          {section === "changes" && diff ? (
-            <DiffView diff={diff} initialPath={diffPath} />
-          ) : section === "overview" ? (
-            <Overview
-              ticket={ticket}
-              comments={comments}
-              run={run}
-              runRecord={runRecord}
-              diff={diff}
-              workflow={workflow}
-              profiles={profiles}
-              onOpenDiff={openDiff}
-            />
-          ) : section === "activity" ? (
-            <div className="mx-auto max-w-5xl py-4">
-              <ActivityRail
-                comments={comments}
-                run={run}
-                runRecord={runRecord}
-                onOpenWorkflows={onOpenWorkflows}
-              />
-            </div>
-          ) : section === "comments" ? (
-            <div className="mx-auto max-w-5xl py-4">
-              <CommentsRail
-                comments={comments}
-                run={run}
-                profiles={profiles}
-                onComment={onComment}
-              />
-            </div>
-          ) : section === "spec" ? (
-            <div className="mx-auto max-w-5xl px-4 py-5">
-              <TicketFields ticket={ticket} />
-            </div>
-          ) : section === "settings" ? (
-            <div className="mx-auto max-w-5xl px-4 py-5">
               <DangerZone
                 ticketId={ticket.id}
                 onDelete={onDelete}
@@ -531,9 +427,40 @@ export function TicketPanel({
                 canDelete={canDelete}
               />
             </div>
-          ) : null}
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close ticket panel"
+          className="grid size-8 place-items-center rounded-lg text-ink-faint hover:bg-muted"
+        >
+          <X className="size-4" />
+        </button>
+      </header>
+      {diffOpen && diff ? (
+        <div className="min-h-0 flex-1">
+          <h1 id="ticket-panel-title" className="sr-only">
+            {ticket.title}
+          </h1>
+          <DiffView diff={diff} />
+        </div>
+      ) : (
+        <main className="min-h-0 flex-1 overflow-y-auto">
+          <Overview
+            ticket={ticket}
+            comments={comments}
+            run={run}
+            runRecord={runRecord}
+            diff={diff}
+            profiles={profiles}
+            effectiveHarness={effectiveHarness}
+            onComment={onComment}
+            onOpenDiff={() => setDiffOpen(true)}
+            onOpenWorkflows={onOpenWorkflows}
+          />
         </main>
-      </div>
+      )}
     </div>
   );
 }
@@ -544,525 +471,281 @@ function Overview({
   run,
   runRecord,
   diff,
-  workflow,
   profiles,
+  effectiveHarness,
+  onComment,
   onOpenDiff,
+  onOpenWorkflows,
 }: {
   ticket: Ticket;
   comments: Comment[];
   run?: RunStatus;
   runRecord?: AgentRunRecord | null;
   diff?: DiffSummary | null;
-  workflow?: StageWorkflow;
   profiles: AgentProfile[];
-  onOpenDiff: (path?: string) => void;
+  effectiveHarness?: string;
+  onComment?: (text: string) => Promise<Comment>;
+  onOpenDiff: () => void;
+  onOpenWorkflows?: () => void;
 }) {
   const prUrl = pullRequestUrl(ticket, comments);
-  // Printed verbatim from the ticket: no `zelio/<id>` guess when nothing is recorded.
-  const branch = ticket.branch ? ticket.branch : null;
-  // The ticket's own effort wins; without one the panel shows what the assigned
-  // profile will actually run at, so this row is never a lie about the run.
-  const assignedProfile = profiles.find((candidate) => candidate.name === ticket.profile);
+  const prNumber = prUrl?.match(/\/pull\/(\d+)/)?.[1];
+  const assignedProfile = profiles.find((profile) => profile.name === ticket.profile);
+  const harness = assignedProfile?.harness || effectiveHarness;
   const effort = ticket.thinking ?? assignedProfile?.thinking;
-  const predicted = ticket.likely_files.length;
+  const column = columnForState(ticket.state);
   const cost = runCost(run, runRecord);
-  const runState =
-    run?.phase ?? runRecord?.state ?? (diff && diff.files.length > 0 ? "finished" : "not started");
-  const runLabel = runState === "done" ? "completed" : runState;
-  const runSucceeded = runState === "done" || runState === "completed" || runState === "finished";
-  // The run's own copy wins: an edit made after it started must not rewrite the
-  // instructions the agent actually read.
-  const active = run?.workflow;
-  const configured = active ? true : workflow ? hasWorkflow(workflow) : false;
-  const checks = active?.checks ?? workflow?.checks ?? [];
-  const allowTicketChecks = active?.allowTicketChecks ?? workflow?.allowTicketChecks ?? true;
-  const skipped = comments.filter(
-    (comment) => comment.type === "decision" && /^skipped\b/i.test(comment.text.trim()),
+  const status = (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium capitalize",
+        ticket.state === "done"
+          ? "bg-success-soft text-success-ink"
+          : ticket.state === "blocked"
+            ? "bg-danger-soft text-danger-ink"
+            : "bg-brand-soft text-brand-soft-ink",
+      )}
+    >
+      {column && <column.icon className="size-3.5" />}
+      {ticket.state.replaceAll("_", " ")}
+    </span>
   );
-
+  const chip =
+    "inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-[12px] font-medium text-ink-soft";
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-8 sm:py-7">
-      <h2 className="max-w-3xl text-[24px] leading-[1.2] font-semibold tracking-[-0.02em] text-ink">
-        {ticket.title}
-      </h2>
-      {prUrl && (
-        <a
-          href={prUrl}
-          target="_blank"
-          rel="noreferrer"
-          aria-label={`Open pull request on GitHub: ${prUrl}`}
-          className="mt-3 inline-flex max-w-full items-center gap-2 text-[13px] font-medium text-brand-soft-ink hover:underline"
-        >
-          <svg
-            viewBox="0 0 98 96"
-            aria-hidden="true"
-            className="size-4 shrink-0 fill-current text-ink"
-          >
-            <path d="M41.4395 69.3848C28.8066 67.8535 19.9062 58.7617 19.9062 46.9902C19.9062 42.2051 21.6289 37.0371 24.5 33.5918C23.2559 30.4336 23.4473 23.7344 24.8828 20.959C28.7109 20.4805 33.8789 22.4902 36.9414 25.2656C40.5781 24.1172 44.4062 23.543 49.0957 23.543C53.7852 23.543 57.6133 24.1172 61.0586 25.1699C64.0254 22.4902 69.2891 20.4805 73.1172 20.959C74.457 23.543 74.6484 30.2422 73.4043 33.4961C76.4668 37.1328 78.0937 42.0137 78.0937 46.9902C78.0937 58.7617 69.1934 67.6621 56.3691 69.2891C59.623 71.3945 61.8242 75.9883 61.8242 81.252L61.8242 91.2051C61.8242 94.0762 64.2168 95.7031 67.0879 94.5547C84.4102 87.9512 98 70.6289 98 49.1914C98 22.1074 75.9883 6.69539e-07 48.9043 4.309e-07C21.8203 1.92261e-07 -1.9479e-07 22.1074 -4.3343e-07 49.1914C-6.20631e-07 70.4375 13.4941 88.0469 31.6777 94.6504C34.2617 95.6074 36.75 93.8848 36.75 91.3008L36.75 83.6445C35.4102 84.2188 33.6875 84.6016 32.1562 84.6016C25.8398 84.6016 22.1074 81.1563 19.4277 74.7441C18.375 72.1602 17.2266 70.6289 15.0254 70.3418C13.877 70.2461 13.4941 69.7676 13.4941 69.1934C13.4941 68.0449 15.4082 67.1836 17.3223 67.1836C20.0977 67.1836 22.4902 68.9063 24.9785 72.4473C26.8926 75.2227 28.9023 76.4668 31.2949 76.4668C33.6875 76.4668 35.2187 75.6055 37.4199 73.4043C39.0469 71.7773 40.291 70.3418 41.4395 69.3848Z" />
-          </svg>
-          <span className="shrink-0 text-ink">Pull request</span>
-          <span className="min-w-0 truncate">{prUrl.replace(/^https?:\/\//, "")}</span>
-        </a>
-      )}
-      {ticket.goal && (
-        <div className="mt-2.5 max-w-3xl text-[13px] leading-relaxed text-ink-soft">
-          <FieldText text={ticket.goal} />
-        </div>
-      )}
-
-      <div className="mt-4 flex flex-wrap items-center gap-2 text-[12px] text-ink-soft">
-        <Badge variant="soft">{ticket.state.replaceAll("_", " ")}</Badge>
-        {ticket.profile && (
-          <span className="rounded-full border border-line px-2.5 py-1">{ticket.profile}</span>
-        )}
-        {assignedProfile?.model && (
-          <span className="rounded-full border border-line px-2.5 py-1">
-            {assignedProfile.model}
-          </span>
-        )}
-        <span>Updated {relativeTime(ticket.updated_at)}</span>
-      </div>
-
-      <div className="mt-5 grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(260px,1fr)]">
-        <div className="min-w-0">
-          <div className="grid gap-3">
-            <section className="rounded-xl border border-line bg-surface p-4" aria-label="Brief">
-              <h3 className="flex items-center gap-2 text-[14px] font-semibold text-ink">
-                <FileText className="size-4 text-brand-soft-ink" aria-hidden="true" />
-                Brief
-              </h3>
-              <div className="mt-2 text-[13px] leading-relaxed text-ink-soft">
-                <FieldText text={ticket.goal || "No goal recorded."} />
-              </div>
-            </section>
-            <section
-              className="rounded-xl border border-line bg-surface p-4"
-              aria-label="Acceptance criteria"
-            >
-              <h3 className="flex items-center gap-2 text-[14px] font-semibold text-ink">
-                <CheckCircle2 className="size-4 text-brand-soft-ink" aria-hidden="true" />
-                Acceptance criteria
-              </h3>
-              <div className="mt-2 text-[13px] leading-relaxed text-ink-soft">
-                <FieldText text={ticket.acceptance || "Nothing recorded."} />
-              </div>
-            </section>
+    <div className="mx-auto flex w-full max-w-[1400px] flex-col items-stretch gap-8 px-4 py-6 sm:px-8 lg:flex-row lg:items-start lg:py-8">
+      <div className="contents lg:order-1 lg:flex lg:min-w-0 lg:flex-[2.1] lg:flex-col">
+        <div className="order-1 min-w-0 lg:order-none">
+          <div className="mb-4 flex items-center gap-2 text-[12px] font-medium text-ink-faint">
+            <Sparkles className="size-5 text-brand-soft-ink" />
+            {ticket.id}
           </div>
-
-          <section data-workflow-section className="mt-6">
-            <div className="flex items-center gap-1.5">
-              <NotebookPen className="size-4 text-ink-soft" />
-              <h3 className="text-[12px] font-semibold text-ink">Workflow</h3>
-              <span className="ml-auto text-[11px] text-ink-faint">
-                {active
-                  ? "applied to this run"
-                  : configured
-                    ? "current settings"
-                    : "board defaults"}
+          <h1
+            id="ticket-panel-title"
+            className="text-[24px] leading-tight font-semibold tracking-tight text-ink sm:text-[28px]"
+          >
+            {ticket.title}
+          </h1>
+          {ticket.goal && (
+            <p className="mt-2 line-clamp-2 text-[14px] leading-relaxed text-ink-soft">
+              {ticket.goal.replace(/[*#`]/g, "")}
+            </p>
+          )}
+          <div className="my-5 flex flex-wrap items-center gap-2">
+            {status}
+            {effort && (
+              <span
+                className={cn(chip, "bg-warning-soft text-warning-ink")}
+                data-ticket-thinking={effort}
+                title={
+                  ticket.thinking
+                    ? "Effort chosen by the planner"
+                    : "Effort from the assigned profile"
+                }
+              >
+                <Brain className="size-3.5" />
+                <span className="capitalize">{effort}</span>
               </span>
-            </div>
-            <div className="mt-2 rounded-lg border border-line bg-canvas px-3 py-2.5">
-              {configured ? (
-                <>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[12px] font-medium text-ink">In Progress workflow</span>
-                    {checks.length > 0 ? (
-                      checks.map((item) => (
-                        <span
-                          key={`${item.label}-${item.command}`}
-                          title={item.command}
-                          className="rounded-full border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-soft"
-                        >
-                          {item.label}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="text-[11.5px] text-ink-faint">no checks configured</span>
-                    )}
-                  </div>
-                  <p className="mt-1.5 text-[11.5px] leading-snug text-ink-faint">
-                    {allowTicketChecks
-                      ? "Checks named on the ticket are also run."
-                      : "Only these checks run; a ticket check outside the list is skipped and noted."}
-                  </p>
-                </>
-              ) : (
-                <p className="text-[12px] leading-snug text-ink-soft">
-                  Board defaults. The agent follows the ticket and the board&apos;s own rules.
-                </p>
-              )}
-              {skipped.length > 0 && (
-                <p
-                  data-workflow-skipped={skipped.length}
-                  className="mt-2 rounded-md border border-warning-line bg-warning-soft px-2.5 py-1.5 text-[11.5px] font-medium text-warning-ink"
-                >
-                  {skipped.length} check{skipped.length === 1 ? "" : "s"} skipped — see Activity.
-                </p>
-              )}
-            </div>
-          </section>
-
-          <ChangesCard diff={diff} predicted={ticket.likely_files} onOpenDiff={onOpenDiff} />
-        </div>
-        <div className="min-w-0">
-          {prUrl && (
-            <section
-              className="rounded-xl border border-line bg-surface p-4"
-              aria-label="Review summary"
-            >
-              <h3 className="flex items-center gap-2 text-[14px] font-semibold text-ink">
-                <Eye className="size-4 text-brand-soft-ink" aria-hidden="true" />
-                Review summary
-              </h3>
+            )}
+            {ticket.profile && (
+              <span className={chip}>
+                <Bot className="size-3.5" />@{ticket.profile}
+              </span>
+            )}
+            {assignedProfile?.model && (
+              <span
+                className={chip}
+                data-ticket-model={assignedProfile.model}
+                title="Current assigned profile model"
+              >
+                <Sparkles className="size-3.5 text-brand-soft-ink" />
+                {assignedProfile.model}
+              </span>
+            )}
+            {harness && (
+              <span
+                className={chip}
+                data-ticket-harness={harness}
+                title={
+                  assignedProfile?.harness
+                    ? "Current assigned profile harness"
+                    : "Setup default harness"
+                }
+              >
+                <FileCode2 className="size-3.5" aria-hidden="true" />
+                {harness}
+              </span>
+            )}
+            {prUrl && (
               <a
                 href={prUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="mt-2 inline-block text-[13px] font-medium text-brand-soft-ink hover:underline"
+                className={cn(chip, "text-brand-soft-ink hover:underline")}
+                aria-label={prNumber ? `Open PR #${prNumber}` : "Open pull request"}
               >
-                {prUrl.match(/\/pull\/(\d+)/)?.[1]
-                  ? `PR #${prUrl.match(/\/pull\/(\d+)/)?.[1]}`
-                  : "Open pull request"}{" "}
-                ↗
+                <GitPullRequest className="size-3.5" aria-hidden="true" />
+                {prNumber ? `PR #${prNumber}` : "Pull request"}
+                <ExternalLink className="size-3.5" aria-hidden="true" />
               </a>
-            </section>
-          )}
-          <div className="mt-4 overflow-hidden rounded-xl border border-line bg-surface">
-            <section aria-label="Work" className="px-4 py-4 sm:px-5">
-              <div className="flex items-baseline justify-between gap-3">
-                <h3 className="text-[13px] font-semibold tracking-wide text-ink uppercase">
-                  Run details
-                </h3>
-                <p className="text-right text-[12px] text-ink-soft">Changes and ownership</p>
-              </div>
-              <dl className="mt-5 grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2 lg:grid-cols-1">
-                <Fact label="Files">
-                  {diff && diff.files.length > 0
-                    ? `${diff.files.length} changed`
-                    : `${predicted} predicted`}
-                </Fact>
-                {assignedProfile?.model && (
-                  <Fact label="Model (profile)">{assignedProfile.model}</Fact>
-                )}
-                {assignedProfile?.harness && (
-                  <Fact label="Harness (profile)">{assignedProfile.harness}</Fact>
-                )}
-                <Fact label="Assignee">
-                  <span className="flex items-center gap-2">
-                    <span
-                      className="grid size-5 place-items-center rounded-full bg-brand text-[10px] font-semibold text-white"
-                      aria-hidden
-                    >
-                      {ticket.profile?.slice(0, 1).toUpperCase()}
-                    </span>
-                    {ticket.profile ?? "Unassigned"}
-                  </span>
-                </Fact>
-                {effort && (
-                  <Fact label="Effort">
-                    <span className="capitalize">{effort}</span>
-                    {ticket.thinking && (
-                      <span className="text-[11px] font-normal text-ink-faint">
-                        {" "}
-                        · chosen by the planner
-                      </span>
-                    )}
-                  </Fact>
-                )}
-              </dl>
-            </section>
-
-            <section aria-label="Execution" className="border-t border-line px-4 py-4 sm:px-5">
-              <div className="flex items-baseline justify-between gap-3">
-                <h3 className="text-[13px] font-semibold tracking-wide text-ink uppercase">
-                  Execution
-                </h3>
-                <p className="text-right text-[12px] text-ink-soft">Git and agent activity</p>
-              </div>
-              <dl className="mt-5 grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2">
-                <Fact label="Branch" className="sm:col-start-1 sm:row-start-1">
-                  <span
-                    className="flex items-center gap-2 font-mono text-[14px] text-brand-soft-ink"
-                    data-ticket-branch={branch ?? undefined}
-                  >
-                    <GitBranch className="size-4 shrink-0" strokeWidth={1.8} />
-                    {branch ?? "—"}
-                  </span>
-                </Fact>
-                <div className="flex items-center gap-2 sm:col-start-1 sm:row-start-2">
-                  {runSucceeded ? (
-                    <CheckCircle2 className="size-4 text-success-ink" />
-                  ) : (
-                    <Activity className="size-4 text-ink-soft" />
-                  )}
-                  <dt className="text-[14px] font-medium text-ink-soft">Run</dt>
-                  <dd className="text-[16px] font-semibold text-ink">{runLabel}</dd>
-                </div>
-                <div className="flex items-center gap-1.5 sm:col-start-2 sm:row-start-2 sm:justify-self-end">
-                  <dt className="text-[14px] font-medium text-ink-soft">Cost</dt>
-                  <dd className="text-[16px] font-semibold text-ink">
-                    <span
-                      data-ticket-cost=""
-                      data-cost-live={run?.phase === "running" ? "true" : undefined}
-                      title={`What this run's own messages cost. The board total is on the card.`}
-                    >
-                      {formatRunCost(cost)}
-                    </span>
-                  </dd>
-                </div>
-              </dl>
-            </section>
-
-            <footer className="flex items-center justify-between gap-4 border-t border-line px-4 py-3 text-[12px] text-ink-soft sm:px-5">
-              <time
-                dateTime={ticket.created_at}
-                title={new Date(ticket.created_at).toLocaleString()}
-              >
-                Created {relativeTime(ticket.created_at)}
-              </time>
-              <time
-                dateTime={ticket.updated_at}
-                title={new Date(ticket.updated_at).toLocaleString()}
-                className="text-right"
-              >
-                Last updated {relativeTime(ticket.updated_at)}
-              </time>
-            </footer>
+            )}
+            <span className="inline-flex items-center gap-1.5 text-[12px] text-ink-faint">
+              <Clock className="size-3.5" />
+              Updated {relativeTime(ticket.updated_at)}
+            </span>
           </div>
+          <section aria-label="Acceptance criteria" className="border-t border-line py-7">
+            <h2 className="flex items-center gap-3 text-lg font-semibold text-ink">
+              <span aria-hidden="true">🎯</span>Acceptance criteria
+            </h2>
+            <AcceptanceList text={ticket.acceptance} />
+          </section>
         </div>
+        <section
+          aria-label="Comments"
+          className="order-3 min-w-0 border-t border-line pt-7 lg:order-none"
+        >
+          <h2 className="mb-4 flex items-center gap-3 text-lg font-semibold text-ink">
+            <MessageSquare className="size-5 text-ink-soft" />
+            Comments
+          </h2>
+          <CommentsRail comments={comments} profiles={profiles} onComment={onComment} />
+        </section>
       </div>
+      <aside
+        aria-label="Ticket properties"
+        className="order-2 min-w-0 space-y-6 border-t border-line pt-6 lg:w-0 lg:min-w-[280px] lg:flex-1 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-7"
+      >
+        <section aria-label="Details">
+          <h2 className="mb-3 text-[14px] font-semibold text-ink">Details</h2>
+          <dl>
+            <Fact label="Created" icon={<Clock className="size-4" />}>
+              <TicketDate iso={ticket.created_at} />
+            </Fact>
+            <Fact label="Updated" icon={<Clock className="size-4" />}>
+              <TicketDate iso={ticket.updated_at} />
+            </Fact>
+            <Fact label="Cost" icon={<Coins className="size-4" />}>
+              <span
+                data-ticket-cost=""
+                data-cost-live={run?.phase === "running" ? "true" : undefined}
+              >
+                {formatRunCost(cost)}
+              </span>
+            </Fact>
+            {prUrl && (
+              <Fact label="Pull request" icon={<GitPullRequest className="size-4" />}>
+                <a
+                  href={prUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={
+                    prNumber ? `Open PR #${prNumber} in details` : "Open pull request in details"
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-md bg-brand-soft px-2.5 py-1.5 font-semibold text-brand-soft-ink hover:underline"
+                >
+                  {/^https?:\/\/(?:www\.)?github\.com\//i.test(prUrl) && (
+                    <svg
+                      className="size-4"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      aria-hidden="true"
+                      data-github-icon=""
+                    >
+                      <path d="M12 .75a11.25 11.25 0 0 0-3.56 21.92c.56.1.77-.24.77-.54v-2.1c-3.14.68-3.8-1.33-3.8-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.02-.7.08-.69.08-.69 1.13.08 1.72 1.16 1.72 1.16 1 1.71 2.63 1.22 3.27.93.1-.72.39-1.22.7-1.5-2.5-.28-5.13-1.25-5.13-5.56 0-1.23.44-2.24 1.16-3.03-.12-.29-.5-1.43.11-2.98 0 0 .95-.3 3.1 1.16a10.8 10.8 0 0 1 5.64 0c2.15-1.46 3.1-1.16 3.1-1.16.61 1.55.23 2.69.11 2.98.72.79 1.16 1.8 1.16 3.03 0 4.32-2.64 5.27-5.15 5.55.4.35.76 1.03.76 2.08v3.11c0 .3.2.65.78.54A11.25 11.25 0 0 0 12 .75Z" />
+                    </svg>
+                  )}
+                  {prNumber ? `PR #${prNumber}` : "Pull request"}
+                  <ExternalLink className="size-3.5" aria-hidden="true" />
+                </a>
+              </Fact>
+            )}
+            <Fact label="Files changed" icon={<FileCode2 className="size-4" />}>
+              <button
+                type="button"
+                onClick={onOpenDiff}
+                disabled={!diff?.files.length}
+                aria-label="View changed files"
+                className="inline-flex cursor-pointer items-center gap-2 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {diff?.files.length ? (
+                  <>
+                    <span className="text-success-ink">+{diff.additions}</span>
+                    <span className="text-danger-ink">−{diff.deletions}</span>
+                  </>
+                ) : (
+                  <span>No diff yet</span>
+                )}
+                <ArrowRight className="size-4" />
+              </button>
+            </Fact>
+          </dl>
+        </section>
+        <section aria-label="Related" className="border-t border-line pt-5">
+          <h2 className="mb-3 text-[14px] font-semibold text-ink">Related</h2>
+          <dl>
+            <Fact label="Branch" icon={<GitBranch className="size-4" />}>
+              <span className="font-mono" data-ticket-branch={ticket.branch ?? undefined}>
+                {ticket.branch ?? "—"}
+              </span>
+            </Fact>
+          </dl>
+        </section>
+        <TicketActivity
+          comments={comments}
+          run={run}
+          runRecord={runRecord}
+          onOpenWorkflows={onOpenWorkflows}
+        />
+      </aside>
     </div>
   );
 }
 
-/** Long enough to cross the gap between a file row and its preview. */
-const PREVIEW_HIDE_GRACE_MS = 400;
-
-function ChangesCard({
-  diff,
-  predicted,
-  onOpenDiff,
-}: {
-  diff?: DiffSummary | null;
-  predicted: string[];
-  onOpenDiff: (path?: string) => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [preview, setPreview] = useState<{ file: DiffFile; rect: DOMRect } | null>(null);
-  const hideTimer = useRef<number | null>(null);
-  const popover = useRef<HTMLDivElement | null>(null);
-  const files = diff?.files ?? [];
-
-  const clearTimer = () => {
-    if (hideTimer.current !== null) {
-      window.clearTimeout(hideTimer.current);
-      hideTimer.current = null;
-    }
-  };
-  const keep = () => clearTimer();
-  const closeSoon = () => {
-    clearTimer();
-    hideTimer.current = window.setTimeout(() => setPreview(null), PREVIEW_HIDE_GRACE_MS);
-  };
-  const show = (file: DiffFile, element: HTMLElement) => {
-    clearTimer();
-    setPreview({ file, rect: element.getBoundingClientRect() });
-  };
-
-  useEffect(() => {
-    // A scroll anywhere in the panel moves the row the preview is pinned to, so
-    // the preview closes. Scrolling inside the preview's own patch pane is the
-    // point of the preview, so that one keeps it open on the same file.
-    const closeOnScroll = (event: Event) => {
-      const target = event.target;
-      if (target instanceof Node && popover.current?.contains(target)) return;
-      setPreview(null);
-    };
-    const close = () => setPreview(null);
-    window.addEventListener("scroll", closeOnScroll, true);
-    window.addEventListener("resize", close);
-    return () => {
-      clearTimer();
-      window.removeEventListener("scroll", closeOnScroll, true);
-      window.removeEventListener("resize", close);
-    };
-  }, []);
-
-  if (!diff || files.length === 0) {
-    return (
-      <section className="mt-6">
-        <div className="flex items-center gap-2">
-          <FileCode2 className="size-4 text-ink-soft" />
-          <h2 className="text-[12px] font-semibold text-ink">Changes</h2>
-        </div>
-        <div className="mt-3 rounded-xl border border-dashed border-line-strong bg-surface/60 p-4">
-          <p className="text-[12.5px] text-ink-faint">
-            {predicted.length > 0
-              ? "The diff appears when a run settles."
-              : "No changes recorded yet."}
-          </p>
-          {predicted.length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {predicted.map((file) => (
-                <span
-                  key={file}
-                  className="rounded-md bg-muted px-2 py-1 font-mono text-[11px] text-ink-soft"
-                >
-                  {file}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
-    );
-  }
-
-  const shown = expanded ? files : files.slice(0, 4);
-
+function TicketDate({ iso }: { iso: string }) {
+  const date = new Date(iso);
   return (
-    <section className="mt-6">
-      <div className="flex items-center gap-2">
-        <FileCode2 className="size-4 text-ink-soft" />
-        <h2 className="text-[12px] font-semibold text-ink">Changes</h2>
-      </div>
-
-      <div className="mt-3 overflow-hidden rounded-xl border border-line bg-surface">
-        <div className="flex items-center gap-3 border-b border-line bg-sunken px-4 py-3">
-          <span className="grid size-8 place-items-center rounded-lg bg-brand-soft text-brand-soft-ink">
-            <FileCode2 className="size-4" strokeWidth={1.8} />
-          </span>
-          <div>
-            <p className="text-[13px] font-semibold text-ink">
-              Edited {files.length} file{files.length === 1 ? "" : "s"}
-            </p>
-            <p className="mt-0.5 text-[11.5px] text-ink-faint">
-              <span className="text-success-ink">+{diff.additions}</span>{" "}
-              <span className="text-danger-ink">−{diff.deletions}</span>
-            </p>
-          </div>
-        </div>
-
-        <ul className="divide-y divide-line">
-          {shown.map((file) => (
-            <li key={file.path}>
-              <button
-                type="button"
-                onClick={() => onOpenDiff(file.path)}
-                onMouseEnter={(event) => show(file, event.currentTarget)}
-                onMouseLeave={closeSoon}
-                onFocus={(event) => show(file, event.currentTarget)}
-                onBlur={closeSoon}
-                className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
-              >
-                <FileText className="size-3.5 shrink-0 text-ink-faint" strokeWidth={1.8} />
-                <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-soft">
-                  {file.path}
-                </span>
-                <span className="shrink-0 text-[11.5px] tabular-nums">
-                  <span className="text-success-ink">+{file.additions}</span>{" "}
-                  <span className="text-danger-ink">−{file.deletions}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-
-        {files.length > 4 && (
-          <button
-            type="button"
-            onClick={() => setExpanded((current) => !current)}
-            className="flex w-full items-center gap-1.5 border-t border-line px-4 py-2.5 text-[12px] font-medium text-ink-soft hover:bg-muted hover:text-ink"
-          >
-            {expanded ? "Show fewer" : `All ${files.length} files`}
-            <ChevronDown
-              className={cn("size-3.5 transition-transform", expanded && "rotate-180")}
-              strokeWidth={1.8}
-            />
-          </button>
-        )}
-      </div>
-
-      {preview && (
-        <DiffPopover
-          container={popover}
-          file={preview.file}
-          anchor={preview.rect}
-          onKeep={keep}
-          onClose={closeSoon}
-          onOpen={() => {
-            setPreview(null);
-            onOpenDiff(preview.file.path);
-          }}
-        />
-      )}
-    </section>
+    <time dateTime={iso} title={iso}>
+      {Number.isFinite(date.getTime())
+        ? date.toLocaleString(undefined, {
+            month: "short",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+          })
+        : "Unknown"}
+    </time>
   );
 }
 
-function DiffPopover({
-  container,
-  file,
-  anchor,
-  onKeep,
-  onClose,
-  onOpen,
-}: {
-  container: RefObject<HTMLDivElement | null>;
-  file: DiffFile;
-  anchor: DOMRect;
-  onKeep: () => void;
-  onClose: () => void;
-  onOpen: () => void;
-}) {
-  const width = Math.min(620, window.innerWidth - 24);
-  const left = Math.max(12, Math.min(anchor.left, window.innerWidth - width - 12));
-  const height = Math.min(390, window.innerHeight - 24);
-  const top =
-    anchor.bottom + 8 + height > window.innerHeight
-      ? Math.max(12, anchor.top - height - 8)
-      : anchor.bottom + 8;
-
-  return createPortal(
-    <div
-      ref={container}
-      role="dialog"
-      aria-label={`Diff preview for ${file.path}`}
-      onMouseEnter={onKeep}
-      onMouseLeave={onClose}
-      onFocus={onKeep}
-      onBlur={onClose}
-      style={{ position: "fixed", left, top, width, maxHeight: height }}
-      className="z-[60] flex flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-2xl"
-    >
-      <div className="flex shrink-0 items-center gap-3 border-b border-line px-3 py-2">
-        <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink-soft">
-          {file.path}
-        </span>
-        <span className="text-[11px] tabular-nums">
-          <span className="text-success-ink">+{file.additions}</span>{" "}
-          <span className="text-danger-ink">−{file.deletions}</span>
-        </span>
-      </div>
-      {/* The pane scrolls on its own; the wheel must not chain to the panel,
-          which would close the preview mid-read. */}
-      <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-surface">
-        <DiffPatch file={file} maxLines={80} />
-      </div>
-      <button
-        type="button"
-        onClick={onOpen}
-        className="shrink-0 border-t border-line px-3 py-2 text-left text-[12px] font-medium text-brand-soft-ink hover:bg-muted"
-      >
-        Open full diff
-      </button>
-    </div>,
-    document.body,
+function AcceptanceList({ text }: { text: string }) {
+  const items = (text || "Nothing recorded.").split(/\r?\n/).filter((line) => line.trim());
+  return (
+    <ul className="mt-3 space-y-2 text-[14px] leading-relaxed text-ink-soft sm:pl-8">
+      {items.map((line, index) => {
+        const checked = /^\s*(?:[-*+]\s*)?\[x\]/i.test(line);
+        const label = line.replace(/^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:\[[ xX]\]\s*)?/, "");
+        return (
+          <li key={index} className="flex items-start gap-2">
+            <span className="mt-1 shrink-0">
+              {checked ? (
+                <CheckCircle2 className="size-4 text-success-ink" aria-label="Checked" />
+              ) : (
+                <Circle className="size-4 text-ink-faint" aria-label="Unchecked" />
+              )}
+            </span>
+            <div className="min-w-0 flex-1">
+              <Markdown text={label} />
+            </div>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
-function DiffView({ diff, initialPath }: { diff: DiffSummary; initialPath: string | null }) {
-  const [selected, setSelected] = useState(initialPath ?? diff.files[0]?.path ?? "");
+function DiffView({ diff }: { diff: DiffSummary }) {
+  const [selected, setSelected] = useState(diff.files[0]?.path ?? "");
   const file = diff.files.find((item) => item.path === selected) ?? diff.files[0];
 
   return (
@@ -1361,38 +1044,25 @@ export function DangerZone({
 
 function CommentsRail({
   comments,
-  run,
   profiles,
   onComment,
 }: {
   comments: Comment[];
-  run?: RunStatus;
   profiles: AgentProfile[];
   onComment?: (text: string) => Promise<Comment>;
 }) {
-  const messages = comments.filter(isConversation);
-  const reviewing = run?.phase === "running" && run.profile === "reviewer";
-
+  const messages = comments
+    .filter(isConversation)
+    .toSorted((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4">
-        {reviewing && (
-          <p className="flex items-center gap-1.5 rounded-lg bg-brand-soft px-2.5 py-1.5 text-[12px] text-brand-soft-ink">
-            <Eye className="size-3.5" strokeWidth={1.8} />
-            The reviewer is taking a look.
-          </p>
-        )}
-        {messages.length === 0 ? (
-          <p className="px-1 py-8 text-center text-[12.5px] leading-relaxed text-ink-faint">
-            No comments yet. Mention @developer or @reviewer to start with a comment.
-          </p>
-        ) : (
-          messages.map((comment) => <CommentMessage key={comment.id} comment={comment} />)
-        )}
-      </div>
-
+    <div className="space-y-5">
+      {messages.length === 0 ? (
+        <></>
+      ) : (
+        messages.map((comment) => <CommentMessage key={comment.id} comment={comment} />)
+      )}
       {onComment && (
-        <div className="shrink-0 border-t border-line bg-sunken p-3">
+        <div className="pt-3">
           <CommentComposer profiles={profiles} onSubmit={onComment} />
         </div>
       )}
@@ -1400,9 +1070,85 @@ function CommentsRail({
   );
 }
 
+function TicketActivity({
+  comments,
+  run,
+  runRecord,
+  onOpenWorkflows,
+}: {
+  comments: Comment[];
+  run?: RunStatus;
+  runRecord?: AgentRunRecord | null;
+  onOpenWorkflows?: () => void;
+}) {
+  const events = comments
+    .filter((comment) => !isConversation(comment))
+    .toSorted((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  return (
+    <section aria-label="Activity" className="border-t border-line pt-5">
+      <h2 className="mb-3 text-[14px] font-semibold text-ink">Activity</h2>
+      <div className="space-y-5">
+        <div data-system-activity="">
+          <div className="mb-3 flex items-center gap-2 text-[12px] text-ink-soft">
+            <Activity className="size-4 shrink-0" aria-hidden="true" />
+            <span>Run</span>
+            <span
+              className={cn(
+                "ml-auto rounded-full px-2.5 py-0.5 capitalize",
+                (run?.phase ?? runRecord?.state) === "completed" ||
+                  (run?.phase ?? runRecord?.state) === "done"
+                  ? "bg-success-soft text-success-ink"
+                  : "bg-muted text-ink",
+              )}
+            >
+              {run?.phase ?? runRecord?.state ?? "Not started"}
+            </span>
+          </div>
+          {run?.phase === "running" && run.profile === "reviewer" && (
+            <p className="mb-2 text-[12px] text-brand-soft-ink">The reviewer is taking a look.</p>
+          )}
+          {run ? (
+            <RunTrace run={run} />
+          ) : runRecord?.error ? (
+            <p className="text-[12px] text-danger-ink">{runRecord.error}</p>
+          ) : runRecord ? (
+            <p className="text-[12px] text-ink-faint">
+              Run {runRecord.state}
+              {runRecord.ended_at ? " · " + relativeTime(runRecord.ended_at) : ""}
+            </p>
+          ) : (
+            <p className="text-[12px] text-ink-faint">No active run.</p>
+          )}
+        </div>
+        {events.length === 0 ? (
+          <p className="text-[12px] text-ink-faint">No activity yet.</p>
+        ) : (
+          events.map((comment) => (
+            <div key={comment.id}>
+              <CommentPreview comment={comment} compact={false} />
+              {comment.author === "manager" &&
+                comment.text.startsWith("Workflow suggestion") &&
+                onOpenWorkflows && (
+                  <button
+                    type="button"
+                    onClick={onOpenWorkflows}
+                    className="mt-2 ml-8 text-[12px] font-medium text-brand-soft-ink hover:underline"
+                  >
+                    View in Workflows
+                  </button>
+                )}
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
 function CommentMessage({ comment }: { comment: Comment }) {
   const user = comment.author === "user";
   const review = comment.type === "review";
+  const system = !isConversation(comment);
   return (
     <div className="flex gap-2.5">
       <span
@@ -1416,12 +1162,20 @@ function CommentMessage({ comment }: { comment: Comment }) {
         )}
         aria-hidden
       >
-        {user ? "Y" : review ? <Eye className="size-3.5" /> : <Bot className="size-3.5" />}
+        {system ? (
+          <Activity className="size-3.5" />
+        ) : user ? (
+          "Y"
+        ) : review ? (
+          <Eye className="size-3.5" />
+        ) : (
+          <Bot className="size-3.5" />
+        )}
       </span>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1" data-comment-type={comment.type}>
         <div className="flex items-baseline gap-2">
           <span className="text-[11.5px] font-semibold text-ink">
-            {user ? "You" : review ? "Reviewer" : "Agent"}
+            {system ? "System" : user ? "You" : review ? "Reviewer" : comment.author}
           </span>
           <span className="text-[10.5px] text-ink-faint">{relativeTime(comment.created_at)}</span>
         </div>
@@ -1433,78 +1187,26 @@ function CommentMessage({ comment }: { comment: Comment }) {
   );
 }
 
-function ActivityRail({
-  comments,
-  run,
-  runRecord,
-  onOpenWorkflows,
-}: {
-  comments: Comment[];
-  run?: RunStatus;
-  runRecord?: AgentRunRecord | null;
-  onOpenWorkflows?: () => void;
-}) {
-  const events = comments.filter((comment) => !isConversation(comment));
-  const cost = runCost(run, runRecord);
-  return (
-    <div className="space-y-4 px-4 py-4">
-      <section>
-        <div className="flex items-center gap-1.5">
-          <Activity className="size-3.5 text-ink-faint" />
-          <h4 className="text-[10px] font-bold tracking-[0.08em] text-ink-faint uppercase">Run</h4>
-          <span className="ml-auto text-[10.5px] text-ink-faint">{run ? run.phase : "no run"}</span>
-        </div>
-        <div className="mt-2 rounded-lg border border-line bg-surface p-2.5">
-          <RunTrace key={run?.runId || "no-run"} run={run} />
-          <p className="mt-1.5 text-[11px] text-ink-faint tabular-nums" data-run-cost="">
-            Cost · {formatRunCost(cost)}
-          </p>
-        </div>
-      </section>
-
-      <section className="space-y-2">
-        {events.length === 0 ? (
-          <p className="px-1 py-6 text-center text-[12px] text-ink-faint">No activity yet.</p>
-        ) : (
-          events.map((comment) => {
-            // The manager's proposal is a pointer, not config: the button is
-            // the only action here, and it goes to the place that owns it.
-            const suggestion =
-              comment.author === "manager" && comment.text.startsWith("Workflow suggestion");
-            return (
-              <div key={comment.id}>
-                <CommentPreview comment={comment} compact={false} />
-                {suggestion && onOpenWorkflows && (
-                  <button
-                    type="button"
-                    onClick={onOpenWorkflows}
-                    className="mt-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] font-medium text-ink-soft hover:bg-muted"
-                  >
-                    View in Workflows
-                  </button>
-                )}
-              </div>
-            );
-          })
-        )}
-      </section>
-    </div>
-  );
-}
-
 function Fact({
   label,
   children,
+  icon,
   className,
 }: {
   label: string;
   children: ReactNode;
+  icon?: ReactNode;
   className?: string;
 }) {
   return (
-    <div className={className}>
-      <dt className="text-[12px] text-ink-soft">{label}</dt>
-      <dd className="mt-1.5 text-[16px] leading-snug font-semibold text-ink">{children}</dd>
+    <div className={cn("flex items-center justify-between gap-3 py-2", className)}>
+      <dt className="inline-flex shrink-0 items-center gap-2 text-[12px] text-ink-soft">
+        <span aria-hidden="true">{icon}</span>
+        {label}
+      </dt>
+      <dd className="min-w-0 text-right text-[12px] leading-snug font-medium break-words text-ink">
+        {children}
+      </dd>
     </div>
   );
 }

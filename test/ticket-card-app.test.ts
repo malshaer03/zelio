@@ -9,9 +9,9 @@ import type { AgentRunRecord, Snapshot, Ticket } from "../src/web/lib/api.js";
 const ticket: Ticket = {
   id: "T-122",
   title: "Name a ticket's branch from its title in conventional form",
-  goal: "Display the useful run context without opening the card.",
+  goal: "Display the **useful run context** without opening the card.",
   out_of_scope: "Changing the ticket drawer.",
-  acceptance: "The column card shows its PR, profile, branch, and spend.",
+  acceptance: "- [ ] The column card shows its `PR`, profile, branch, and spend.",
   likely_files: ["src/web/components/ticket-card.tsx"],
   attachments: [],
   state: "done",
@@ -94,7 +94,30 @@ function apiResponse(input: RequestInfo | URL): Response {
     case "/api/repo":
       return json({ name: "zelio", indexing: false, index: null });
     case "/api/tickets/T-122":
-      return json({ ticket, comments: [], run: runRecord });
+      return json({
+        ticket,
+        comments: [
+          {
+            id: "c-user",
+            ticket_id: ticket.id,
+            type: "comment",
+            author: "user",
+            text: "Ready for review",
+            blocker_kind: null,
+            created_at: ticket.updated_at,
+          },
+          {
+            id: "c-system",
+            ticket_id: ticket.id,
+            type: "system",
+            author: "git",
+            text: "Committed the ticket changes",
+            blocker_kind: null,
+            created_at: ticket.updated_at,
+          },
+        ],
+        run: runRecord,
+      });
     case "/api/tickets/T-122/diff":
       return json({
         files: [
@@ -191,7 +214,7 @@ describe("ticket brief on the board route", () => {
     expect(document.querySelector('[role="dialog"][aria-label="Search tickets"]')).not.toBeNull();
   });
 
-  it("keeps ticket sections available while switching between them", async () => {
+  it("opens changed files and returns to the ticket, and exposes delete only in the actions menu", async () => {
     await act(async () => {
       root.render(createElement(App));
     });
@@ -205,30 +228,31 @@ describe("ticket brief on the board route", () => {
         ?.closest<HTMLElement>('[role="button"]')
         ?.click(),
     );
-    await vi.waitFor(() => expect(document.querySelector("[data-ticket-panel]")).not.toBeNull(), {
-      timeout: 15_000,
-    });
     await vi.waitFor(
       () =>
         expect(
-          document.querySelector<HTMLButtonElement>(
-            'nav[aria-label="Ticket sections"] button:nth-child(2)',
-          )?.disabled,
+          document.querySelector<HTMLButtonElement>('[aria-label="View changed files"]')?.disabled,
         ).toBe(false),
       { timeout: 15_000 },
     );
-    const nav = document.querySelector('nav[aria-label="Ticket sections"]')!;
-    const tab = (label: string) =>
-      Array.from(nav.querySelectorAll("button")).find((button) =>
-        button.textContent?.includes(label),
-      )!;
-    expect(document.querySelector("[data-ticket-panel] aside")).toBeNull();
-    for (const label of ["Code changes", "Activity", "Comments", "Spec", "Settings", "Overview"]) {
-      act(() => tab(label).click());
-      expect(tab(label).getAttribute("aria-current")).toBe("page");
-      expect(nav.isConnected).toBe(true);
-    }
-    expect(document.querySelector('[aria-label="Brief"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="Ticket sections"]')).toBeNull();
+    expect(document.querySelector("[data-ticket-danger-zone]")).toBeNull();
+    expect(document.querySelector('[aria-label="Comments"]')).not.toBeNull();
+    act(() =>
+      document.querySelector<HTMLButtonElement>('[aria-label="View changed files"]')?.click(),
+    );
+    expect(document.querySelector("[data-ticket-panel]")?.textContent).toContain("src/example.ts");
+    expect(document.querySelector('[aria-label="Acceptance criteria"]')).toBeNull();
+    act(() => document.querySelector<HTMLButtonElement>('[aria-label="Back to ticket"]')?.click());
+    expect(document.querySelector('[aria-label="Acceptance criteria"]')).not.toBeNull();
+    act(() =>
+      document.querySelector<HTMLButtonElement>('button[aria-label="Ticket actions"]')?.click(),
+    );
+    expect(document.querySelector("[data-ticket-danger-zone]")).not.toBeNull();
+    act(() =>
+      document.querySelector<HTMLButtonElement>('[aria-label="Close ticket actions"]')?.click(),
+    );
+    expect(document.querySelector("[data-ticket-danger-zone]")).toBeNull();
   });
 
   it("prints the same recorded branch in the drawer App opens", async () => {
@@ -255,6 +279,71 @@ describe("ticket brief on the board route", () => {
     expect(drawerBranch?.getAttribute("data-ticket-branch")).toBe("docs/ticket-render");
     expect(document.querySelector("[data-ticket-panel]")?.textContent).toContain("test-model");
     expect(document.querySelector("[data-ticket-panel]")?.textContent).toContain("codex");
+    for (const label of ["Acceptance criteria"]) {
+      const section = document.querySelector(`section[aria-label="${label}"]`);
+      expect(section).not.toBeNull();
+      expect(section?.classList.contains("border")).toBe(false);
+      expect(section?.classList.contains("bg-surface")).toBe(false);
+    }
+    expect(document.querySelector('[aria-label="Acceptance criteria"] code')?.textContent).toBe(
+      "PR",
+    );
+    expect(document.querySelector('[aria-label="Acceptance criteria"] ul li')).not.toBeNull();
+    const details = document.querySelector('[aria-label="Details"]')!;
+    const pr = details.querySelector('a[aria-label="Open PR #122 in details"]');
+    expect(pr?.getAttribute("href")).toBe(ticket.pr_url);
+    expect(pr?.querySelector("[data-github-icon]")).not.toBeNull();
+    expect(details.querySelector('[aria-label="View changed files"]')?.className).toContain(
+      "cursor-pointer",
+    );
+    await vi.waitFor(
+      () =>
+        expect(document.querySelector('[aria-label="Activity"]')?.textContent).toContain(
+          "Committed the ticket changes",
+        ),
+      { timeout: 15_000 },
+    );
+    expect(
+      document.querySelector('aside[aria-label="Ticket properties"] [aria-label="Activity"]'),
+    ).not.toBeNull();
+    const ticketPanel = document.querySelector("[data-ticket-panel]")!;
+    const properties = ticketPanel.querySelector('aside[aria-label="Ticket properties"]')!;
+    const comments = ticketPanel.querySelector('section[aria-label="Comments"]')!;
+    const contentColumn = comments.parentElement!;
+    expect(contentColumn.className).toContain("contents");
+    expect(contentColumn.className).toContain("lg:flex-col");
+    expect(properties.className).toContain("order-2");
+    expect(comments.className).toContain("order-3");
+    expect(comments.className).toContain("lg:order-none");
+    expect(
+      contentColumn.querySelector('[aria-label="Acceptance criteria"]')?.parentElement
+        ?.nextElementSibling,
+    ).toBe(comments);
+    expect(ticketPanel.querySelector("[data-move-to]")).toBeNull();
+    expect(ticketPanel.querySelector('button[title="Approval is not available yet"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Comments"]')?.textContent).toContain(
+      "Ready for review",
+    );
+    expect(document.querySelector('[aria-label="Comments"]')?.textContent).not.toContain(
+      "Committed the ticket changes",
+    );
+    expect(document.querySelector('[aria-label="Comments"] [data-system-activity]')).toBeNull();
+    expect(document.querySelector('[aria-label="Discussion"]')).toBeNull();
+    expect(document.querySelector("[data-workflow-section]")).toBeNull();
+    expect(document.querySelector('[aria-label="Code changes preview"]')).toBeNull();
+    expect(document.querySelector("[data-ticket-panel]")?.textContent).not.toContain(
+      "Files touched",
+    );
+    expect(document.querySelector('[aria-label="Properties"]')).toBeNull();
+    expect(ticketPanel.querySelector('[data-ticket-model="test-model"]')).not.toBeNull();
+    expect(ticketPanel.querySelector('[data-ticket-harness="codex"]')).not.toBeNull();
+    expect(ticketPanel.querySelector("[data-system-activity] .bg-success-soft")?.textContent).toBe(
+      "completed",
+    );
+    expect(ticketPanel.querySelector('[data-ticket-thinking="high"]')).not.toBeNull();
+    expect(ticketPanel.querySelector('a[aria-label="Open PR #122"]')?.getAttribute("href")).toBe(
+      ticket.pr_url,
+    );
     expect(document.body.textContent).not.toContain("zelio/T-122");
   });
 });

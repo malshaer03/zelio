@@ -520,7 +520,7 @@ describe("the board's workflow entry point", () => {
     expect(html).toContain("Dismiss");
   });
 
-  it("shows the applied workflow and a skipped check on the ticket", () => {
+  it("keeps workflow details out of the ticket overview", () => {
     const html = renderToStaticMarkup(
       createElement(TicketPanel, {
         ticket: reviewTicket(),
@@ -540,10 +540,10 @@ describe("the board's workflow entry point", () => {
       }),
     );
 
-    expect(html).toContain("data-workflow-section");
-    expect(html).toContain("In Progress workflow");
-    expect(html).toContain("unit");
-    expect(html).toContain('data-workflow-skipped="1"');
+    expect(html).not.toContain("data-workflow-section");
+    expect(html).toContain('data-comment-type="decision"');
+    expect(html).toContain("Skipped `pnpm test:e2e`");
+    expect(html).not.toContain('data-workflow-skipped="1"');
   });
 });
 

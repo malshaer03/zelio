@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type {
   AgentProfile,
@@ -12,7 +11,7 @@ import type {
   RunStatus,
   Ticket,
 } from "../src/web/lib/api.js";
-import { TicketPanel, DangerZone } from "../src/web/components/ticket-panel.js";
+import { TicketPanel, TicketFields, DangerZone } from "../src/web/components/ticket-panel.js";
 
 function ticket(patch: Partial<Ticket> = {}): Ticket {
   return {
@@ -116,6 +115,7 @@ function panel({
   changes,
   openWorkflows,
   profiles,
+  effectiveHarness,
 }: {
   ticketPatch?: Partial<Ticket>;
   comments?: Comment[];
@@ -125,6 +125,7 @@ function panel({
   changes?: DiffSummary | null;
   openWorkflows?: () => void;
   profiles?: AgentProfile[];
+  effectiveHarness?: string;
 } = {}) {
   return renderToStaticMarkup(
     createElement(TicketPanel, {
@@ -134,22 +135,29 @@ function panel({
       runRecord: storedRun,
       diff: changes,
       profiles,
+      effectiveHarness,
       onClose: () => undefined,
-      initialRail: rail,
+      initialActionsOpen: rail === "settings",
       onOpenWorkflows: openWorkflows,
     }),
   );
 }
 
 describe("the ticket surface", () => {
+  it("shows the inherited harness and only shows a pull request when one exists", () => {
+    const html = panel({ effectiveHarness: "codex" });
+    expect(html).toContain('data-ticket-harness="codex"');
+    expect(html).not.toContain("Open pull request in details");
+    expect(html).not.toContain("Open PR #");
+  });
   it("organizes the overview around the ticket brief and real review data", () => {
     const html = panel({ ticketPatch: { pr_url: "https://github.com/example/repo/pull/42" } });
-    expect(html).toContain('aria-label="Ticket sections"');
-    expect(html).toContain('aria-label="Brief"');
+    expect(html).not.toContain('aria-label="Ticket sections"');
+    expect(html).not.toContain('aria-label="Brief"');
     expect(html).toContain('aria-label="Acceptance criteria"');
-    expect(html).toContain('aria-label="Review summary"');
+    expect(html).not.toContain('aria-label="Properties"');
     expect(html).toContain("PR #42");
-    expect(html).toContain("Run details");
+    expect(html).toContain("Details");
     expect(html).toContain("Updated ");
   });
 
@@ -159,8 +167,8 @@ describe("the ticket surface", () => {
     expect(html).toContain("data-ticket-panel");
     expect(html).toContain('aria-labelledby="ticket-panel-title"');
     expect(html).toContain("Show a ticket beside the board");
-    expect(html).toContain("Board");
-    expect(html).toContain("Changes");
+    expect(html).toContain("Agent tickets");
+    expect(html).not.toContain("Files touched");
     expect(html).not.toContain('role="tablist"');
   });
 
@@ -198,7 +206,7 @@ describe("the ticket surface", () => {
     expect(html).toContain(`href="${url}"`);
   });
 
-  it("keeps comments and activity in separate rail streams", () => {
+  it("keeps conversation below the brief and puts activity under the right-hand properties", () => {
     const comments = [
       comment({ text: "Looks good to me." }),
       comment({
@@ -211,19 +219,28 @@ describe("the ticket surface", () => {
 
     const conversation = panel({ comments, rail: "comments" });
     expect(conversation).toContain("Looks good to me.");
-    expect(conversation).not.toContain("Committed 92762c6");
-    expect(conversation).toContain("Comments");
-
-    const activity = panel({ comments, rail: "activity" });
-    expect(activity).toContain("Committed 92762c6");
-    expect(activity).not.toContain("Looks good to me.");
-    expect(activity).toContain("Activity");
+    expect(conversation).toContain("Committed 92762c6");
+    expect(conversation).toContain('data-comment-type="system"');
+    expect(conversation.indexOf('aria-label="Acceptance criteria"')).toBeLessThan(
+      conversation.indexOf('aria-label="Comments"'),
+    );
+    const sidebarStart = conversation.indexOf('aria-label="Ticket properties"');
+    const commentsStart = conversation.indexOf('aria-label="Comments"');
+    const main = conversation.slice(commentsStart, sidebarStart);
+    const sidebar = conversation.slice(sidebarStart);
+    expect(main).toContain("Looks good to me.");
+    expect(main).not.toContain("Committed 92762c6");
+    expect(sidebar).toContain('aria-label="Activity"');
+    expect(sidebar).toContain("Committed 92762c6");
+    expect(sidebar).toContain("border-line bg-canvas text-ink-soft");
+    expect(sidebar).not.toContain("Looks good to me.");
+    expect(sidebar.indexOf('aria-label="Related"')).toBeLessThan(
+      sidebar.indexOf('aria-label="Activity"'),
+    );
   });
 
   it("shows the spec in its own rail without the overview chrome", () => {
-    const html = panel({ rail: "spec" });
-
-    expect(html).toContain("Spec");
+    const html = renderToStaticMarkup(createElement(TicketFields, { ticket: ticket() }));
     for (const label of ["Goal", "Out of scope", "Acceptance", "Likely files"]) {
       expect(html).toContain(`data-ticket-field="${label}"`);
     }
@@ -231,20 +248,17 @@ describe("the ticket surface", () => {
     expect(html).not.toContain('data-ticket-field="Status"');
   });
 
-  it("puts a fourth rail tab after the spec, headed Settings", () => {
+  it("puts delete in the ticket actions menu, not a settings tab", () => {
     const html = panel({ rail: "settings" });
-
-    const spec = html.indexOf('aria-label="Spec"');
-    const settings = html.indexOf('aria-label="Settings"');
-    expect(spec).toBeGreaterThan(-1);
-    expect(settings).toBeGreaterThan(spec);
-    expect(html).toContain("Settings");
+    expect(html).toContain('aria-label="Ticket actions"');
+    expect(html).not.toContain('aria-label="Settings"');
     expect(html).toContain("data-ticket-danger-zone");
   });
 
   it("keeps the danger zone to one delete button until it is confirmed", () => {
     const html = panel({ rail: "settings" });
-    const zone = html.slice(html.indexOf("data-ticket-danger-zone"));
+    const start = html.indexOf("data-ticket-danger-zone");
+    const zone = html.slice(start, html.indexOf("</section>", start));
 
     expect(zone).toContain("Danger zone");
     expect(zone).toContain("Delete ticket");
@@ -265,20 +279,13 @@ describe("the ticket surface", () => {
     expect(html).not.toContain("Delete ticket");
   });
 
-  it("shows the actual diff as an edited-files card", () => {
+  it("keeps file lists and code previews out of the overview, even with a diff", () => {
     const html = panel({ changes: diff });
-
-    expect(html).toContain("Edited 2 files");
-    expect(html).toContain("+14");
-    expect(html).toContain("−4");
-    expect(html).toContain("src/web/components/ticket-panel.tsx");
-    expect(html).toContain("src/web/App.tsx");
-  });
-
-  it("falls back to the predicted files when there is no diff yet", () => {
-    const html = panel({ changes: null });
-    expect(html).toContain("The diff appears when a run settles.");
-    expect(html).toContain("src/web/App.tsx");
+    expect(html).not.toContain("Files touched");
+    expect(html).not.toContain("Code changes preview");
+    expect(html).not.toContain("Edited 2 files");
+    expect(html).not.toContain("src/web/components/ticket-panel.tsx");
+    expect(html).toContain('aria-label="View changed files"');
   });
 
   it("shows the reviewer looking without moving the card", () => {
@@ -359,7 +366,6 @@ describe("the ticket surface", () => {
         profiles: [profile("developer", "low"), profile("reviewer", "high")],
         onComment: async () => comment({ text: "" }),
         onClose: () => undefined,
-        initialRail: "comments",
       }),
     );
 
@@ -368,37 +374,6 @@ describe("the ticket surface", () => {
     expect(html).toContain("Send");
   });
 });
-
-const preview = () =>
-  document.querySelector<HTMLElement>('[role="dialog"][aria-label^="Diff preview for"]');
-
-const rowFor = (path: string) => {
-  const row = [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
-    button.textContent?.includes(path),
-  );
-  if (!row) throw new Error(`no file row for ${path}`);
-  return row;
-};
-
-// React derives onMouseEnter/onMouseLeave from mouseover/mouseout plus the
-// relatedTarget, so one event is enough to cross from one node to the other.
-const move = (type: "mouseover" | "mouseout", target: Element, related: Element | null) => {
-  act(() => {
-    target.dispatchEvent(
-      new MouseEvent(type, { bubbles: true, cancelable: true, relatedTarget: related }),
-    );
-  });
-};
-const enter = (target: Element, related: Element | null = null) =>
-  move("mouseover", target, related);
-const leave = (target: Element, related: Element | null = null) =>
-  move("mouseout", target, related);
-
-const tick = (ms: number) => {
-  act(() => {
-    vi.advanceTimersByTime(ms);
-  });
-};
 
 describe("a manager suggestion in the timeline", () => {
   it("points at the workflow instead of pretending to apply it", () => {
@@ -436,115 +411,35 @@ describe("a manager suggestion in the timeline", () => {
   });
 });
 
-describe("the Changes card diff preview", () => {
-  let container: HTMLDivElement;
-  let root: Root;
-
-  beforeEach(() => {
-    vi.useFakeTimers();
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
-    act(() => {
-      root.render(
-        createElement(TicketPanel, {
-          ticket: ticket(),
-          comments: [],
-          diff,
-          onClose: () => undefined,
-        }),
-      );
+describe("the reference ticket layout", () => {
+  it("uses compact run rows, usage, and a placeholder approval without removed sections", () => {
+    const html = panel({
+      profiles: [{ ...profile("developer", "high"), model: "gpt-test", harness: "codex" }],
     });
+    expect(html).not.toContain('aria-label="Properties"');
+    expect(html).toContain('data-ticket-model="gpt-test"');
+    expect(html).toContain('data-ticket-harness="codex"');
+    expect(html).toContain('data-ticket-thinking="high"');
+    expect(html).toContain('aria-label="Details"');
+    expect(html).not.toContain('aria-label="Discussion"');
+    expect(html).not.toContain("data-workflow-section");
+    expect(html).not.toContain("Approve");
+    expect(html).not.toContain("data-move-to");
+    expect(html).toContain("gpt-test");
+    expect(html).toContain("codex");
+    expect(html).not.toContain("Changes and ownership");
+    expect(html).not.toContain("Request changes");
+    expect(html).not.toContain("Next action");
   });
 
-  afterEach(() => {
-    act(() => root.unmount());
-    container.remove();
-    vi.useRealTimers();
-  });
-
-  it("opens on hover and hides only after the grace period", () => {
-    const row = rowFor("src/web/App.tsx");
-
-    enter(row);
-    expect(preview()?.getAttribute("aria-label")).toBe("Diff preview for src/web/App.tsx");
-
-    leave(row);
-    tick(250);
-    expect(preview()).not.toBeNull();
-
-    tick(200);
-    expect(preview()).toBeNull();
-  });
-
-  it("stays open when the pointer moves from the row into the preview", () => {
-    const row = rowFor("src/web/App.tsx");
-
-    enter(row);
-    const popover = preview();
-    expect(popover).not.toBeNull();
-
-    leave(row, popover);
-    tick(600);
-    expect(preview()).not.toBeNull();
-
-    leave(popover!);
-    tick(250);
-    expect(preview()).not.toBeNull();
-    tick(200);
-    expect(preview()).toBeNull();
-  });
-
-  it("cancels a pending hide when the pointer re-enters the row", () => {
-    const row = rowFor("src/web/App.tsx");
-
-    enter(row);
-    leave(row);
-    tick(200);
-    enter(row);
-    tick(600);
-
-    expect(preview()).not.toBeNull();
-  });
-
-  it("closes at once on panel scroll or resize but not on scroll inside the preview", () => {
-    const row = rowFor("src/web/App.tsx");
-
-    enter(row);
-    const popover = preview()!;
-    act(() => {
-      popover
-        .querySelector(".overflow-auto")!
-        .dispatchEvent(new Event("scroll", { bubbles: true }));
+  it("does not infer a completed run or passed acceptance from a diff", () => {
+    const html = panel({
+      changes: diff,
+      ticketPatch: { acceptance: "- [x] Recorded check\n- [ ] Still pending" },
     });
-    expect(preview()).not.toBeNull();
-
-    act(() => {
-      window.dispatchEvent(new Event("scroll"));
-    });
-    expect(preview()).toBeNull();
-
-    enter(row);
-    expect(preview()).not.toBeNull();
-    act(() => {
-      window.dispatchEvent(new Event("resize"));
-    });
-    expect(preview()).toBeNull();
-  });
-
-  it("clears a pending hide timer on unmount", () => {
-    const row = rowFor("src/web/App.tsx");
-
-    enter(row);
-    leave(row);
-    expect(vi.getTimerCount()).toBe(1);
-
-    act(() => root.unmount());
-    expect(vi.getTimerCount()).toBe(0);
-
-    // afterEach unmounts again, so give it a live root.
-    root = createRoot(container);
+    expect(html).not.toContain("System · completed");
+    expect(html).toContain('aria-label="Checked"');
+    expect(html).toContain('aria-label="Unchecked"');
   });
 });
 
@@ -552,7 +447,7 @@ describe("the effort a run will spend", () => {
   it("shows the level the planner chose, marked as its call", () => {
     const html = panel({ ticketPatch: { thinking: "high" } });
 
-    expect(html).toContain("Effort");
+    expect(html).toContain('data-ticket-thinking="high"');
     expect(html).toContain("high");
     expect(html).toContain("chosen by the planner");
   });
@@ -560,12 +455,12 @@ describe("the effort a run will spend", () => {
   it("falls back to the assigned profile's level when the card carries none", () => {
     const html = panel({ profiles: [profile("developer", "medium")] });
 
-    expect(html).toContain("Effort");
+    expect(html).toContain('data-ticket-thinking="medium"');
     expect(html).toContain("medium");
     expect(html).not.toContain("chosen by the planner");
   });
 
   it("shows no effort row when neither the card nor a profile says", () => {
-    expect(panel()).not.toContain("Effort");
+    expect(panel()).not.toContain("data-ticket-thinking");
   });
 });
