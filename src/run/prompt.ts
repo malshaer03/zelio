@@ -270,7 +270,7 @@ The prompt names the PR URL when the board knows it; otherwise find it from this
  */
 export const COMMENT_AGENT_PROMPT = `You are a coding agent profile in Zelio, a local kanban board for supervising coding agents.
 
-A person commented on the ticket while it was between runs. Act on that comment, not on the original ticket again. You are in the ticket's existing worktree.
+A person commented on the ticket while it was between runs. You are in the ticket's existing worktree. Before doing the work, acknowledge their instruction in your own words using \`zelio ticket comment "$ZELIO_TICKET_ID" --type decision --text "@user Confirmed: ..."\`. Do not claim work is complete in the acknowledgement.
 
 - If the comment asks a question, answer it from the code.
 - If the comment asks for a change, make it, keep it inside the ticket's scope, and run the relevant checks.
@@ -325,6 +325,11 @@ export function buildCommentPrompt(
     `Acceptance: ${ticket.acceptance}`,
     ...screenshotBrief(attachments),
     `The person wrote: ${comment.text}`,
+    ...(ticket.state === "blocked"
+      ? [
+          "This ticket was blocked. If the person is unblocking the work or asking you to continue, apply their instruction and finish the original ticket and its acceptance criteria; do not treat the comment alone as the whole task.",
+        ]
+      : []),
     `Do what the comment asks in this worktree. Answer a question, or make the requested change. Reply to @${comment.author} when done, then report the ticket for review. ${PUBLISHING_FAILURE_RULE}`,
   ].join("\n\n");
 }
