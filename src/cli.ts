@@ -37,6 +37,7 @@ import { parseThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "./run/t
 import { ticketCommand } from "./ticket-cli.js";
 import { defaultSetupPath, fileSetupStore, loadSetup, saveSetup } from "./setup/config.js";
 import { ensureSetup } from "./setup/onboarding.js";
+import { inkPrompt } from "./setup/ink-prompt.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 
@@ -351,7 +352,8 @@ async function runSetup(options: {
       install: installHarness,
       auth: (id) => checkHarnessAuth(id),
       providerAuth: () => checkPiProviderAuth(),
-      ask: (question) => rl.question(question),
+      ask: (question) =>
+        process.stdin.isTTY && process.stdout.isTTY ? inkPrompt(question) : rl.question(question),
       log: (message) => console.log(message),
     });
   } finally {
