@@ -46,6 +46,13 @@ interface DetectDeps {
 
 interface AuthDeps {
   loginStatus?: (command: string) => Promise<{ stdout: string; stderr: string }>;
+  piAuthCheck?: (command: string, model: string) => Promise<string>;
+  resolve?: (id: string) => Promise<string | null>;
+}
+
+export interface PiProviderAuth {
+  claude: HarnessAuth;
+  codex: HarnessAuth;
 }
 
 interface ModelDeps {
@@ -192,8 +199,60 @@ const AUTH_MESSAGE =
   "Codex is installed but not signed in. Run codex login, or " +
   "printenv OPENAI_API_KEY | codex login --with-api-key.";
 
+const PI_PROVIDER_MODELS = {
+  claude: "anthropic/claude-sonnet-4-5",
+  codex: "openai-codex/gpt-5",
+} as const;
+
+function runPiAuthCheck(command: string, model: string): Promise<string> {
+  return run(command, ["auth", "check", "--model", model]);
+}
+
+async function checkPiProvider(
+  command: string,
+  model: string,
+  deps: AuthDeps,
+): Promise<HarnessAuth> {
+  try {
+    const output = (await (deps.piAuthCheck ?? runPiAuthCheck)(command, model)).trim();
+    if (output === "ready") return { ok: true, method: "none" };
+    return {
+      ok: false,
+      message:
+        `pi could not confirm authentication for ${model}. ` +
+        `Run pi auth check --model ${model} and authenticate that provider in pi.`,
+    };
+  } catch {
+    return {
+      ok: false,
+      message:
+        `pi could not check authentication for ${model}. ` +
+        `Run pi auth check --model ${model} and ensure this pi version supports auth check.`,
+    };
+  }
+}
+
+export async function checkPiProviderAuth(deps: AuthDeps = {}): Promise<PiProviderAuth> {
+  const command = (await (deps.resolve ?? resolveHarnessCommand)("pi")) ?? "pi";
+  const [claude, codex] = await Promise.all([
+    checkPiProvider(command, PI_PROVIDER_MODELS.claude, deps),
+    checkPiProvider(command, PI_PROVIDER_MODELS.codex, deps),
+  ]);
+  return { claude, codex };
+}
+
 export async function checkHarnessAuth(id: string, deps: AuthDeps = {}): Promise<HarnessAuth> {
-  if (id !== "codex") return { ok: true, method: "none" };
+  if (id === "pi") {
+    const providers = await checkPiProviderAuth(deps);
+    return providers.claude.ok || providers.codex.ok
+      ? { ok: true, method: "none" }
+      : {
+          ok: false,
+          message: `${providers.claude.message}\n${providers.codex.message}`,
+        };
+  }
+  if (id !== "codex")
+    return { ok: false, message: `Unsupported harness authentication check: ${id}` };
 
   const command = (await resolveHarnessCommand("codex")) ?? "codex";
   let output = "";

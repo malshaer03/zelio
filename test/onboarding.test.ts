@@ -45,6 +45,7 @@ function base(overrides: Partial<Parameters<typeof ensureSetup>[0]> = {}) {
     detect: async () => [pi(), codex()],
     install: async () => {},
     auth: async () => ready,
+    providerAuth: async () => ({ claude: ready, codex: ready }),
     ask: async () => "",
     log: () => {},
     ...overrides,
@@ -52,66 +53,127 @@ function base(overrides: Partial<Parameters<typeof ensureSetup>[0]> = {}) {
 }
 
 describe("terminal setup", () => {
-  it("asks for a harness, installs a missing choice, checks auth and saves after ready", async () => {
+  it("installs pi before checking providers and continues when only Claude Code is ready", async () => {
     let installed = false;
     const order: string[] = [];
     const result = await ensureSetup(
       base({
-        detect: async () => [pi(), codex(installed, installed ? "codex-cli 0.150.1" : null)],
-        install: async () => {
+        detect: async () => [installed ? pi() : { ...pi(), installed: false }, codex()],
+        install: async (id) => {
+          order.push(`install:${id}`);
           installed = true;
-          order.push("install");
         },
-        auth: async () => {
-          order.push("auth");
-          return ready;
+        providerAuth: async () => {
+          order.push("provider-auth");
+          return { claude: ready, codex: { ok: false, message: "not ready" } };
         },
+        ask: async () => "y",
+      }),
+    );
+
+    expect(result).toMatchObject({ harness: "pi", modelChosen: false });
+    expect(order).toEqual(["install:pi", "provider-auth"]);
+  });
+
+  it("continues when both providers are ready", async () => {
+    const result = await ensureSetup(base());
+    expect(result).toMatchObject({ harness: "pi", modelChosen: false });
+  });
+
+  it("continues when only Codex is ready and does not ask for a provider choice", async () => {
+    const questions: string[] = [];
+    const result = await ensureSetup(
+      base({
+        providerAuth: async () => ({ claude: { ok: false, message: "not ready" }, codex: ready }),
         ask: async (question) => {
-          order.push(question);
-          return question.toLowerCase().includes("install") ? "y" : "2";
+          questions.push(question);
+          return "";
         },
       }),
     );
 
-    expect(result.harness).toBe("codex");
-    expect(result.modelChosen).toBe(false);
-    expect(order.some((line) => line.toLowerCase().includes("install"))).toBe(true);
-    expect(order.indexOf("install")).toBeLessThan(order.indexOf("auth"));
+    expect(result).toMatchObject({ harness: "pi", modelChosen: false });
+    expect(questions).toEqual([]);
   });
 
-  it("blocks Codex when login status fails and retries until ready", async () => {
+  it("waits for a provider sign-in and retries without saving until one is ready", async () => {
     let attempts = 0;
+    let saves = 0;
+    const logs: string[] = [];
     const result = await ensureSetup(
       base({
-        ask: async () => "2",
-        auth: async () => {
+        providerAuth: async () => {
           attempts += 1;
-          return attempts === 1 ? { ok: false, message: "Run codex login" } : ready;
+          return attempts === 1
+            ? {
+                claude: { ok: false, message: "Run pi auth check for Claude" },
+                codex: { ok: false, message: "Run pi auth check for Codex" },
+              }
+            : { claude: ready, codex: { ok: false, message: "not ready" } };
         },
+        save: (patch) => {
+          saves += 1;
+          return { ...emptySetup(), ...patch };
+        },
+        log: (line) => logs.push(line),
+        ask: async () => "",
       }),
     );
 
     expect(attempts).toBe(2);
-    expect(result.harness).toBe("codex");
+    expect(saves).toBe(1);
+    expect(logs).toContain("Claude Code: not connected.");
+    expect(logs).toContain("Codex: not connected.");
+    expect(result).toMatchObject({ harness: "pi", modelChosen: false });
   });
 
-  it("upgrades a Codex older than 0.150.0", async () => {
-    let version = "codex-cli 0.140.0";
-    const installs: string[] = [];
-    const result = await ensureSetup(
-      base({
-        detect: async () => [pi(), codex(true, version)],
-        install: async () => {
-          installs.push("codex");
-          version = "codex-cli 0.150.1";
-        },
-        auth: async () => ready,
-        ask: async (question) => (question.includes("Upgrade") ? "y" : "2"),
-      }),
-    );
+  it("does not check providers or save when pi installation is declined", async () => {
+    let authChecks = 0;
+    let saves = 0;
+    await expect(
+      ensureSetup(
+        base({
+          detect: async () => [{ ...pi(), installed: false }, codex()],
+          providerAuth: async () => {
+            authChecks += 1;
+            return { claude: ready, codex: ready };
+          },
+          save: (patch) => {
+            saves += 1;
+            return { ...emptySetup(), ...patch };
+          },
+          ask: async () => "n",
+        }),
+      ),
+    ).rejects.toThrow(/Install pi manually/);
+    expect(authChecks).toBe(0);
+    expect(saves).toBe(0);
+  });
 
-    expect(installs).toEqual(["codex"]);
-    expect(result.harness).toBe("codex");
+  it("does not check providers or save when pi installation fails", async () => {
+    let authChecks = 0;
+    let saves = 0;
+    await expect(
+      ensureSetup(
+        base({
+          detect: async () => [{ ...pi(), installed: false }, codex()],
+          install: async () => {
+            throw new Error("install failed");
+          },
+          providerAuth: async () => {
+            authChecks += 1;
+            return { claude: ready, codex: ready };
+          },
+          save: (patch) => {
+            saves += 1;
+            return { ...emptySetup(), ...patch };
+          },
+          ask: async () => "y",
+        }),
+      ),
+    ).rejects.toThrow("install failed");
+    expect(authChecks).toBe(0);
+    expect(saves).toBe(0);
   });
 
   it("skips the wizard for an existing board and writes pi", async () => {
@@ -139,7 +201,7 @@ describe("terminal setup", () => {
       }),
     );
 
-    expect(result.harness).toBe("codex");
+    expect(result.harness).toBe("pi");
   });
 
   it("refuses a non-TTY first run without an explicit harness", async () => {
