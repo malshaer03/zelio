@@ -3,10 +3,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb, type Ticket } from "../src/db/db.js";
 import { MAX_RESUMES, RunManager } from "../src/run/manager.js";
+import { CodexRuntime } from "../src/run/codex-runtime.js";
+import { PiRpcRuntime } from "../src/run/pi-rpc.js";
 import { RESUME_PROMPT } from "../src/run/prompt.js";
 import type { AgentEvent, AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
 import type { Worktree } from "../src/run/worktree.js";
@@ -144,6 +146,113 @@ describe("a restart resumes the run it killed", () => {
     expect(statuses[0]).toMatchObject({ attempt: 1, phase: "running" });
 
     runs.cancel(ticket.id);
+  });
+
+  it("resumes a developer mention with its original job, Codex session, and renewed token", async () => {
+    const source = repo();
+    const { db, ticket, worktree } = interrupted(source);
+    const sessionId = "thr_existing";
+    const harness = join(process.cwd(), "test/fixtures/fake-codex-app-server.mjs");
+    const originalPrompt = `Ticket ${ticket.id}: ${ticket.title}\\nOriginal mention instruction`;
+    db.startAgentRun(ticket.id, 2, null, {
+      profile: "developer",
+      harness,
+      source: "comment",
+      prompt: originalPrompt,
+      systemPrompt: "COMMENT WRITER CONTRACT",
+      id: sessionId,
+    });
+
+    const spawnOptions: AgentSpawnOptions[] = [];
+    const codex = new CodexRuntime({ command: harness, timeoutMs: 5_000 });
+    const runtime: AgentRuntime = {
+      sessionIdFromHarness: () => true,
+      spawn(cwd, prompt, options = {}) {
+        spawnOptions.push(options);
+        return codex.spawn(cwd, prompt, {
+          ...options,
+          env: { ...options.env, CODEX_FIXTURE_REQUIRE_RESUME: "1" },
+        });
+      },
+    };
+    const runs = manager(db, runtime, source);
+
+    await runs.reconcileOrphans(async () => worktree);
+
+    expect(spawnOptions).toHaveLength(1);
+    expect(spawnOptions[0]?.sessionId).toBe(sessionId);
+    expect(spawnOptions[0]?.command).toBe(harness);
+    expect(spawnOptions[0]?.systemPrompt).toContain("COMMENT WRITER CONTRACT");
+    expect(spawnOptions[0]?.env?.ZELIO_TICKET_TOKEN).toMatch(/^[a-f0-9]{48}$/);
+    await vi.waitFor(
+      () => {
+        const currentRun = db.latestAgentRun(ticket.id);
+        if (currentRun?.state === "running") throw new Error("resumed Codex turn is still running");
+      },
+      { timeout: 15_000, interval: 10 },
+    );
+    const current = db.latestAgentRun(ticket.id);
+    expect(current).toMatchObject({
+      job_source: "comment",
+      harness,
+      job_prompt: originalPrompt,
+      session_id: sessionId,
+      resume_count: 1,
+    });
+    expect(db.getTicket(ticket.id)?.state).toBe("blocked");
+  });
+
+  it("reopens Pi's stored session for an interrupted developer mention", async () => {
+    const source = repo();
+    const { db, ticket, worktree } = interrupted(source);
+    const harness = join(process.cwd(), "test/fixtures/fake-harness.mjs");
+    const sessionId = "pi-session-to-resume";
+    const originalPrompt = `Ticket ${ticket.id}: ${ticket.title}\\n@developer continue the original acceptance`;
+    const systemPrompt = "COMMENT WRITER CONTRACT";
+    db.startAgentRun(ticket.id, 2, null, {
+      profile: "developer",
+      harness,
+      source: "comment",
+      prompt: originalPrompt,
+      systemPrompt,
+      id: sessionId,
+    });
+
+    const spawns: Spawned[] = [];
+    const pi = new PiRpcRuntime({ command: harness, timeoutMs: 5_000 });
+    const runtime: AgentRuntime = {
+      sessionIdFromHarness: () => false,
+      spawn(cwd, prompt, options = {}) {
+        spawns.push({ cwd, prompt, options });
+        return pi.spawn(cwd, prompt, options);
+      },
+    };
+    const runs = manager(db, runtime, source);
+    await runs.reconcileOrphans(async () => worktree);
+    await vi.waitFor(
+      () => {
+        const current = db.latestAgentRun(ticket.id);
+        if (current?.state === "running") throw new Error("Pi's resumed turn is still running");
+      },
+      { timeout: 15_000, interval: 10 },
+    );
+
+    expect(spawns).toHaveLength(1);
+    expect(spawns[0]?.options.sessionId).toBe(sessionId);
+    expect(spawns[0]?.options.command).toBe(harness);
+    expect(spawns[0]?.options.systemPrompt).toContain(systemPrompt);
+    expect(spawns[0]?.options.env?.ZELIO_TICKET_TOKEN).toMatch(/^[a-f0-9]{48}$/);
+    expect(spawns[0]?.prompt).toBe(RESUME_PROMPT);
+    expect(db.latestAgentRun(ticket.id)).toMatchObject({
+      job_source: "comment",
+      job_prompt: originalPrompt,
+      job_system_prompt: systemPrompt,
+      harness,
+      session_id: sessionId,
+      resume_count: 1,
+      state: "stalled",
+    });
+    expect(db.getTicket(ticket.id)?.state).toBe("blocked");
   });
 
   it("does not spend an attempt on the restart", async () => {

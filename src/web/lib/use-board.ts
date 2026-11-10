@@ -427,7 +427,7 @@ export function useBoard(token: string) {
     async (
       card: SpecCandidate & { title: string },
       attachments: string[] = [],
-      options: { quick?: boolean } = {},
+      options: { quick?: boolean; conversationId?: string } = {},
     ): Promise<Ticket> => {
       const now = new Date().toISOString();
       const optimistic: Ticket = {

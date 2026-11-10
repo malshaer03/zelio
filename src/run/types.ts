@@ -21,6 +21,12 @@ export type AgentEvent =
   | { type: "settled" }
   | { type: "exit"; code: number | null; stderr: string; timedOut: boolean; spawnError?: boolean };
 
+export interface VerificationOutcome {
+  command: string;
+  outcome: "passed" | "failed" | "skipped" | "not_run";
+  acceptance: "verified" | "unverified";
+}
+
 export interface AgentRun {
   readonly events: AsyncIterable<AgentEvent>;
   readonly aborted: boolean;

@@ -157,8 +157,12 @@ export interface AgentRunRecord {
    * that keeps dying must not resume forever.
    */
   resume_count: number;
-  /** The profile the run started with, so a resume asks the same agent. */
+  /** The profile and harness the run started with, so a resume stays compatible. */
   profile: string | null;
+  harness: string | null;
+  job_source: "ticket" | "comment" | "conflict";
+  job_prompt: string | null;
+  job_system_prompt: string | null;
 }
 
 /**
@@ -534,6 +538,15 @@ function toAgentRun(row: Row): AgentRunRecord {
       row.session_id === null || row.session_id === undefined ? null : String(row.session_id),
     resume_count: Number(row.resume_count) || 0,
     profile: row.profile === null || row.profile === undefined ? null : String(row.profile),
+    harness: row.harness === null || row.harness === undefined ? null : String(row.harness),
+    job_source:
+      row.job_source === "comment" || row.job_source === "conflict" ? row.job_source : "ticket",
+    job_prompt:
+      row.job_prompt === null || row.job_prompt === undefined ? null : String(row.job_prompt),
+    job_system_prompt:
+      row.job_system_prompt === null || row.job_system_prompt === undefined
+        ? null
+        : String(row.job_system_prompt),
   };
 }
 
@@ -655,6 +668,10 @@ export class ZelioDb {
     this.ensureColumn("agent_runs", "session_id", "TEXT");
     this.ensureColumn("agent_runs", "resume_count", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("agent_runs", "profile", "TEXT");
+    this.ensureColumn("agent_runs", "harness", "TEXT");
+    this.ensureColumn("agent_runs", "job_source", "TEXT NOT NULL DEFAULT 'ticket'");
+    this.ensureColumn("agent_runs", "job_prompt", "TEXT");
+    this.ensureColumn("agent_runs", "job_system_prompt", "TEXT");
     this.ensureColumn("agent_runs", "workflow_stage", "TEXT");
     this.ensureColumn("agent_runs", "workflow", "TEXT");
     this.ensureColumn("planner_turns", "tool_budget", "INTEGER NOT NULL DEFAULT 0");
@@ -1341,6 +1358,10 @@ export class ZelioDb {
       id?: string | null;
       resumeCount?: number;
       profile?: string | null;
+      harness?: string | null;
+      source?: AgentRunRecord["job_source"];
+      prompt?: string;
+      systemPrompt?: string | null;
       seedId?: boolean;
     } = {},
   ): AgentRunRecord {
@@ -1364,6 +1385,10 @@ export class ZelioDb {
       session_id: session.id ?? null,
       resume_count: session.resumeCount ?? 0,
       profile: session.profile ?? null,
+      harness: session.harness ?? null,
+      job_source: session.source ?? "ticket",
+      job_prompt: session.prompt ?? null,
+      job_system_prompt: session.systemPrompt ?? null,
     };
     // A fresh run is its own session: the id is written before the process
     // starts, so a crash one second later is still resumable.
@@ -1372,8 +1397,8 @@ export class ZelioDb {
       .prepare(
         `INSERT INTO agent_runs (id, ticket_id, attempt, state, started_at, ended_at, exit_code,
            git_status, git_diff, error, input_tokens, output_tokens, cost, workflow_stage, workflow,
-           session_id, resume_count, profile)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           session_id, resume_count, profile, harness, job_source, job_prompt, job_system_prompt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         run.id,
@@ -1394,6 +1419,10 @@ export class ZelioDb {
         run.session_id,
         run.resume_count,
         run.profile,
+        run.harness,
+        run.job_source,
+        run.job_prompt,
+        run.job_system_prompt,
       );
     return run;
   }

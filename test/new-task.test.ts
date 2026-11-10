@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
+import type { AgentEvent, AgentRuntime } from "../src/run/types.js";
 import { MAX_MESSAGE_CHARS } from "../src/limits.js";
 import { buildPrompt } from "../src/orchestrator/runtime.js";
 import type { DraftCard, Plan, PlanMode } from "../src/orchestrator/types.js";
@@ -10,6 +15,31 @@ import { nextStage } from "../src/web/components/new-task.js";
 
 const PORT = 7430;
 const HOST = `127.0.0.1:${PORT}`;
+const made: string[] = [];
+
+function repo(): string {
+  const root = mkdtempSync(join(tmpdir(), "zelio-plan-to-run-"));
+  made.push(root);
+  execFileSync("git", ["-C", root, "init", "-q", "-b", "main"]);
+  writeFileSync(join(root, "README.md"), "planner handoff test\\n");
+  execFileSync("git", ["-C", root, "add", "."]);
+  execFileSync("git", [
+    "-C",
+    root,
+    "-c",
+    "user.name=zelio",
+    "-c",
+    "user.email=zelio@example.invalid",
+    "commit",
+    "-qm",
+    "init",
+  ]);
+  return root;
+}
+
+afterEach(async () => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 const card = (over: Partial<DraftCard> = {}): DraftCard => ({
   id: "c1",
@@ -91,6 +121,130 @@ describe("one line into the planner", () => {
     });
     // Capture is not filing: nothing runs and nothing becomes a ticket.
     expect(db.listTickets()).toEqual([]);
+  });
+
+  it("carries the task conversation and decisions through a stored ticket into the developer run", async () => {
+    const root = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const prompts: string[] = [];
+    const runtime: AgentRuntime = {
+      spawn(_cwd, prompt) {
+        prompts.push(prompt);
+        return {
+          aborted: false,
+          abort() {},
+          events: (async function* (): AsyncGenerator<AgentEvent> {
+            yield { type: "exit", code: 1, stderr: "fixture stopped", timedOut: false };
+          })(),
+        };
+      },
+    };
+    let turn = 0;
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot: root,
+      runtime,
+      retryPolicy: { maxAttempts: 1 },
+      plan: async () => {
+        turn += 1;
+        return turn === 1
+          ? {
+              reply: "Which send time?",
+              questions: [
+                {
+                  id: "q1",
+                  text: "When should it send?",
+                  derived: false,
+                  options: [
+                    {
+                      id: "q1o1",
+                      label: "Monday morning",
+                      cost: "Uses the weekly schedule",
+                      recommended: true,
+                    },
+                    {
+                      id: "q1o2",
+                      label: "Friday evening",
+                      cost: "Uses a different schedule",
+                      recommended: false,
+                    },
+                  ],
+                },
+              ],
+              cards: [],
+            }
+          : {
+              reply: "Drafted.",
+              questions: [],
+              cards: [
+                card({
+                  title: "Send weekly digests",
+                  goal: "Send opted-in users one digest every Monday morning.",
+                  out_of_scope: "Daily digests and changes to opt-in settings.",
+                  acceptance:
+                    "An opted-in user receives one digest on Monday morning; a user who did not opt in receives none; an empty week sends no digest.",
+                  context: ["reuse src/digest.ts:12 — existing weekly digest formatter"],
+                  rationale: "You want weekly delivery without changing opt-in behavior.",
+                  assumed: ["failure: assumed an empty week should send no digest"],
+                }),
+              ],
+            };
+      },
+    });
+
+    try {
+      const session = await startSession(
+        app,
+        token,
+        "Send weekly digests Monday morning, only to opted-in users; do not change daily behavior.",
+      );
+      const answer = await post(app, "/api/orchestrator/messages", token, {
+        conversationId: session,
+        text: "Monday morning",
+        answers: [{ questionId: "q1", optionId: "q1o1" }],
+      });
+      expect(answer.status).toBe(200);
+      const turnBody = (await answer.json()) as { conversation: Turn };
+      const planned = turnBody.conversation.plan?.cards[0];
+      expect(planned?.decided).toContain("person chose Monday morning");
+
+      const created = await post(app, "/api/tickets", token, {
+        ...planned,
+        conversationId: session,
+      });
+      expect(created.status).toBe(201);
+      const saved = (await created.json()) as { ticket: { id: string; context?: string[] } };
+      expect(saved.ticket.context).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining(
+            "Original user intent: (new task) Send weekly digests Monday morning",
+          ),
+          "Planner decision: person chose Monday morning",
+          "Planner assumption: failure: assumed an empty week should send no digest",
+          "User intent: You want weekly delivery without changing opt-in behavior.",
+        ]),
+      );
+
+      const confirmed = await post(app, `/api/tickets/${saved.ticket.id}/confirm`, token, {});
+      expect(confirmed.status).toBe(200);
+      await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 15_000, interval: 10 });
+      await vi.waitFor(
+        () => {
+          const run = db.latestAgentRun(saved.ticket.id);
+          if (!run || run.state === "running") throw new Error("developer run is still running");
+        },
+        { timeout: 15_000, interval: 10 },
+      );
+      for (const value of saved.ticket.context ?? []) expect(prompts[0]).toContain(value);
+      expect(prompts[0]).toContain("Monday morning");
+      expect(prompts[0]).toContain("only to opted-in users");
+      expect(prompts[0]).toContain("empty week sends no digest");
+    } finally {
+      db.close();
+    }
   });
 
   it("keeps the new-task mode on an answer turn", async () => {

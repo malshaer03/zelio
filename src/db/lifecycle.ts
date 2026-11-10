@@ -107,9 +107,15 @@ export interface ReviewEvidence {
   note?: string;
 }
 
+export interface VerificationOutcome {
+  command: string;
+  outcome: "passed" | "failed" | "skipped" | "not_run";
+  acceptance: "verified" | "unverified";
+}
+
 /**
- * A done comment that names a command is the durable evidence a run leaves.
- * The check is a regex, not a model: cheap, deterministic, and explainable.
+ * A done comment is required as a human-readable report, but Review is gated by
+ * explicit evidence recorded for the active run, not by the comment's prose.
  */
 const VERIFY_COMMAND_RE =
   /\b(?:npm|pnpm|yarn|bun|node\s+--test|pytest|cargo\s+(?:test|check)|go\s+test|swift\s+test|xcodebuild|tsc|eslint|vitest|playwright|curl|gh|make|docker)\b/i;
@@ -120,7 +126,10 @@ const VERIFY_COMMAND_RE =
  * or explicit "none" in it. `none` passes but leaves a note for the reviewer:
  * a copy change has no command, and the person still has to decide.
  */
-export function reviewEvidence(comments: readonly EvidenceComment[]): ReviewEvidence {
+export function reviewEvidence(
+  comments: readonly EvidenceComment[],
+  evidence?: VerificationOutcome,
+): ReviewEvidence {
   const done = comments.toReversed().find((comment) => comment.type === "done");
   if (!done) {
     return {
@@ -145,13 +154,25 @@ export function reviewEvidence(comments: readonly EvidenceComment[]): ReviewEvid
     };
   }
   if (/^none\b/i.test(value)) {
-    return { ok: true, note: "no command evidence; the reviewer must decide" };
+    return {
+      ok: false,
+      note: "Verification: none cannot satisfy the current-run review evidence requirement",
+    };
   }
   if (!VERIFY_COMMAND_RE.test(value)) {
     return {
       ok: false,
       note: "the Verification: line must name a command (for example `pnpm test ...`) or `none — <reason>`",
     };
+  }
+  if (!evidence || !evidence.command.trim() || evidence.outcome !== "passed") {
+    return { ok: false, note: "current run has no passed verification command" };
+  }
+  if (evidence.acceptance !== "verified") {
+    return { ok: false, note: "current run has not verified behavioral acceptance" };
+  }
+  if (!value.toLowerCase().includes(evidence.command.trim().toLowerCase())) {
+    return { ok: false, note: "the done comment must name the command recorded for this run" };
   }
   return { ok: true };
 }

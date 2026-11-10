@@ -35,6 +35,7 @@ import type {
   AgentRuntime,
   DeveloperExecutionPhase,
   RunStatus,
+  VerificationOutcome,
 } from "./types.js";
 import { phaseForTool } from "./phases.js";
 import {
@@ -66,6 +67,10 @@ export interface RunJob {
   label?: string;
   /** A comment run should not silently retry with the ticket's original brief. */
   retry?: boolean;
+  /** Pin a resumed run to the harness that owns its stored session. */
+  command?: string;
+  /** The original task retained while `prompt` is a short continuation instruction. */
+  originalPrompt?: string;
   /** A ticket retry rebuilds its prompt; a comment retry keeps the same ask. */
   source?: "ticket" | "comment" | "conflict";
   /**
@@ -111,6 +116,7 @@ interface ActiveRun {
   actions: AgentAction[];
   /** The tail of the call that is running, kept only to explain a failure. */
   actionOutput: string;
+  verification?: VerificationOutcome;
   /** Null until the harness reports usage; zeros are a real report, and a
    * reported cost of null means the harness priced nothing. */
   tokens: { input: number; output: number; cost: number | null } | null;
@@ -388,6 +394,10 @@ export class RunManager {
           retry: true,
           sessionId: latest.session_id ?? undefined,
           resumes: resumes + 1,
+          source: latest.job_source,
+          command: latest.harness ?? undefined,
+          systemPrompt: latest.job_system_prompt ?? undefined,
+          originalPrompt: latest.job_prompt ?? undefined,
         });
         return this.statuses.get(ticket.id) ?? null;
       } catch {
@@ -396,10 +406,26 @@ export class RunManager {
       }
     }
 
-    const started = await this.retryNow(ticket.id, worktree, latest.attempt, undefined, {
-      comment: `Attempt ${latest.attempt} of ${this.retry.maxAttempts} was interrupted by a server restart. Retrying in the same worktree.`,
-      wip: `wip: attempt ${latest.attempt} was interrupted by a restart`,
-    });
+    const started = await this.retryNow(
+      ticket.id,
+      worktree,
+      latest.attempt,
+      latest.job_source === "ticket"
+        ? undefined
+        : {
+            prompt: latest.job_prompt ?? RESUME_PROMPT,
+            profile: latest.profile ?? ticket.profile ?? "developer",
+            systemPrompt: latest.job_system_prompt ?? undefined,
+            source: latest.job_source,
+            command: latest.harness ?? undefined,
+            originalPrompt: latest.job_prompt ?? undefined,
+            retry: true,
+          },
+      {
+        comment: `Attempt ${latest.attempt} of ${this.retry.maxAttempts} was interrupted by a server restart. Retrying in the same worktree.`,
+        wip: `wip: attempt ${latest.attempt} was interrupted by a restart`,
+      },
+    );
     return started ? (this.statuses.get(ticket.id) ?? null) : null;
   }
 
@@ -427,7 +453,7 @@ export class RunManager {
     // predates the table.
     const profile = this.db.getProfile(resolvedJob.profile) ?? profileFor(resolvedJob.profile);
     const defaults = this.defaults();
-    const command = profile.harness.trim() || defaults.harness;
+    const command = resolvedJob.command?.trim() || profile.harness.trim() || defaults.harness;
     const model = profile.model.trim() || (command === defaults.harness ? defaults.model : "");
     // A pi run can seed its own session id before the process starts. Codex
     // returns a thread id instead, so its row stays open until that arrives.
@@ -452,6 +478,10 @@ export class RunManager {
       id: resolvedJob.sessionId ?? null,
       resumeCount: resolvedJob.resumes ?? 0,
       profile: resolvedJob.profile,
+      harness: command,
+      source: resolvedJob.source,
+      prompt: resolvedJob.originalPrompt ?? resolvedJob.prompt,
+      systemPrompt: resolvedJob.systemPrompt ?? null,
       seedId,
     });
     const statusToken = randomBytes(24).toString("hex");
@@ -507,7 +537,9 @@ export class RunManager {
       const sessionDir = this.sessionDir;
       mkdirSync(sessionDir, { recursive: true });
       const prompt =
-        resolvedJob.profile === "developer" && resolvedJob.source === "ticket"
+        resolvedJob.profile === "developer" &&
+        resolvedJob.source === "ticket" &&
+        !resolvedJob.sessionId
           ? `${resolvedJob.prompt}\n\n${buildDeveloperContextPack(worktree.path, ticket)}`
           : resolvedJob.prompt;
       run = this.runtime.spawn(worktree.path, prompt, {
@@ -583,6 +615,33 @@ export class RunManager {
     this.update(ticketId, active, { label: "Finishing", tool: null });
     active.run.abort();
     return true;
+  }
+
+  /** Current-run verification only; a successful command is not acceptance by itself. */
+  recordVerification(ticketId: string, evidence: VerificationOutcome): boolean {
+    const active = this.active.get(ticketId);
+    if (!active) return false;
+    if (
+      evidence.outcome === "passed" &&
+      !active.actions.some(
+        (action) =>
+          action.tool === "bash" &&
+          action.state === "done" &&
+          action.detail.includes(evidence.command.trim()),
+      )
+    ) {
+      return false;
+    }
+    active.verification = evidence;
+    return true;
+  }
+
+  reviewVerification(ticketId: string): VerificationOutcome | undefined {
+    return this.active.get(ticketId)?.verification;
+  }
+
+  runStartedAt(ticketId: string): number | undefined {
+    return this.active.get(ticketId)?.status.startedAt;
   }
 
   /** A status token only belongs to the one run it was minted for. */
@@ -1012,7 +1071,25 @@ export class RunManager {
     // blinks through "finished" and the allocator never sees a free slot and
     // hands it to another ticket. The next attempt owns the status line from
     // here; if it cannot start, the stall is published below.
-    if (decision === "retry" && (await this.retryNow(ticketId, worktree, attempt, job))) return;
+    if (decision === "retry") {
+      const failedAction = active.actions.findLast((action) => action.state === "failed");
+      const summary = [
+        error ?? stallReason(exitCode),
+        failedAction
+          ? `Last failed tool: ${failedAction.detail}. ${failedAction.output ?? ""}`
+          : "",
+        "Worktree and commits are preserved.",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      if (
+        await this.retryNow(ticketId, worktree, attempt, job, {
+          comment: `Attempt ${attempt} of ${this.retry.maxAttempts} ended without an accepted status. Observed outcome: ${summary}`,
+          wip: `wip: attempt ${attempt} ended without reporting`,
+        })
+      )
+        return;
+    }
 
     const label = cancelled
       ? "Run cancelled"
@@ -1109,14 +1186,29 @@ export class RunManager {
 
     try {
       if (job?.source === "comment") {
-        // The comment is still the instruction; keep it instead of replacing
-        // it with the ticket's original brief.
-        this.start(ticket, worktree, attempt + 1, job);
+        // Keep the original task and add a factual lifecycle handoff: a fresh
+        // comment turn must not have to rediscover why its predecessor ended.
+        this.start(ticket, worktree, attempt + 1, {
+          ...job,
+          prompt: `${job.prompt}\n\n## Recovery handoff\n${notice.comment}\nContinue the original goal, acceptance, constraints, and authorizations above; inspect the previous run's output/trace, identify what remains, and do not repeat completed work without a reason.${notice.comment.includes("interrupted by a server restart") ? " The process was interrupted by a server restart; resume is unavailable or exhausted, so continue in this same worktree without claiming the work was lost." : " This was a normal turn completion without an accepted status report, not a process interruption."}`,
+        });
       } else {
-        // A normal ticket retry is a fresh attempt at the same ticket, so the
-        // prompt has to say that. Reusing the first prompt would hide the retry
-        // from the agent.
-        this.start(ticket, worktree, attempt + 1);
+        // Rebuild the same authoritative brief and add the observed lifecycle
+        // failure. A fresh session cannot see the prior conversation or trace.
+        const retryPrompt = buildTicketPrompt(
+          ticket,
+          { number: attempt + 1, of: this.retry.maxAttempts },
+          this.db.listComments(ticketId),
+          absoluteAttachments(this.repoRoot, ticket.attachments),
+        );
+        this.start(ticket, worktree, attempt + 1, {
+          prompt: `${retryPrompt}\n\n## Recovery handoff\n${notice.comment}\nInspect the preserved work and run only checks that remain necessary.`,
+          profile: job?.profile ?? ticket.profile ?? "developer",
+          retry: true,
+          source: "ticket",
+          command: job?.command,
+          systemPrompt: job?.systemPrompt,
+        });
       }
       return true;
     } catch {

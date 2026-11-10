@@ -59,26 +59,31 @@ describe("review evidence", () => {
     expect(result.note).toContain("Verification:");
   });
 
-  it("accepts a command and its observed result", () => {
-    expect(
-      reviewEvidence([
-        {
-          type: "done",
-          text: "Implemented. Verification: pnpm test test/digest.test.ts — 3 passed.",
-        },
-      ]),
-    ).toEqual({ ok: true });
+  it("requires passed current-run evidence and verified acceptance", () => {
+    const comments = [{ type: "done", text: "Implemented. Verification: pnpm test — passed." }];
+    const evidence = {
+      command: "pnpm test",
+      outcome: "passed" as const,
+      acceptance: "verified" as const,
+    };
+    expect(reviewEvidence(comments, evidence)).toEqual({ ok: true });
+    for (const outcome of ["failed", "skipped", "not_run"] as const) {
+      expect(reviewEvidence(comments, { ...evidence, outcome }).ok).toBe(false);
+    }
+    expect(reviewEvidence(comments, { ...evidence, acceptance: "unverified" }).ok).toBe(false);
+    expect(reviewEvidence(comments, { ...evidence, command: "pnpm check" }).ok).toBe(false);
+    expect(reviewEvidence(comments).ok).toBe(false);
   });
 
-  it("accepts none with a reason, but notes it for the reviewer", () => {
+  it("does not let none with a reason stand in for required verification", () => {
     const result = reviewEvidence([
       {
         type: "done",
         text: "Copy updated. Verification: none — no command applies to a label change.",
       },
     ]);
-    expect(result.ok).toBe(true);
-    expect(result.note).toContain("no command evidence");
+    expect(result.ok).toBe(false);
+    expect(result.note).toContain("current-run");
   });
 
   it("refuses a Verification line that names no command", () => {
@@ -89,11 +94,14 @@ describe("review evidence", () => {
     expect(result.note).toContain("must name a command");
   });
 
-  it("uses the newest done comment", () => {
-    const result = reviewEvidence([
-      { type: "done", text: "First pass. Verification: none — draft." },
-      { type: "done", text: "Final pass. Verification: pnpm test — 4 passed." },
-    ]);
+  it("uses the newest done comment but still requires current-run evidence", () => {
+    const result = reviewEvidence(
+      [
+        { type: "done", text: "First pass. Verification: none — draft." },
+        { type: "done", text: "Final pass. Verification: pnpm test — 4 passed." },
+      ],
+      { command: "pnpm test", outcome: "passed", acceptance: "verified" },
+    );
     expect(result.ok).toBe(true);
   });
 });

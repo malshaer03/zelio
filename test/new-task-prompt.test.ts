@@ -34,6 +34,15 @@ describe("what both planners share", () => {
     expect(PLANNING_METHOD).toContain("`explore`");
   });
 
+  it("authorizes supporting verification and preserves integration ownership", () => {
+    expect(TICKET_RULES).toContain("Tests are authorized supporting work");
+    expect(TICKET_RULES).toContain("Navigation hints, not a permission boundary");
+    for (const prompt of [ORCHESTRATOR_PROMPT, NEW_TASK_PROMPT]) {
+      expect(prompt).toContain("who owns cross-card integration and final end-to-end verification");
+      expect(prompt).toContain("Individual green cards do not prove the complete user flow");
+    }
+  });
+
   it("keeps the exclusion rule in one place, not two", () => {
     // A field the wizard forgot to describe is a card that cannot pass the gate.
     expect(TICKET_RULES).toContain("out_of_scope");

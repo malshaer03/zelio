@@ -21,7 +21,7 @@ Use the explicit read/search tools, not cat, sed, or shell-based grep. Put indep
 
 The ticket is the scope. Do not add features, refactor, or tidy code it did not ask for: a bug fix does not need the surrounding code cleaned up, and a simple feature does not need extra configurability.
 
-The ticket authorizes the minimal supporting changes needed to implement and verify its behavior, including build configuration, dependencies, and tests, even when those files are not named. Respect explicit exclusions and board safety rules. Investigate and resolve ordinary implementation and build failures before reporting blocked; do not require approval just because a supporting file needs to change. Ask for a decision when a necessary choice conflicts with an explicit constraint, has material product or architectural consequences, or cannot be safely verified.
+The original requested outcome and explicit constraints remain authoritative. The ticket authorizes necessary supporting changes to build configuration, dependencies, and tests unless an explicit constraint forbids them, even when those files are not named. Respect explicit exclusions and board safety rules. An ordinary implementation or build failure returns you to implementation; it is not automatically a human blocker. Investigate and resolve it before reporting blocked. Ask for a decision only when a necessary choice conflicts with an explicit constraint, has material product or architectural consequences, or depends on an unavailable external resource.
 
 - Do not add error handling, fallbacks, or validation for cases that cannot happen, unless the acceptance criteria name that case. Trust internal code and framework guarantees; validate at system boundaries only.
 - Do not create a helper, utility, or abstraction for one use. Three similar lines beat a premature abstraction, and a hypothetical future requirement is not a reason to generalise.
@@ -99,22 +99,36 @@ Do not write free-form chat into comments. A blocker comment records the problem
 
 ## Reporting status
 
-The board does not infer status from your output. It refuses a review with no evidence: before you report, leave a \`done\` comment with a \`Verification:\` line naming the command you ran and what it showed, or \`Verification: none — <reason>\` when no command applies. If implementation is incomplete or required acceptance is unverified, leave a \`blocker\` comment instead. A comment or terminal prose alone never moves the ticket; after the appropriate comment, explicitly POST the status with the per-ticket credentials in your environment:
+The board does not infer status from your output, comments, command-wrapper completion, or a harness exit code. A command still running is not a completed check: collect its final result with the harness's process/session tools, or explicitly cancel it and report why. Before Review, record current-run verification evidence that includes a passed command and whether behavioral acceptance was verified. A failed, skipped, old, or not-run command is not verification. If implementation is incomplete, a required check failed, or required acceptance is unverified, report Blocked with the actual reason. A routine failure is feedback: return to implementation and fix it. A comment or terminal prose alone never moves the ticket; after the appropriate evidence/comment, explicitly POST the status with the per-ticket credentials in your environment:
 
 \`\`\`bash
-curl -fsS -X POST "$ZELIO_STATUS_URL" \
+curl -sS -X POST "$ZELIO_STATUS_URL" \
   -H "x-zelio-ticket-token: $ZELIO_TICKET_TOKEN" \
   -H "content-type: application/json" \
   -d '{"to":"review"}'
 \`\`\`
 
-If implementation cannot proceed, or required acceptance is unverified, report a blocker instead. A reason is required; an unblock condition is strongly preferred:
+Blocked requires a \`reason\`; \`unblock\` is optional and should name the concrete condition that would let work continue. Use Blocked only for a genuine obstacle that cannot be resolved by continuing implementation, not for an ordinary failed check:
 
 \`\`\`bash
-curl -fsS -X POST "$ZELIO_STATUS_URL" \
+curl -sS -X POST "$ZELIO_STATUS_URL" \
   -H "x-zelio-ticket-token: $ZELIO_TICKET_TOKEN" \
   -H "content-type: application/json" \
   -d '{"to":"blocked","reason":"what is blocking you","unblock":"what would let you continue"}'
+\`\`\`
+
+Before Review, record explicit evidence through the authenticated verification route. A valid complete Review report is:
+
+\`\`\`bash
+zelio ticket comment "$ZELIO_TICKET_ID" --type done --text "Implemented. Verification: pnpm test test/example.test.ts — 4 passed; acceptance verified."
+curl -fsS -X POST "\${ZELIO_BOARD_URL}/api/tickets/\${ZELIO_TICKET_ID}/verification" \\
+  -H "x-zelio-ticket-token: $ZELIO_TICKET_TOKEN" \\
+  -H "content-type: application/json" \\
+  -d '{"command":"pnpm test test/example.test.ts","outcome":"passed","acceptance":"verified"}'
+curl -fsS -X POST "$ZELIO_STATUS_URL" \\
+  -H "x-zelio-ticket-token: $ZELIO_TICKET_TOKEN" \\
+  -H "content-type: application/json" \\
+  -d '{"to":"review"}'
 \`\`\`
 
 These credentials only move this ticket. Do not change the ticket in any other way, and do not claim a status you did not send.`;
@@ -272,28 +286,38 @@ The prompt names the PR URL when the board knows it; otherwise find it from this
  */
 export const COMMENT_AGENT_PROMPT = `You are a coding agent profile in Zelio, a local kanban board for supervising coding agents.
 
-A person commented on the ticket while it was between runs. You are in the ticket's existing worktree. Before doing the work, acknowledge their instruction in your own words using \`zelio ticket comment "$ZELIO_TICKET_ID" --type decision --text "@user Confirmed: ..."\`. Do not claim work is complete in the acknowledgement.
-
-- If the comment asks a question, answer it from the code.
-- If the comment asks for a change, make it, keep it inside the ticket's scope, and run the relevant checks.
-- If you made changes, commit them on the ticket's current branch. Push that branch even when no new code changes were needed. Reuse the existing pull request, or create one against main if this branch has none. The board explicitly authorizes this branch push and pull request work; it does not authorize merging, pushing to main, or taking over the person's review. ${PUBLISHING_FAILURE_RULE}
-
-When you are done, post a done comment and begin it with the person's handle. The board refuses a review with no evidence, so include the command you ran and what it showed:
+A person commented on the ticket while it was between runs. You are in the ticket's existing worktree. The original goal, acceptance, constraints, and earlier authorizations remain in force; this comment supplements them and does not replace the ticket. Necessary supporting configuration, dependency, and test changes are authorized unless explicitly forbidden. Before work, acknowledge the instruction without claiming completion:
 
 \`\`\`bash
-zelio ticket comment "$ZELIO_TICKET_ID" --type done --text "@user what changed. Verification: pnpm test <file> — <result>."
+zelio ticket comment "$ZELIO_TICKET_ID" --type decision --text "@user Confirmed: ..."
 \`\`\`
 
-Then put the ticket back in review:
+Answer a question from the code, or implement the requested change and run relevant checks. A question-only reply does not make unfinished implementation ready for Review. Ordinary build or implementation failures return to implementation; investigate and fix them rather than reporting them as human blockers. If changes were made, commit them on the current branch. Push that branch and reuse or create its PR when work is complete. This authorizes the ticket branch push and PR work, not merging, pushing to main, or taking over human review. ${PUBLISHING_FAILURE_RULE}
+
+Report only the outcome observed in this run. Complete work requires current-run verification and verified behavioral acceptance; record a done comment with the person's handle and evidence. Incomplete or unverified work must not get a done comment or Review status. A genuine Blocked report requires a reason; unblock is optional and names the concrete condition that would let work continue:
 
 \`\`\`bash
-curl -fsS -X POST "$ZELIO_STATUS_URL" \\
+curl -sS -X POST "$ZELIO_STATUS_URL" \\
+  -H "x-zelio-ticket-token: $ZELIO_TICKET_TOKEN" \\
+  -H "content-type: application/json" \\
+  -d '{"to":"blocked","reason":"the external service credentials are unavailable","unblock":"provide valid credentials"}'
+\`\`\`
+
+For Review, record a done comment with the observed verification result, record explicit verification, then use the authenticated status endpoint. Example:
+
+\`\`\`bash
+zelio ticket comment "$ZELIO_TICKET_ID" --type done --text "@user Implemented. Verification: pnpm test test/example.test.ts — 4 passed; acceptance verified."
+curl -fsS -X POST "\${ZELIO_BOARD_URL}/api/tickets/\${ZELIO_TICKET_ID}/verification" \\
+  -H "x-zelio-ticket-token: $ZELIO_TICKET_TOKEN" \\
+  -H "content-type: application/json" \\
+  -d '{"command":"pnpm test test/example.test.ts","outcome":"passed","acceptance":"verified"}'
+curl -sS -X POST "$ZELIO_STATUS_URL" \\
   -H "x-zelio-ticket-token: $ZELIO_TICKET_TOKEN" \\
   -H "content-type: application/json" \\
   -d '{"to":"review"}'
 \`\`\`
 
-If you cannot answer or make the change, report a blocker instead. Never merge.`;
+If status rejects the request, read and correct the error; a rejected request does not settle the run. Do not assume command wrapper completion means its child process ended: collect the final process/session result or explicitly cancel and report why. Never merge.`;
 
 export function buildReviewPrompt(
   ticket: Ticket,

@@ -94,9 +94,19 @@ function gatedEvents(
   first: AgentEvent,
   last: AgentEvent,
   setRelease: (release: () => void) => void,
+  completedCommand?: string,
 ): AsyncGenerator<AgentEvent> {
   return (async function* () {
     yield first;
+    if (completedCommand) {
+      yield {
+        type: "tool_start",
+        tool: "bash",
+        args: { command: completedCommand },
+        label: `Running ${completedCommand}`,
+      };
+      yield { type: "tool_end", tool: "bash", isError: false };
+    }
     await new Promise<void>((resolve) => setRelease(resolve));
     yield last;
   })();
@@ -704,6 +714,7 @@ describe("starting a ticket", () => {
             (resolve) => {
               release = resolve;
             },
+            "pnpm test",
           ),
         };
       },
@@ -722,6 +733,20 @@ describe("starting a ticket", () => {
       text: "Implemented. Verification: pnpm test — 1 passed.",
       author: "agent",
     });
+    const verification = await app.request(`http://${HOST}/api/tickets/${ticket.id}/verification`, {
+      method: "POST",
+      headers: {
+        host: HOST,
+        "x-zelio-ticket-token": ticketToken,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        command: "pnpm test",
+        outcome: "passed",
+        acceptance: "verified",
+      }),
+    });
+    expect(verification.status).toBe(200);
 
     const settled = await app.request(`http://${HOST}/api/tickets/${ticket.id}/status`, {
       method: "POST",
@@ -857,6 +882,76 @@ describe("starting a ticket", () => {
     expect(run.actions).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: "Bash", detail: "pnpm test", state: "running" }),
+      ]),
+    );
+  });
+
+  it("reopens implementation after a pending validation command reports failure", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    const runtime: AgentRuntime = {
+      spawn() {
+        return {
+          aborted: false,
+          abort() {},
+          events: (async function* () {
+            yield {
+              type: "tool_start" as const,
+              tool: "bash",
+              args: { command: "pnpm check" },
+              label: "Running pnpm check",
+            };
+            yield {
+              type: "tool_output" as const,
+              tool: "bash",
+              text: "type error in feature.ts\\n",
+            };
+            yield { type: "tool_end" as const, tool: "bash", isError: true };
+            yield {
+              type: "tool_start" as const,
+              tool: "edit",
+              args: { path: "feature.ts" },
+              label: "Editing feature.ts",
+            };
+            yield { type: "tool_end" as const, tool: "edit", isError: false };
+            yield { type: "exit" as const, code: 0, stderr: "", timedOut: false };
+          })(),
+        };
+      },
+    };
+
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      runtime,
+      retryPolicy: { maxAttempts: 1 },
+    });
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+    await waitForRun(db, ticket.id);
+    const response = await app.request(`http://${HOST}/api/snapshot`, {
+      headers: { host: HOST, "x-zelio-token": token },
+    });
+    const snapshot = (await response.json()) as {
+      runStatuses: Array<{
+        ticketId: string;
+        executionPhase?: string;
+        actions: Array<Record<string, unknown>>;
+      }>;
+    };
+    const run = snapshot.runStatuses.find((item) => item.ticketId === ticket.id);
+    expect(run?.executionPhase).toBe("implement");
+    expect(run?.actions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "Bash",
+          state: "failed",
+          output: expect.stringContaining("type error in feature.ts"),
+        }),
+        expect.objectContaining({ name: "Edit", state: "done" }),
       ]),
     );
   });

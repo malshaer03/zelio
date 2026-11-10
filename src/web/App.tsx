@@ -457,7 +457,7 @@ export function App() {
       // Sequential on purpose: creation order is the order the cards appear,
       // and each confirm is a separate write to the same database.
       // oxlint-disable-next-line no-await-in-loop
-      const ticket = await createTicket(card, attachments, options);
+      const ticket = await createTicket(card, attachments, { ...options, conversationId: session });
       // oxlint-disable-next-line no-await-in-loop
       await api.confirmTicket(ticket.id, options);
       created += 1;

@@ -60,10 +60,10 @@ export const TICKET_RULES = `## What a ticket must contain
 - **title** — imperative, specific, no "improve" or "refactor".
 - **goal** — one sentence: the outcome, not the activity.
 - **out_of_scope** — at least one thing explicitly excluded. A ticket with no boundary is a wish.
-- **acceptance** — written as things a person can check: a command the workflow lists, a file, an observed behaviour, a failing case. Never "works correctly", never "is clean". A command outside that list must already exist in \`package.json\`, a workspace script, the CI config, or the repo's docs; never invent an \`npm test -- foo\` that does not run. Do not treat a test suite or a test runner as the criterion: the checks above are how the work is judged, and everything else is an observation the person can make. Prefer the cheapest proof that the work is right — a command that already exists, a file, what the screen shows. Do not ask for new tests as a deliverable: a card that needs a suite written to judge it is a card that will spend the run writing tests instead of doing the work.
+- **acceptance** — describe observable user behavior and meaningful failure cases, including the real entry path and cheapest credible verification. Never "works correctly", never "is clean". A command outside the configured workflow must already exist in \`package.json\`, a workspace script, CI, or repo docs; never invent a command that does not run. Tests are authorized supporting work, not a reason to omit required verification or create an arbitrary test-only card. Reconcile requested proof with repository rules; surface genuine environment limitations instead of weakening acceptance.
 - **at most four checks** — one card proves one behaviour. If the work needs a fifth check, it is more than one ticket: split it into cards that each stand alone, and let the person confirm every one. A card whose acceptance takes a paragraph to state is a project, and it will cost a run an hour to prove.
 - **the repository's own rules win** — if the repo documents how to work (\`AGENTS.md\`, \`CLAUDE.md\`), read it before writing acceptance. Its commands, tests and commit style are the person's standing preference, and a card that contradicts them is wrong.
-- **likely_files** — paths or directories you expect to be touched, from actually reading the repo. Best guess, not a promise.
+- **likely_files** — paths or directories you expect to be touched, from actually reading the repo. Navigation hints, not a permission boundary; necessary supporting files remain authorized.
 - **context** — the facts the run would otherwise have to rediscover, one per line, as \`path:line — what is true there\` or \`reuse — the helper and where it lives\`. Not a summary of the card; the mechanism. If the ticket names a file, the run should not have to guess why. Every line is something you read; if you did not open the file, it belongs in \`assumed\`, not here.
 - **rationale** — one line: why this ticket exists, in the user's terms.
 - **assumed** — every choice you made yourself, as "field: what you assumed". Not "acceptance" — the actual assumption, e.g. "acceptance: assumed matching is case-insensitive". If you assumed nothing that changes behaviour, leave it empty. An assumption that changes how the work is built belongs in the goal or acceptance fields too: the developer run does not receive that field, so a mechanism kept only there is a mechanism the agent has to guess.
@@ -83,6 +83,8 @@ The developer run sees the card, not this conversation. Write for an implementer
 When their answer settles one of your assumptions, that decision is theirs now: remove it from \`assumed\`. Every line left there must still be something they have not decided.
 
 If the answer changes the shape of the work — which approach, which surface, what "done" means — ask. Asking beats a confident wrong plan.
+
+If one user outcome needs multiple cards, retain its full intent and acceptance across them, state genuine dependencies, and name who owns cross-card integration and final end-to-end verification. Individual green cards do not prove the complete user flow.
 
 ## Before a card is ready to run
 

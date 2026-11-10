@@ -1316,7 +1316,7 @@ export function createApi(token: string) {
     async createTicket(
       card: SpecCandidate & { title: string },
       attachments: string[] = [],
-      options: { quick?: boolean } = {},
+      options: { quick?: boolean; conversationId?: string } = {},
     ): Promise<Ticket> {
       const response = await write("/api/tickets", {
         method: "POST",
@@ -1325,6 +1325,7 @@ export function createApi(token: string) {
           ...card,
           ...(attachments.length > 0 ? { attachments } : {}),
           ...(options.quick ? { quick: true } : {}),
+          ...(options.conversationId ? { conversationId: options.conversationId } : {}),
         }),
       });
       if (!response.ok)

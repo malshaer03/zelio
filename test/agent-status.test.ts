@@ -85,6 +85,24 @@ function status(
 }
 
 /** The typed comment is the evidence the review gate reads. */
+function verification(
+  app: ReturnType<typeof createApp>,
+  ticketId: string,
+  ticketToken: string,
+  body: unknown,
+) {
+  return app.request(`http://${HOST}/api/tickets/${ticketId}/verification`, {
+    method: "POST",
+    headers: {
+      host: HOST,
+      origin: ORIGIN,
+      "x-zelio-ticket-token": ticketToken,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+}
+
 function agentComment(
   app: ReturnType<typeof createApp>,
   ticketId: string,
@@ -145,6 +163,13 @@ function gatedEvents(setRelease: (release: () => void) => void): AsyncGenerator<
       args: { path: "README.md" },
       label: "Editing README.md",
     };
+    yield {
+      type: "tool_start",
+      tool: "bash",
+      args: { command: "pnpm test test/digest.test.ts" },
+      label: "Running pnpm test test/digest.test.ts",
+    };
+    yield { type: "tool_end", tool: "bash", isError: false };
     await new Promise<void>((resolve) => setRelease(resolve));
     yield { type: "exit", code: null, stderr: "", timedOut: false };
   })();
@@ -192,7 +217,9 @@ describe("the agent status contract", () => {
     expect(CODING_AGENT_PROMPT).toContain("ZELIO_TICKET_TOKEN");
     expect(CODING_AGENT_PROMPT).toContain('{"to":"review"}');
     expect(CODING_AGENT_PROMPT).toContain('{"to":"blocked"');
-    expect(CODING_AGENT_PROMPT).toContain("The board does not infer status from your output.");
+    expect(CODING_AGENT_PROMPT).toContain(
+      "The board does not infer status from your output, comments",
+    );
   });
 
   it("gives the run a scoped token and moves its own ticket to review", async () => {
@@ -210,7 +237,15 @@ describe("the agent status contract", () => {
       runtime: runtime.runtime,
     });
 
-    const ticket = await startedTicket(db, app, serverToken);
+    const ticket = queued(db);
+    db.addComment({
+      ticket_id: ticket.id,
+      type: "done",
+      text: "An earlier attempt passed. Verification: pnpm test — passed.",
+      author: "agent",
+    });
+    const started = await transition(app, ticket.id, serverToken, { to: "in_progress" });
+    expect(started.status).toBe(200);
     await waitFor(() => Boolean(env.ZELIO_TICKET_TOKEN) && runtime.ready(), "the run env");
 
     expect(env.ZELIO_TICKET_ID).toBe(ticket.id);
@@ -225,15 +260,38 @@ describe("the agent status contract", () => {
       to: "review",
     });
     expect(noEvidence.status).toBe(409);
-    expect(((await noEvidence.json()) as { error: string }).error).toContain("Verification");
+    expect(((await noEvidence.json()) as { error: string }).error).toContain("done comment");
     expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
 
-    const evidence = await agentComment(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", {
+    const unobservedCommand = await verification(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", {
+      command: "pnpm check",
+      outcome: "passed",
+      acceptance: "verified",
+    });
+    expect(unobservedCommand.status).toBe(409);
+    await verification(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", {
+      command: "pnpm test test/digest.test.ts",
+      outcome: "passed",
+      acceptance: "verified",
+    });
+    const staleDone = await status(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", {
+      to: "review",
+    });
+    expect(staleDone.status).toBe(409);
+    expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+
+    const doneComment = await agentComment(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", {
       type: "done",
       text: "Digests implemented. Verification: pnpm test test/digest.test.ts — 3 passed. Publishing failed: push was rejected by the remote. Branch: fix/digests; commit: abc1234. Retry: retry the branch push and create the PR.",
     });
-    expect(evidence.status).toBe(201);
+    expect(doneComment.status).toBe(201);
 
+    const evidence = await verification(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", {
+      command: "pnpm test test/digest.test.ts",
+      outcome: "passed",
+      acceptance: "verified",
+    });
+    expect(evidence.status).toBe(200);
     const response = await status(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", {
       to: "review",
     });
@@ -278,6 +336,8 @@ describe("the agent status contract", () => {
       to: "blocked",
     });
     expect(missingReason.status).toBe(400);
+    expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+    expect(runtime.aborted()).toBe(false);
 
     const response = await status(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", {
       to: "blocked",
@@ -321,6 +381,11 @@ describe("the agent status contract", () => {
     await agentComment(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", {
       type: "done",
       text: "Digests implemented. Verification: pnpm test test/digest.test.ts — 3 passed.",
+    });
+    await verification(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", {
+      command: "pnpm test test/digest.test.ts",
+      outcome: "passed",
+      acceptance: "verified",
     });
     await status(app, ticket.id, env.ZELIO_TICKET_TOKEN ?? "", { to: "review" });
     await waitForRun(db, ticket.id);

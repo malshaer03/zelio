@@ -1138,7 +1138,11 @@ export function createApp({
     }
 
     if (to === "review") {
-      const evidence = reviewEvidence(db.listComments(id));
+      const startedAt = runs.runStartedAt(id) ?? Date.now();
+      const runComments = db
+        .listComments(id)
+        .filter((comment) => Date.parse(comment.created_at) >= startedAt);
+      const evidence = reviewEvidence(runComments, runs.reviewVerification(id));
       if (!evidence.ok) {
         return c.json({ error: evidence.note ?? "review needs evidence" }, 409);
       }
@@ -1153,6 +1157,47 @@ export function createApp({
     // already in its new state; this is not a user cancellation.
     runs.settle(id);
     return c.json({ ticket: next });
+  });
+
+  /**
+   * Explicit verification for the active run. A command passing is distinct
+   * from the agent confirming that required behavioral acceptance was checked.
+   * This records evidence only; status still moves through the status endpoint.
+   */
+  app.post("/api/tickets/:id/verification", async (c) => {
+    const id = c.req.param("id");
+    const ticketToken = c.req.header("x-zelio-ticket-token") ?? "";
+    if (!runs.verifyStatusToken(id, ticketToken)) {
+      return c.json({ error: "invalid ticket token" }, 401);
+    }
+    const body = await c.req
+      .json<{ command?: unknown; outcome?: unknown; acceptance?: unknown }>()
+      .catch(() => ({}) as { command?: unknown; outcome?: unknown; acceptance?: unknown });
+    const command = typeof body.command === "string" ? body.command.trim() : "";
+    const outcomes = ["passed", "failed", "skipped", "not_run"];
+    const acceptance = ["verified", "unverified"];
+    if (!command) return c.json({ error: "command is required" }, 400);
+    if (!outcomes.includes(String(body.outcome))) {
+      return c.json({ error: "outcome must be passed, failed, skipped or not_run" }, 400);
+    }
+    if (!acceptance.includes(String(body.acceptance))) {
+      return c.json({ error: "acceptance must be verified or unverified" }, 400);
+    }
+    const recorded = runs.recordVerification(id, {
+      command,
+      outcome: body.outcome as "passed" | "failed" | "skipped" | "not_run",
+      acceptance: body.acceptance as "verified" | "unverified",
+    });
+    if (!recorded) {
+      return c.json(
+        {
+          error:
+            "no completed successful command matching this verification was observed in the current run",
+        },
+        409,
+      );
+    }
+    return c.json({ recorded: true });
   });
 
   /**
@@ -1686,6 +1731,15 @@ export function createApp({
     if (!body.title?.trim()) return c.json({ error: "title is required" }, 400);
     const attachments = attachmentPaths(body.attachments);
     if (!attachments) return c.json({ error: "those screenshots are not the board's" }, 400);
+    const draft = body as Partial<NewTicket> & Record<string, unknown>;
+    const conversation =
+      typeof draft.conversationId === "string" ? db.getConversation(draft.conversationId) : null;
+    const originalIntent = conversation?.messages
+      .filter((message) => message.role === "user")
+      .map((message) => message.content.replace(/\s+/g, " ").trim())
+      .filter(Boolean)
+      .join(" | ")
+      .slice(0, 2_000);
 
     const ticket = db.createTicket({
       title: body.title.trim(),
@@ -1696,9 +1750,25 @@ export function createApp({
       likely_files: Array.isArray(body.likely_files)
         ? body.likely_files.filter((file): file is string => typeof file === "string")
         : [],
-      context: Array.isArray(body.context)
-        ? body.context.filter((line): line is string => typeof line === "string")
-        : [],
+      context: [
+        ...(Array.isArray(body.context)
+          ? body.context.filter((line): line is string => typeof line === "string")
+          : []),
+        ...(originalIntent ? [`Original user intent: ${originalIntent}`] : []),
+        ...(["decided", "assumed"] as const).flatMap((field) => {
+          const values = draft[field];
+          return Array.isArray(values)
+            ? values
+                .filter((line): line is string => typeof line === "string" && Boolean(line.trim()))
+                .map(
+                  (line) => `Planner ${field === "decided" ? "decision" : "assumption"}: ${line}`,
+                )
+            : [];
+        }),
+        ...(typeof draft.rationale === "string" && draft.rationale.trim()
+          ? [`User intent: ${draft.rationale.trim()}`]
+          : []),
+      ],
       quick: body.quick === true,
       thinking: asThinking(body.thinking) ?? null,
     });
