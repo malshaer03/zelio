@@ -31,13 +31,6 @@ const STATE_LABELS: Record<State, string> = {
   done: "Done",
   cancelled: "Cancelled",
 };
-const RUN_LABELS: Record<RunStatus["phase"], string> = {
-  running: "Run in progress",
-  done: "Run complete",
-  failed: "Run failed",
-  cancelled: "Run cancelled",
-  stalled: "Run stalled",
-};
 
 const STATE_COLORS: Record<State, string> = {
   proposed: "bg-muted text-ink-soft",
@@ -71,7 +64,7 @@ function relativeTime(iso: string): string {
 export function TicketCard({
   ticket,
   run,
-  runRecord,
+  runRecord: _runRecord,
   runCost,
   agentProfile,
   onOpen,
@@ -88,7 +81,6 @@ export function TicketCard({
   const isDraft = ticket.state === "proposed";
   const gaps = isDraft ? checkSpecGaps(ticket) : [];
   const prNumber = ticket.pr_url?.match(/\/pull\/(\d+)(?:[/?#]|$)/)?.[1];
-  const phase = run?.phase ?? (runRecord?.state === "completed" ? "done" : runRecord?.state);
   const reportedCosts = [runCost, run?.tokens?.cost].filter(
     (cost): cost is number => typeof cost === "number" && Number.isFinite(cost) && cost >= 0,
   );
@@ -154,11 +146,6 @@ export function TicketCard({
           <span className={chip} data-ticket-assignee={ticket.profile}>
             <Bot className="size-3.5 shrink-0" aria-hidden="true" />
             {ticket.profile}
-          </span>
-        )}
-        {phase && phase !== "done" && (
-          <span className={chip} data-run-status={phase}>
-            {RUN_LABELS[phase]}
           </span>
         )}
         {agentProfile?.model && (
