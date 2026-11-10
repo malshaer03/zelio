@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TurnStatus } from "../src/orchestrator/types.js";
 import type { AgentAction, RunStatus } from "../src/run/types.js";
 import { RunActivity } from "../src/web/components/run-activity.js";
-import { ActionList, TurnLine } from "../src/web/components/turn-line.js";
+import { ActionIcon, ActionList, ToolIcon, TurnLine } from "../src/web/components/turn-line.js";
 
 const status = (over: Partial<TurnStatus> = {}): TurnStatus => ({
   label: "Reading src/server/app.ts",
@@ -90,6 +90,28 @@ describe("the line itself", () => {
 
 const trace = (actions?: AgentAction[]) =>
   renderToStaticMarkup(createElement(ActionList, { actions }));
+
+describe("action icons", () => {
+  it("uses state overrides and tool icons, with a wrench for unknown tools", () => {
+    const markup = (element: ReturnType<typeof createElement>) => renderToStaticMarkup(element);
+    expect(
+      markup(createElement(ActionIcon, { action: action({ tool: "read", state: "done" }) })),
+    ).toContain("lucide-file-text");
+    expect(
+      markup(createElement(ActionIcon, { action: action({ tool: "grep", state: "done" }) })),
+    ).toContain("lucide-search");
+    expect(
+      markup(createElement(ActionIcon, { action: action({ tool: "bash", state: "done" }) })),
+    ).toContain("lucide-terminal");
+    expect(markup(createElement(ActionIcon, { action: action({ state: "running" }) }))).toContain(
+      "animate-spin",
+    );
+    expect(markup(createElement(ActionIcon, { action: action({ state: "failed" }) }))).toContain(
+      "lucide-circle-x",
+    );
+    expect(markup(createElement(ToolIcon, { tool: "unknown" }))).toContain("lucide-wrench");
+  });
+});
 
 describe("the action trace", () => {
   it("stays out of the way until there is an action to show", () => {

@@ -257,14 +257,14 @@ function ActionRow({ action }: { action: AgentAction }) {
  * tool gets a wrench rather than a guessed picture: the label is the fact, the
  * icon is decoration.
  */
-function ActionIcon({ action }: { action: AgentAction }) {
+export function ActionIcon({ action }: { action: AgentAction }) {
   const className = "size-3.5 shrink-0";
   if (action.state === "running") return <Loader2 className={cn(className, "animate-spin")} />;
   if (action.state === "failed") return <CircleX className={cn(className, "text-danger-ink")} />;
   return <ToolIcon tool={action.tool} />;
 }
 
-function ToolIcon({ tool }: { tool: string | null }) {
+export function ToolIcon({ tool }: { tool: string | null }) {
   const className = "size-3.5 shrink-0";
   switch (tool) {
     case "index":
