@@ -91,10 +91,10 @@ const META = {
     icon: "text-danger-ink",
   },
   done: {
-    label: "Done",
-    Icon: CheckCircle2,
-    className: "border-success-line bg-success-soft text-success-ink",
-    icon: "text-success-ink",
+    label: "Agent report",
+    Icon: MessageSquare,
+    className: "border-line bg-surface text-ink",
+    icon: "text-ink-faint",
   },
   system: {
     label: "System",

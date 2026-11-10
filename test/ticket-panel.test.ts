@@ -144,6 +144,17 @@ function panel({
 }
 
 describe("the ticket surface", () => {
+  it("shows a done comment as a neutral report, not proof of completion", () => {
+    const html = panel({
+      ticketPatch: { state: "blocked" },
+      comments: [comment({ type: "done", author: "agent", text: "Verification failed" })],
+    });
+    expect(html).toContain('data-comment-type="done"');
+    expect(html).toContain("Agent report");
+    expect(html).toContain("Verification failed");
+    expect(html).not.toContain("border-success-line bg-success-soft text-success-ink");
+  });
+
   it("shows the inherited harness and only shows a pull request when one exists", () => {
     const html = panel({ effectiveHarness: "codex" });
     expect(html).toContain('data-ticket-harness="codex"');
