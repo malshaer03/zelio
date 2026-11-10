@@ -67,6 +67,7 @@ interface RpcRecord {
   id?: string | number;
   type?: string;
   success?: boolean;
+  data?: { disposition?: string };
   assistantMessageEvent?: { type?: string; delta?: string };
   toolCallId?: string;
   toolName?: string;
@@ -74,7 +75,7 @@ interface RpcRecord {
   partialResult?: unknown;
   result?: unknown;
   isError?: boolean;
-  message?: { usage?: unknown };
+  message?: { usage?: unknown; role?: string; stopReason?: string };
 }
 
 /**
@@ -198,10 +199,11 @@ export class PiRpcRuntime implements AgentRuntime {
     let timedOut = false;
     let aborted = false;
     let turnSettled = false;
+    let turnCanContinue = false;
     let nextMessageId = 1;
     const pendingMessages = new Map<
       string,
-      { resolve: (accepted: boolean) => void; timer: NodeJS.Timeout }
+      { resolve: (accepted: boolean) => void; timer: NodeJS.Timeout; command: "steer" | "prompt" }
     >();
 
     const settleMessages = (accepted: boolean) => {
@@ -267,6 +269,28 @@ export class PiRpcRuntime implements AgentRuntime {
       // event that matters, not EPIPE on a dead pipe.
     });
 
+    const sendMessage = (kind: "steer" | "prompt", message: string): Promise<boolean> => {
+      const id = `${kind}-${nextMessageId++}`;
+      return new Promise<boolean>((resolve) => {
+        const rejectMessage = () => {
+          const pending = pendingMessages.get(id);
+          if (!pending) return;
+          pendingMessages.delete(id);
+          clearTimeout(pending.timer);
+          pending.resolve(false);
+        };
+        const messageTimer = setTimeout(rejectMessage, this.messageTimeoutMs);
+        pendingMessages.set(id, { resolve, timer: messageTimer, command: kind });
+        try {
+          child.stdin.write(JSON.stringify({ id, type: kind, message }) + "\n", (error) => {
+            if (error) rejectMessage();
+          });
+        } catch {
+          rejectMessage();
+        }
+      });
+    };
+
     // LF only: `readline` also splits U+2028/U+2029, which are legal in JSON.
     let buffer = "";
     child.stdout.setEncoding("utf8");
@@ -289,7 +313,11 @@ export class PiRpcRuntime implements AgentRuntime {
           const pending = pendingMessages.get(record.id)!;
           pendingMessages.delete(record.id);
           clearTimeout(pending.timer);
-          pending.resolve(record.type === "response" && record.success === true);
+          pending.resolve(
+            record.type === "response" &&
+              record.success === true &&
+              (pending.command !== "prompt" || record.data?.disposition !== "handled"),
+          );
           continue;
         }
 
@@ -315,6 +343,9 @@ export class PiRpcRuntime implements AgentRuntime {
         // The per-message usage is authoritative; `message_update` usage is
         // cumulative per response and must not be summed.
         if (record.type === "message_end") {
+          if (record.message?.role === "assistant") {
+            turnCanContinue = ["stop", "length"].includes(record.message.stopReason ?? "");
+          }
           const usage = readUsage(record.message?.usage);
           if (usage) push({ type: "usage", ...usage });
         }
@@ -334,7 +365,21 @@ export class PiRpcRuntime implements AgentRuntime {
           turnSettled = true;
           settleMessages(false);
           push({ type: "settled" });
-          child.stdin.end();
+          const continuation =
+            !finished && !aborted && !timedOut && turnCanContinue && !options.readOnly
+              ? options.continuationPrompt?.()
+              : undefined;
+          if (continuation?.trim() && !finished && !aborted && !timedOut) {
+            turnSettled = false;
+            turnCanContinue = false;
+            void sendMessage("prompt", continuation).then((accepted) => {
+              if (!accepted && !child.stdin.destroyed && !child.stdin.writableEnded) {
+                child.stdin.end();
+              }
+            });
+          } else if (!child.stdin.destroyed && !child.stdin.writableEnded) {
+            child.stdin.end();
+          }
         }
       }
     });
@@ -399,33 +444,7 @@ export class PiRpcRuntime implements AgentRuntime {
         ) {
           return Promise.resolve(false);
         }
-        const id = `mention-${nextMessageId++}`;
-        return new Promise<boolean>((resolve) => {
-          const timer = setTimeout(() => {
-            pendingMessages.delete(id);
-            resolve(false);
-          }, this.messageTimeoutMs);
-          pendingMessages.set(id, { resolve, timer });
-          try {
-            child.stdin.write(
-              JSON.stringify({ id, type: "steer", message: text }) + "\n",
-              (error) => {
-                if (!error) return;
-                const pending = pendingMessages.get(id);
-                if (!pending) return;
-                pendingMessages.delete(id);
-                clearTimeout(pending.timer);
-                pending.resolve(false);
-              },
-            );
-          } catch {
-            const pending = pendingMessages.get(id);
-            if (!pending) return;
-            pendingMessages.delete(id);
-            clearTimeout(pending.timer);
-            pending.resolve(false);
-          }
-        });
+        return sendMessage("steer", text);
       },
     };
   }

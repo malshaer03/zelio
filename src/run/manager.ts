@@ -106,6 +106,7 @@ interface ActiveRun {
   startHead: string | null;
   cancelled: boolean;
   settled: boolean;
+  continuations: number;
   emittedCommits: Set<string>;
   emittedPrUrl: string | null;
   factsPoll?: Promise<void>;
@@ -153,6 +154,13 @@ const tail = (value: string): string =>
  * ticket falls back to the ordinary attempt budget and then to the person.
  */
 export const MAX_RESUMES = 3;
+
+/** Idle developer turns may continue, but never beyond the attempt's deadline or this cap. */
+export const MAX_TURN_CONTINUATIONS = 2;
+
+const CONTINUATION_PROMPT = `Your last turn ended without an accepted ticket status. This is the same run, session, worktree, and branch. Continue the original ticket and its acceptance criteria from the work already done; do not restart inspection or repeat passing checks on unchanged code.
+
+A summary, partial commit, or pull request is not completion. Finish the remaining implementation and required verification, then record the required evidence and explicitly report status. Do not stop because work remains or ask to split the ticket; the planner owns decomposition. Report Blocked only for a concrete obstacle preventing further safe progress that requires an external resource, human decision, or resolution of a safety/explicit-constraint conflict. Name that obstacle and the specific unblock condition. Never claim Review for incomplete or unverified acceptance.`;
 
 /**
  * How many times one ticket may be tried, and when the board stops trying.
@@ -550,6 +558,11 @@ export class RunManager {
         readOnly: !profile.touchesRepo,
         systemPrompt,
         shellGuard: resolvedJob.profile === "developer",
+        ...(resolvedJob.profile === "developer" &&
+        stage === "in_progress" &&
+        !resolvedJob.outsideStage
+          ? { continuationPrompt: () => this.continuationPrompt(ticket.id, record.id) }
+          : {}),
         // The session lives beside the board's database, never in the person's
         // home directory: a board is one repo, and its conversations go with it.
         sessionId: record.session_id ?? (seedId ? record.id : undefined),
@@ -579,6 +592,7 @@ export class RunManager {
       startHead: worktreeHead(worktree.path),
       cancelled: false,
       settled: false,
+      continuations: 0,
       emittedCommits: new Set(),
       emittedPrUrl: null,
       output: [],
@@ -593,6 +607,26 @@ export class RunManager {
     this.onStatus(status);
     void this.execute(ticket.id, worktree, record.id, active);
     return status;
+  }
+
+  private continuationPrompt(ticketId: string, runId: string): string | undefined {
+    const active = this.active.get(ticketId);
+    if (
+      !active ||
+      active.status.runId !== runId ||
+      active.cancelled ||
+      active.settled ||
+      active.continuations >= MAX_TURN_CONTINUATIONS ||
+      this.db.getTicket(ticketId)?.state !== "in_progress"
+    )
+      return undefined;
+
+    active.continuations += 1;
+    this.update(ticketId, active, {
+      label: `Continuing (${active.continuations}/${MAX_TURN_CONTINUATIONS})`,
+      tool: null,
+    });
+    return CONTINUATION_PROMPT;
   }
 
   cancel(ticketId: string): boolean {
@@ -1228,7 +1262,7 @@ export class RunManager {
 
     const reason = `the agent ended ${attempt} ${attempt === 1 ? "time" : "times"} without reporting a status`;
     const unblock =
-      "The ticket worktree is preserved with any work and commits already there. Inspect the latest run's finish reporting and trace, then resume the ticket; split the scope only if that evidence shows it is too large.";
+      "The ticket worktree is preserved with any work and commits already there. Inspect the latest run's finish reporting and trace to diagnose the execution failure, then resume the ticket and continue its original acceptance criteria. Missing status does not establish a scope problem.";
 
     this.db.addComment({
       ticket_id: ticketId,

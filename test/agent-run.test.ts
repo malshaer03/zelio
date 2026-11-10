@@ -1142,12 +1142,15 @@ describe("retrying a stall", () => {
     expect(blocked?.blocker_unblock).toContain("worktree is preserved");
     expect(blocked?.blocker_unblock).toContain("run's finish reporting and trace");
     expect(blocked?.blocker_unblock).toContain("resume the ticket");
+    expect(blocked?.blocker_unblock).toContain("continue its original acceptance criteria");
+    expect(blocked?.blocker_unblock).not.toMatch(/split|too large/);
 
     const comments = db.listComments(ticket.id);
     expect(comments.some((comment) => comment.text.includes("Attempt 1 of 2"))).toBe(true);
     const blocker = comments.find((comment) => comment.type === "blocker");
     expect(blocker?.author).toBe("zelio");
     expect(blocker?.blocker_kind).toBe("decision");
+    expect(blocker?.text).not.toMatch(/split|too large/);
   });
 
   it("stops retrying when the board itself looks unhealthy", async () => {

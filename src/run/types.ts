@@ -53,6 +53,8 @@ export interface AgentSpawnOptions {
   systemPrompt?: string;
   /** Load the developer shell guard extension for this run. */
   shellGuard?: boolean;
+  /** After a normal idle turn, return a prompt to continue in the same process/session. */
+  continuationPrompt?: () => string | undefined;
   /**
    * The harness session to open. Passing the id a killed run used is what
    * turns a restart into a continuation instead of a fresh briefing.

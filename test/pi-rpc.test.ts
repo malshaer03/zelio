@@ -1,9 +1,17 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PiRpcRuntime } from "../src/run/pi-rpc.js";
 
 const fixture = join(process.cwd(), "test/fixtures/steer-harness.mjs");
+const continuationFixture = join(process.cwd(), "test/fixtures/continuation-harness.mjs");
+const made: string[] = [];
+
+afterEach(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 function runtime(mode = "accept", messageTimeoutMs = 100): PiRpcRuntime {
   return new PiRpcRuntime({
@@ -18,6 +26,132 @@ async function untilSettled(run: ReturnType<PiRpcRuntime["spawn"]>): Promise<voi
     if (event.type === "settled") return;
   }
 }
+
+function setup(mode = "repeat", timeoutMs = 2_000) {
+  const dir = mkdtempSync(join(tmpdir(), "zelio-pi-continuation-"));
+  made.push(dir);
+  const capture = join(dir, "prompts.jsonl");
+  const pi = new PiRpcRuntime({
+    command: continuationFixture,
+    timeoutMs,
+    messageTimeoutMs: 100,
+  });
+  const env = { PI_CONTINUATION_MODE: mode, PI_CONTINUATION_CAPTURE: capture };
+  return {
+    pi,
+    env,
+    prompts: () =>
+      readFileSync(capture, "utf8")
+        .trim()
+        .split("\n")
+        .map(
+          (line) =>
+            JSON.parse(line) as { pid: number; id: string; message: string; argv: string[] },
+        ),
+  };
+}
+
+describe("Pi RPC turn continuation", () => {
+  it("continues acknowledged prompts in the same process and session until the caller stops", async () => {
+    const { pi, env, prompts } = setup();
+    let continuations = 0;
+    const run = pi.spawn(process.cwd(), "original ticket", {
+      env,
+      sessionId: "same-ticket-session",
+      continuationPrompt: () => (++continuations <= 2 ? "finish the original ticket" : undefined),
+    });
+    const events = [];
+    for await (const event of run.events) events.push(event);
+
+    expect(prompts().map((prompt) => prompt.message)).toEqual([
+      "original ticket",
+      "finish the original ticket",
+      "finish the original ticket",
+    ]);
+    expect(new Set(prompts().map((prompt) => prompt.pid)).size).toBe(1);
+    expect(prompts().every((prompt) => prompt.argv.includes("same-ticket-session"))).toBe(true);
+    expect(new Set(prompts().map((prompt) => prompt.id)).size).toBe(3);
+    expect(events.filter((event) => event.type === "settled")).toHaveLength(3);
+    expect(events.at(-1)).toEqual({ type: "exit", code: 0, stderr: "", timedOut: false });
+  });
+
+  it.each(["reject", "unacknowledged", "handled"])(
+    "closes instead of hanging or resending when a continuation is %s",
+    async (mode) => {
+      const { pi, env, prompts } = setup(mode);
+      const continuationPrompt = vi.fn(() => "continue");
+      const run = pi.spawn(process.cwd(), "ticket", { env, continuationPrompt });
+      const events = [];
+      for await (const event of run.events) events.push(event);
+      expect(continuationPrompt).toHaveBeenCalledTimes(1);
+      expect(prompts()).toHaveLength(2);
+      expect(events.at(-1)).toEqual({ type: "exit", code: 0, stderr: "", timedOut: false });
+    },
+  );
+
+  it.each(["provider-error", "aborted", "crash"])(
+    "does not continue a turn that ends with %s",
+    async (mode) => {
+      const { pi, env, prompts } = setup(mode);
+      const continuationPrompt = vi.fn(() => "continue");
+      const run = pi.spawn(process.cwd(), "ticket", { env, continuationPrompt });
+      for await (const event of run.events) {
+        if (event.type === "exit") expect(event.timedOut).toBe(false);
+      }
+      expect(continuationPrompt).not.toHaveBeenCalled();
+      expect(prompts()).toHaveLength(1);
+    },
+  );
+
+  it("does not continue read-only runs", async () => {
+    const { pi, env, prompts } = setup();
+    const continuationPrompt = vi.fn(() => "continue");
+    const run = pi.spawn(process.cwd(), "review", { env, readOnly: true, continuationPrompt });
+    for await (const event of run.events) {
+      if (event.type === "exit") expect(event.timedOut).toBe(false);
+    }
+    expect(continuationPrompt).not.toHaveBeenCalled();
+    expect(prompts()).toHaveLength(1);
+  });
+
+  it("does not continue after cancellation", async () => {
+    const { pi, env, prompts } = setup("hold-first");
+    const continuationPrompt = vi.fn(() => "continue");
+    const run = pi.spawn(process.cwd(), "ticket", { env, continuationPrompt });
+    for await (const event of run.events) {
+      if (event.type === "text") run.abort();
+    }
+    expect(run.aborted).toBe(true);
+    expect(continuationPrompt).not.toHaveBeenCalled();
+    expect(prompts()).toHaveLength(1);
+  });
+
+  it("honors cancellation while deciding whether to continue", async () => {
+    const { pi, env, prompts } = setup();
+    const run = pi.spawn(process.cwd(), "ticket", {
+      env,
+      continuationPrompt: () => {
+        run.abort();
+        return "must not be submitted";
+      },
+    });
+    for await (const event of run.events) {
+      if (event.type === "exit") expect(event.timedOut).toBe(false);
+    }
+    expect(run.aborted).toBe(true);
+    expect(prompts()).toHaveLength(1);
+  });
+
+  it("keeps the original deadline instead of extending it for idle turns", async () => {
+    const { pi, env } = setup("hold-continuation", 2_000);
+    const continuationPrompt = vi.fn(() => "continue");
+    const run = pi.spawn(process.cwd(), "ticket", { env, continuationPrompt });
+    const events = [];
+    for await (const event of run.events) events.push(event);
+    expect(continuationPrompt).toHaveBeenCalledTimes(1);
+    expect(events.at(-1)).toMatchObject({ type: "exit", timedOut: true });
+  });
+});
 
 describe("Pi RPC steering", () => {
   it("returns true only after pi acknowledges a steer in the active process", async () => {
