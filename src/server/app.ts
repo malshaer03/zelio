@@ -754,7 +754,9 @@ export function createApp({
     }
 
     if (runs.isRunning(ticket.id)) {
-      note(`@${name} is already working on this ticket; the mention is saved as a comment.`);
+      note(
+        `@${name} is already working on this ticket. Your comment was saved but was not delivered to the active run; mention @${name} again after it finishes.`,
+      );
       return;
     }
     if (runs.runningCount() >= maxConcurrentRuns()) {

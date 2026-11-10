@@ -215,6 +215,40 @@ describe("comments from the person", () => {
     }
   });
 
+  it("gives a blocked developer the unblock instruction and the original acceptance", async () => {
+    const root = gitRepo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const { calls, runtime } = recordingRuntime();
+    const app = createApp({ db, token, port: PORT, repoRoot: root, runtime, mergePollMs: 0 });
+
+    try {
+      const ticket = seed(db);
+      db.transition(ticket.id, "queued", { profile: "developer" });
+      await ensureWorktree(root, ticket.id);
+      db.transition(ticket.id, "in_progress");
+      db.transition(ticket.id, "blocked");
+
+      const response = await request(app, `/api/tickets/${ticket.id}/comments`, token, {
+        text: "@developer use the existing helper and continue the ticket",
+      });
+
+      expect(response.status).toBe(201);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.prompt).toContain("use the existing helper and continue the ticket");
+      expect(calls[0]?.prompt).toContain("finish the original ticket and its acceptance criteria");
+      expect(calls[0]?.options?.systemPrompt).toContain("acknowledge their instruction");
+      expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+      await vi.waitFor(() => expect(db.getTicket(ticket.id)?.state).toBe("blocked"), {
+        timeout: 15_000,
+        interval: 10,
+      });
+    } finally {
+      db.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("gives the reviewer a pull request only a done comment names", async () => {
     const root = gitRepo();
     const db = new ZelioDb(":memory:");
