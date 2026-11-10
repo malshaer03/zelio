@@ -570,7 +570,6 @@ function parseChecks(value: unknown): StageWorkflow["checks"] {
   try {
     const parsed = normaliseWorkflow({
       checks: JSON.parse(value),
-      allowTicketChecks: true,
       notes: "",
       askFirst: [],
     });
@@ -585,7 +584,6 @@ function parseAskFirst(value: unknown): string[] {
   try {
     const parsed = normaliseWorkflow({
       checks: [],
-      allowTicketChecks: true,
       notes: "",
       askFirst: JSON.parse(value),
     });
@@ -1738,7 +1736,6 @@ export class ZelioDb {
     const checks = parseChecks(row.checks);
     return {
       checks,
-      allowTicketChecks: Number(row.allow_ticket_checks) !== 0,
       notes: row.notes === null ? "" : String(row.notes),
       askFirst: parseAskFirst(row.ask_first),
     };
@@ -1760,7 +1757,6 @@ export class ZelioDb {
            (stage, checks, allow_ticket_checks, notes, ask_first, updated_at)
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(stage) DO UPDATE SET checks = excluded.checks,
-           allow_ticket_checks = excluded.allow_ticket_checks,
            notes = excluded.notes,
            ask_first = excluded.ask_first,
            updated_at = excluded.updated_at`,
@@ -1768,7 +1764,7 @@ export class ZelioDb {
       .run(
         stage,
         JSON.stringify(workflow.checks),
-        workflow.allowTicketChecks ? 1 : 0,
+        1,
         workflow.notes,
         JSON.stringify(workflow.askFirst),
         new Date().toISOString(),

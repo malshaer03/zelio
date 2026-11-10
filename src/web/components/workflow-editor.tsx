@@ -56,7 +56,6 @@ export function WorkflowEditor({
   const label = WORKFLOW_STAGES[stage];
   const [draft, setDraft] = useState<StageWorkflow>(() => ({
     checks: workflow.checks.map((item) => ({ ...item })),
-    allowTicketChecks: workflow.allowTicketChecks,
     notes: workflow.notes,
     askFirst: [...workflow.askFirst],
   }));
@@ -172,7 +171,7 @@ export function WorkflowEditor({
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
             <p className="text-[12.5px] leading-relaxed text-ink-soft">
               {runsChecks
-                ? "The ticket still comes from the card. This is where the rules you would otherwise repeat go: which checks count, how you like the work done, and when the agent should stop and ask."
+                ? "The ticket defines the task. Add optional extra checks here, along with how you like the work done and when the agent should stop and ask."
                 : "The reviewer still reads the ticket and its pull request. This is where the review habits go: what counts as a bug worth reporting, what to leave alone, and what to ask instead of guessing."}
             </p>
 
@@ -180,9 +179,11 @@ export function WorkflowEditor({
               <section>
                 <div className="flex items-baseline justify-between gap-3">
                   <h3 className="text-[11px] font-bold tracking-[0.08em] text-ink uppercase">
-                    Checks
+                    Additional checks
                   </h3>
-                  <span className="text-[11px] text-ink-faint">These count as done.</span>
+                  <span className="text-[11px] text-ink-faint">
+                    Optional extras, such as security scans or external checks.
+                  </span>
                 </div>
 
                 <div className="mt-2 space-y-2">
@@ -252,24 +253,6 @@ export function WorkflowEditor({
                     {draft.checks.length} of {WORKFLOW_LIMITS.checks}
                   </span>
                 </div>
-
-                <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-lg border border-line bg-canvas px-3 py-2.5">
-                  <input
-                    type="checkbox"
-                    checked={draft.allowTicketChecks}
-                    onChange={(event) => patch({ allowTicketChecks: event.target.checked })}
-                    className="mt-0.5 size-4 accent-brand"
-                  />
-                  <span className="min-w-0">
-                    <span className="block text-[12.5px] font-medium text-ink">
-                      Also run checks named on the ticket
-                    </span>
-                    <span className="mt-0.5 block text-[11.5px] leading-snug text-ink-faint">
-                      Turn this off to make the list the only checks. A ticket that asks for another
-                      check gets it skipped, with a note in Activity.
-                    </span>
-                  </span>
-                </label>
               </section>
             )}
 

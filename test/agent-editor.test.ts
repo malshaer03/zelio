@@ -12,7 +12,6 @@ import type { createApi } from "../src/web/lib/api.js";
 
 const workflow = (): StageWorkflow => ({
   checks: [{ label: "unit", command: "pnpm exec vitest run" }],
-  allowTicketChecks: false,
   notes: "Small commits.",
   askFirst: [],
 });
