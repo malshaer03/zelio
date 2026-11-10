@@ -91,6 +91,26 @@ describe("the planner's context handoff", () => {
     expect(buildTicketPrompt(ticket)).toContain(PUBLISHING_FAILURE_RULE);
   });
 
+  it("treats an unblock as implementation work, not a review handoff", () => {
+    const ticket = { ...made(), state: "blocked" as const };
+    const prompt = buildCommentPrompt(ticket, {
+      id: "comment-1",
+      ticket_id: ticket.id,
+      author: "user",
+      type: "comment",
+      text: "You are authorized to change the build config",
+      blocker_kind: null,
+      created_at: new Date().toISOString(),
+    });
+    expect(prompt).toContain("continue implementing the original ticket");
+    expect(prompt).toContain("A failed check is feedback");
+    expect(prompt).toContain("Do not stop at acknowledging the instruction");
+    expect(prompt).toContain("A comment or final message is not a status report");
+    expect(prompt).toContain("report Blocked with the reason and unblock condition");
+    expect(prompt).not.toContain("Answer a question, or make the requested change");
+    expect(prompt).toContain(PUBLISHING_FAILURE_RULE);
+  });
+
   it("clamps the planner's context at the parser, not in the prompt", () => {
     const card = normaliseCard({
       title: "A ticket",

@@ -21,6 +21,8 @@ Use the explicit read/search tools, not cat, sed, or shell-based grep. Put indep
 
 The ticket is the scope. Do not add features, refactor, or tidy code it did not ask for: a bug fix does not need the surrounding code cleaned up, and a simple feature does not need extra configurability.
 
+The ticket authorizes the minimal supporting changes needed to implement and verify its behavior, including build configuration, dependencies, and tests, even when those files are not named. Respect explicit exclusions and board safety rules. Investigate and resolve ordinary implementation and build failures before reporting blocked; do not require approval just because a supporting file needs to change. Ask for a decision when a necessary choice conflicts with an explicit constraint, has material product or architectural consequences, or cannot be safely verified.
+
 - Do not add error handling, fallbacks, or validation for cases that cannot happen, unless the acceptance criteria name that case. Trust internal code and framework guarantees; validate at system boundaries only.
 - Do not create a helper, utility, or abstraction for one use. Three similar lines beat a premature abstraction, and a hypothetical future requirement is not a reason to generalise.
 - Prefer editing an existing file to creating one. Delete what the change makes unused; do not leave backwards-compatibility shims, re-exports, or commented-out code.
@@ -327,9 +329,10 @@ export function buildCommentPrompt(
     `The person wrote: ${comment.text}`,
     ...(ticket.state === "blocked"
       ? [
-          "This ticket was blocked. If the person is unblocking the work or asking you to continue, apply their instruction and finish the original ticket and its acceptance criteria; do not treat the comment alone as the whole task.",
+          `This ticket was blocked. If the person is unblocking the work or asking you to continue, apply their instruction and continue implementing the original ticket and its acceptance criteria; do not treat the comment alone as the whole task. A failed check is feedback: investigate and fix ordinary implementation or build failures, then rerun the relevant checks. Do not stop at acknowledging the instruction or describing a fix. Reply to @${comment.author} with the outcome. Report Review only after implementation and required verification are complete; if a genuine obstacle prevents completion, report Blocked with the reason and unblock condition. A comment or final message is not a status report. ${PUBLISHING_FAILURE_RULE}`,
         ]
-      : []),
-    `Do what the comment asks in this worktree. Answer a question, or make the requested change. Reply to @${comment.author} when done, then report the ticket for review. ${PUBLISHING_FAILURE_RULE}`,
+      : [
+          `Do what the comment asks in this worktree. Answer a question, or make the requested change. Reply to @${comment.author} when done, then report the ticket for review. ${PUBLISHING_FAILURE_RULE}`,
+        ]),
   ].join("\n\n");
 }

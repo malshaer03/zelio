@@ -89,6 +89,16 @@ describe("developer runtime support", () => {
     expect(DEVELOPER_TOOLS).toEqual(["read", "bash", "edit", "write", "grep", "find", "ls"]);
   });
 
+  it("authorizes necessary supporting changes without weakening ticket boundaries", () => {
+    expect(CODING_AGENT_PROMPT).toContain(
+      "minimal supporting changes needed to implement and verify",
+    );
+    expect(CODING_AGENT_PROMPT).toContain("build configuration, dependencies, and tests");
+    expect(CODING_AGENT_PROMPT).toContain("Respect explicit exclusions and board safety rules");
+    expect(CODING_AGENT_PROMPT).toContain("resolve ordinary implementation and build failures");
+    expect(CODING_AGENT_PROMPT).toContain("has material product or architectural consequences");
+  });
+
   it("ties completion claims to observed checks, publishing results, and an explicit status POST", () => {
     expect(CODING_AGENT_PROMPT).toContain(
       "A local commit proves only that the commit exists locally, not that a push or pull request exists",
