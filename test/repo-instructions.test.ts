@@ -73,7 +73,6 @@ describe("the repository's rules reach the run first", () => {
   const workflow = normaliseWorkflow({
     checks: [{ label: "check", command: "pnpm check" }],
     notes: "board preference",
-    allowTicketChecks: false,
   });
   if (!workflow.ok) throw new Error("fixture workflow must be valid");
 

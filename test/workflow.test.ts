@@ -72,7 +72,6 @@ const sample = (over: Partial<StageWorkflow> = {}): StageWorkflow => ({
     { label: "unit", command: "pnpm exec vitest run" },
     { label: "types", command: "pnpm typecheck" },
   ],
-  allowTicketChecks: false,
   notes: "Small conventional commits. Do not touch the lockfile.",
   askFirst: ["A check fails twice.", "A new dependency is needed."],
   ...over,
@@ -98,10 +97,9 @@ function request(
 }
 
 describe("reading a workflow", () => {
-  it("normalises text and keeps the strict-check choice", () => {
+  it("normalises workflow text and additional checks", () => {
     const parsed = normaliseWorkflow({
       checks: [{ label: " unit ", command: " pnpm exec vitest run " }],
-      allowTicketChecks: false,
       notes: "  keep it small  ",
       askFirst: [" A check fails twice. ", ""],
     });
@@ -110,11 +108,27 @@ describe("reading a workflow", () => {
       ok: true,
       workflow: {
         checks: [{ label: "unit", command: "pnpm exec vitest run" }],
-        allowTicketChecks: false,
         notes: "keep it small",
         askFirst: ["A check fails twice."],
       },
     });
+  });
+
+  it("ignores legacy false allowlist values; empty checks mean no extras", () => {
+    const parsed = normaliseWorkflow({
+      checks: [],
+      allowTicketChecks: false,
+      notes: "",
+      askFirst: [],
+    });
+    expect(parsed).toEqual({ ok: true, workflow: emptyWorkflow() });
+    expect(renderWorkflowBrief(emptyWorkflow())).toBe("");
+    expect(
+      renderWorkflowSection("in_progress", {
+        ...emptyWorkflow(),
+        notes: "A note keeps this workflow present.",
+      }),
+    ).not.toContain("Run only the checks");
   });
 
   it("refuses a check with no command", () => {
@@ -157,7 +171,7 @@ describe("the reviewer's own standing instructions", () => {
     expect(section).toContain("The person's Review workflow");
     expect(section).toContain("### How I review");
     expect(section).toContain("Only report a bug, never a nitpick.");
-    expect(section).not.toContain("Checks that count as done");
+    expect(section).not.toContain("Additional checks");
     expect(section).toContain("Do not run the checks or the test suite.");
     expect(section).toContain("Never approve, never request changes, never merge.");
   });
@@ -179,7 +193,6 @@ describe("the reviewer's own standing instructions", () => {
     const saved = await request(app, "/api/workflows/review", token, "PUT", {
       workflow: {
         checks: [],
-        allowTicketChecks: false,
         notes: "Only report a bug, never a nitpick. A clean review goes to @user.",
         askFirst: [],
       },
@@ -201,7 +214,7 @@ describe("the reviewer's own standing instructions", () => {
     expect(prompt.startsWith(REVIEW_AGENT_PROMPT)).toBe(true);
     expect(prompt).toContain("Only report a bug, never a nitpick.");
     expect(prompt).toContain("### How I review");
-    expect(prompt).not.toContain("Checks that count as done");
+    expect(prompt).not.toContain("Additional checks");
 
     const run = db.latestAgentRun(ticket.id);
     expect(run?.workflow_stage).toBe("review");
@@ -222,7 +235,9 @@ describe("the workflow's run prompt", () => {
     expect(prompt).toContain("unit: `pnpm exec vitest run`");
     expect(prompt).toContain("Small conventional commits.");
     expect(prompt).toContain("A check fails twice.");
-    expect(prompt).toContain("Skipped");
+    expect(prompt).toContain("Additional checks");
+    expect(prompt).toContain("optional additions");
+    expect(prompt).not.toContain("Skipped");
     expect(prompt).toContain("Never merge.");
     expect(prompt).toContain(PUBLISHING_FAILURE_RULE);
     // The last word is the board's, not the person's: a workflow cannot edit
@@ -232,11 +247,11 @@ describe("the workflow's run prompt", () => {
     );
   });
 
-  it("tells the planner which checks acceptance may use", () => {
+  it("tells the planner additional checks do not limit acceptance", () => {
     const brief = renderWorkflowBrief(sample());
     expect(brief).toContain("unit: `pnpm exec vitest run`");
-    expect(brief).toContain("Acceptance must use only these commands");
-    expect(brief).toContain('ticket-checks="not-allowed"');
+    expect(brief).toContain("Do not limit acceptance or verification to this list.");
+    expect(brief).not.toContain("ticket-checks");
   });
 
   it("reaches the planner's prompt", () => {
@@ -293,6 +308,7 @@ describe("the workflow API", () => {
       workflows: { in_progress: StageWorkflow };
     };
     expect(body.workflows.in_progress).toEqual(sample());
+    expect(JSON.stringify(body.workflows)).not.toContain("allowTicketChecks");
   });
 
   it("clears the row when every field is empty", async () => {
@@ -300,7 +316,7 @@ describe("the workflow API", () => {
     await request(app, "/api/workflows/in_progress", token, "PUT", { workflow: sample() });
 
     const cleared = await request(app, "/api/workflows/in_progress", token, "PUT", {
-      workflow: emptyWorkflow(),
+      workflow: { ...emptyWorkflow(), allowTicketChecks: false },
     });
     expect(cleared.status).toBe(200);
 
@@ -477,7 +493,6 @@ describe("the board's workflow entry point", () => {
         workflows: {
           review: {
             checks: [],
-            allowTicketChecks: false,
             notes: "Only report a bug, never a nitpick.",
             askFirst: [],
           },
@@ -493,6 +508,9 @@ describe("the board's workflow entry point", () => {
     expect(withReview).toContain("How I review");
     expect(withReview).toContain("Only report a bug, never a nitpick.");
     expect(withReview).toContain("Set up workflow");
+    expect(custom).toContain("Additional checks");
+    expect(custom).toContain("Optional extras, such as security scans or external checks.");
+    expect(custom).not.toContain("Also run checks named on the ticket");
     expect(blank).toContain("Board defaults");
   });
 
@@ -565,7 +583,6 @@ describe("the run status carries the workflow", () => {
           workflow: {
             stage: "in_progress",
             checks: [{ label: "unit", command: "pnpm exec vitest run" }],
-            allowTicketChecks: false,
           },
         },
       }),
@@ -574,7 +591,6 @@ describe("the run status carries the workflow", () => {
     expect(readRunStatus(event)?.workflow).toEqual({
       stage: "in_progress",
       checks: [{ label: "unit", command: "pnpm exec vitest run" }],
-      allowTicketChecks: false,
     });
   });
 });

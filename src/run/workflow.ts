@@ -43,8 +43,6 @@ export interface WorkflowCheck {
  */
 export interface StageWorkflow {
   checks: WorkflowCheck[];
-  /** Whether a check named by the ticket is also run. Off makes this list the allowlist. */
-  allowTicketChecks: boolean;
   /** How the person works: commit style, files to avoid, sequencing. */
   notes: string;
   /** Conditions that should stop the run and ask, one per line. */
@@ -55,7 +53,6 @@ export interface StageWorkflow {
 export interface WorkflowRunSummary {
   stage: WorkflowStage;
   checks: WorkflowCheck[];
-  allowTicketChecks: boolean;
 }
 
 export const WORKFLOW_LIMITS = {
@@ -69,7 +66,7 @@ export const WORKFLOW_LIMITS = {
 
 /** A fresh empty value, so a caller can edit one without touching another. */
 export function emptyWorkflow(): StageWorkflow {
-  return { checks: [], allowTicketChecks: true, notes: "", askFirst: [] };
+  return { checks: [], notes: "", askFirst: [] };
 }
 
 /**
@@ -78,10 +75,7 @@ export function emptyWorkflow(): StageWorkflow {
  */
 export function hasWorkflow(workflow: StageWorkflow): boolean {
   return (
-    workflow.checks.length > 0 ||
-    workflow.notes.trim().length > 0 ||
-    workflow.askFirst.length > 0 ||
-    !workflow.allowTicketChecks
+    workflow.checks.length > 0 || workflow.notes.trim().length > 0 || workflow.askFirst.length > 0
   );
 }
 
@@ -148,15 +142,10 @@ export function normaliseWorkflow(input: unknown): WorkflowResult {
     askFirst.push(text);
   }
 
-  if (body.allowTicketChecks !== undefined && typeof body.allowTicketChecks !== "boolean") {
-    return { ok: false, error: "allowTicketChecks must be true or false" };
-  }
-
   return {
     ok: true,
     workflow: {
       checks,
-      allowTicketChecks: body.allowTicketChecks !== false,
       notes,
       askFirst,
     },
@@ -168,7 +157,6 @@ export function workflowSummary(stage: WorkflowStage, workflow: StageWorkflow): 
   return {
     stage,
     checks: workflow.checks.map((check) => ({ ...check })),
-    allowTicketChecks: workflow.allowTicketChecks,
   };
 }
 
@@ -224,14 +212,15 @@ export function renderWorkflowSection(stage: WorkflowStage, workflow: StageWorkf
     const checks =
       workflow.checks.length > 0
         ? workflow.checks.map((check) => `- ${check.label}: \`${check.command}\``).join("\n")
-        : "- None configured.";
-    const checkRule = workflow.allowTicketChecks
-      ? "If the ticket names a check that is not in this list, run that too."
-      : [
-          "Run only the checks in this list. If the ticket names a check outside it, do not run it.",
-          'Post a `decision` comment that begins with "Skipped", names the check, and says it is not in this workflow. That comment is how the person sees the difference at review.',
-        ].join(" ");
-    parts.push("", "### Checks that count as done", "", checks, "", checkRule);
+        : "- None configured; no additional checks.";
+    parts.push(
+      "",
+      "### Additional checks",
+      "",
+      "Repository instructions define baseline verification; ticket acceptance defines task-specific verification. These workflow checks are optional additions and do not limit either.",
+      "",
+      checks,
+    );
   }
 
   if (workflow.notes.trim()) {
@@ -307,17 +296,12 @@ export function renderWorkflowBrief(workflow: StageWorkflow): string {
     workflow.checks.length > 0
       ? workflow.checks.map((check) => `- ${check.label}: \`${check.command}\``).join("\n")
       : "- None configured.";
-  const rule = workflow.allowTicketChecks
-    ? "You may include a check outside this list when the ticket needs it."
-    : "Acceptance must use only these commands. Do not ask for a check outside this list.";
-
   const parts = [
-    `<workflow stage="In Progress" ticket-checks="${workflow.allowTicketChecks ? "allowed" : "not-allowed"}">`,
-    "The person configured how developer runs work in this repo.",
+    '<workflow stage="In Progress">',
+    "The person configured optional additional checks for developer runs; these supplement repository baseline verification and task-specific ticket acceptance. Do not limit acceptance or verification to this list.",
     "",
-    "Checks that count as done:",
-    checks,
-    rule,
+    "Additional checks:",
+    checks.length > 0 ? checks : "- None configured; no extras.",
   ];
   if (workflow.notes.trim()) {
     const notes = workflow.notes.trim();

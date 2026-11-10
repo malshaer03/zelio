@@ -396,7 +396,6 @@ function readRunWorkflow(value: unknown): WorkflowRunSummary | undefined {
   return {
     stage: "in_progress",
     checks,
-    allowTicketChecks: body.allowTicketChecks !== false,
   };
 }
 

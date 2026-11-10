@@ -199,6 +199,37 @@ describe("ticket brief on the board route", () => {
     vi.unstubAllGlobals();
   });
 
+  it("reaches the optional additional-checks editor through App", async () => {
+    await act(async () => {
+      root.render(createElement(App));
+    });
+    await vi.waitFor(
+      () => expect(container.querySelector('[aria-label="Primary"]')).not.toBeNull(),
+      { timeout: 15_000 },
+    );
+    const clickText = (text: string) => {
+      const button = [...container.querySelectorAll("button")].find((item) =>
+        item.textContent?.includes(text),
+      );
+      if (!button) throw new Error(`No button containing ${text}`);
+      act(() => button.click());
+    };
+    act(() =>
+      container
+        .querySelector<HTMLButtonElement>('nav[aria-label="Primary"] button[aria-label="More"]')
+        ?.click(),
+    );
+    clickText("Workflows");
+    clickText("Set up workflow");
+
+    expect(document.querySelector('[data-workflow-editor="in_progress"]')).not.toBeNull();
+    expect(document.body.textContent).toContain("Additional checks");
+    expect(document.body.textContent).toContain(
+      "Optional extras, such as security scans or external checks.",
+    );
+    expect(document.body.textContent).not.toContain("Also run checks named on the ticket");
+  });
+
   it("shows snapshot PR, assignee, branch, run status, and cost through App", async () => {
     await act(async () => {
       root.render(createElement(App));

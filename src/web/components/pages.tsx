@@ -874,7 +874,7 @@ export function WorkflowsPage({
                   <div className="mt-5 rounded-xl border border-dashed border-line-strong bg-sunken px-4 py-5">
                     <p className="text-[12.5px] leading-relaxed text-ink-soft">
                       {runsChecks
-                        ? "No standing instructions yet. The agent follows the ticket and the board's own rules. Add the checks and habits you usually repeat, and the planner will draft acceptance that matches them."
+                        ? "No standing instructions yet. The agent follows repository instructions, ticket acceptance, and the board's own rules. Add optional checks and habits you usually repeat."
                         : "No review habits yet. The reviewer reads the diff and comments under the board's own rules. Say what counts as a bug worth reporting, and what to leave alone."}
                     </p>
                   </div>
@@ -883,7 +883,7 @@ export function WorkflowsPage({
                     {runsChecks && (
                       <div>
                         <p className="text-[10.5px] font-bold tracking-[0.08em] text-ink-faint uppercase">
-                          Checks
+                          Additional checks
                         </p>
                         {stageWorkflow.checks.length > 0 ? (
                           <ul className="mt-1.5 space-y-1">
@@ -905,9 +905,9 @@ export function WorkflowsPage({
                           <p className="mt-1 text-[12px] text-ink-faint">None configured.</p>
                         )}
                         <p className="mt-1.5 text-[11.5px] leading-snug text-ink-faint">
-                          {stageWorkflow.allowTicketChecks
-                            ? "A check named on the ticket is also run."
-                            : "These are the only checks; a ticket that asks for another gets a skipped-check note."}
+                          Optional extras, such as security scans or external checks. Baseline
+                          verification comes from repository instructions; task-specific
+                          verification comes from ticket acceptance.
                         </p>
                       </div>
                     )}
@@ -973,8 +973,8 @@ export function WorkflowsPage({
           <section className="rounded-2xl border border-line bg-surface p-5">
             <h2 className="text-[13px] font-semibold text-ink">When it applies</h2>
             <p className="mt-2 text-[12px] leading-relaxed text-ink-soft">
-              The planner reads it before drafting, so acceptance asks for the checks you actually
-              run. Each run snapshots the workflow, so editing it later does not rewrite what an
+              The planner reads it before drafting, but acceptance is not limited to configured
+              checks. Each run snapshots the workflow, so editing it later does not rewrite what an
               earlier run was told.
             </p>
           </section>

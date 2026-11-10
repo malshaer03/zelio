@@ -107,7 +107,7 @@ function packet(input: RetroInput): string {
     "Current notes:",
     input.workflow.notes.trim() || "(empty)",
     "",
-    "Checks that count as done:",
+    "Additional checks:",
     ...(input.workflow.checks.length > 0
       ? input.workflow.checks.map((check) => `- ${check.label}: ${check.command}`)
       : ["- none configured"]),

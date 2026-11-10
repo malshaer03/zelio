@@ -100,7 +100,6 @@ describe("workflow suggestions in the database", () => {
     const ticket = db.createTicket({ title: "Use the icon", likely_files: [] });
     db.setStageWorkflow("in_progress", {
       checks: [{ label: "unit", command: "pnpm test" }],
-      allowTicketChecks: false,
       notes: "Old notes.",
       askFirst: ["something only I can do"],
     });
@@ -128,7 +127,6 @@ describe("workflow suggestions in the database", () => {
     expect(applied?.workflow.notes).toBe("New notes.");
     // Guardrails are the person's, not the manager's.
     expect(applied?.workflow.checks).toEqual([{ label: "unit", command: "pnpm test" }]);
-    expect(applied?.workflow.allowTicketChecks).toBe(false);
     expect(applied?.workflow.askFirst).toEqual(["something only I can do"]);
     expect(db.listWorkflowSuggestions("in_progress")).toHaveLength(0);
 
