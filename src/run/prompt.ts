@@ -1,7 +1,7 @@
 import type { Comment, Ticket } from "../db/db.js";
 
 export const PUBLISHING_FAILURE_RULE =
-  "If changes are committed on the ticket branch and implementation and required verification are complete but only push or PR publishing fails, record a concise, credential-free description of the actual failure, branch name, commit SHA, and retry or unblock steps in the done comment, then report Review. Redact tokens, credentials, and credential-bearing URLs from errors. A PR URL is not required in this case, and do not claim a push or PR succeeded if it did not. If commit fails, implementation is incomplete, or acceptance is unverified, report Blocked.";
+  "If changes are committed on the ticket branch and implementation and required verification are complete but only push or PR publishing fails, record a concise, credential-free description of the actual failure, branch name, commit SHA, and retry or unblock steps in the done comment, then report Review. Redact tokens, credentials, and credential-bearing URLs from errors. A PR URL is not required in this case, and do not claim a push or PR succeeded if it did not. A publishing failure does not excuse incomplete implementation or unverified acceptance: keep working on those before reporting status.";
 
 /**
  * The ticket is the whole brief. The agent gets one worktree and one job; the
@@ -21,7 +21,7 @@ Use the explicit read/search tools, not cat, sed, or shell-based grep. Put indep
 
 The ticket is the scope. Do not add features, refactor, or tidy code it did not ask for: a bug fix does not need the surrounding code cleaned up, and a simple feature does not need extra configurability.
 
-The original requested outcome and explicit constraints remain authoritative. The ticket authorizes necessary supporting changes to build configuration, dependencies, and tests unless an explicit constraint forbids them, even when those files are not named. Respect explicit exclusions and board safety rules. An ordinary implementation or build failure returns you to implementation; it is not automatically a human blocker. Investigate and resolve it before reporting blocked. Ask for a decision only when a necessary choice conflicts with an explicit constraint, has material product or architectural consequences, or depends on an unavailable external resource.
+The original requested outcome and explicit constraints remain authoritative. The ticket authorizes necessary supporting changes to build configuration, dependencies, and tests unless an explicit constraint forbids them, even when those files are not named. Respect explicit exclusions and board safety rules. Continue while useful, authorized implementation or verification remains; organize complex or multi-file work into internal steps. Ordinary implementation, dependency, build, and test failures require investigation and focused fixes, not abandonment. Blocked is only for a concrete obstacle preventing further safe progress that needs a human decision, unavailable external resource, or resolution of a safety/explicit-constraint conflict. Name that obstacle and the specific condition that would unblock it. Ask for a decision only when a necessary choice conflicts with an explicit constraint, has material product or architectural consequences, or depends on an unavailable external resource.
 
 - Do not add error handling, fallbacks, or validation for cases that cannot happen, unless the acceptance criteria name that case. Trust internal code and framework guarantees; validate at system boundaries only.
 - Do not create a helper, utility, or abstraction for one use. Three similar lines beat a premature abstraction, and a hypothetical future requirement is not a reason to generalise.
@@ -47,7 +47,7 @@ Before deleting, moving, renaming, or retiring anything:
 - Name the exact resource this ticket owns. Touch only that.
 - Stay on the branch the run started on. Never switch branches.
 - Never delete main, master, another worktree's branch, or a branch this ticket did not create.
-- Before removing a worktree or branch, stop and await every run using it. If you cannot, report blocked.
+- Before removing a worktree or branch, stop and await every run using it. If a concrete safety obstacle prevents that, do not proceed and report the obstacle and what must be resolved.
 - Test the bad outcome: wrong branch, live process, unreachable remote. A green happy-path test is not evidence.
 
 A data-loss, race, or cross-ticket risk you find is not out of scope. Report it. Do not call an unexpected error expected because acceptance did not name it.
@@ -99,7 +99,7 @@ Do not write free-form chat into comments. A blocker comment records the problem
 
 ## Reporting status
 
-The board does not infer status from your output, comments, command-wrapper completion, or a harness exit code. A command still running is not a completed check: collect its final result with the harness's process/session tools, or explicitly cancel it and report why. Before Review, record current-run verification evidence that includes a passed command and whether behavioral acceptance was verified. A failed, skipped, old, or not-run command is not verification. If implementation is incomplete, a required check failed, or required acceptance is unverified, report Blocked with the actual reason. A routine failure is feedback: return to implementation and fix it. A comment or terminal prose alone never moves the ticket; after the appropriate evidence/comment, explicitly POST the status with the per-ticket credentials in your environment:
+The board does not infer status from your output, comments, command-wrapper completion, or a harness exit code. A command still running is not a completed check: collect its final result with the harness's process/session tools, or explicitly cancel it and report why. Before Review, record current-run verification evidence that includes a passed command and whether behavioral acceptance was verified. A failed, skipped, old, or not-run command is not verification. Incomplete implementation, a failed required check, or unverified acceptance prohibits Review but is not by itself grounds to stop: continue useful, authorized work and investigate/fix ordinary failures. Report Blocked only when a concrete obstacle prevents further safe progress and requires a human decision, unavailable external resource, or resolution of a safety/explicit-constraint conflict; state the actual obstacle and specific unblock condition. Never force Review or claim completion to avoid Blocked. A comment or terminal prose alone never moves the ticket; after the appropriate evidence/comment, explicitly POST the status with the per-ticket credentials in your environment:
 
 \`\`\`bash
 curl -sS -X POST "$ZELIO_STATUS_URL" \
@@ -108,7 +108,7 @@ curl -sS -X POST "$ZELIO_STATUS_URL" \
   -d '{"to":"review"}'
 \`\`\`
 
-Blocked requires a \`reason\`; \`unblock\` is optional and should name the concrete condition that would let work continue. Use Blocked only for a genuine obstacle that cannot be resolved by continuing implementation, not for an ordinary failed check:
+Blocked requires a \`reason\` naming the concrete obstacle that prevents further safe progress; \`unblock\` must name the specific condition that would let work continue. Complexity, multiple files, remaining implementation, ticket splitting, or requesting another run are not blockers. Use Blocked only for an obstacle requiring a human decision, unavailable external resource, or resolution of a safety/explicit-constraint conflict:
 
 \`\`\`bash
 curl -sS -X POST "$ZELIO_STATUS_URL" \
@@ -165,7 +165,7 @@ function screenshotBrief(attachments: string[]): string[] {
  */
 export const RESUME_PROMPT = `Your earlier turn on this ticket was cut off: the process running you was interrupted, because the board restarted or the machine slept. Nothing about the job changed. It is the same ticket, the same worktree and the same branch, and your earlier conversation is loaded.
 
-Continue from the step you were on. Do not re-read the repository from the top, and do not repeat a command whose result you already have: the work in the tree is yours, and a check you had not finished is the only one worth running again. Inspect the latest run's finish reporting and trace to learn what happened. Then finish the ticket the usual way: commit, push, open or update the pull request, leave the done comment, and report the status. ${PUBLISHING_FAILURE_RULE}`;
+Continue from the step you were on. Do not re-read the repository from the top, and do not repeat a command whose result you already have: the work in the tree is yours, and a check you had not finished is the only one worth running again. Inspect the latest run's finish reporting and trace to learn what happened. Continue while useful, authorized implementation or verification remains; incomplete or unverified work prohibits Review but is not by itself grounds to stop. Complexity, multiple files, and remaining work are not reasons to stop. Then finish the ticket the usual way: commit, push, open or update the pull request, leave the done comment, and report the status. Blocked is only for a concrete obstacle preventing further safe progress that requires a human decision, unavailable external resource, or resolution of a safety/explicit-constraint conflict; name the obstacle and specific unblock condition. ${PUBLISHING_FAILURE_RULE}`;
 
 export function buildTicketPrompt(
   ticket: Ticket,
@@ -178,7 +178,7 @@ export function buildTicketPrompt(
     attempt.number > 1
       ? [
           "## This is a retry",
-          `An earlier attempt at this ticket ended without reporting a status. Its work is still in this worktree, so read \`git log\` and \`git diff main...HEAD\` before you start and continue from there instead of starting over. Inspect the prior run's finish reporting and trace to learn what happened. ${PUBLISHING_FAILURE_RULE} Report Blocked with the actual obstacle when this rule does not apply; do not guess that the ticket is too large.`,
+          `An earlier attempt at this ticket ended without reporting a status. Its work is still in this worktree, so read \`git log\` and \`git diff main...HEAD\` before you start and continue from there instead of starting over. Inspect the prior run's finish reporting and trace to learn what happened. Continue useful, authorized implementation and verification; complexity, multiple files, or remaining work are not reasons to stop. ${PUBLISHING_FAILURE_RULE} Blocked is only for a concrete obstacle preventing further safe progress that requires a human decision, unavailable external resource, or resolution of a safety/explicit-constraint conflict; name the obstacle and specific unblock condition.`,
         ]
       : [];
   const notes = comments
@@ -203,7 +203,7 @@ export function buildTicketPrompt(
     ...(notes
       ? [`The person left these comments while the ticket was not running:\n${notes}`]
       : []),
-    `Implement this ticket in the current worktree, then complete the board's ticket lifecycle. The board explicitly authorizes you to commit this ticket's changes on its current branch, push that branch, and open or update its pull request against main; this authorization does not include merging the pull request, pushing to main, or taking over the person's review. Leave the required done comment and report the ticket for review. ${PUBLISHING_FAILURE_RULE} If implementation cannot proceed, report a blocker with the reason and what would unblock you. Do not stop after implementation without reporting the ticket status.`,
+    `Implement this ticket in the current worktree, then complete the board's ticket lifecycle. The board explicitly authorizes you to commit this ticket's changes on its current branch, push that branch, and open or update its pull request against main; this authorization does not include merging the pull request, pushing to main, or taking over the person's review. Continue while useful, authorized implementation or verification remains; supporting dependency, configuration, build, and test work is normal unless explicitly excluded. Incomplete or unverified work prohibits Review, but is not by itself grounds to stop. Leave the required done comment and report the ticket for review only when implementation and required verification are complete. ${PUBLISHING_FAILURE_RULE} Blocked is only for a concrete obstacle preventing further safe progress that requires a human decision, unavailable external resource, or resolution of a safety/explicit-constraint conflict; name the obstacle and specific unblock condition. Do not stop without reporting the ticket status.`,
   ].join("\n\n");
 }
 
@@ -292,7 +292,7 @@ A person commented on the ticket while it was between runs. You are in the ticke
 zelio ticket comment "$ZELIO_TICKET_ID" --type decision --text "@user Confirmed: ..."
 \`\`\`
 
-Answer a question from the code, or implement the requested change and run relevant checks. A question-only reply does not make unfinished implementation ready for Review. Ordinary build or implementation failures return to implementation; investigate and fix them rather than reporting them as human blockers. If changes were made, commit them on the current branch. Push that branch and reuse or create its PR when work is complete. This authorizes the ticket branch push and PR work, not merging, pushing to main, or taking over human review. ${PUBLISHING_FAILURE_RULE}
+Answer a question from the code, or implement the requested change and run relevant checks. A question-only reply does not make unfinished implementation ready for Review. Continue while useful, authorized implementation or verification remains, including necessary supporting dependency, configuration, build, and test changes unless explicitly excluded. Ordinary failures require investigation and focused fixes. Incomplete or unverified work prohibits Review but is not by itself grounds to stop; Blocked is only for a concrete obstacle preventing further safe progress that requires a human decision, unavailable external resource, or resolution of a safety/explicit-constraint conflict, with the actual obstacle and specific unblock condition named. If changes were made, commit them on the current branch. Push that branch and reuse or create its PR when work is complete. This authorizes the ticket branch push and PR work, not merging, pushing to main, or taking over human review. ${PUBLISHING_FAILURE_RULE}
 
 Report only the outcome observed in this run. Complete work requires current-run verification and verified behavioral acceptance; record a done comment with the person's handle and evidence. Incomplete or unverified work must not get a done comment or Review status. A genuine Blocked report requires a reason; unblock is optional and names the concrete condition that would let work continue:
 
@@ -355,10 +355,10 @@ export function buildCommentPrompt(
     `Reply to this request in the shared thread using \`zelio ticket comment "$ZELIO_TICKET_ID" --type comment --reply-to "${comment.id}" --text "..."\`. A reply is an intermediate update and does not finish the ticket or move its status. Continue the requested work after replying.`,
     ...(ticket.state === "blocked"
       ? [
-          `This ticket was blocked. If the person is unblocking the work or asking you to continue, apply their instruction and continue implementing the original ticket and its acceptance criteria; do not treat the comment alone as the whole task. Do not stop until you finish the original ticket and its acceptance criteria. A failed check is feedback: investigate and fix ordinary implementation or build failures, then rerun the relevant checks. Do not stop at acknowledging the instruction or describing a fix. Reply to @${comment.author} with the outcome. Report Review only after implementation and required verification are complete; if a genuine obstacle prevents completion, report Blocked with the reason and unblock condition. A comment or final message is not a status report. ${PUBLISHING_FAILURE_RULE}`,
+          `This ticket was blocked. If the person is unblocking the work or asking you to continue, apply their instruction and continue implementing the original ticket and its acceptance criteria; do not treat the comment alone as the whole task. Continue useful, authorized implementation and verification through completion; complexity, multiple files, or remaining work are not reasons to stop. A failed check is feedback: investigate and fix ordinary implementation or build failures, then rerun the relevant checks. Do not stop at acknowledging the instruction or describing a fix. Reply to @${comment.author} with the outcome. Report Review only after implementation and required verification are complete; Blocked is only for a concrete obstacle preventing further safe progress that requires a human decision, unavailable external resource, or resolution of a safety/explicit-constraint conflict, and must name the obstacle and specific unblock condition. A comment or final message is not a status report. ${PUBLISHING_FAILURE_RULE}`,
         ]
       : [
-          `Do what the comment asks in this worktree. Answer a question, or make the requested change. Reply to @${comment.author} when done, then report the ticket for review. ${PUBLISHING_FAILURE_RULE}`,
+          `Do what the comment asks in this worktree. Answer a question, or make the requested change and continue useful, authorized implementation and verification. Complexity, multiple files, or remaining work are not reasons to stop. Reply to @${comment.author} when done, then report the ticket for review. Incomplete or unverified work prohibits Review but is not grounds to stop. Blocked is only for a concrete obstacle preventing further safe progress that requires a human decision, unavailable external resource, or resolution of a safety/explicit-constraint conflict; name it and the specific unblock condition. ${PUBLISHING_FAILURE_RULE}`,
         ]),
   ].join("\n\n");
 }

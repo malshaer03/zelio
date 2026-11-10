@@ -78,10 +78,11 @@ number inflates. Three rules keep a run in minutes:
   test file is usually under ten, and the full suite is ~97s idle and several
   minutes when several runs share the machine. Past that budget, kill the command
   and report what you were checking rather than waiting for it.
-- **Never write a script whose job is to prove the acceptance.** A one-off
-  harness under `scripts/` is the sign the card is too big: report the ticket
-  blocked with the criterion you cannot check cheaply, and let the person split
-  it. Verification worth keeping belongs in `test/`, written as a test.
+- **Do not create disposable verification scripts.** Put durable verification
+  in `test/`. If a check cannot be run cheaply, report that limitation honestly;
+  do not treat ticket size, complexity, or remaining implementation as a reason
+  to stop or request a split. The planner owns sizing; the developer completes
+  the assigned ticket.
 - **Rerun the file, not the suite.** A failure is answered by reading it and
   running that one file again. Rerunning the whole suite to "see" costs minutes and
   tells you nothing the first run did not.

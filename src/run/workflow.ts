@@ -176,8 +176,9 @@ const DEVELOPER_RULES = [
   "- Report a status only by POSTing to `$ZELIO_STATUS_URL` with the ticket token. Never claim a status you did not send.",
   "- Work only in this ticket's worktree. Never touch another checkout, and never push to `main`.",
   `- Commit and push the ticket branch, open or update one pull request, then stop. Never merge. ${PUBLISHING_FAILURE_RULE}`,
-  "- Treat acceptance as the contract. Never replace a required behaviour with a weaker observable; if you cannot meet a criterion, report blocked instead of redefining it.",
-  "- Before a destructive change, stay on the ticket branch and touch only the resource this ticket owns. If a run may be using it, stop and await it; otherwise report blocked.",
+  "- Treat acceptance as the contract. Never replace a required behaviour with a weaker observable. Continue useful, authorized implementation and verification, including normal supporting dependency, configuration, build, and test work unless explicitly excluded. Incomplete or unverified work prohibits Review but is not by itself grounds to stop; investigate and fix ordinary failures.",
+  "- Blocked is only for a concrete obstacle preventing further safe progress that requires a human decision, unavailable external resource, or resolution of a safety/explicit-constraint conflict. Name the actual obstacle and specific unblock condition; complexity, multiple files, remaining work, ticket splitting, or requesting another run are not blockers.",
+  "- Before a destructive change, stay on the ticket branch and touch only the resource this ticket owns. If a run may be using it, stop and await it; report Blocked only if a concrete safety obstacle prevents safe progress and requires human resolution.",
 ];
 
 const REVIEWER_RULES = [
@@ -189,7 +190,7 @@ const REVIEWER_RULES = [
 
 const ASK_INTRO: Record<WorkflowStage, string> = {
   in_progress:
-    "Report the ticket blocked with a reason and an unblock condition, rather than guessing, when:",
+    "Ask for a human decision only when a concrete obstacle prevents further safe progress and needs a decision, unavailable external resource, or resolution of a safety/explicit-constraint conflict. Continue useful authorized work otherwise; do not stop merely because work is incomplete or complex:",
   review: "Say it in the review comment, as a question for the person, instead of guessing, when:",
 };
 

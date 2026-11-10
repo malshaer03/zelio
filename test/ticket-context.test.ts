@@ -43,23 +43,60 @@ describe("the planner's context handoff", () => {
     expect(buildTicketPrompt(made())).not.toContain("Context:");
   });
 
-  it("directs the developer through the ticket finish lifecycle", () => {
+  it("directs initial developers to continue useful work and reserves Blocked for real obstacles", () => {
     const prompt = buildTicketPrompt(made());
     expect(prompt).toContain("board explicitly authorizes you to commit this ticket's changes");
     expect(prompt).toContain("push that branch, and open or update its pull request against main");
     expect(prompt).toContain("does not include merging the pull request, pushing to main");
     expect(prompt).toContain("Leave the required done comment and report the ticket for review");
-    expect(prompt).toContain("If implementation cannot proceed, report a blocker with the reason");
     expect(prompt).not.toContain("stop so the person can review the diff");
+    expect(prompt).toContain(
+      "Continue while useful, authorized implementation or verification remains",
+    );
+    expect(prompt).toContain(
+      "Incomplete or unverified work prohibits Review, but is not by itself grounds to stop",
+    );
+    expect(prompt).toContain(
+      "Blocked is only for a concrete obstacle preventing further safe progress",
+    );
+    expect(prompt).toContain("specific unblock condition");
   });
 
   it("keeps the finish lifecycle directive on retries", () => {
     const prompt = buildTicketPrompt(made(), { number: 2, of: 2 });
     expect(prompt).toContain("This is a retry");
-    expect(prompt).toContain(
-      "Do not stop after implementation without reporting the ticket status",
-    );
+    expect(prompt).toContain("Do not stop without reporting the ticket status");
     expect(prompt).toContain(PUBLISHING_FAILURE_RULE);
+    expect(prompt).toContain("Continue useful, authorized implementation and verification");
+    expect(prompt).toContain(
+      "complexity, multiple files, or remaining work are not reasons to stop",
+    );
+  });
+
+  it("keeps resume and comment continuation instructions focused on completing work", () => {
+    expect(RESUME_PROMPT).toContain("Continue from the step you were on");
+    expect(RESUME_PROMPT).toContain("Nothing about the job changed");
+    expect(RESUME_PROMPT).toContain(
+      "incomplete or unverified work prohibits Review but is not by itself grounds to stop",
+    );
+    const ticket = made();
+    const comment = {
+      id: "comment-1",
+      ticket_id: ticket.id,
+      author: "person",
+      type: "comment" as const,
+      text: "Please continue implementation",
+      blocker_kind: null,
+      created_at: new Date().toISOString(),
+    };
+    for (const prompt of [
+      buildCommentPrompt(ticket, comment),
+      buildCommentPrompt({ ...ticket, state: "blocked" as const }, comment),
+    ]) {
+      expect(prompt).toContain("continue");
+      expect(prompt).toContain("multiple files, or remaining work are not reasons to stop");
+      expect(prompt).toContain("specific unblock condition");
+    }
   });
 
   it("keeps publishing-failure reporting consistent across developer prompt paths", () => {
@@ -83,7 +120,7 @@ describe("the planner's context handoff", () => {
     ]) {
       expect(prompt).toContain(PUBLISHING_FAILURE_RULE);
       expect(prompt).toContain("report Review");
-      expect(prompt).toContain("report Blocked");
+      expect(prompt).toContain("Blocked is only for a concrete obstacle");
       expect(prompt).toContain("commit SHA");
     }
     expect(RESUME_PROMPT).toContain("finish reporting and trace");
@@ -106,7 +143,9 @@ describe("the planner's context handoff", () => {
     expect(prompt).toContain("A failed check is feedback");
     expect(prompt).toContain("Do not stop at acknowledging the instruction");
     expect(prompt).toContain("A comment or final message is not a status report");
-    expect(prompt).toContain("report Blocked with the reason and unblock condition");
+    expect(prompt).toContain(
+      "Blocked is only for a concrete obstacle preventing further safe progress",
+    );
     expect(prompt).not.toContain("Answer a question, or make the requested change");
     expect(prompt).toContain(PUBLISHING_FAILURE_RULE);
   });
