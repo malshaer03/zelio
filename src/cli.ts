@@ -332,34 +332,35 @@ async function runSetup(options: {
 }): Promise<void> {
   const zelioDir = join(options.root, ".zelio");
   const file = defaultSetupPath();
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    await ensureSetup({
-      isTTY: Boolean(process.stdin.isTTY),
-      existingBoard: existsSync(join(zelioDir, "zelio.db")),
-      demo: options.demo,
-      explicitHarness: options.explicitHarness,
-      force: options.force,
-      load: () => loadSetup(file),
-      save: (patch) => saveSetup(patch, file),
-      detect: () => detectHarnesses(),
-      install: installHarness,
-      auth: (id) => checkHarnessAuth(id),
-      ask: (question) => rl.question(question),
-      log: (message) => console.log(message),
-      readiness: async (message, work) => {
-        rl.close();
-        const { showReadiness } = await import("./setup/terminal.js");
-        try {
-          await showReadiness(message, work);
-        } finally {
-          // Restore readline for the later Codex auth retry prompt.
-        }
-      },
-    });
-  } finally {
-    rl.close();
-  }
+  await ensureSetup({
+    isTTY: Boolean(process.stdin.isTTY),
+    existingBoard: existsSync(join(zelioDir, "zelio.db")),
+    demo: options.demo,
+    explicitHarness: options.explicitHarness,
+    force: options.force,
+    load: () => loadSetup(file),
+    save: (patch) => saveSetup(patch, file),
+    detect: () => detectHarnesses(),
+    install: installHarness,
+    auth: (id) => checkHarnessAuth(id),
+    ask: (question) => {
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      return new Promise<string>((answerResolve, reject) => {
+        rl.question(question).then((answer) => {
+          rl.close();
+          answerResolve(answer);
+        }, reject);
+        rl.on("error", reject);
+      });
+    },
+    log: (message) => console.log(message),
+    readiness: async (message, work) => {
+      // npm inherits stdio and must exclusively own the terminal while it runs.
+      await work();
+      const { showReadiness } = await import("./setup/terminal.js");
+      await showReadiness(message + " complete", async () => {});
+    },
+  });
 }
 
 const argv = process.argv.slice(2);
