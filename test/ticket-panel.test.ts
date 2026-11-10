@@ -144,6 +144,26 @@ function panel({
 }
 
 describe("the ticket surface", () => {
+  it("shows intermediate agent replies as ordinary linked conversation comments", () => {
+    const html = panel({
+      comments: [
+        comment({ id: "request-1", text: "@developer please inspect this" }),
+        comment({
+          id: "reply-1",
+          author: "developer",
+          text: "I am checking this now.",
+          reply_to: "request-1",
+          run_id: "run-1",
+        }),
+      ],
+    });
+    expect(html).toContain('id="comment-reply-1"');
+    expect(html).toContain('data-comment-type="comment"');
+    expect(html).toContain("I am checking this now.");
+    expect(html).toContain('id="comment-request-1"');
+    expect(html).toContain("Replying to request");
+  });
+
   it("shows a done comment as a neutral report, not proof of completion", () => {
     const html = panel({
       ticketPatch: { state: "blocked" },

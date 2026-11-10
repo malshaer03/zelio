@@ -132,6 +132,8 @@ export interface Comment {
   author: string;
   blocker_kind: "decision" | "needs_human" | null;
   created_at: string;
+  reply_to?: string | null;
+  run_id?: string | null;
 }
 
 /**

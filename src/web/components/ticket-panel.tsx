@@ -275,9 +275,7 @@ export function TicketFields({ ticket }: { ticket: Ticket }) {
   );
 }
 
-const CONVERSATION_TYPES = new Set<Comment["type"]>(["comment", "review"]);
-
-const isConversation = (comment: Comment) => CONVERSATION_TYPES.has(comment.type);
+const isConversation = (comment: Comment) => comment.type !== "system";
 
 function pullRequestUrl(ticket: Ticket, comments: Comment[]): string | null {
   if (ticket.pr_url) return ticket.pr_url;
@@ -632,7 +630,7 @@ function Overview({
             <MessageSquare className="size-5 text-ink-soft" />
             Comments
           </h2>
-          <CommentsRail comments={comments} profiles={profiles} onComment={onComment} />
+          <CommentsRail comments={comments} profiles={profiles} onComment={onComment} run={run} />
         </section>
       </div>
       <aside
@@ -1275,10 +1273,12 @@ function CommentsRail({
   comments,
   profiles,
   onComment,
+  run,
 }: {
   comments: Comment[];
   profiles: AgentProfile[];
   onComment?: (text: string) => Promise<Comment>;
+  run?: RunStatus;
 }) {
   const messages = comments
     .filter(isConversation)
@@ -1288,7 +1288,16 @@ function CommentsRail({
       {messages.length === 0 ? (
         <></>
       ) : (
-        messages.map((comment) => <CommentMessage key={comment.id} comment={comment} />)
+        messages.map((comment) => (
+          <div key={comment.id} id={`comment-${comment.id}`}>
+            <CommentMessage comment={comment} />
+            {run?.requestCommentId === comment.id && (
+              <div className="ml-8 mt-2" data-agent-request-activity={comment.id}>
+                <RunTrace key={run.runId} run={run} />
+              </div>
+            )}
+          </div>
+        ))
       )}
       {onComment && (
         <div className="pt-3">
@@ -1407,7 +1416,33 @@ function CommentMessage({ comment }: { comment: Comment }) {
             {system ? "System" : user ? "You" : review ? "Reviewer" : comment.author}
           </span>
           <span className="text-[10.5px] text-ink-faint">{relativeTime(comment.created_at)}</span>
+          {comment.type !== "comment" && comment.type !== "review" && comment.type !== "system" && (
+            <span
+              className={cn(
+                "rounded px-1.5 py-0.5 text-[9.5px] font-semibold uppercase",
+                META[comment.type].className,
+              )}
+            >
+              {comment.type === "done" ? "Agent report" : comment.type}
+              {comment.type === "blocker" && comment.blocker_kind === "needs_human"
+                ? " · Needs you"
+                : ""}
+            </span>
+          )}
         </div>
+        {comment.reply_to && (
+          <button
+            type="button"
+            onClick={() =>
+              document
+                .getElementById(`comment-${comment.reply_to}`)
+                ?.scrollIntoView({ behavior: "smooth", block: "center" })
+            }
+            className="mt-0.5 block text-[10.5px] text-ink-faint hover:underline"
+          >
+            Replying to request
+          </button>
+        )}
         <p className="mt-1 whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-ink-soft">
           <TextWithLinks text={comment.text} />
         </p>

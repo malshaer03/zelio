@@ -318,6 +318,19 @@ export class CodexRuntime implements AgentRuntime {
         aborted = true;
         abortedExit();
       },
+      sendMessage: async (text: string) => {
+        if (finished || aborted || !threadId || !turnId || !text.trim()) return false;
+        try {
+          await client.request("turn/steer", {
+            threadId,
+            expectedTurnId: turnId,
+            input: [{ type: "text", text }],
+          });
+          return true;
+        } catch {
+          return false;
+        }
+      },
     };
   }
 

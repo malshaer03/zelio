@@ -150,6 +150,12 @@ describe("the agent comment CLI", () => {
     });
 
     const ticket = queued(db);
+    const request = db.addComment({
+      ticket_id: ticket.id,
+      type: "comment",
+      author: "user",
+      text: "Please check the queue",
+    });
     const started = await post(app, `/api/tickets/${ticket.id}/transition`, serverToken, {
       to: "in_progress",
     });
@@ -164,6 +170,21 @@ describe("the agent comment CLI", () => {
 
     const cliEnv = { ...process.env, ...env };
     try {
+      expect(
+        await ticketCommand(
+          [
+            "comment",
+            ticket.id,
+            "--type",
+            "comment",
+            "--reply-to",
+            request.id,
+            "--text",
+            "I am checking the existing queue now.",
+          ],
+          cliEnv,
+        ),
+      ).toBe(0);
       expect(
         await ticketCommand(
           ["comment", ticket.id, "--type", "decision", "--text", "Used the existing mailer queue"],
@@ -187,18 +208,23 @@ describe("the agent comment CLI", () => {
       ).toBe(0);
 
       const comments = db.listComments(ticket.id);
-      expect(comments).toHaveLength(2);
-      expect(comments[0]).toMatchObject({
+      expect(comments).toHaveLength(4);
+      expect(comments[1]).toMatchObject({
+        type: "comment",
+        author: "developer",
+        reply_to: request.id,
+      });
+      expect(comments[2]).toMatchObject({
         type: "decision",
-        author: "agent",
+        author: "developer",
         blocker_kind: null,
       });
-      expect(comments[1]).toMatchObject({
+      expect(comments[3]).toMatchObject({
         type: "blocker",
-        author: "agent",
+        author: "developer",
         blocker_kind: "needs_human",
       });
-      expect(comments[1]!.text).toContain("SMTP account");
+      expect(comments[3]!.text).toContain("SMTP account");
 
       // The CLI refuses another ticket before it even reaches the board.
       expect(

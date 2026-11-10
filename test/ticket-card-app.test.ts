@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../src/web/App.js";
-import type { AgentRunRecord, Snapshot, Ticket } from "../src/web/lib/api.js";
+import type { AgentRunRecord, RunStatus, Snapshot, Ticket } from "../src/web/lib/api.js";
 
 const ticket: Ticket = {
   id: "T-122",
@@ -111,7 +111,17 @@ function apiResponse(input: RequestInfo | URL, init?: RequestInit): Response {
             ticket_id: ticket.id,
             type: "comment",
             author: "user",
-            text: "Ready for review",
+            text: "@developer Ready for review",
+            blocker_kind: null,
+            created_at: ticket.updated_at,
+          },
+          {
+            id: "c-agent-reply",
+            ticket_id: ticket.id,
+            type: "comment",
+            author: "developer",
+            text: "I am checking the implementation now.",
+            reply_to: "c-user",
             blocker_kind: null,
             created_at: ticket.updated_at,
           },
@@ -288,6 +298,19 @@ describe("ticket brief on the board route", () => {
   });
 
   it("prints the same recorded branch in the drawer App opens", async () => {
+    const priorRunStatuses = snapshot.runStatuses;
+    snapshot.runStatuses = [
+      {
+        ticketId: ticket.id,
+        runId: "run-live",
+        label: "Checking the request",
+        tool: null,
+        startedAt: Date.now(),
+        phase: "running",
+        profile: "developer",
+        requestCommentId: "c-user",
+      } satisfies RunStatus,
+    ];
     await act(async () => {
       root.render(createElement(App));
     });
@@ -307,10 +330,22 @@ describe("ticket brief on the board route", () => {
     await vi.waitFor(() => expect(document.querySelector("[data-ticket-panel]")).not.toBeNull(), {
       timeout: 15_000,
     });
+    await vi.waitFor(
+      () =>
+        expect(document.querySelector("[data-ticket-panel]")?.textContent).toContain(
+          "I am checking the implementation now.",
+        ),
+      { timeout: 15_000 },
+    );
+    expect(document.querySelectorAll("[data-agent-request-activity]")).toHaveLength(1);
     const drawerBranch = document.querySelector("[data-ticket-panel] [data-ticket-branch]");
     expect(drawerBranch?.getAttribute("data-ticket-branch")).toBe("docs/ticket-render");
     expect(document.querySelector("[data-ticket-panel]")?.textContent).toContain("test-model");
     expect(document.querySelector("[data-ticket-panel]")?.textContent).toContain("codex");
+    expect(document.querySelector("[data-ticket-panel] [data-run-trace]")?.tagName).toBe("DETAILS");
+    expect(
+      document.querySelector("[data-ticket-panel] [data-run-trace]")?.getAttribute("open"),
+    ).toBeNull();
     for (const label of ["Acceptance criteria"]) {
       const section = document.querySelector(`section[aria-label="${label}"]`);
       expect(section).not.toBeNull();
@@ -320,6 +355,7 @@ describe("ticket brief on the board route", () => {
     expect(document.querySelector('[aria-label="Acceptance criteria"] code')?.textContent).toBe(
       "PR",
     );
+    snapshot.runStatuses = priorRunStatuses;
     expect(document.querySelector('[aria-label="Acceptance criteria"] ul li')).not.toBeNull();
     const details = document.querySelector('[aria-label="Details"]')!;
     const pr = details.querySelector('a[aria-label="Open PR #122 in details"]');
@@ -369,9 +405,7 @@ describe("ticket brief on the board route", () => {
     expect(document.querySelector('[aria-label="Properties"]')).toBeNull();
     expect(ticketPanel.querySelector('[data-ticket-model="test-model"]')).not.toBeNull();
     expect(ticketPanel.querySelector('[data-ticket-harness="codex"]')).not.toBeNull();
-    expect(ticketPanel.querySelector("[data-system-activity] .bg-success-soft")?.textContent).toBe(
-      "completed",
-    );
+    expect(ticketPanel.querySelector("[data-system-activity]")?.textContent).toContain("running");
     expect(ticketPanel.querySelector('[data-ticket-thinking="high"]')).not.toBeNull();
     expect(ticketPanel.querySelector('a[aria-label="Open PR #122"]')?.getAttribute("href")).toBe(
       ticket.pr_url,

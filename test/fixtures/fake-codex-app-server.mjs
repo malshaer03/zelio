@@ -155,11 +155,18 @@ rl.on("line", (line) => {
     const turnId = "turn-" + ++nextTurn;
     active = { threadId, turnId, turn: nextTurn };
     send({ id: message.id, result: { turn: { id: turnId, status: "inProgress" } } });
-    setTimeout(() => emitTurn(threadId, turnId), 0);
+    setTimeout(
+      () => emitTurn(threadId, turnId),
+      mode === "steering" || mode === "steer-reject" ? 300 : 0,
+    );
     return;
   }
 
   if (message.method === "turn/steer" || message.method === "turn/interrupt") {
+    if (message.method === "turn/steer" && mode === "steer-reject") {
+      send({ id: message.id, error: { code: -1, message: "wrong turn" } });
+      return;
+    }
     if (message.id !== undefined) send({ id: message.id, result: {} });
     if (message.method === "turn/interrupt") {
       const threadId = message.params.threadId;
