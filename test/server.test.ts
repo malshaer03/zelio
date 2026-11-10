@@ -74,10 +74,17 @@ function gatedRuntime() {
   };
 }
 
-function setup(repoRoot?: string) {
+function setup(repoRoot?: string, maxAttempts?: number) {
   const db = new ZelioDb(":memory:");
   const token = generateToken();
-  const app = createApp({ db, token, port: PORT, repoRoot, runtime: idleRuntime() });
+  const app = createApp({
+    db,
+    token,
+    port: PORT,
+    repoRoot,
+    runtime: idleRuntime(),
+    ...(maxAttempts === undefined ? {} : { retryPolicy: { maxAttempts } }),
+  });
   return { db, token, app };
 }
 
@@ -678,14 +685,25 @@ describe("starting a ticket", () => {
 
   it("starts two tickets with the same title on two branches", async () => {
     const repoRoot = gitRepo();
-    const { db, app, token } = setup(repoRoot);
+    const { db, app, token } = setup(repoRoot, 1);
     const first = queued(db, "Add title search to the board");
-    const second = queued(db, "Add title search to the board");
     const start = (id: string) =>
       post(app, `/api/tickets/${id}/transition`, token, { to: "in_progress" });
 
     const one = await start(first.id);
-    await waitForRun(db, first.id);
+    await vi.waitFor(
+      () => {
+        expect(
+          db
+            .listComments(first.id)
+            .some((comment) => comment.text.startsWith("Execution needs attention:")),
+        ).toBe(true);
+      },
+      { timeout: 15_000, interval: 10 },
+    );
+    // Queue only after the first lifecycle ends: otherwise the allocator can
+    // automatically start the second ticket before this test's explicit POST.
+    const second = queued(db, "Add title search to the board");
     const two = await start(second.id);
 
     expect(one.status).toBe(200);
@@ -699,6 +717,15 @@ describe("starting a ticket", () => {
     expect(
       execFileSync("git", ["-C", repoRoot, "branch", "--list", "zelio/*"], { encoding: "utf8" }),
     ).toBe("");
+    await vi.waitFor(
+      () =>
+        expect(
+          db
+            .listComments(second.id)
+            .some((comment) => comment.text.startsWith("Execution needs attention:")),
+        ).toBe(true),
+      { timeout: 15_000, interval: 10 },
+    );
   });
 
   it("records the branch an older id-derived checkout is actually on", async () => {
