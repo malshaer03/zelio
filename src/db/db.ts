@@ -1010,9 +1010,14 @@ export class ZelioDb {
     return this.getProfile(name);
   }
 
-  /** Clear only stored model overrides, preserving all other profile fields. */
-  clearProfileModels(): void {
-    this.db.prepare("UPDATE agent_profiles SET model = ''").run();
+  /**
+   * A machine setup is the new choice of harness and model, so every profile
+   * goes back to following it. Both columns clear together: a harness left
+   * pinned would keep sending runs to the old runtime with its default model.
+   * Thinking and extra prompts are not runtime choices and stay.
+   */
+  clearProfileRuntimeOverrides(): void {
+    this.db.prepare("UPDATE agent_profiles SET model = '', harness = ''").run();
   }
 
   /** The Agents page's "Reset to seed": every row back to the four defaults. */

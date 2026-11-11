@@ -8,6 +8,7 @@ import {
   installHarness,
   listHarnessModels,
 } from "../run/harnesses.js";
+import { ZelioDb } from "../db/db.js";
 import { defaultSetupPath, loadSetup, saveSetup, type SetupConfig } from "./config.js";
 import { createInkUi } from "./ink-ui.js";
 import { ensureSetup, type EnsureSetupOptions, type SetupUi } from "./onboarding.js";
@@ -57,11 +58,12 @@ function lazyUi(
  */
 export async function runSetup(options: RunSetupOptions): Promise<SetupConfig> {
   const file = options.file ?? defaultSetupPath();
+  const boardDb = join(options.root, ".zelio", "zelio.db");
   const ui = lazyUi(options.createUi ?? (() => createInkUi()));
   try {
-    return await ensureSetup({
+    const setup = await ensureSetup({
       isTTY: options.isTTY ?? Boolean(process.stdin.isTTY),
-      existingBoard: existsSync(join(options.root, ".zelio", "zelio.db")),
+      existingBoard: existsSync(boardDb),
       demo: options.demo,
       explicitHarness: options.explicitHarness,
       force: options.force,
@@ -75,6 +77,18 @@ export async function runSetup(options: RunSetupOptions): Promise<SetupConfig> {
       ...options.deps,
       ui,
     });
+    // `zelio setup` is the terminal twin of the web setup save: a profile row
+    // that pinned the old harness or model would otherwise outrank the choice
+    // just made, and the board would keep running and showing the old model.
+    if (options.force && existsSync(boardDb)) {
+      const db = new ZelioDb(boardDb);
+      try {
+        db.clearProfileRuntimeOverrides();
+      } finally {
+        db.close();
+      }
+    }
+    return setup;
   } finally {
     await ui.close();
   }
