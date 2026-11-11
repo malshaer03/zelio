@@ -35,6 +35,13 @@ afterEach(() => {
 
 const stateCheck: Check = { label: "State file", command: "grep -qx ready state.txt" };
 const draft: Write[] = [{ prompt: 1, path: "state.txt", content: "draft\n" }];
+// The developer changes the work every round, so the same-check rule stays quiet
+// and the rounds run out, which is the path these tests are about.
+const churning: Write[] = [
+  { prompt: 1, path: "state.txt", content: "draft\n" },
+  { prompt: 2, path: "state.txt", content: "draft two\n" },
+  { prompt: 3, path: "state.txt", content: "draft three\n" },
+];
 
 /**
  * `writesFor` takes the spawn's index, so the first attempt can write the broken
@@ -168,7 +175,7 @@ describe("the lead is consulted before a verified ticket is blocked", () => {
   it("applies guidance and restarts the developer with it", async () => {
     const { db, ticket, post, prompts, leadCalls } = setup({
       writesFor: (spawn) =>
-        spawn === 0 ? draft : [{ prompt: 1, path: "state.txt", content: "ready\n" }],
+        spawn === 0 ? churning : [{ prompt: 1, path: "state.txt", content: "ready\n" }],
       verify: [stateCheck],
       decisions: [{ decision: "guide", guidance: "Write the word ready into state.txt" }],
     });
@@ -192,6 +199,26 @@ describe("the lead is consulted before a verified ticket is blocked", () => {
     expect(restarted).toContain("## Guidance from the lead");
     expect(restarted).toContain("Write the word ready into state.txt");
     expect(prompts()).toHaveLength(1 + MAX_VERIFY_ROUNDS + 1);
+  }, 45_000);
+
+  it("consults the lead after the second failure when the same check fails on unchanged work", async () => {
+    const { db, ticket, post, prompts, leadCalls } = setup({
+      // The first attempt writes the broken file and then changes nothing.
+      writesFor: (spawn) =>
+        spawn === 0 ? draft : [{ prompt: 1, path: "state.txt", content: "ready\n" }],
+      verify: [stateCheck],
+      decisions: [{ decision: "guide", guidance: "Write the word ready into state.txt" }],
+    });
+    expect((await post(`/api/tickets/${ticket.id}/transition`, { to: "in_progress" })).status).toBe(
+      200,
+    );
+    await waitFor(() => db.getTicket(ticket.id)?.state === "review");
+
+    expect(leadCalls).toHaveLength(1);
+    expect(leadCalls[0]?.trigger).toBe("checks_failing");
+    expect(leadCalls[0]?.reason).toContain("did not change between the rounds");
+    // The first attempt and its one fix round, then the lead; the restart is one prompt.
+    expect(prompts()).toHaveLength(2 + 1);
   }, 45_000);
 
   it("asks the person one question when the lead needs a decision", async () => {
@@ -224,7 +251,7 @@ describe("the lead is consulted before a verified ticket is blocked", () => {
 
   it("blocks with the original reason when the lead gives no usable answer", async () => {
     const { db, ticket, post, leadCalls } = setup({
-      writesFor: () => draft,
+      writesFor: () => churning,
       verify: [stateCheck],
       decisions: [null],
     });

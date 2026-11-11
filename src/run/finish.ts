@@ -1,5 +1,6 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -27,6 +28,8 @@ export interface CheckResult {
   /** Combined stdout and stderr, the last `maxOutput` characters. */
   output: string;
   durationMs: number;
+  /** The first run failed and the rerun passed, so the check counts as passed. */
+  flaky?: boolean;
 }
 
 export interface RunChecksOptions {
@@ -34,6 +37,8 @@ export interface RunChecksOptions {
   maxOutput?: number;
   env?: NodeJS.ProcessEnv;
   signal?: AbortSignal;
+  /** Run a check once more when it fails; a pass on the rerun is a flaky pass. */
+  rerunFailed?: boolean;
 }
 
 /**
@@ -48,11 +53,37 @@ export async function runChecks(
 ): Promise<CheckResult[]> {
   const results: CheckResult[] = [];
   for (const check of checks) {
-    const result = await runCheck(cwd, check, options);
+    let result = await runCheck(cwd, check, options);
+    if (!result.passed && options.rerunFailed) {
+      const rerun = await runCheck(cwd, check, options);
+      result = { ...rerun, flaky: rerun.passed };
+    }
     results.push(result);
     if (!result.passed) break;
   }
   return results;
+}
+
+/**
+ * A fingerprint of the ticket's uncommitted work: tracked changes, the status
+ * listing, and the bytes of every untracked file. Two equal fingerprints mean
+ * the developer left the work exactly as it was. Null when it cannot be read,
+ * which callers must treat as changed, never as unchanged.
+ */
+export async function worktreeFingerprint(cwd: string): Promise<string | null> {
+  try {
+    const status = await git(cwd, ["status", "--porcelain", "-z", "--untracked-files=all"]);
+    const hash = createHash("sha256");
+    hash.update(await git(cwd, ["diff", "HEAD", "--binary"]));
+    hash.update(status);
+    for (const entry of status.split("\0")) {
+      if (!entry.startsWith("?? ")) continue;
+      hash.update(await readFile(join(cwd, entry.slice(3))).catch(() => "missing"));
+    }
+    return hash.digest("hex");
+  } catch {
+    return null;
+  }
 }
 
 function runCheck(

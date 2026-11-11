@@ -13,6 +13,7 @@ import {
   redactCredentials,
   runChecks,
   ticketDiff,
+  worktreeFingerprint,
 } from "../src/run/finish.js";
 
 async function inTempRoot(run: (root: string) => Promise<void>): Promise<void> {
@@ -361,6 +362,23 @@ describe("hasTicketChanges", () => {
   it("is false, not thrown, for a directory that is not a repository", async () => {
     await inTempRoot(async (root) => {
       expect(await hasTicketChanges(join(root, "missing"))).toBe(false);
+    });
+  });
+});
+
+describe("worktreeFingerprint", () => {
+  it("is equal while the work is unchanged, and changes when an untracked file is rewritten", async () => {
+    await inTempRoot(async (root) => {
+      const repo = makeRepo(root);
+      writeFileSync(join(repo, "state.txt"), "draft\n");
+
+      const first = await worktreeFingerprint(repo);
+      expect(first).not.toBeNull();
+      expect(await worktreeFingerprint(repo)).toBe(first);
+
+      // A diff listing names the file either way; only its bytes differ.
+      writeFileSync(join(repo, "state.txt"), "draft two\n");
+      expect(await worktreeFingerprint(repo)).not.toBe(first);
     });
   });
 });

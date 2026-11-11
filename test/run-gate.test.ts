@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
-import { MAX_TURN_CONTINUATIONS, MAX_VERIFY_ROUNDS } from "../src/run/manager.js";
+import { MAX_TURN_CONTINUATIONS, MAX_VERIFY_ROUNDS, REPEAT_NUDGE } from "../src/run/manager.js";
 import { PiRpcRuntime } from "../src/run/pi-rpc.js";
 import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
 import { createApp } from "../src/server/app.js";
@@ -78,6 +79,8 @@ function setup(
           return run.aborted;
         },
         abort: () => run.abort(),
+        sendMessage: (text: string) =>
+          run.sendMessage ? run.sendMessage(text) : Promise.resolve(false),
         events: (async function* () {
           for await (const event of run.events) {
             events.push(event);
@@ -312,6 +315,70 @@ describe("the board's completion gate", () => {
     expect(worktree && existsSync(join(worktree, ".env"))).toBe(true);
     const done = db.listComments(ticket.id).find((comment) => comment.type === "done");
     expect(done?.text).toContain(".env");
+  }, 30_000);
+  it("counts a check that passes on its rerun as passed, and notes it as flaky", async () => {
+    // The first run creates the marker and fails; the rerun finds it and passes.
+    const marker = join(tmpdir(), `zelio-flaky-${randomUUID()}`);
+    const { db, ticket, post, prompts } = setup({
+      writes: [{ prompt: 1, path: "state.txt", content: "ready\n" }],
+      verify: [
+        {
+          label: "Flaky check",
+          command: `test -f ${marker} || { touch ${marker}; exit 1; }; grep -qx ready state.txt`,
+        },
+      ],
+    });
+    try {
+      expect(
+        (await post(`/api/tickets/${ticket.id}/transition`, { to: "in_progress" })).status,
+      ).toBe(200);
+      await waitFor(() => db.getTicket(ticket.id)?.state === "review");
+
+      // No failed round was counted, so the developer was never sent back.
+      expect(prompts()).toHaveLength(1);
+      expect(
+        db
+          .listComments(ticket.id)
+          .some(
+            (comment) =>
+              comment.author === "zelio" &&
+              comment.text.includes('Check "Flaky check" failed once and passed on rerun'),
+          ),
+      ).toBe(true);
+    } finally {
+      rmSync(marker, { force: true });
+    }
+  }, 30_000);
+
+  it("tells a developer that repeats the same tool call four times once", async () => {
+    const { db, ticket, post, prompts, events } = setup({
+      mode: "repeat-tool",
+      verify: [stateCheck],
+    });
+    expect((await post(`/api/tickets/${ticket.id}/transition`, { to: "in_progress" })).status).toBe(
+      200,
+    );
+    // The fixture's text comes after its six calls, so every call has been read.
+    await waitFor(() => events.some((event) => event.type === "text"));
+    await waitFor(() => prompts().some((item) => item.message.includes("same tool call")));
+
+    const nudges = prompts().filter((item) => item.message.includes("same tool call"));
+    expect(nudges).toHaveLength(1);
+    expect(nudges[0]?.message).toBe(REPEAT_NUDGE);
+    expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+  }, 30_000);
+
+  it("does not nudge a developer whose tool calls all differ", async () => {
+    const { ticket, post, prompts, events } = setup({
+      mode: "varied-tool",
+      verify: [stateCheck],
+    });
+    expect((await post(`/api/tickets/${ticket.id}/transition`, { to: "in_progress" })).status).toBe(
+      200,
+    );
+    await waitFor(() => events.some((event) => event.type === "text"));
+
+    expect(prompts().some((item) => item.message.includes("same tool call"))).toBe(false);
   }, 30_000);
 });
 

@@ -10,6 +10,18 @@ let prompts = 0;
 
 lines.on("line", (line) => {
   const message = JSON.parse(line);
+  // An in-session steer is recorded beside the prompts, so a test can count it.
+  if (message.type === "steer") {
+    if (process.env.PI_CONTINUATION_CAPTURE) {
+      appendFileSync(
+        process.env.PI_CONTINUATION_CAPTURE,
+        JSON.stringify({ ...message, pid: process.pid, cwd: process.cwd(), argv: process.argv }) +
+          "\n",
+      );
+    }
+    emit({ id: message.id, type: "response", success: true, data: {} });
+    return;
+  }
   if (message.type !== "prompt") return;
   prompts += 1;
   if (process.env.PI_CONTINUATION_CAPTURE) {
@@ -41,6 +53,16 @@ lines.on("line", (line) => {
   if (mode === "crash") process.exit(1);
   if (mode === "hold-first") {
     emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "ready" } });
+    return;
+  }
+  // Six tool calls, the same one or six different ones, then the turn stays open.
+  if (mode === "repeat-tool" || mode === "varied-tool") {
+    for (let index = 0; index < 6; index += 1) {
+      const args = { path: mode === "repeat-tool" ? "state.txt" : `file-${index}.txt` };
+      emit({ type: "tool_execution_start", toolName: "read", args });
+      emit({ type: "tool_execution_end", toolName: "read", isError: false });
+    }
+    emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "held" } });
     return;
   }
 

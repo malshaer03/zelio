@@ -61,6 +61,7 @@ import {
   publishBranch,
   runChecks,
   ticketDiff,
+  worktreeFingerprint,
   type PublishResult,
   type VerifyCheck,
 } from "./finish.js";
@@ -146,6 +147,14 @@ interface ActiveRun {
   checks: VerifyCheck[];
   /** Failed verification rounds so far; the board stops asking after MAX_VERIFY_ROUNDS. */
   verifyRounds: number;
+  /** The check the last failed round stopped on, and the work it stopped on. */
+  lastFailure?: { check: string; fingerprint: string | null };
+  /** Whether the ticket is verified, so the repeat nudge applies to this run. */
+  verified: boolean;
+  /** The last tool call and how many times in a row the developer made it. */
+  repeat: { key: string; count: number };
+  /** Set once the repeat nudge was sent; it goes out at most once per run. */
+  nudged: boolean;
   /** Set when the run ends with the lead to consult instead of a block or an escalation. */
   leadRequest?: { trigger: LeadTrigger; reason: string; failure: string };
   /** True while the board's completion gate is running for this run. */
@@ -196,6 +205,26 @@ export const MAX_TURN_CONTINUATIONS = 2;
 
 /** Failed verification rounds before the board stops sending the run back and blocks the ticket. */
 export const MAX_VERIFY_ROUNDS = 3;
+
+/** Identical tool calls in a row, on a verified run, before the developer is told to change course. */
+export const REPEAT_NUDGE_AT = 4;
+
+/** Sent in-session once per run when the developer repeats the same tool call. */
+export const REPEAT_NUDGE =
+  "You have made the same tool call four times in a row. Change your approach, or end your turn if the work is done or blocked.";
+
+/** JSON with sorted keys, so the same arguments always compare equal. */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const fields = Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`);
+    return `{${fields.join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
 
 /** Lead consultations per verified ticket before the person is asked directly. */
 export const MAX_LEAD_CONSULTS = 2;
@@ -703,6 +732,9 @@ export class RunManager {
           ? workflow.checks.map((check) => ({ label: check.label, command: check.command }))
           : [],
       verifyRounds: 0,
+      verified: ticket.verify.length > 0,
+      repeat: { key: "", count: 0 },
+      nudged: false,
       gating: false,
       gateAbort: new AbortController(),
       worktreePath: worktree.path,
@@ -829,8 +861,21 @@ export class RunManager {
     const env = this.agentPath
       ? { ...process.env, PATH: `${this.agentPath}:${process.env.PATH ?? ""}` }
       : process.env;
-    const results = await runChecks(cwd, checks, { env, signal: active.gateAbort.signal });
+    const results = await runChecks(cwd, checks, {
+      env,
+      signal: active.gateAbort.signal,
+      rerunFailed: true,
+    });
     if (!this.isLive(ticketId, active)) return { kind: "skip" };
+
+    for (const result of results.filter((item) => item.flaky)) {
+      this.db.addComment({
+        ticket_id: ticketId,
+        type: "system",
+        author: "zelio",
+        text: `Check "${result.label}" failed once and passed on rerun, so the board counted it as passed. It looks flaky: \`${result.command}\`.`,
+      });
+    }
 
     for (const result of results) {
       active.commandEvidence.push({
@@ -846,9 +891,13 @@ export class RunManager {
     const failed = results.find((result) => !result.passed);
     if (failed) {
       const detail = failureReport(results);
+      const fingerprint = await worktreeFingerprint(cwd);
+      if (!this.isLive(ticketId, active)) return { kind: "skip" };
       return this.failRound(ticketId, runId, active, final, {
         prompt: `${VERIFY_FAILED_PROMPT}\n\n${detail}`,
         summary: failed.label,
+        check: failed.label,
+        fingerprint,
         blocked: {
           summary: `The board's checks still fail after ${max} rounds.`,
           reason: `Check "${failed.label}" still fails after ${max} verification rounds: ${failed.command}`,
@@ -935,23 +984,46 @@ export class RunManager {
     round: {
       prompt: string;
       summary: string;
+      /** The check that failed, when a check did; a repeat is the same check again. */
+      check?: string;
+      /** The work when the round failed; null when it cannot be read. */
+      fingerprint?: string | null;
       blocked: { summary: string; reason: string; unblock: string; detail: string };
     },
   ): GateOutcome {
     active.verifyRounds += 1;
-    if (active.verifyRounds > MAX_VERIFY_ROUNDS) {
+    // The same check failing again on work that did not change is the developer
+    // repeating itself: the lead is asked now, not after the rounds run out.
+    const previous = active.lastFailure;
+    const repeated =
+      round.check !== undefined &&
+      round.fingerprint != null &&
+      previous?.check === round.check &&
+      previous.fingerprint === round.fingerprint;
+    active.lastFailure =
+      round.check === undefined
+        ? undefined
+        : { check: round.check, fingerprint: round.fingerprint ?? null };
+    const exhausted = active.verifyRounds > MAX_VERIFY_ROUNDS;
+    if (exhausted || repeated) {
       const { blocked } = round;
       const current = this.db.getTicket(ticketId);
       if (current && this.canConsultLead(current)) {
         active.leadRequest = {
           trigger: "checks_failing",
-          reason: blocked.reason,
+          reason: exhausted
+            ? blocked.reason
+            : `Check "${round.check}" failed again and the work did not change between the rounds.`,
           failure: blocked.detail,
         };
         active.settled = true;
         this.update(ticketId, active, { label: "Asking the lead", tool: null });
         return { kind: "escalated" };
       }
+    }
+    if (exhausted) {
+      const { blocked } = round;
+      const current = this.db.getTicket(ticketId);
       const report: RunResult = {
         outcome: "blocked",
         summary: blocked.summary,
@@ -969,6 +1041,16 @@ export class RunManager {
     // After the process has gone there is no session to send the prompt to.
     if (final) this.update(ticketId, active, { label: "Checks failed", tool: null });
     return { kind: "continue", prompt: round.prompt, summary: round.summary };
+  }
+
+  /** Counts identical tool calls in a row; the fourth one sends the nudge, once per run. */
+  private noteRepeat(active: ActiveRun, tool: string, args: unknown): void {
+    if (!active.verified || active.nudged || !active.run.sendMessage) return;
+    const key = `${tool} ${stableJson(args)}`;
+    active.repeat = { key, count: active.repeat.key === key ? active.repeat.count + 1 : 1 };
+    if (active.repeat.count < REPEAT_NUDGE_AT) return;
+    active.nudged = true;
+    void active.run.sendMessage(REPEAT_NUDGE).catch(() => false);
   }
 
   private isLive(ticketId: string, active: ActiveRun): boolean {
@@ -1412,6 +1494,7 @@ export class RunManager {
             detail: actionDetail(event.tool, event.args),
             callId: event.callId,
           });
+          this.noteRepeat(active, event.tool, event.args);
           const id = active.actions.at(-1)?.id;
           if (id) {
             const args = event.args as { command?: unknown } | null;
