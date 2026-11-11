@@ -32,6 +32,12 @@ describe("machine setup API", () => {
       modelChosen: false,
     });
     const app = createApp({ db, token, port, setup });
+    db.updateProfile("developer", {
+      model: "gpt-6-luna",
+      harness: "codex",
+      extraPrompt: "keep this",
+    });
+    const beforeSave = db.listProfiles();
     expect(await (await request(app, "/api/setup")).json()).toMatchObject({
       setup: {
         harness: "codex",
@@ -40,11 +46,19 @@ describe("machine setup API", () => {
         effectiveDeveloperModel: "gpt-dev",
       },
     });
-    expect(await (await request(app, "/api/setup", { model: " gpt-test " })).json()).toMatchObject({
-      setup: { model: "gpt-test", modelChosen: true },
-    });
+    expect(
+      await (
+        await request(app, "/api/setup", {
+          plannerModel: "claude-plan",
+          developerModel: "claude-dev",
+        })
+      ).json(),
+    ).toMatchObject({ setup: { modelChosen: true } });
+    expect(db.listProfiles()).toEqual(beforeSave.map((profile) => ({ ...profile, model: "" })));
+    expect(db.getProfile("developer")?.model).toBe("");
     expect((await request(app, "/api/setup", { model: 123 })).status).toBe(400);
     expect((await request(app, "/api/setup", { model: "a".repeat(201) })).status).toBe(400);
+    expect(db.listProfiles()).toEqual(beforeSave.map((profile) => ({ ...profile, model: "" })));
   });
 
   it("discovers models for the selected harness by default and for an explicit override", async () => {

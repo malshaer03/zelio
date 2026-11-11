@@ -1010,6 +1010,11 @@ export class ZelioDb {
     return this.getProfile(name);
   }
 
+  /** Clear only stored model overrides, preserving all other profile fields. */
+  clearProfileModels(): void {
+    this.db.prepare("UPDATE agent_profiles SET model = ''").run();
+  }
+
   /** The Agents page's "Reset to seed": every row back to the four defaults. */
   resetProfiles(): AgentProfile[] {
     this.db.exec("DELETE FROM agent_profiles");
