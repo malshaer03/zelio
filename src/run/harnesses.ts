@@ -3,10 +3,11 @@ import { accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 
+import { listCodexModels } from "./codex-client.js";
 import { listAgentModels, type ModelList } from "./models.js";
 
 export interface HarnessDefinition {
-  id: "pi" | "codex";
+  id: "pi" | "codex" | "claude";
   label: string;
   command: string;
   install: string[];
@@ -25,6 +26,12 @@ export const HARNESSES: readonly HarnessDefinition[] = [
     command: "codex",
     install: ["install", "-g", "@openai/codex"],
   },
+  {
+    id: "claude",
+    label: "Claude Code",
+    command: "claude",
+    install: ["install", "-g", "@anthropic-ai/claude-code"],
+  },
 ];
 
 export interface HarnessDetection {
@@ -36,7 +43,7 @@ export interface HarnessDetection {
 }
 
 export type HarnessAuth =
-  | { ok: true; method: "chatgpt" | "api-key" | "none" }
+  | { ok: true; method: "chatgpt" | "api-key" | "claude.ai" | "none" }
   | { ok: false; message: string };
 
 interface DetectDeps {
@@ -47,6 +54,7 @@ interface DetectDeps {
 interface AuthDeps {
   loginStatus?: (command: string) => Promise<{ stdout: string; stderr: string }>;
   piAuthCheck?: (command: string, model: string) => Promise<string>;
+  claudeAuthStatus?: (command: string) => Promise<string>;
   resolve?: (id: string) => Promise<string | null>;
 }
 
@@ -132,10 +140,19 @@ export async function resolveHarnessCommand(idOrCommand: string): Promise<string
   return executable(local) ? local : null;
 }
 
+/**
+ * The first line of `--version`, without a trailing parenthesised tag:
+ * `2.1.311 (Claude Code)` becomes `2.1.311`, and `codex-cli 0.150.1` is kept.
+ */
+export function parseHarnessVersion(output: string): string | null {
+  const line = output.trim().split("\n")[0] ?? "";
+  const version = line.replace(/\s*\([^)]*\)\s*$/, "").trim();
+  return version || null;
+}
+
 async function readVersion(command: string): Promise<string | null> {
   try {
-    const output = await run(command, ["--version"]);
-    return output.trim().split("\n")[0] || null;
+    return parseHarnessVersion(await run(command, ["--version"]));
   } catch {
     return null;
   }
@@ -241,6 +258,30 @@ export async function checkPiProviderAuth(deps: AuthDeps = {}): Promise<PiProvid
   return { claude, codex };
 }
 
+const CLAUDE_AUTH_MESSAGE = "Claude Code is installed but not signed in. Run claude auth login.";
+
+function runClaudeAuthStatus(command: string): Promise<string> {
+  return run(command, ["auth", "status"]);
+}
+
+/** `claude auth status` prints JSON; anything that is not a login is a failure. */
+async function checkClaudeAuth(command: string, deps: AuthDeps): Promise<HarnessAuth> {
+  try {
+    const output = await (deps.claudeAuthStatus ?? runClaudeAuthStatus)(command);
+    const status: unknown = JSON.parse(output);
+    if (typeof status !== "object" || status === null || !("loggedIn" in status)) {
+      return { ok: false, message: CLAUDE_AUTH_MESSAGE };
+    }
+    if (status.loggedIn !== true) return { ok: false, message: CLAUDE_AUTH_MESSAGE };
+    const method = "authMethod" in status ? status.authMethod : undefined;
+    if (method === "claude.ai") return { ok: true, method: "claude.ai" };
+    if (method === "api_key") return { ok: true, method: "api-key" };
+    return { ok: true, method: "none" };
+  } catch {
+    return { ok: false, message: CLAUDE_AUTH_MESSAGE };
+  }
+}
+
 export async function checkHarnessAuth(id: string, deps: AuthDeps = {}): Promise<HarnessAuth> {
   if (id === "pi") {
     const providers = await checkPiProviderAuth(deps);
@@ -250,6 +291,10 @@ export async function checkHarnessAuth(id: string, deps: AuthDeps = {}): Promise
           ok: false,
           message: `${providers.claude.message}\n${providers.codex.message}`,
         };
+  }
+  if (id === "claude") {
+    const command = (await (deps.resolve ?? resolveHarnessCommand)("claude")) ?? "claude";
+    return checkClaudeAuth(command, deps);
   }
   if (id !== "codex")
     return { ok: false, message: `Unsupported harness authentication check: ${id}` };
@@ -272,10 +317,15 @@ export async function checkHarnessAuth(id: string, deps: AuthDeps = {}): Promise
   return { ok: false, message: AUTH_MESSAGE };
 }
 
+/** Claude Code has no list command; these are the model aliases its CLI accepts. */
+const CLAUDE_MODEL_ALIASES = ["fable", "opus", "sonnet", "haiku"] as const;
+
 export async function listHarnessModels(command: string, deps: ModelDeps = {}): Promise<ModelList> {
   if (basename(command) === "codex") {
-    if (deps.listCodex) return deps.listCodex(command);
-    return { models: [], error: "Codex model discovery is not wired yet" };
+    return (deps.listCodex ?? listCodexModels)(command);
+  }
+  if (basename(command) === "claude") {
+    return { models: [...CLAUDE_MODEL_ALIASES], error: null };
   }
   return (deps.listFlag ?? listAgentModels)(command);
 }

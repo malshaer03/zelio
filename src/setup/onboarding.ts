@@ -8,7 +8,24 @@ import {
   type HarnessDetection,
   type PiProviderAuth,
 } from "../run/harnesses.js";
+import type { ModelList } from "../run/models.js";
 import type { SetupConfig } from "./config.js";
+
+export interface Choice<T> {
+  label: string;
+  hint?: string;
+  value: T;
+}
+
+/** The terminal surface setup needs. The CLI renders it; tests script it. */
+export interface SetupUi {
+  select<T>(title: string, choices: Choice<T>[]): Promise<T>;
+  confirm(question: string, defaultYes?: boolean): Promise<boolean>;
+  /** Waits for the person to act, such as signing in, then press Enter. */
+  pause(message: string): Promise<void>;
+  status(line: string): void;
+  spinner<T>(label: string, work: () => Promise<T>): Promise<T>;
+}
 
 export interface EnsureSetupOptions {
   isTTY: boolean;
@@ -22,8 +39,8 @@ export interface EnsureSetupOptions {
   install: (id: string) => Promise<void>;
   auth: (id: string) => Promise<HarnessAuth>;
   providerAuth: () => Promise<PiProviderAuth>;
-  ask: (question: string) => Promise<string>;
-  log: (line: string) => void;
+  listModels: (command: string) => Promise<ModelList>;
+  ui: SetupUi;
 }
 
 const now = (): string => new Date().toISOString();
@@ -43,47 +60,52 @@ function knownHarness(command: string) {
   return HARNESSES.find((item) => item.id === command || item.command === name) ?? null;
 }
 
-async function waitForCodex(options: EnsureSetupOptions, allowRetry: boolean): Promise<void> {
+function signedInLine(id: "codex" | "claude", method: string): string {
+  if (id === "codex") {
+    return method === "api-key"
+      ? "Codex: signed in with an API key."
+      : "Codex: signed in with ChatGPT.";
+  }
+  if (method === "claude.ai") return "Claude Code: signed in with claude.ai.";
+  if (method === "api-key") return "Claude Code: signed in with an API key.";
+  return "Claude Code: signed in.";
+}
+
+/** Codex and Claude Code both wait on the person to sign in, then check again. */
+async function waitForSignIn(
+  options: EnsureSetupOptions,
+  id: "codex" | "claude",
+  allowRetry: boolean,
+): Promise<void> {
+  const { ui } = options;
   for (;;) {
     // oxlint-disable-next-line no-await-in-loop
-    const auth = await options.auth("codex");
+    const auth = await options.auth(id);
     if (auth.ok) {
-      options.log(
-        auth.method === "api-key"
-          ? "Codex: signed in with an API key."
-          : "Codex: signed in with ChatGPT.",
-      );
+      ui.status(signedInLine(id, auth.method));
       return;
     }
 
-    options.log(auth.message);
+    ui.status(auth.message);
     if (!allowRetry || !options.isTTY) throw new Error(auth.message);
     // oxlint-disable-next-line no-await-in-loop
-    await options.ask("Press Enter to check again.");
+    await ui.pause("Press Enter to check again.");
   }
 }
 
-async function readyPi(options: EnsureSetupOptions, harness: HarnessDetection): Promise<void> {
-  let chosen = harness;
-  if (!chosen.installed) {
-    const answer = (await options.ask("Install pi now? [Y/n] ")).trim().toLowerCase();
-    if (answer === "n" || answer === "no") throw new Error(manualInstall("pi"));
-    options.log("Installing pi...");
-    await options.install("pi");
-    chosen = (await options.detect()).find((item) => item.id === "pi") ?? chosen;
-    if (!chosen.installed) throw new Error(manualInstall("pi"));
-  }
-
+/** pi needs at least one provider signed in through pi before agents can run. */
+async function readyPi(options: EnsureSetupOptions): Promise<void> {
+  const { ui } = options;
   for (;;) {
     // oxlint-disable-next-line no-await-in-loop
     const providers = await options.providerAuth();
-    options.log(`Claude Code: ${providers.claude.ok ? "connected" : "not connected"}.`);
-    options.log(`Codex: ${providers.codex.ok ? "connected" : "not connected"}.`);
+    ui.status(`Claude Code: ${providers.claude.ok ? "connected" : "not connected"}.`);
+    ui.status(`Codex: ${providers.codex.ok ? "connected" : "not connected"}.`);
     if (providers.claude.ok || providers.codex.ok) return;
-    options.log(providers.claude.message);
-    options.log(providers.codex.message);
+    ui.status(providers.claude.message);
+    ui.status(providers.codex.message);
     // oxlint-disable-next-line no-await-in-loop
-    await options.ask("Sign in with pi, then press Enter to check again.");
+    await ui.pause("Sign in with pi, then press Enter to check again.");
   }
 }
 
@@ -92,15 +114,15 @@ async function readyHarness(
   harness: HarnessDetection,
   allowPrompt: boolean,
 ): Promise<HarnessDetection> {
+  const { ui } = options;
   let chosen = harness;
 
   if (!chosen.installed) {
     if (!allowPrompt) throw new Error(manualInstall(chosen.id));
-    const answer = (await options.ask("Install " + chosen.label + " now? [Y/n] "))
-      .trim()
-      .toLowerCase();
-    if (answer === "n" || answer === "no") throw new Error(manualInstall(chosen.id));
-    options.log("Installing " + chosen.label + "...");
+    if (!(await ui.confirm("Install " + chosen.label + " now?"))) {
+      throw new Error(manualInstall(chosen.id));
+    }
+    ui.status("Installing " + chosen.label + "...");
     await options.install(chosen.id);
     chosen = (await options.detect()).find((item) => item.id === chosen.id) ?? chosen;
     if (!chosen.installed) throw new Error(manualInstall(chosen.id));
@@ -108,15 +130,16 @@ async function readyHarness(
 
   if (chosen.id === "codex" && !checkHarnessVersion(chosen.version)) {
     if (!allowPrompt) throw new Error(manualUpgrade());
-    const answer = (await options.ask("Upgrade Codex now? [Y/n] ")).trim().toLowerCase();
-    if (answer === "n" || answer === "no") throw new Error(manualUpgrade());
-    options.log("Upgrading Codex...");
+    if (!(await ui.confirm("Upgrade Codex now?"))) throw new Error(manualUpgrade());
+    ui.status("Upgrading Codex...");
     await options.install("codex");
     chosen = (await options.detect()).find((item) => item.id === "codex") ?? chosen;
     if (!checkHarnessVersion(chosen.version)) throw new Error(manualUpgrade());
   }
 
-  if (chosen.id === "codex") await waitForCodex(options, allowPrompt);
+  if (chosen.id === "codex" || chosen.id === "claude") {
+    await waitForSignIn(options, chosen.id, allowPrompt);
+  }
   return chosen;
 }
 
@@ -143,7 +166,7 @@ export async function ensureSetup(options: EnsureSetupOptions): Promise<SetupCon
     return options.save({
       harness: "pi",
       model: "",
-      modelChosen: true,
+      modelChosen: false,
       completedAt: now(),
     });
   }
@@ -175,30 +198,46 @@ export async function ensureSetup(options: EnsureSetupOptions): Promise<SetupCon
   if (current.harness && !options.force) return current;
 
   if (!options.isTTY) {
-    throw new Error("First run needs a terminal. Use --harness <pi|codex> or ZELIO_HARNESS.");
+    const ids = HARNESSES.map((item) => item.id).join("|");
+    throw new Error(`First run needs a terminal. Use --harness <${ids}> or ZELIO_HARNESS.`);
   }
 
+  const { ui } = options;
   const detected = await options.detect();
-  const piHarness = detected.find((item) => item.id === "pi");
-  if (!piHarness) throw new Error(manualInstall("pi"));
-  options.log("Zelio setup");
-  options.log("");
-  options.log("pi runs the planner and agents.");
-  options.log("");
-  detected.forEach((item) => {
-    const state = item.installed
-      ? "installed (" + (item.version ?? "version unknown") + ")"
-      : "not installed";
-    options.log("  " + item.label.padEnd(5) + " " + state);
-  });
-  options.log("");
+  ui.status("Zelio setup");
+  const picked = await ui.select(
+    "Which harness runs the planner and agents?",
+    detected.map((item) => ({
+      label: item.label,
+      hint: item.installed
+        ? "installed (" + (item.version ?? "version unknown") + ")"
+        : "not installed",
+      value: item,
+    })),
+  );
 
-  await readyPi(options, piHarness);
+  const harness = await readyHarness(options, picked, true);
+  if (harness.id === "pi") await readyPi(options);
+
+  const models = await ui.spinner("Loading models...", () => options.listModels(harness.id));
+  let plannerModel = "";
+  let developerModel = "";
+  if (models.error || models.models.length === 0) {
+    ui.status(models.error ?? "No models listed for " + harness.label + ". Using its default.");
+  } else {
+    const choices: Choice<string>[] = [
+      { label: "Harness default", value: "" },
+      ...models.models.map((id) => ({ label: id, value: id })),
+    ];
+    plannerModel = await ui.select("Planner model", choices);
+    developerModel = await ui.select("Developer model", choices);
+  }
 
   return options.save({
-    harness: "pi",
-    model: "",
-    modelChosen: false,
+    harness: harness.id,
+    plannerModel,
+    developerModel,
+    modelChosen: true,
     completedAt: now(),
   });
 }

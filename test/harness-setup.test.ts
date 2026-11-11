@@ -10,8 +10,11 @@ import {
   checkHarnessVersion,
   detectHarnesses,
   listHarnessModels,
+  parseHarnessVersion,
 } from "../src/run/harnesses.js";
 import { loadSetup, saveSetup } from "../src/setup/config.js";
+
+const resolveClaude = async () => "/tmp/claude";
 
 describe("machine setup config", () => {
   it("round-trips setup and defaults a malformed file", () => {
@@ -64,7 +67,81 @@ describe("harness registry", () => {
     expect(detected).toEqual([
       { id: "pi", label: "pi", command: "pi", installed: true, version: "1.4.0" },
       { id: "codex", label: "Codex", command: "codex", installed: false, version: null },
+      { id: "claude", label: "Claude Code", command: "claude", installed: false, version: null },
     ]);
+  });
+
+  it("detects Claude Code with the version from its tagged --version line", async () => {
+    const detected = await detectHarnesses({
+      resolve: async (id) => (id === "claude" ? "/tmp/claude" : null),
+      version: async (command) =>
+        parseHarnessVersion(command === "/tmp/claude" ? "2.1.311 (Claude Code)\n" : ""),
+    });
+    expect(detected.find((item) => item.id === "claude")).toEqual({
+      id: "claude",
+      label: "Claude Code",
+      command: "claude",
+      installed: true,
+      version: "2.1.311",
+    });
+  });
+
+  it("keeps the version word and strips only a trailing parenthesised tag", () => {
+    expect(parseHarnessVersion("2.1.311 (Claude Code)\nmore")).toBe("2.1.311");
+    expect(parseHarnessVersion("codex-cli 0.150.1\n")).toBe("codex-cli 0.150.1");
+    expect(parseHarnessVersion("")).toBeNull();
+  });
+
+  it("accepts a signed-in Claude Code and reports how it signed in", async () => {
+    const commands: string[] = [];
+    const statusFor = (body: string) => async (command: string) => {
+      commands.push(command);
+      return body;
+    };
+    await expect(
+      checkHarnessAuth("claude", {
+        resolve: resolveClaude,
+        claudeAuthStatus: statusFor(JSON.stringify({ loggedIn: true, authMethod: "claude.ai" })),
+      }),
+    ).resolves.toEqual({ ok: true, method: "claude.ai" });
+    await expect(
+      checkHarnessAuth("claude", {
+        resolve: resolveClaude,
+        claudeAuthStatus: statusFor(JSON.stringify({ loggedIn: true, authMethod: "api_key" })),
+      }),
+    ).resolves.toEqual({ ok: true, method: "api-key" });
+    expect(commands).toEqual(["/tmp/claude", "/tmp/claude"]);
+  });
+
+  it("rejects a logged-out, malformed, or failing Claude Code with the sign-in message", async () => {
+    const message = "Claude Code is installed but not signed in. Run claude auth login.";
+    await expect(
+      checkHarnessAuth("claude", {
+        resolve: resolveClaude,
+        claudeAuthStatus: async () => JSON.stringify({ loggedIn: false }),
+      }),
+    ).resolves.toEqual({ ok: false, message });
+    await expect(
+      checkHarnessAuth("claude", {
+        resolve: resolveClaude,
+        claudeAuthStatus: async () => "not json",
+      }),
+    ).resolves.toEqual({ ok: false, message });
+    await expect(
+      checkHarnessAuth("claude", {
+        resolve: resolveClaude,
+        claudeAuthStatus: async () => {
+          throw new Error("exit 1");
+        },
+      }),
+    ).resolves.toEqual({ ok: false, message });
+  });
+
+  it("still refuses an authentication check for an unknown harness", async () => {
+    await expect(checkHarnessAuth("gemini")).resolves.toEqual({
+      ok: false,
+      message: "Unsupported harness authentication check: gemini",
+    });
   });
 
   it("parses both Codex login methods and rejects a signed-out Codex", async () => {
@@ -151,10 +228,22 @@ describe("harness registry", () => {
     expect(calls).toEqual(["flag", "codex"]);
   });
 
-  it("reports Codex discovery as unwired until the client is injected", async () => {
-    await expect(listHarnessModels("/tmp/codex")).resolves.toEqual({
-      models: [],
-      error: "Codex model discovery is not wired yet",
-    });
+  it("lists Claude Code's model aliases without asking the CLI", async () => {
+    let asked = false;
+    await expect(
+      listHarnessModels("/usr/local/bin/claude", {
+        listFlag: async () => {
+          asked = true;
+          return { models: [], error: "unexpected" };
+        },
+      }),
+    ).resolves.toEqual({ models: ["fable", "opus", "sonnet", "haiku"], error: null });
+    expect(asked).toBe(false);
+  });
+
+  it("lists Codex models through the real client by default and reports a failed catalog as an error", async () => {
+    const result = await listHarnessModels("/nonexistent/codex");
+    expect(result.models).toEqual([]);
+    expect(result.error).toEqual(expect.any(String));
   });
 });
