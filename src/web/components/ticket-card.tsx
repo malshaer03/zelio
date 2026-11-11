@@ -18,6 +18,7 @@ import {
   type Ticket,
 } from "../lib/api";
 import { cn, formatRunCost } from "../lib/utils";
+import { HarnessIcon } from "./harness-icon";
 import { RunActivity } from "./run-activity";
 import { Card } from "./ui/card";
 
@@ -42,7 +43,7 @@ function relativeTime(iso: string): string {
 export function TicketCard({
   ticket,
   run,
-  runRecord: _runRecord,
+  runRecord,
   runCost,
   agentProfile,
   onOpen,
@@ -64,6 +65,8 @@ export function TicketCard({
   );
   const cost = reportedCosts.length ? Math.max(...reportedCosts) : null;
   const thinking = ticket.thinking ?? agentProfile?.thinking;
+  const runHarness = runRecord?.harness?.trim() || "";
+  const runModel = runRecord ? runRecord.model?.trim() || "" : "";
   const chip =
     "inline-flex min-w-0 items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-[11.5px] text-ink-soft";
 
@@ -117,9 +120,15 @@ export function TicketCard({
             {ticket.profile}
           </span>
         )}
-        {agentProfile?.model && (
-          <span className={chip} title="Model">
-            {agentProfile.model}
+        {runHarness && (
+          <span className={chip} data-ticket-harness={runHarness} title="Harness of the latest run">
+            <HarnessIcon harness={runHarness} />
+            {runHarness}
+          </span>
+        )}
+        {runModel && (
+          <span className={chip} data-ticket-model={runModel} title="Model of the latest run">
+            {runModel}
           </span>
         )}
         {cost !== null && (

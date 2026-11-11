@@ -42,6 +42,8 @@ const runRecord: AgentRunRecord = {
   input_tokens: 100,
   output_tokens: 50,
   cost: 0.06,
+  harness: "codex",
+  model: "test-model",
 };
 
 const snapshot: Snapshot = {
@@ -605,6 +607,9 @@ describe("ticket brief on the board route", () => {
     expect(document.querySelector('[aria-label="Properties"]')).toBeNull();
     expect(ticketPanel.querySelector('[data-ticket-model="test-model"]')).not.toBeNull();
     expect(ticketPanel.querySelector('[data-ticket-harness="codex"]')).not.toBeNull();
+    const boardCard = document.querySelector(`[aria-label="Open ${ticket.id} timeline"]`);
+    expect(boardCard?.querySelector('[data-ticket-harness="codex"]')).not.toBeNull();
+    expect(boardCard?.querySelector('[data-ticket-model="test-model"]')).not.toBeNull();
     expect(ticketPanel.querySelector("[data-system-activity]")?.textContent).toContain("running");
     expect(ticketPanel.querySelector('[data-ticket-thinking="high"]')).not.toBeNull();
     expect(ticketPanel.querySelector('a[aria-label="Open PR #122"]')?.getAttribute("href")).toBe(

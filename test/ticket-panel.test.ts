@@ -115,7 +115,6 @@ function panel({
   changes,
   openWorkflows,
   profiles,
-  effectiveHarness,
   canCreateIssue = false,
 }: {
   ticketPatch?: Partial<Ticket>;
@@ -126,7 +125,6 @@ function panel({
   changes?: DiffSummary | null;
   openWorkflows?: () => void;
   profiles?: AgentProfile[];
-  effectiveHarness?: string;
   canCreateIssue?: boolean;
 } = {}) {
   return renderToStaticMarkup(
@@ -137,7 +135,6 @@ function panel({
       runRecord: storedRun,
       diff: changes,
       profiles,
-      effectiveHarness,
       onClose: () => undefined,
       initialActionsOpen: rail === "settings",
       onOpenWorkflows: openWorkflows,
@@ -179,9 +176,18 @@ describe("the ticket surface", () => {
     expect(html).not.toContain("border-success-line bg-success-soft text-success-ink");
   });
 
-  it("shows the inherited harness and only shows a pull request when one exists", () => {
-    const html = panel({ effectiveHarness: "codex" });
+  it("shows the latest run's harness, not the setup default, and no PR when none exists", () => {
+    const html = panel({ storedRun: runRecord({ harness: "codex", model: "" }) });
     expect(html).toContain('data-ticket-harness="codex"');
+    expect(html).not.toContain("data-ticket-model");
+    const unknown = panel({ storedRun: runRecord({ harness: "mystery", model: "m" }) });
+    expect(unknown).toContain('data-ticket-harness="mystery"');
+    expect(unknown).toContain('data-ticket-model="m"');
+    const none = panel({
+      profiles: [{ ...profile("developer", "high"), model: "gpt-test", harness: "codex" }],
+    });
+    expect(none).not.toContain("data-ticket-harness");
+    expect(none).not.toContain("data-ticket-model");
     expect(html).not.toContain("Open pull request in details");
     expect(html).not.toContain("Open PR #");
   });
@@ -525,7 +531,8 @@ describe("manager comment actions in the activity rail", () => {
 describe("the reference ticket layout", () => {
   it("uses compact run rows, usage, and a placeholder approval without removed sections", () => {
     const html = panel({
-      profiles: [{ ...profile("developer", "high"), model: "gpt-test", harness: "codex" }],
+      profiles: [{ ...profile("developer", "high"), model: "other", harness: "pi" }],
+      storedRun: runRecord({ model: "gpt-test", harness: "codex" }),
     });
     expect(html).not.toContain('aria-label="Properties"');
     expect(html).toContain('data-ticket-model="gpt-test"');
