@@ -70,6 +70,7 @@ const wizard = (over: Partial<Parameters<typeof NewTaskDialog>[0]> = {}) =>
       onStart: async () => ({ id: "s1", plan: null }),
       onAnswer: async () => ({ id: "s1", plan: null }),
       onConfirm: async () => undefined,
+      onQuick: async () => undefined,
       onDiscard: async () => undefined,
       onUpload: async () => ".zelio/attachments/x.png",
       onClose: () => undefined,

@@ -66,6 +66,7 @@ function render(props: Props = {}): ReactElement {
       onStart: async () => ({ id: "s1", plan: empty }),
       onAnswer: async () => ({ id: "s1", plan: empty }),
       onConfirm: async () => undefined,
+      onQuick: async () => undefined,
       onDiscard: async () => undefined,
       onUpload: async () => ".zelio/attachments/x.png",
       onClose: () => undefined,
