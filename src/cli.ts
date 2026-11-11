@@ -20,6 +20,12 @@ import { pairCommand } from "./cloud/pair.js";
 import { watchPushNudges } from "./cloud/push-nudge.js";
 import { createBoardRelay } from "./cloud/relay.js";
 import { readHead } from "./repo/index.js";
+import {
+  defaultRegistryFile,
+  listLinkedBoards,
+  registerBoard,
+  unregisterBoard,
+} from "./repo/linked-boards.js";
 import { reviewRunWithManager } from "./run/retro.js";
 import { ZelioDb } from "./db/db.js";
 import { newTaskTurns, summariseTurns } from "./metrics.js";
@@ -416,6 +422,7 @@ try {
   process.exit(1);
 }
 const token = loadOrCreateToken(zelioDir);
+const boardRegistry = defaultRegistryFile();
 
 mkdirSync(zelioDir, { recursive: true });
 const agentPath = ensureAgentBin(zelioDir);
@@ -464,6 +471,9 @@ const app = createApp({
             : Promise.resolve(null),
   phone: { pair: () => relay?.pair() ?? null },
   onLiveChange: () => relay?.notifyChange(db.revision()),
+  // Other boards on this machine, so a new-task card can be filed where its
+  // work lives. Read per turn: a board started later is a candidate at once.
+  linkedBoards: () => listLinkedBoards({ file: boardRegistry, self: options.root }),
   onRunsChange: keepAwake
     ? (running) => (running > 0 ? keepAwake.hold() : keepAwake.release())
     : undefined,
@@ -482,6 +492,8 @@ await new Promise<void>((ready, reject) => {
   );
   server.on("error", reject);
 });
+// Listening, so another board can file a card here from now on.
+registerBoard(boardRegistry, { root: options.root, port: options.port, pid: process.pid });
 
 // The board is the panel; do not open it for someone who is not signed in.
 // A usable login is reused, so only a first run, an expired session, or a
@@ -526,6 +538,7 @@ if (keepAwake) {
 if (options.open && !redirected) openBrowser(url);
 
 const shutdown = () => {
+  unregisterBoard(boardRegistry, { root: options.root, pid: process.pid });
   keepAwake?.stop();
   stopPushNudges();
   presence.stop();

@@ -47,7 +47,11 @@ export function normaliseResearch(value: unknown): ResearchQuestion[] {
           .filter((path) => path.length > 0)
           .slice(0, MAX_PATHS)
       : [];
-    questions.push({ question, paths });
+    const board =
+      typeof (record as { board?: unknown }).board === "string"
+        ? (record as { board: string }).board.trim()
+        : "";
+    questions.push({ question, paths, ...(board ? { board } : {}) });
   }
   return questions;
 }
@@ -63,9 +67,23 @@ export function researchPrompt(question: ResearchQuestion): string {
   ].join("\n");
 }
 
+/**
+ * The scout for a linked board: it reads that repository, not this one, and
+ * answers whether the task needs a change there at all.
+ */
+export function linkedBoardQuestion(board: string, description: string): ResearchQuestion {
+  return {
+    board,
+    paths: [],
+    question: `This repository (${board}) has its own Zelio board. Does this task need a change here? If so: where it enters, which stores and routes it touches, which tests cover them, and what this repository must accept from or send to the other one. If not, say so.\n\nTask: ${description.slice(0, MAX_QUESTION_CHARS - 600)}`,
+  };
+}
+
 export interface ResearchOptions {
   runtime: AgentRuntime;
   cwd: string;
+  /** Where a scout for a linked board reads; unknown boards read `cwd`. */
+  cwdFor?: (board: string) => string | undefined;
   command?: string;
   model?: string;
   timeoutMs?: number;
@@ -103,6 +121,7 @@ async function scout(
     answer,
     error,
     durationMs: Date.now() - started,
+    ...(question.board ? { board: question.board } : {}),
   });
 
   if (options.signal?.aborted) return finding("", "cancelled");
@@ -180,7 +199,7 @@ export async function runResearch(
     items.map(async (question) => {
       const finding = await scout(question, {
         runtime: options.runtime,
-        cwd: options.cwd,
+        cwd: (question.board && options.cwdFor?.(question.board)) || options.cwd,
         command: options.command?.trim() || undefined,
         model: options.model?.trim() || undefined,
         timeoutMs: options.timeoutMs ?? RESEARCH_TIMEOUT_MS,

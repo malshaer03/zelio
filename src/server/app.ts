@@ -37,6 +37,7 @@ import {
 } from "../db/lifecycle.js";
 import {
   MAX_CARDS,
+  MAX_QUESTIONS,
   OrchestratorError,
   EMPTY_TURN_STATS,
   INTAKE_THINKING_CAP,
@@ -57,11 +58,18 @@ import type {
   Plan,
   PlanAnswer,
   PlanMode,
+  PlanningQuestion,
   ResearchFinding,
   ResearchQuestion,
+  LinkedBoardBrief,
   TurnStatus,
 } from "../orchestrator/types.js";
-import { runResearch, taskResearchQuestions } from "../orchestrator/research.js";
+import {
+  linkedBoardQuestion,
+  runResearch,
+  taskResearchQuestions,
+} from "../orchestrator/research.js";
+import { fileOnLinkedBoard, LinkedBoardError, type LinkedBoard } from "../repo/linked-boards.js";
 import { buildIndex, readHead, readRepoName, renderBrief, type RepoIndex } from "../repo/index.js";
 import {
   RunAlreadyActiveError,
@@ -196,6 +204,7 @@ export interface AppOptions {
     thinking?: ThinkingLevel,
     research?: ResearchFinding[],
     timeoutMs?: number,
+    linkedBoards?: LinkedBoardBrief[],
   ) => Promise<Plan>;
   /** Injected in tests so the handoff summary does not spawn a subprocess. */
   summarize?: (request: SummaryRequest) => Promise<string>;
@@ -275,6 +284,13 @@ export interface AppOptions {
   terminals?: TerminalManager;
   /** Called when only the ephemeral turn/run status moved, not the board. */
   onLiveChange?: () => void;
+  /**
+   * Other boards on this machine, read on every new-task turn. Absent means
+   * none: the CLI reads the machine registry, tests pass their own list.
+   */
+  linkedBoards?: () => LinkedBoard[];
+  /** How a card reaches a linked board's API. Injected in tests. */
+  boardFetch?: (input: string, init: RequestInit) => Promise<Response>;
 }
 
 const BOARD_COLUMNS: readonly State[] = ["todo", "in_progress", "blocked", "review", "done"];
@@ -429,6 +445,61 @@ function resolveAnswers(previous: Plan | null, answers: PlanAnswer[]): ResolvedA
   };
 }
 
+/** The board's own question about a linked board, so its answer is never a model's paraphrase. */
+const BOARD_QUESTION = "board-";
+/** More than two other repositories in one task is a project, not a card set. */
+const MAX_BOARD_QUESTIONS = 2;
+
+function boardQuestion(board: LinkedBoard): PlanningQuestion {
+  const about = board.description ? ` (${board.description})` : "";
+  return {
+    id: `${BOARD_QUESTION}${board.name}`,
+    text: `This also looks like it needs a change in ${board.name}${about}. Include a card for the ${board.name} board?`,
+    derived: false,
+    options: [
+      {
+        id: "include",
+        label: `Include ${board.name}`,
+        cost: `adds a card that runs on the ${board.name} board, in that repository`,
+        recommended: true,
+      },
+      {
+        id: "skip",
+        label: "This repo only",
+        cost: `the ${board.name} part is named in the reply, not carded`,
+        recommended: false,
+      },
+    ],
+  };
+}
+
+/** What the planner is told about a linked board: no port, no liveness. */
+function briefOf(board: LinkedBoard): LinkedBoardBrief {
+  return { name: board.name, root: board.root, description: board.description };
+}
+
+/**
+ * The linked boards the person agreed to: the ones already on the draft, plus
+ * a "yes" to the board's own question in this turn, minus a "no". A board that
+ * left the registry is no longer one the work can be filed on.
+ */
+function includedBoards(
+  previous: Plan | null,
+  answers: PlanAnswer[],
+  known: ReadonlySet<string>,
+): string[] {
+  const included = new Set((previous?.boards ?? []).filter((name) => known.has(name)));
+  for (const answer of answers) {
+    if (!answer.questionId.startsWith(BOARD_QUESTION)) continue;
+    if (!previous?.questions.some((question) => question.id === answer.questionId)) continue;
+    const name = answer.questionId.slice(BOARD_QUESTION.length);
+    if (!known.has(name)) continue;
+    if (answer.optionId === "include") included.add(name);
+    else if (answer.optionId === "skip") included.delete(name);
+  }
+  return [...included];
+}
+
 /** A decision was made about the plan in front of the person, so it lands on its cards. */
 function applyDecided(cards: DraftCard[], decided: string[]): DraftCard[] {
   const out: DraftCard[] = [];
@@ -478,6 +549,8 @@ export function createApp({
   phone,
   terminals: terminalOverride,
   onLiveChange,
+  linkedBoards: listLinked,
+  boardFetch,
 }: AppOptions) {
   const app = new Hono<AuthEnv>();
   const auth = createAuth({ token, port });
@@ -564,6 +637,7 @@ export function createApp({
           runResearch(questions, {
             runtime: agentRuntime,
             cwd: root,
+            cwdFor: (name) => linkedBoards().find((board) => board.name === name)?.root,
             command: effectiveHarness(),
             model: effectiveDeveloperModel() || undefined,
             onFinding,
@@ -611,24 +685,16 @@ export function createApp({
         // The log is diagnostics only.
       }
     };
-    reading.promise = Promise.resolve()
-      .then(() =>
-        researchRunner(questions, (_finding, done, total) => {
-          reading.done = done;
-          reading.total = total;
-          reading.listener?.(done, total);
-        }),
-      )
-      .then(
-        (findings) => {
-          record(true, null);
-          return findings;
-        },
-        (cause: unknown) => {
-          record(false, describeError(cause));
-          return [];
-        },
-      );
+    reading.promise = runReading(reading, questions).then(
+      (findings) => {
+        record(true, null);
+        return findings;
+      },
+      (cause: unknown) => {
+        record(false, describeError(cause));
+        return [];
+      },
+    );
     pendingResearch.set(conversationId, reading);
     void reading.promise.then(() => {
       const timer = setTimeout(() => {
@@ -640,6 +706,47 @@ export function createApp({
     });
     return reading;
   };
+
+  /** One batch of scouts on a reading; `done` counts across every batch it has. */
+  function runReading(
+    reading: PendingResearch,
+    questions: ResearchQuestion[],
+  ): Promise<ResearchFinding[]> {
+    return Promise.resolve().then(() =>
+      researchRunner!(questions, () => {
+        reading.done += 1;
+        reading.listener?.(reading.done, reading.total);
+      }),
+    );
+  }
+
+  /**
+   * Adds scouts to a reading already under way, for the linked boards the
+   * intake named. The answer turn waits for both batches as one reading.
+   */
+  const extendResearch = (conversationId: string, questions: ResearchQuestion[]): void => {
+    if (!researchRunner || questions.length === 0) return;
+    const reading = pendingResearch.get(conversationId);
+    if (!reading) {
+      startResearch(conversationId, questions);
+      return;
+    }
+    reading.total += questions.length;
+    const extra = runReading(reading, questions).catch(() => [] as ResearchFinding[]);
+    reading.promise = Promise.all([reading.promise, extra]).then(([first, second]) => [
+      ...first,
+      ...second,
+    ]);
+  };
+
+  /** Other boards, never throwing: a broken registry is no linked boards. */
+  function linkedBoards(): LinkedBoard[] {
+    try {
+      return listLinked?.() ?? [];
+    } catch {
+      return [];
+    }
+  }
 
   /** Shows the reading as it goes, and waits for all of it. */
   const awaitReading = async (reading: PendingResearch): Promise<ResearchFinding[]> => {
@@ -1084,6 +1191,7 @@ export function createApp({
       thinking?: ThinkingLevel,
       findings?: ResearchFinding[],
       timeoutMs?: number,
+      linked?: LinkedBoardBrief[],
     ) =>
       runOrchestrator({
         repoRoot: root,
@@ -1109,6 +1217,7 @@ export function createApp({
         onStats,
         research: findings,
         timeoutMs,
+        linkedBoards: linked,
       }));
 
   // A test that injected the planner explicitly asked for no subprocess. Only
@@ -1946,20 +2055,29 @@ export function createApp({
 
   // Programmatic surface. The board has no creation UI in M1; the orchestrator
   // and the tests are the only callers.
+  /** What the person said in the conversation a card came from, as one line for the run. */
+  const originalIntentOf = (conversationId: unknown): string | undefined => {
+    const conversation =
+      typeof conversationId === "string" ? db.getConversation(conversationId) : null;
+    return conversation?.messages
+      .filter((message) => message.role === "user")
+      .map((message) => message.content.replace(/\s+/g, " ").trim())
+      .filter(Boolean)
+      .join(" | ")
+      .slice(0, 2_000);
+  };
+
   app.post("/api/tickets", async (c) => {
     const body = await c.req.json<Partial<NewTicket>>().catch(() => ({}) as Partial<NewTicket>);
     if (!body.title?.trim()) return c.json({ error: "title is required" }, 400);
     const attachments = attachmentPaths(body.attachments);
     if (!attachments) return c.json({ error: "those screenshots are not the board's" }, 400);
     const draft = body as Partial<NewTicket> & Record<string, unknown>;
-    const conversation =
-      typeof draft.conversationId === "string" ? db.getConversation(draft.conversationId) : null;
-    const originalIntent = conversation?.messages
-      .filter((message) => message.role === "user")
-      .map((message) => message.content.replace(/\s+/g, " ").trim())
-      .filter(Boolean)
-      .join(" | ")
-      .slice(0, 2_000);
+    // A card drafted for another repository must never run in this one.
+    if (typeof draft.board === "string" && draft.board.trim()) {
+      return c.json({ error: `that card belongs on the ${draft.board.trim()} board` }, 400);
+    }
+    const originalIntent = originalIntentOf(draft.conversationId);
 
     const ticket = db.createTicket({
       title: body.title.trim(),
@@ -1994,6 +2112,63 @@ export function createApp({
       thinking: asThinking(body.thinking) ?? null,
     });
     return c.json({ ticket }, 201);
+  });
+
+  /** Other boards on this machine a new-task card can be filed on. */
+  app.get("/api/boards", (c) =>
+    c.json({
+      boards: linkedBoards().map((board) => ({
+        name: board.name,
+        root: board.root,
+        description: board.description,
+        running: board.running,
+      })),
+    }),
+  );
+
+  /**
+   * Files a confirmed card on a linked board: created and confirmed there,
+   * through that board's own API, so it runs in that repository under that
+   * board's allocator and rules. Nothing is written to this board.
+   */
+  app.post("/api/boards/:name/tickets", async (c) => {
+    const name = c.req.param("name");
+    const board = linkedBoards().find((item) => item.name === name);
+    if (!board) return c.json({ error: `there is no linked board named ${name}` }, 404);
+    const body = await c.req
+      .json<Record<string, unknown>>()
+      .catch(() => ({}) as Record<string, unknown>);
+    const card = normaliseCard(body as Partial<DraftCard>);
+    if (!card.title) return c.json({ error: "title is required" }, 400);
+    const intent = originalIntentOf(body.conversationId);
+    const here = await ensureRepoName();
+    try {
+      const ticket = await fileOnLinkedBoard(
+        board,
+        {
+          title: card.title,
+          goal: card.goal,
+          out_of_scope: card.out_of_scope,
+          acceptance: card.acceptance,
+          likely_files: card.likely_files,
+          verify: card.verify ?? [],
+          context: [
+            ...(card.context ?? []),
+            `Drafted on the ${here} board's new-task dialog; companion work there is a separate ticket.`,
+            ...(intent ? [`Original user intent: ${intent}`] : []),
+          ],
+          rationale: card.rationale,
+          assumed: card.assumed,
+          decided: card.decided,
+          ...(card.thinking ? { thinking: card.thinking } : {}),
+        },
+        boardFetch,
+      );
+      return c.json({ ticket, board: board.name }, 201);
+    } catch (cause) {
+      if (cause instanceof LinkedBoardError) return c.json({ error: cause.message }, cause.status);
+      throw cause;
+    }
   });
 
   /**
@@ -2239,6 +2414,21 @@ export function createApp({
       const mode = options.mode ?? (kind === "task" ? "new-task" : undefined);
       door = mode ?? null;
 
+      // Other repositories matter only to the new-task dialog. The intake hears
+      // about every candidate; the draft only about the ones the person said yes to.
+      const candidates = kind === "task" ? linkedBoards() : [];
+      const included = includedBoards(
+        target.plan,
+        options.answers ?? [],
+        new Set(candidates.map((board) => board.name)),
+      );
+      const includedBriefs = candidates
+        .filter((board) => included.includes(board.name))
+        .map(briefOf);
+      // A scout that read a board the person turned down is not reading the draft gets.
+      const forDraft = (findings: ResearchFinding[] | undefined) =>
+        findings?.filter((finding) => !finding.board || included.includes(finding.board));
+
       // What the person chose travels in their own turn, so the planner reads it
       // and the cards are written from the same source below.
       const answered =
@@ -2350,6 +2540,7 @@ export function createApp({
           // What is left of the request, not a fresh clock per pass: the intake,
           // the scouts and the draft share one deadline, and the planner is told it.
           Math.max(MIN_PASS_MS, PLAN_TURN_DEADLINE_MS - (Date.now() - startedAt)),
+          passMode === "intake" ? candidates.map(briefOf) : includedBriefs,
         );
       };
 
@@ -2361,12 +2552,26 @@ export function createApp({
         const assigned = assignIds(drafted, draft);
         // Clamped again here on purpose: a fifth question costs the person attention.
         const next = { ...assigned, questions: normaliseQuestions(assigned.questions) };
-        const cards =
-          answered.decided.length > 0 ? applyDecided(next.cards, answered.decided) : next.cards;
+        // A card for a board the person did not include would run where nobody
+        // agreed to it. It is dropped, and the reply says so.
+        const strays = next.cards.filter((card) => card.board && !included.includes(card.board));
+        const kept = next.cards.filter((card) => !card.board || included.includes(card.board));
+        const cards = answered.decided.length > 0 ? applyDecided(kept, answered.decided) : kept;
+        const reply =
+          strays.length > 0
+            ? `${next.reply} (Left out ${strays.length === 1 ? "a card" : `${strays.length} cards`} for ${[
+                ...new Set(strays.map((card) => card.board)),
+              ].join(", ")}: that board was not included.)`.trim()
+            : next.reply;
         // The assistant turn is the prose. Questions live in `plan` and are drawn as cards.
-        if (next.reply) db.appendMessage("assistant", next.reply, "message", conversation.id);
+        if (reply) db.appendMessage("assistant", reply, "message", conversation.id);
         const saved = db.setPlan(
-          { reply: next.reply, questions: next.questions, cards },
+          {
+            reply,
+            questions: next.questions,
+            cards,
+            ...(included.length > 0 ? { boards: included } : {}),
+          },
           conversation.id,
         );
         return { saved, questions: next.questions.length, cards: cards.length };
@@ -2378,11 +2583,34 @@ export function createApp({
         const reading = pendingResearch.get(target.id);
         if (reading) {
           pendingResearch.delete(target.id);
-          findings = await awaitReading(reading);
+          findings = forDraft(await awaitReading(reading));
         }
       }
 
-      const drafted = await planOnce(mode, findings);
+      let drafted = await planOnce(mode, findings);
+      if (mode === "intake") {
+        // The intake names boards; the board asks the person, in its own words,
+        // and a scout starts reading that repository while they decide.
+        const byName = new Map(candidates.map((linked) => [linked.name, linked]));
+        const suspected = [...new Set(drafted.boards ?? [])]
+          .map((name) => byName.get(name))
+          .filter((linked): linked is LinkedBoard => linked !== undefined)
+          .filter((linked) => !included.includes(linked.name))
+          .slice(0, MAX_BOARD_QUESTIONS);
+        if (suspected.length > 0) {
+          extendResearch(
+            conversation.id,
+            suspected.map((linked) => linkedBoardQuestion(linked.name, text)),
+          );
+          drafted = {
+            ...drafted,
+            questions: [
+              ...suspected.map(boardQuestion),
+              ...normaliseQuestions(drafted.questions),
+            ].slice(0, MAX_QUESTIONS),
+          };
+        }
+      }
       let outcome: ReturnType<typeof store>;
       if (mode !== "intake") {
         outcome = store(drafted);
@@ -2395,7 +2623,7 @@ export function createApp({
           // the draft waits for the reading in this same request.
           measure({ ok: true });
           pendingResearch.delete(conversation.id);
-          const readFirst = intakeReading ? await awaitReading(intakeReading) : undefined;
+          const readFirst = intakeReading ? forDraft(await awaitReading(intakeReading)) : undefined;
           door = "new-task";
           rowStartedAt = Date.now();
           indexMs = 0;
