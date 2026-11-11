@@ -371,7 +371,7 @@ describe("ticket brief on the board route", () => {
     expect(container.textContent).toContain("developer");
     expect(container.querySelector('[data-ticket-branch="docs/ticket-render"]')).not.toBeNull();
     expect(container.textContent).not.toContain("zelio/T-122");
-    expect(container.querySelector('[data-run-status="done"]')).toBeNull();
+    expect(container.querySelector("[data-run-status]")).toBeNull();
     expect(container.querySelector('[data-ticket-status="done"]')).not.toBeNull();
     expect(container.querySelector('[data-thinking-level="high"]')).not.toBeNull();
     expect(container.querySelector('[data-ticket-cost="0.06"]')).not.toBeNull();
