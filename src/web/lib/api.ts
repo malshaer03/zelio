@@ -1,3 +1,4 @@
+import { PLAN_TURN_CLIENT_WAIT_MS } from "../../limits.js";
 import type { AgentProfile } from "../../run/profiles.js";
 import type { DiffFile, DiffSummary } from "../../run/diff.js";
 import type { Conversation, DraftCard, PlanAnswer, TurnStatus } from "../../orchestrator/types.js";
@@ -1228,7 +1229,7 @@ export function createApi(token: string) {
             ...(thinking ? { thinking } : {}),
           }),
         },
-        180_000,
+        PLAN_TURN_CLIENT_WAIT_MS,
       );
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
@@ -1266,7 +1267,7 @@ export function createApi(token: string) {
             ...(thinking ? { thinking } : {}),
           }),
         },
-        180_000,
+        PLAN_TURN_CLIENT_WAIT_MS,
       );
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };

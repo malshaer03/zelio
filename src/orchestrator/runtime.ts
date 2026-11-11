@@ -180,6 +180,9 @@ export interface SummaryOptions {
   onStats?: (stats: TurnStats) => void;
 }
 
+/** A planning pass the caller did not give a clock to. The board always does. */
+export const PLANNER_TIMEOUT_MS = 240_000;
+
 /** A summary is allowed to take a while, but never as long as a planning turn. */
 export const SUMMARY_TIMEOUT_MS = 30_000;
 
@@ -293,6 +296,32 @@ At ${budget} the turn stops. Write the block from what you have read, and put ev
 /** Sent mid-turn, so the model reads it as the next thing the person said. */
 export const BUDGET_STEER = `You have used all of this turn's tool calls. Do not call another tool. Write the json block now, from what you have already read, and put every file you did not open in \`assumed\` as "field: what you assumed". If likely_files is a guess, say so there.`;
 
+/** Where in a pass's time the planner is told to stop reading and write the block. */
+export const CLOCK_STEER_AT = 0.7;
+
+/**
+ * The wall clock, said in the prompt as the tool budget is.
+ *
+ * The limit is not lowered by saying it. A turn that cannot see its clock reads
+ * a fourth file, thinks a fifth time, and is cut off with the card unwritten;
+ * one that can see it spends the first minutes on evidence and keeps the last
+ * for the block. A screenshot makes both passes slower, so this is the turn
+ * that most needs to know.
+ */
+export function renderClock(timeoutMs: number): string {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return "";
+  const seconds = Math.max(1, Math.round(timeoutMs / 1000));
+  const warn = Math.round(seconds * CLOCK_STEER_AT);
+  return `<clock seconds="${seconds}">
+This turn runs on a wall clock of ${seconds} seconds, and it ends at zero whether or not the block is written. Reading and thinking both spend it, and an attached screenshot makes each model call slower.
+
+At about ${warn} seconds you will be told to write the block. Do that at once, from what you have read, and put every file you did not open in \`assumed\`. A card with honest flags is this door working; a turn cut off with no block is it failing.
+</clock>`;
+}
+
+/** Sent mid-turn when the clock is mostly spent, so the model reads it as the person speaking. */
+export const CLOCK_STEER = `Most of this turn's time is spent. Do not start another read or another round of thinking. Write the json block now, from what you have already read, and put every file you did not open in \`assumed\` as "field: what you assumed".`;
+
 /**
  * The second prompt when a stopped turn still has no block. The process keeps
  * the whole conversation — every tool result it already paid for — so this is
@@ -311,6 +340,7 @@ export function buildPrompt(
   workflow: StageWorkflow | null = null,
   attachments: string[] = [],
   research: ResearchFinding[] = [],
+  clockMs = 0,
 ): string {
   // Notes are records for the panel (a handoff divider), not things either
   // person said. They are stored in the transcript but not replayed as speech.
@@ -351,6 +381,9 @@ export function buildPrompt(
   if (directive) parts.push(directive);
   const limit = renderBudget(budget);
   if (limit) parts.push(limit);
+  // The intake is one tool-free call; there is nothing to pace.
+  const clock = mode === "intake" ? "" : renderClock(clockMs);
+  if (clock) parts.push(clock);
   return parts.join("\n\n");
 }
 
@@ -786,6 +819,16 @@ export async function runPlannerSession(
     timedOut = true;
     session.abort();
   }, options.timeoutMs);
+  // The warning the prompt promised. It only asks the model to write the block;
+  // the abort above is still the ceiling, and neither moves the other.
+  const warning =
+    options.mode === "intake"
+      ? null
+      : setTimeout(() => {
+          if (hasPlanBlock(text)) return;
+          session.steer(CLOCK_STEER);
+          report("Time is nearly spent — writing the card", null);
+        }, options.timeoutMs * CLOCK_STEER_AT);
 
   try {
     for await (const event of session.events) {
@@ -841,6 +884,7 @@ export async function runPlannerSession(
     }
   } finally {
     clearTimeout(timer);
+    if (warning) clearTimeout(warning);
   }
 
   if (timedOut) throw new OrchestratorError("timeout", "the orchestrator timed out");
@@ -921,12 +965,13 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
     research.some((finding) => finding.answer.trim().length > 0),
   );
 
+  const timeoutMs = options.timeoutMs ?? PLANNER_TIMEOUT_MS;
   const text = await runHarness({
     repoRoot: options.repoRoot,
     command: options.command ?? process.env.ZELIO_HARNESS ?? "pi",
     planner: options.planner,
     model: options.model,
-    timeoutMs: options.timeoutMs ?? 240_000,
+    timeoutMs,
     thinking:
       options.thinking ??
       resolveThinkingLevel(process.env.ZELIO_PLANNER_THINKING, "ZELIO_PLANNER_THINKING", "high"),
@@ -945,6 +990,7 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
       options.workflow ?? null,
       absoluteAttachments(options.repoRoot, options.attachments ?? []),
       research,
+      timeoutMs,
     ),
     images: options.images,
     budget,

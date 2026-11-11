@@ -21,3 +21,18 @@ export const MAX_ATTACHMENTS = 4;
  * the same number, so the picker refuses what the route would.
  */
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
+/**
+ * How long the board's own client (and the tunnel) wait on a planning request.
+ * The server's deadline below has to land inside it: a client that gives up
+ * first leaves the turn running with the lock held and nobody to hear the card.
+ */
+export const PLAN_TURN_CLIENT_WAIT_MS = 180_000;
+
+/**
+ * The whole planning request — index, intake, scouts and draft — ends here, ten
+ * seconds before the client stops waiting. Each pass is handed what is left of
+ * it, so the planner is told the real clock and the server, not the browser,
+ * decides how a turn that ran long is reported.
+ */
+export const PLAN_TURN_DEADLINE_MS = PLAN_TURN_CLIENT_WAIT_MS - 10_000;
