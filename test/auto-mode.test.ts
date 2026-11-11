@@ -3,7 +3,6 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ZelioDb } from "../src/db/db.js";
 import { NewTaskDialog } from "../src/web/components/new-task.js";
 import { TicketCard } from "../src/web/components/ticket-card.js";
 import type { Ticket } from "../src/web/lib/api.js";
@@ -129,30 +128,35 @@ describe("Auto task mode", () => {
   });
 
   it("shows the prepare status sticker on Todo quick tickets", () => {
-    const db = new ZelioDb(":memory:");
-    const ticket = db.createTicket({
+    // A happy-dom file cannot import the db: `node:sqlite` does not bundle for
+    // the client environment on Node 22, which is what CI runs.
+    const ticket: Ticket = {
+      id: "t-quick",
       title: "Draft",
       goal: "",
       out_of_scope: "",
       acceptance: "",
       likely_files: [],
+      attachments: [],
+      state: "todo",
+      profile: null,
+      blocker_kind: null,
+      blocker_reason: null,
+      blocker_unblock: null,
       quick: true,
-    });
-    db.transition(ticket.id, "todo");
-    mount(
-      createElement(TicketCard, {
-        ticket: db.getTicket(ticket.id)! as unknown as Ticket,
-        onOpen: () => undefined,
-      }),
-    );
+      prepare_error: null,
+      created_at: "2026-11-11T00:00:00.000Z",
+      updated_at: "2026-11-11T00:00:00.000Z",
+      confirmed_at: null,
+    };
+    mount(createElement(TicketCard, { ticket, onOpen: () => undefined }));
     expect(container.textContent).toContain("Drafting");
-    db.setPrepareError(ticket.id, "planner failed");
     act(() =>
       root.render(
         createElement(BoardModeProvider, {
           value: online,
           children: createElement(TicketCard, {
-            ticket: db.getTicket(ticket.id)! as unknown as Ticket,
+            ticket: { ...ticket, prepare_error: "planner failed" },
             onOpen: () => undefined,
           }),
         }),

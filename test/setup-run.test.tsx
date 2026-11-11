@@ -77,7 +77,9 @@ describe("zelio setup mount path", () => {
       force: true,
       isTTY: true,
       file,
-      createUi: () => createInkUi({ stdin: io.stdin as never, stdout: io.stdout as never }),
+      // CI sets `CI`, and Ink then renders only the last frame: force the live UI.
+      createUi: () =>
+        createInkUi({ stdin: io.stdin as never, stdout: io.stdout as never, interactive: true }),
       deps: {
         detect: async () => [codex],
         auth: async () => ({ ok: true, method: "chatgpt" }),

@@ -26,11 +26,14 @@ rl.on("line", (line) => {
   const door = prompt.includes("<new-task>") ? "new-task-block" : "no-block";
 
   // Two tool calls, the second of them a failure: the count and the error count
-  // must both come from the process, not from an assumption about it.
-  out({ type: "tool_execution_start", toolName: "read", args: { path: "README.md" } });
-  out({ type: "tool_execution_end", toolName: "read", isError: false });
-  out({ type: "tool_execution_start", toolName: "grep", args: { pattern: "nothing" } });
-  out({ type: "tool_execution_end", toolName: "grep", isError: true });
+  // must both come from the process, not from an assumption about it. The
+  // intake is spawned with `--no-tools` and refuses any call, so it gets none.
+  if (!process.argv.includes("--no-tools")) {
+    out({ type: "tool_execution_start", toolName: "read", args: { path: "README.md" } });
+    out({ type: "tool_execution_end", toolName: "read", isError: false });
+    out({ type: "tool_execution_start", toolName: "grep", args: { pattern: "nothing" } });
+    out({ type: "tool_execution_end", toolName: "grep", isError: true });
+  }
 
   out({
     type: "message_update",

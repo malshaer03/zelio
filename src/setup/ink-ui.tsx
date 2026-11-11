@@ -68,6 +68,11 @@ interface UiStore {
 export interface InkUiIo {
   stdin?: NodeJS.ReadStream;
   stdout?: NodeJS.WriteStream;
+  /**
+   * Overrides Ink's interactive detection. Ink renders only the final frame
+   * when `CI` is set, so a test that drives the prompts must force it on.
+   */
+  interactive?: boolean;
 }
 
 function createUiStore(initial: UiState): UiStore {
@@ -190,6 +195,7 @@ export function createInkUi(io: InkUiIo = {}): SetupUi & { close(): Promise<void
     exitOnCtrlC: false,
     // Output goes through <Static>; patching the global console is not needed.
     patchConsole: false,
+    ...(io.interactive === undefined ? {} : { interactive: io.interactive }),
   });
   let closed = false;
 
