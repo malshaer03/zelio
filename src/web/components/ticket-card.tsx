@@ -21,28 +21,6 @@ import { cn, formatRunCost } from "../lib/utils";
 import { RunActivity } from "./run-activity";
 import { Card } from "./ui/card";
 
-const STATE_LABELS: Record<State, string> = {
-  proposed: "Draft",
-  todo: "To do",
-  queued: "Queued",
-  in_progress: "In progress",
-  blocked: "Blocked",
-  review: "In review",
-  done: "Done",
-  cancelled: "Cancelled",
-};
-
-const STATE_COLORS: Record<State, string> = {
-  proposed: "bg-muted text-ink-soft",
-  todo: "bg-brand-soft text-brand-soft-ink",
-  queued: "bg-brand-soft text-brand-soft-ink",
-  in_progress: "bg-brand-soft text-brand-soft-ink",
-  blocked: "bg-danger-soft text-danger-ink",
-  review: "bg-warning-soft text-warning-ink",
-  done: "bg-success-soft text-success-ink",
-  cancelled: "bg-muted text-ink-soft",
-};
-
 function thinkingColor(level: string): string {
   if (level === "high" || level === "xhigh" || level === "max")
     return "bg-danger-soft text-danger-ink";
@@ -110,15 +88,6 @@ export function TicketCard({
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <p className="text-[12px] font-medium text-ink-faint">{ticket.id}</p>
         <div className="ml-auto flex flex-wrap justify-end gap-1.5">
-          <span
-            className={cn(
-              "rounded-md px-2 py-1 text-[11.5px] font-medium",
-              STATE_COLORS[ticket.state],
-            )}
-            data-ticket-status={ticket.state}
-          >
-            {STATE_LABELS[ticket.state]}
-          </span>
           {thinking && (
             <span
               className={cn(
