@@ -129,6 +129,28 @@ describe("the planner's context handoff", () => {
     expect(buildTicketPrompt(ticket)).toContain(PUBLISHING_FAILURE_RULE);
   });
 
+  it("lets a newer comment override the ticket's stale scope", () => {
+    const ticket = {
+      ...made(),
+      out_of_scope: "Chips for the other states.",
+      acceptance: "Cards in the done state still render their chip.",
+    };
+    const prompt = buildCommentPrompt(ticket, {
+      id: "comment-1",
+      ticket_id: ticket.id,
+      author: "user",
+      type: "comment",
+      text: "in general don't show the status chip",
+      blocker_kind: null,
+      created_at: new Date().toISOString(),
+    });
+    expect(prompt).toContain("The comment is newer than the Out of scope and Acceptance lines");
+    expect(prompt).toContain("the comment wins");
+    expect(prompt).toContain("which ticket lines you set aside");
+    expect(COMMENT_AGENT_PROMPT).toContain("The comment is newer than the ticket text");
+    expect(COMMENT_AGENT_PROMPT).not.toContain("does not replace the ticket");
+  });
+
   it("treats an unblock as implementation work, not a review handoff", () => {
     const ticket = { ...made(), state: "blocked" as const };
     const prompt = buildCommentPrompt(ticket, {

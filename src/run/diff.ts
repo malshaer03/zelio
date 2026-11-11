@@ -159,17 +159,44 @@ export async function readMergeCommit(
   };
 }
 
-/** What the agent left behind, captured after the process is gone. */
+/**
+ * Where the ticket's branch left the default branch. A review reads the whole
+ * branch, not the last run's slice of it, so the diff starts here. Local and
+ * remote copies of the default branch can each be stale, and the one nearest
+ * to HEAD is the real fork point.
+ */
+async function branchBase(path: string): Promise<string | null> {
+  let best: { sha: string; ahead: number } | null = null;
+  for (const ref of ["origin/HEAD", "origin/main", "origin/master", "main", "master"]) {
+    try {
+      const sha = (await git(path, ["merge-base", "HEAD", ref])).trim();
+      if (!sha) continue;
+      const ahead = Number((await git(path, ["rev-list", "--count", `${sha}..HEAD`])).trim());
+      if (Number.isFinite(ahead) && (best === null || ahead < best.ahead)) best = { sha, ahead };
+    } catch {
+      // The ref does not exist here, or shares no history with HEAD.
+    }
+  }
+  return best?.sha ?? null;
+}
+
+/**
+ * What the agent left behind, captured after the process is gone. `since` is
+ * the commit this run started from; it is only the base when the branch's fork
+ * point cannot be found, because a follow-up run's own start commit would hide
+ * the earlier runs' work from the ticket's changes.
+ */
 export async function captureWorktree(
   path: string,
   since: string | null = null,
 ): Promise<WorktreeDiff> {
+  const base = (await branchBase(path)) ?? since ?? "HEAD";
   const [status, diff] = await Promise.all([
     git(path, ["status", "--porcelain"]),
-    // From the starting commit to the working tree: committed work and any
-    // uncommitted edits belong in the same review. Untracked files still show
-    // in `status`; rendering them belongs to the review surface, not here.
-    git(path, ["diff", "--no-color", since ?? "HEAD", "--"]),
+    // From the branch's fork point to the working tree: every run's commits and
+    // any uncommitted edits belong in the same review. Untracked files still
+    // show in `status`; rendering them belongs to the review surface, not here.
+    git(path, ["diff", "--no-color", base, "--"]),
   ]);
   return { status, diff };
 }
