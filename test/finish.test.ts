@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 
 import {
   commitTicketWork,
+  expandChecks,
   failureReport,
   hasTicketChanges,
   isSecretPath,
@@ -362,6 +363,81 @@ describe("hasTicketChanges", () => {
     await inTempRoot(async (root) => {
       expect(await hasTicketChanges(join(root, "missing"))).toBe(false);
     });
+  });
+});
+
+describe("expandChecks", () => {
+  const check = (label: string, command: string) => ({ label, command });
+
+  it("splits a multi-file test command into one check per file", () => {
+    expect(
+      expandChecks([
+        check("Store", "pnpm test test/a.test.ts test/b.test.ts test/c.test.ts test/d.test.ts"),
+      ]),
+    ).toEqual([
+      check("Store: test/a.test.ts", "pnpm test test/a.test.ts"),
+      check("Store: test/b.test.ts", "pnpm test test/b.test.ts"),
+      check("Store: test/c.test.ts", "pnpm test test/c.test.ts"),
+      check("Store: test/d.test.ts", "pnpm test test/d.test.ts"),
+    ]);
+  });
+
+  it("keeps a single-file command unchanged", () => {
+    const single = check("Store", "pnpm test test/a.test.ts");
+    expect(expandChecks([single])).toEqual([single]);
+  });
+
+  it("keeps commands with flags, shell operators or quotes unchanged", () => {
+    const flags = check("Flags", "pnpm test test/a.test.ts --reporter=dot test/b.test.ts");
+    const chained = check("Chain", "pnpm test test/a.test.ts && pnpm test test/b.test.ts");
+    const quoted = check("Quoted", "pnpm test 'test/a.test.ts' test/b.test.ts");
+    const piped = check("Piped", "pnpm test test/a.test.ts test/b.test.ts | tee out.txt");
+    expect(expandChecks([flags, chained, quoted, piped])).toEqual([flags, chained, quoted, piped]);
+  });
+
+  it("splits every supported runner prefix", () => {
+    const runners = [
+      "pnpm test",
+      "pnpm run test",
+      "pnpm vitest run",
+      "pnpm exec vitest run",
+      "npx vitest run",
+      "vitest run",
+      "npm test --",
+      "yarn test",
+    ];
+    for (const runner of runners) {
+      const expanded = expandChecks([check("R", `${runner} test/a.test.ts test/b.test.ts`)]);
+      expect(expanded.map((item) => item.command)).toEqual([
+        `${runner} test/a.test.ts`,
+        `${runner} test/b.test.ts`,
+      ]);
+    }
+  });
+
+  it("ignores a command whose runner is not at the start", () => {
+    const wrapped = check("Wrapped", "echo pnpm test test/a.test.ts test/b.test.ts");
+    expect(expandChecks([wrapped])).toEqual([wrapped]);
+  });
+
+  it("keeps labels under 120 characters", () => {
+    const long = "L".repeat(110);
+    const [first] = expandChecks([check(long, "pnpm test test/a.test.ts test/b.test.ts")]);
+    expect(first?.label.length).toBeLessThan(120);
+  });
+
+  it("drops an exact repeated command, keeping the first place", () => {
+    const expanded = expandChecks([
+      check("Format", "pnpm fmt"),
+      check("Store", "pnpm test test/a.test.ts test/b.test.ts"),
+      check("Format again", "  pnpm fmt  "),
+    ]);
+    expect(expanded.map((item) => item.command)).toEqual([
+      "pnpm fmt",
+      "pnpm test test/a.test.ts",
+      "pnpm test test/b.test.ts",
+    ]);
+    expect(expanded[0]?.label).toBe("Format");
   });
 });
 

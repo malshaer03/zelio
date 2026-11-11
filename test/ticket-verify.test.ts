@@ -40,11 +40,11 @@ describe("normaliseVerify", () => {
     expect(normaliseVerify([{ label: "x".repeat(80), command: "y".repeat(300) }])).toHaveLength(1);
   });
 
-  it("caps the list at six", () => {
+  it("caps the list at eight", () => {
     const many = Array.from({ length: 9 }, (_, i) => check(`c${i}`, `pnpm test t${i}.test.ts`));
     const kept = normaliseVerify(many);
-    expect(kept).toHaveLength(6);
-    expect(kept[5]?.label).toBe("c5");
+    expect(kept).toHaveLength(8);
+    expect(kept[7]?.label).toBe("c7");
   });
 
   it("reads a non-array as no checks", () => {

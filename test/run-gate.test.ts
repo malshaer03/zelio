@@ -186,10 +186,29 @@ describe("the board's completion gate", () => {
     expect(recorded).toHaveLength(2);
     expect(recorded[1]?.message).toContain("The board ran this ticket's checks after your turn");
     expect(recorded[1]?.message).toContain('Check "State file" failed (exit code 1)');
+    const notice = db
+      .listComments(ticket.id)
+      .find((comment) => comment.text.includes("Board checks failed (round 1 of"));
+    expect(notice?.text).toContain("State file");
     expect(recorded[1]?.pid).toBe(recorded[0]?.pid);
     expect(git(root, "log", "-1", "--format=%s", db.getTicket(ticket.id)?.branch ?? "")).toContain(
       "complete the assigned ticket",
     );
+  }, 30_000);
+
+  it("posts no board-checks comment when the first round passes", async () => {
+    const { db, ticket, post } = setup({
+      writes: [{ prompt: 1, path: "state.txt", content: "ready\n" }],
+      verify: [stateCheck],
+    });
+    expect((await post(`/api/tickets/${ticket.id}/transition`, { to: "in_progress" })).status).toBe(
+      200,
+    );
+    await waitFor(() => db.getTicket(ticket.id)?.state === "review");
+
+    expect(
+      db.listComments(ticket.id).some((comment) => comment.text.includes("Board checks failed")),
+    ).toBe(false);
   }, 30_000);
 
   it("blocks the ticket with the failing check after the verification rounds run out", async () => {

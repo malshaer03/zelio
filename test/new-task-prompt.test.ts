@@ -43,6 +43,12 @@ describe("what both planners share", () => {
     }
   });
 
+  it("tells the planner to give each test file its own command", () => {
+    expect(TICKET_RULES).toContain("Give each test file its own command");
+    expect(TICKET_RULES).toContain("Do not repeat the workflow's own checks");
+    expect(TICKET_RULES).toContain("at most eight");
+  });
+
   it("keeps the exclusion rule in one place, not two", () => {
     // A field the wizard forgot to describe is a card that cannot pass the gate.
     expect(TICKET_RULES).toContain("out_of_scope");

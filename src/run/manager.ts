@@ -56,6 +56,7 @@ import { resultComment, type RunResult, type CommandEvidence } from "./result.js
 import { stripWorktreeCd } from "./actions.js";
 import {
   commitTicketWork,
+  expandChecks,
   failureReport,
   hasTicketChanges,
   publishBranch,
@@ -825,7 +826,7 @@ export class RunManager {
       });
     }
 
-    const checks = [...ticket.verify, ...active.checks];
+    const checks = expandChecks([...ticket.verify, ...active.checks]);
     const env = this.agentPath
       ? { ...process.env, PATH: `${this.agentPath}:${process.env.PATH ?? ""}` }
       : process.env;
@@ -966,6 +967,16 @@ export class RunManager {
       this.update(ticketId, active, { label: "Finishing", tool: null });
       return { kind: "escalated" };
     }
+    // Show the person what failed, not only the agent who has to fix it.
+    const body = round.blocked.detail || round.prompt.split("\n\n").slice(1).join("\n\n");
+    const shown = body.length > 3000 ? `${body.slice(0, 3000)}… (truncated)` : body;
+    const header = `Board checks failed (round ${active.verifyRounds} of ${MAX_VERIFY_ROUNDS}): ${round.summary}. The output went back to the developer.`;
+    this.db.addComment({
+      ticket_id: ticketId,
+      type: "system",
+      author: "zelio",
+      text: shown ? `${header}\n\n${shown}` : header,
+    });
     // After the process has gone there is no session to send the prompt to.
     if (final) this.update(ticketId, active, { label: "Checks failed", tool: null });
     return { kind: "continue", prompt: round.prompt, summary: round.summary };

@@ -179,6 +179,51 @@ export function failureReport(results: CheckResult[]): string {
     .join("\n\n");
 }
 
+const TEST_RUNNERS = [
+  "pnpm test",
+  "pnpm run test",
+  "pnpm vitest run",
+  "pnpm exec vitest run",
+  "npx vitest run",
+  "vitest run",
+  "npm test --",
+  "yarn test",
+];
+const SHELL_SYNTAX = /&&|\|\||[;|<>$`'"]/;
+const TEST_FILE = /(\/|\.(ts|tsx|js|mjs|cjs|jsx)$)/;
+
+/**
+ * Splits a test command that names two or more files into one check per file,
+ * so each file runs alone instead of in parallel workers that fail together
+ * under load. Other commands pass through unchanged, and an exact repeat of a
+ * command runs once, keeping its first place in the list.
+ */
+export function expandChecks(checks: VerifyCheck[]): VerifyCheck[] {
+  const expanded = checks.flatMap(splitTestFiles);
+  const seen = new Set<string>();
+  return expanded.filter((check) => {
+    const key = check.command.trim();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function splitTestFiles(check: VerifyCheck): VerifyCheck[] {
+  const command = check.command.trim();
+  if (SHELL_SYNTAX.test(command)) return [check];
+  const runner = TEST_RUNNERS.find((prefix) => command.startsWith(`${prefix} `));
+  if (!runner) return [check];
+  const files = command.slice(runner.length).trim().split(/\s+/);
+  if (files.length < 2) return [check];
+  if (!files.every((file) => !file.startsWith("-") && TEST_FILE.test(file))) return [check];
+  return files.map((file) => {
+    const full = `${check.label}: ${file}`;
+    const label = full.length < 120 ? full : `${full.slice(0, 116)}...`;
+    return { label, command: `${runner} ${file}` };
+  });
+}
+
 /**
  * Paths a ticket commit must never carry: env files with secrets, key
  * material, and the board's own state directory. Example env files are fine.

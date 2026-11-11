@@ -44,12 +44,12 @@ export interface VerifyCheck {
   command: string;
 }
 
-const MAX_VERIFY_CHECKS = 6;
+const MAX_VERIFY_CHECKS = 8;
 
 /**
  * Keeps only well-formed checks: a label of 1-80 characters and a command of
  * 1-300 characters, both trimmed. Anything else is dropped silently, and the
- * list is capped at six. A non-array reads as no checks.
+ * list is capped at eight. A non-array reads as no checks.
  */
 export function normaliseVerify(value: unknown): VerifyCheck[] {
   if (!Array.isArray(value)) return [];
