@@ -46,7 +46,11 @@ function repo(): string {
 }
 
 afterEach(() => {
-  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+  // A git process the run started can still be writing `.git` here; rmSync
+  // retries ENOTEMPTY and EBUSY instead of failing the test that already passed.
+  for (const dir of made.splice(0)) {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
 });
 
 interface Spawned {
