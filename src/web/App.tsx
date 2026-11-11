@@ -458,6 +458,11 @@ export function App() {
   };
 
   /** Confirming is permission to run, exactly as it is in the drafts dialog. */
+  const quickTask = async (card: DraftCard, attachments: string[]) => {
+    const ticket = await createTicket(card, attachments, { quick: true });
+    await api.confirmTicket(ticket.id, { quick: true });
+  };
+
   const confirmTask = async (
     session: string,
     cards: DraftCard[],
@@ -888,6 +893,7 @@ export function App() {
             onStart={startTask}
             onAnswer={answerTask}
             onConfirm={confirmTask}
+            onQuick={quickTask}
             onUpload={async (file) => (await api.uploadImage(file)).path}
             onForget={(paths) => api.deleteImages(paths)}
             onDiscard={discardTask}

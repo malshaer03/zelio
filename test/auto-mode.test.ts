@@ -64,36 +64,22 @@ const type = (text: string) => {
 describe("Auto task mode", () => {
   it("is disabled without a description and confirms the planner draft as quick", async () => {
     const onConfirm = vi.fn(async () => undefined);
+    const onStart = vi.fn(async () => new Promise<never>(() => undefined));
+    const onAnswer = vi.fn(async () => new Promise<never>(() => undefined));
+    const onQuick = vi.fn(async () => undefined);
+    const onClose = vi.fn();
     mount(
       createElement(NewTaskDialog, {
         busy: false,
         status: null,
         indexing: false,
-        onStart: async () => ({
-          id: "s",
-          plan: {
-            reply: "draft",
-            questions: [],
-            cards: [
-              {
-                id: "c",
-                title: "draft",
-                goal: "goal",
-                out_of_scope: "scope",
-                acceptance: "acceptance",
-                likely_files: ["a"],
-                rationale: "",
-                assumed: [],
-                decided: [],
-              },
-            ],
-          },
-        }),
-        onAnswer: async () => ({ id: "s", plan: null }),
+        onStart,
+        onAnswer,
         onConfirm,
+        onQuick,
         onDiscard: async () => undefined,
         onUpload: async () => "",
-        onClose: () => undefined,
+        onClose,
         dictation,
       }),
     );
@@ -107,12 +93,19 @@ describe("Auto task mode", () => {
     await act(async () => {
       auto.click();
     });
-    expect(onConfirm).toHaveBeenCalledWith(
-      "s",
-      expect.arrayContaining([expect.objectContaining({ title: "Ship the widget" })]),
+    expect(onQuick).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Ship the widget",
+        goal: "Ship the widget",
+        out_of_scope: "",
+        acceptance: "",
+      }),
       [],
-      { quick: true },
     );
+    expect(onStart).not.toHaveBeenCalled();
+    expect(onAnswer).not.toHaveBeenCalled();
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledOnce();
     expect(button).toBeTruthy();
   });
 

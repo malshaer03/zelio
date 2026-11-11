@@ -28,7 +28,6 @@ import {
   isTextEntry,
   pickImages,
   picksPayload,
-  recommendedAnswers,
   SKIP_ANSWER,
   type PlanPick,
 } from "../lib/capture";
@@ -95,6 +94,7 @@ export function NewTaskDialog({
   onStart,
   onAnswer,
   onConfirm,
+  onQuick,
   onDiscard,
   onUpload,
   onForget,
@@ -126,6 +126,7 @@ export function NewTaskDialog({
     attachments: string[],
     options?: { quick?: boolean },
   ) => Promise<void>;
+  onQuick: (card: DraftCard, attachments: string[]) => Promise<void>;
   onDiscard: (session: string, cards: DraftCard[]) => Promise<void>;
   /** A screenshot, stored by the board; the answer is the path to send back. */
   onUpload: (file: File) => Promise<string>;
@@ -310,23 +311,20 @@ export function NewTaskDialog({
     setWorking(true);
     setLocal(null);
     try {
-      let turn = await onStart(said, await uploadShots(), thinking);
-      let rounds = 0;
-      while (turn.plan?.questions.length && rounds < MAX_ROUNDS) {
-        const answers = recommendedAnswers(turn.plan.questions);
-        if (answers.answers.length !== turn.plan.questions.length)
-          throw new Error("A question has no recommended option");
-        turn = await onAnswer(turn.id, answers.text, answers.answers, uploaded.current, thinking);
-        rounds += 1;
-      }
-      const cards = turn.plan?.cards ?? [];
-      if (!cards.length) throw new Error("The planner did not draft a ticket");
       const title = said.split("\\n")[0]!.slice(0, 120);
-      await onConfirm(
-        turn.id,
-        cards.map((card, index) => (index === 0 ? { ...card, title } : card)),
-        uploaded.current,
-        { quick: true },
+      await onQuick(
+        {
+          id: "",
+          title,
+          goal: said,
+          out_of_scope: "",
+          acceptance: "",
+          likely_files: [],
+          rationale: "",
+          assumed: [],
+          decided: [],
+        },
+        await uploadShots(),
       );
       onClose();
     } catch (cause) {
