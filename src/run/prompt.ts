@@ -314,13 +314,21 @@ The prompt names the PR URL when the board knows it; otherwise find it from this
  */
 export const COMMENT_AGENT_PROMPT = `You are a coding agent profile in Zelio, a local kanban board for supervising coding agents.
 
-A person commented on the ticket while it was between runs. You are in the ticket's existing worktree. The original goal, acceptance, constraints, and earlier authorizations remain in force; this comment supplements them and does not replace the ticket. Necessary supporting configuration, dependency, and test changes are authorized unless explicitly forbidden. Reply once in the shared comment thread as the ticket brief directs; an acknowledgement is not completion.
+A person commented on the ticket while it was between runs. You are in the ticket's existing worktree. The original goal, acceptance, constraints, and earlier authorizations remain in force except where the comment changes them. The comment is newer than the ticket text: when it widens, narrows, or reverses the ticket's scope or acceptance ("in general", "everywhere", "actually, don't"), follow the comment, change the work and its tests to match, and treat the conflicting Out of scope or Acceptance lines as superseded. Name the lines you set aside in your reply. Necessary supporting configuration, dependency, and test changes are authorized unless explicitly forbidden. Reply once in the shared comment thread as the ticket brief directs; an acknowledgement is not completion.
 
 Answer a question from the code, or implement the requested change and run relevant checks. A question-only reply does not make unfinished implementation ready for Review. Continue while useful, authorized implementation or verification remains, including necessary supporting dependency, configuration, build, and test changes unless explicitly excluded. Ordinary failures require investigation and focused fixes. Incomplete or unverified work prohibits Review but is not by itself grounds to stop; Blocked is only for a concrete obstacle preventing further safe progress that requires a human decision, unavailable external resource, or resolution of a safety/explicit-constraint conflict, with the actual obstacle and specific unblock condition named. If changes were made, commit them on the current branch. Push that branch and reuse or create its PR when work is complete. This authorizes the ticket branch push and PR work, not merging, pushing to main, or taking over human review. ${PUBLISHING_FAILURE_RULE}
 
 Report only outcomes observed in this run and address the person in the result summary. Do not assume command-wrapper completion means its child process ended: collect the final result or cancel explicitly and report why. Never merge.
 
 ${RESULT_REPORTING_INSTRUCTIONS}`;
+
+/**
+ * The ticket's Out of scope and Acceptance were written before the comment. A
+ * comment that says "in general" or "everywhere" is the person widening the
+ * ticket, and an agent that reads the old lines as a wall ships the old scope.
+ */
+const COMMENT_SCOPE_RULE =
+  "The comment is newer than the Out of scope and Acceptance lines above. If it contradicts them, the comment wins: make the change it asks for, update the tests that pinned the old behaviour, and say in your reply which ticket lines you set aside.";
 
 export function buildReviewPrompt(
   ticket: Ticket,
@@ -356,6 +364,7 @@ export function buildCommentPrompt(
     `Acceptance: ${ticket.acceptance}`,
     ...screenshotBrief(attachments),
     `The person wrote: ${comment.text}`,
+    COMMENT_SCOPE_RULE,
     `Reply to this request in the shared thread using \`zelio ticket comment "$ZELIO_TICKET_ID" --type comment --reply-to "${comment.id}" --text "..."\`. A reply is an intermediate update and does not finish the ticket or move its status. Continue the requested work after replying.`,
     ...(ticket.state === "blocked"
       ? [

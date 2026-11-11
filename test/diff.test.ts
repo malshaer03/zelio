@@ -5,7 +5,12 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 
 import { ZelioDb } from "../src/db/db.js";
-import { captureRunFacts, commitAttempt, parseUnifiedDiff } from "../src/run/diff.js";
+import {
+  captureRunFacts,
+  captureWorktree,
+  commitAttempt,
+  parseUnifiedDiff,
+} from "../src/run/diff.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
 
@@ -103,6 +108,41 @@ describe("the stored diff", () => {
 
   it("returns nothing for a run that never changed a file", () => {
     expect(parseUnifiedDiff(null)).toEqual({ files: [], additions: 0, deletions: 0 });
+  });
+
+  it("captures every run's work on the branch, not only the latest run's", async () => {
+    const root = mkdtempSync(join(tmpdir(), "zelio-branch-diff-"));
+    const repo = join(root, "repo");
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
+    try {
+      execFileSync("git", ["init", "-q", "-b", "main", repo]);
+      git("config", "user.name", "Test");
+      git("config", "user.email", "test@example.com");
+      writeFileSync(join(repo, "README.md"), "seed\n");
+      git("add", ".");
+      git("commit", "-qm", "seed");
+      git("checkout", "-qb", "chore/ticket");
+
+      // Run one changes the card and commits; the board commits between runs.
+      writeFileSync(join(repo, "card.tsx"), "first run\n");
+      git("add", ".");
+      git("commit", "-qm", "run one");
+      const secondRunStart = git("rev-parse", "HEAD");
+
+      // Run two only touches a test, so its own slice is one file.
+      writeFileSync(join(repo, "card.test.ts"), "second run\n");
+      git("add", ".");
+      git("commit", "-qm", "run two");
+
+      const captured = await captureWorktree(repo, secondRunStart);
+      expect(parseUnifiedDiff(captured.diff).files.map((file) => file.path)).toEqual([
+        "card.test.ts",
+        "card.tsx",
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("serves the latest run with a diff", async () => {
