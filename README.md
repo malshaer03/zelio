@@ -47,11 +47,14 @@ npx zelio
 A board opens in your browser. Everything stays on your machine — your repo, your keys, your harness, your model.
 
 On a new machine, the terminal setup takes a minute: pick the **harness**
-(pi or Codex), then the **planner model**, then the **developer model**. It
+(pi, Codex or Claude Code), then the **planner model**, then the **developer model**. It
 installs the selected CLI if it is missing. Each model list starts with
 **Harness default**. There is no thinking-effort question: the planner picks the
 effort for each ticket. The same harness runs the planner and profiles without
 an explicit harness. Run `zelio setup` any time to choose or check again.
+
+Claude Code runs with your own sign-in, a subscription login or an API key,
+and Zelio never runs it in `--bare` mode, which would ignore a subscription login.
 
 Codex must already have a stored sign-in from `codex login` or
 `codex login --with-api-key`. Zelio checks that sign-in and never accepts an
@@ -146,13 +149,13 @@ the environment overrides.
 
 ## Harnesses
 
-Zelio doesn't bundle a model. It currently supports [pi](https://github.com/earendil-works/pi) and [OpenAI Codex](https://github.com/openai/codex). You choose the harness and model; credentials stay with the harness. The adapter seam is ready for future harnesses, including ACP, but those are not supported yet.
+Zelio doesn't bundle a model. It currently supports [pi](https://github.com/earendil-works/pi), [OpenAI Codex](https://github.com/openai/codex) and [Claude Code](https://docs.claude.com/en/docs/claude-code). You choose the harness and model; credentials stay with the harness. The adapter seam is ready for future harnesses, including ACP, but those are not supported yet.
 
 ## Requirements
 
 - Node.js 22+
 - git
-- pi or Codex CLI; Codex requires a stored sign-in
+- pi, Codex or Claude Code CLI; Codex and Claude Code require a stored sign-in (`codex login`, `claude auth login`)
 
 ## Non-goals
 

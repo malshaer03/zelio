@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 
+import { ClaudeRuntime } from "./claude-runtime.js";
 import { CodexRuntime } from "./codex-runtime.js";
 import { PiRpcRuntime } from "./pi-rpc.js";
 import type { AgentRun, AgentRuntime, AgentSpawnOptions } from "./types.js";
@@ -22,6 +23,13 @@ export class HarnessRuntime implements AgentRuntime {
 
   spawn(cwd: string, prompt: string, options: AgentSpawnOptions = {}): AgentRun {
     const command = options.command?.trim() || "pi";
+    if (basename(command) === "claude") {
+      return new ClaudeRuntime({ command, timeoutMs: this.options.timeoutMs }).spawn(
+        cwd,
+        prompt,
+        options,
+      );
+    }
     if (basename(command) === "codex") {
       return new CodexRuntime({ command, timeoutMs: this.options.timeoutMs }).spawn(
         cwd,

@@ -60,17 +60,29 @@ function knownHarness(command: string) {
   return HARNESSES.find((item) => item.id === command || item.command === name) ?? null;
 }
 
-async function waitForCodex(options: EnsureSetupOptions, allowRetry: boolean): Promise<void> {
+function signedInLine(id: "codex" | "claude", method: string): string {
+  if (id === "codex") {
+    return method === "api-key"
+      ? "Codex: signed in with an API key."
+      : "Codex: signed in with ChatGPT.";
+  }
+  if (method === "claude.ai") return "Claude Code: signed in with claude.ai.";
+  if (method === "api-key") return "Claude Code: signed in with an API key.";
+  return "Claude Code: signed in.";
+}
+
+/** Codex and Claude Code both wait on the person to sign in, then check again. */
+async function waitForSignIn(
+  options: EnsureSetupOptions,
+  id: "codex" | "claude",
+  allowRetry: boolean,
+): Promise<void> {
   const { ui } = options;
   for (;;) {
     // oxlint-disable-next-line no-await-in-loop
-    const auth = await options.auth("codex");
+    const auth = await options.auth(id);
     if (auth.ok) {
-      ui.status(
-        auth.method === "api-key"
-          ? "Codex: signed in with an API key."
-          : "Codex: signed in with ChatGPT.",
-      );
+      ui.status(signedInLine(id, auth.method));
       return;
     }
 
@@ -125,7 +137,9 @@ async function readyHarness(
     if (!checkHarnessVersion(chosen.version)) throw new Error(manualUpgrade());
   }
 
-  if (chosen.id === "codex") await waitForCodex(options, allowPrompt);
+  if (chosen.id === "codex" || chosen.id === "claude") {
+    await waitForSignIn(options, chosen.id, allowPrompt);
+  }
   return chosen;
 }
 

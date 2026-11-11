@@ -34,6 +34,19 @@ const codex = (
   version: installed ? version : null,
 });
 
+const claude = (installed = true): HarnessDetection => ({
+  id: "claude",
+  label: "Claude Code",
+  command: "claude",
+  installed,
+  version: installed ? "2.1.311" : null,
+});
+
+const claudeNotSignedIn: HarnessAuth = {
+  ok: false,
+  message: "Claude Code is installed but not signed in. Run claude auth login.",
+};
+
 const ready: HarnessAuth = { ok: true, method: "api-key" };
 const noModels: ModelList = { models: [], error: null };
 
@@ -269,6 +282,98 @@ describe("terminal setup", () => {
     expect(result).toMatchObject({ harness: "pi", modelChosen: true });
   });
 
+  it("saves claude as the harness when the person picks Claude Code", async () => {
+    const ui = fakeUi({ select: [claude()] });
+    const result = await ensureSetup(
+      base({
+        detect: async () => [pi(), codex(), claude()],
+        ui,
+      }),
+    );
+
+    expect(result).toMatchObject({ harness: "claude", modelChosen: true });
+    expect(ui.selects[0]?.choices.map((choice) => choice.hint)).toEqual([
+      "installed (1.4.0)",
+      "installed (codex-cli 0.150.1)",
+      "installed (2.1.311)",
+    ]);
+  });
+
+  it("pauses on Claude Code sign-in and proceeds once the next check is ok", async () => {
+    const checked: string[] = [];
+    let attempts = 0;
+    const ui = fakeUi({ select: [claude()] });
+    const result = await ensureSetup(
+      base({
+        detect: async () => [pi(), codex(), claude()],
+        auth: async (id) => {
+          checked.push(id);
+          attempts += 1;
+          return attempts === 1 ? claudeNotSignedIn : ready;
+        },
+        ui,
+      }),
+    );
+
+    expect(checked).toEqual(["claude", "claude"]);
+    expect(ui.statuses).toContain(
+      "Claude Code is installed but not signed in. Run claude auth login.",
+    );
+    expect(ui.pauses).toEqual(["Press Enter to check again."]);
+    expect(result).toMatchObject({ harness: "claude", modelChosen: true });
+  });
+
+  it("throws the Claude Code sign-in message for an explicit harness that is not signed in", async () => {
+    let saves = 0;
+    const ui = fakeUi();
+    await expect(
+      ensureSetup(
+        base({
+          explicitHarness: "claude",
+          detect: async () => [pi(), codex(), claude()],
+          auth: async () => claudeNotSignedIn,
+          save: (patch) => {
+            saves += 1;
+            return { ...emptySetup(), ...patch };
+          },
+          ui,
+        }),
+      ),
+    ).rejects.toThrow("Claude Code is installed but not signed in. Run claude auth login.");
+    expect(saves).toBe(0);
+    expect(ui.pauses).toEqual([]);
+  });
+
+  it("accepts an explicit claude harness that is signed in", async () => {
+    const result = await ensureSetup(
+      base({
+        explicitHarness: "claude",
+        detect: async () => [pi(), codex(), claude()],
+      }),
+    );
+    expect(result).toMatchObject({ harness: "claude", modelChosen: true });
+  });
+
+  it("does not install Claude Code when the install is declined", async () => {
+    let installs = 0;
+    const ui = fakeUi({ select: [claude(false)], confirm: [false] });
+    await expect(
+      ensureSetup(
+        base({
+          detect: async () => [pi(), codex(), claude(false)],
+          install: async () => {
+            installs += 1;
+          },
+          ui,
+        }),
+      ),
+    ).rejects.toThrow(
+      /Install Claude Code manually:\n {2}npm install -g @anthropic-ai\/claude-code/,
+    );
+    expect(ui.confirms).toEqual(["Install Claude Code now?"]);
+    expect(installs).toBe(0);
+  });
+
   it("retries Codex sign-in through a pause until it succeeds", async () => {
     let attempts = 0;
     const ui = fakeUi({ select: [codex()] });
@@ -376,7 +481,7 @@ describe("terminal setup", () => {
 
   it("refuses a non-TTY first run without an explicit harness and lists the harness ids", async () => {
     await expect(ensureSetup(base({ isTTY: false }))).rejects.toThrow(
-      "Use --harness <pi|codex> or ZELIO_HARNESS.",
+      "Use --harness <pi|codex|claude> or ZELIO_HARNESS.",
     );
   });
 

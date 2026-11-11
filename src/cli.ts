@@ -105,7 +105,7 @@ function usage(): string {
     "",
     "  --port <n>     port for the local board (default 7400)",
     "  --root <dir>   repo the board belongs to (default: cwd)",
-    "  --harness <cmd>  agent command to run (default: ZELIO_HARNESS or pi)",
+    "  --harness <cmd>  agent command to run: pi, codex or claude (default: ZELIO_HARNESS or pi)",
     "  --planner-thinking <level>  planner thinking (default: high)",
     "  --planner-budget <n>  tool calls a planning turn may make (panel 10, new task 30; 0 off)",
     "  --demo         fill the board with sample tickets (dev only)",
