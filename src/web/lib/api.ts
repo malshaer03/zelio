@@ -217,6 +217,14 @@ const TOKEN_KEY = "zelio.token";
  * The token arrives in the URL once, then is stripped and kept in
  * sessionStorage. It never sits in the address bar or in a referrer.
  */
+/** Another board on this machine, as `GET /api/boards` lists it. */
+export interface LinkedBoardInfo {
+  name: string;
+  root: string;
+  description: string;
+  running: boolean;
+}
+
 export function readToken(): string {
   const url = new URL(window.location.href);
   const fromQuery = url.searchParams.get("t");
@@ -1370,6 +1378,39 @@ export function createApi(token: string) {
       if (!response.ok)
         throw new BoardError(`could not create ticket (${response.status})`, response.status);
       return ((await response.json()) as { ticket: Ticket }).ticket;
+    },
+
+    /** Other boards on this machine a new-task card can be filed on. */
+    async linkedBoards(): Promise<LinkedBoardInfo[]> {
+      const response = await fetch("/api/boards", { headers });
+      if (!response.ok) {
+        throw new BoardError(`could not list linked boards (${response.status})`, response.status);
+      }
+      return ((await response.json()) as { boards: LinkedBoardInfo[] }).boards;
+    },
+
+    /**
+     * Files a drafted card on the linked board it names, created and confirmed
+     * there. The ticket it returns is that board's, not this one's.
+     */
+    async fileOnBoard(
+      board: string,
+      card: SpecCandidate & { title: string },
+      conversationId?: string,
+    ): Promise<{ id: string; state: string }> {
+      const response = await write(`/api/boards/${encodeURIComponent(board)}/tickets`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ ...card, ...(conversationId ? { conversationId } : {}) }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not file that card on ${board} (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { ticket: { id: string; state: string } }).ticket;
     },
 
     async confirmTicket(id: string, options: { quick?: boolean } = {}): Promise<Ticket> {

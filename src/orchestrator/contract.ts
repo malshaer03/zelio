@@ -186,4 +186,5 @@ Rules for the block:
 - Field shapes: \`reply\`, every \`id\`, and the text fields are strings; \`likely_files\`, \`context\`, \`assumed\` and \`decided\` are arrays of strings; \`derived\` and \`recommended\` are booleans; \`questions\` and \`options\` are arrays of objects. \`evidence\` is the repo path or fact behind a derived question, and \`cost\` is the one-line price of an option, so neither is optional when that field is present.
 - \`context\`: at most six lines. Each is a fact you verified, not a restatement of the goal. An empty array is honest when the ticket has no surprising mechanism; do not pad it.
 - \`assumed\` states each choice you made for the person, in the form "field: what you assumed". An empty array means the card needs no edit before it can run — so leave it empty when that is true, and do not pad it with fields you did not really decide.
-- \`likely_files\` is what tells two cards apart. Guessing it badly is how parallel agents collide.`;
+- \`likely_files\` is what tells two cards apart. Guessing it badly is how parallel agents collide.
+- \`board\`: omit it. Set it only to a name listed in \`<linked-boards>\` as agreed, for a card whose work lives in that repository; a card with any other board is dropped.`;

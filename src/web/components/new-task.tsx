@@ -926,9 +926,20 @@ export function CardSheet({
         gaps.length ? "border-dashed border-warning-line" : "border-line",
       )}
     >
-      {total > 1 && (
-        <p className="pb-1.5 text-[11px] font-medium uppercase tracking-wide text-ink-faint">
-          Card {index + 1} of {total}
+      {(total > 1 || card.board) && (
+        <p className="flex items-center gap-2 pb-1.5 text-[11px] font-medium uppercase tracking-wide text-ink-faint">
+          {total > 1 && (
+            <span>
+              Card {index + 1} of {total}
+            </span>
+          )}
+          {/* Where it runs, because a card for another repository is filed on its board. */}
+          <span
+            data-testid="card-board"
+            className="rounded border border-line px-1.5 py-px normal-case tracking-normal text-ink-soft"
+          >
+            {card.board ? `${card.board} board` : "this board"}
+          </span>
         </p>
       )}
       <SpecDocument card={card} onChange={onChange} />

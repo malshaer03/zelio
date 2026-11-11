@@ -496,7 +496,29 @@ export function App() {
     options: { quick?: boolean } = {},
   ) => {
     let created = 0;
-    for (const card of cards) {
+    // A card for another repository is filed on that repository's board. Every
+    // board it needs is checked first, so a board that is not running stops the
+    // confirm before anything is created anywhere.
+    const elsewhere = cards.filter((card) => card.board);
+    if (elsewhere.length > 0) {
+      const boards = await api.linkedBoards();
+      for (const name of new Set(elsewhere.map((card) => card.board!))) {
+        const board = boards.find((item) => item.name === name);
+        if (!board) throw new Error(`The ${name} board is no longer linked; remove that card.`);
+        if (!board.running) {
+          throw new Error(
+            `The ${name} board is not running. Start zelio in ${board.root} and confirm again.`,
+          );
+        }
+      }
+      for (const card of elsewhere) {
+        const { board, ...rest } = card;
+        // oxlint-disable-next-line no-await-in-loop
+        await api.fileOnBoard(board!, rest, session);
+        created += 1;
+      }
+    }
+    for (const card of cards.filter((item) => !item.board)) {
       // Sequential on purpose: creation order is the order the cards appear,
       // and each confirm is a separate write to the same database.
       // oxlint-disable-next-line no-await-in-loop

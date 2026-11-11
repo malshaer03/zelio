@@ -18,6 +18,7 @@ import type {
   ChatMessage,
   DraftCard,
   Handoff,
+  LinkedBoardBrief,
   Plan,
   PlanningOption,
   PlanningQuestion,
@@ -131,6 +132,11 @@ export interface RunOptions {
   mode?: PlanMode;
   /** What the intake's scouts found; the draft reads it as already read. */
   research?: ResearchFinding[];
+  /**
+   * Other boards on this machine. The intake is told every candidate; the draft
+   * is told only the ones the person agreed to include.
+   */
+  linkedBoards?: LinkedBoardBrief[];
   /** Defaults to ZELIO_HARNESS or `pi`. */
   command?: string;
   /** A harness-neutral planner session; the command is the fallback. */
@@ -350,6 +356,7 @@ export function buildPrompt(
   attachments: string[] = [],
   research: ResearchFinding[] = [],
   clockMs = 0,
+  linkedBoards: LinkedBoardBrief[] = [],
 ): string {
   // Notes are records for the panel (a handoff divider), not things either
   // person said. They are stored in the transcript but not replayed as speech.
@@ -377,6 +384,8 @@ export function buildPrompt(
   if (tickets) parts.push(tickets);
   const findings = mode === "new-task" ? renderResearch(research) : "";
   if (findings) parts.push(findings);
+  const linked = renderLinkedBoards(mode, linkedBoards);
+  if (linked) parts.push(linked);
   const workflowBrief = workflow ? renderWorkflowBrief(workflow) : "";
   if (workflowBrief) parts.push(workflowBrief);
   const shots = renderScreenshots(attachments);
@@ -418,7 +427,8 @@ export function renderResearch(findings: ResearchFinding[]): string {
     if (answer && error) body = `${answer}\n\n(Partial: ${error})`;
     else if (answer) body = answer;
     else body = `Failed: ${error || "no answer was returned"}`;
-    return `### ${finding.question.trim()}\n${body}`;
+    const where = finding.board ? `[${finding.board}] ` : "";
+    return `### ${where}${finding.question.trim()}\n${body}`;
   });
 
   return `<research>
@@ -426,6 +436,42 @@ While the person answered, read-only scouts read the repository. Their findings 
 
 ${sections.join("\n\n")}
 </research>`;
+}
+
+/**
+ * The other boards, as each pass needs them. The intake gets every candidate
+ * with a line about it and only names the ones the work touches; the board asks
+ * the person. The draft gets only the boards the person agreed to, with the
+ * path it can read, and writes one card per repository.
+ */
+export function renderLinkedBoards(mode: PlanMode | undefined, boards: LinkedBoardBrief[]): string {
+  if (boards.length === 0) return "";
+  if (mode === "intake") {
+    const lines = boards.map(
+      (board) => `- ${board.name}${board.description ? ` — ${board.description}` : ""}`,
+    );
+    return `<linked-boards>
+Other repositories on this machine run their own Zelio boards:
+${lines.join("\n")}
+
+If the described work plainly also needs a change in one of them — for example this repository sends a field the other one must store or forward — list its name in a top-level \`"boards"\` array in the json block. The board asks the person whether to include it, so do not ask about it yourself. Most work stays in this repository: leave \`"boards"\` out then.
+</linked-boards>`;
+  }
+  if (mode !== "new-task") return "";
+  const lines = boards.map(
+    (board) =>
+      `- ${board.name} — ${board.root}${board.description ? ` — ${board.description}` : ""}`,
+  );
+  return `<linked-boards>
+The person agreed this work also touches these repositories. Each runs its own Zelio board, with its own agents, worktrees and AGENTS.md:
+${lines.join("\n")}
+
+- Write the part that lives in one of them as its own card with \`"board": "<name>"\`. Its \`likely_files\`, \`context\` and \`verify\` are paths and commands in that repository, relative to its root, and follow its own rules.
+- A card without \`board\` runs in this repository. One card never spans two repositories.
+- Each card stands alone: name the other card's change in \`context\` as a dependency, stub it in that card's tests, and say in one card's acceptance who checks the whole flow end to end once both have landed.
+- Findings labelled with a board's name were read in that repository. Open a file there by its absolute path only when a finding is missing a fact.
+- If that repository turns out not to need a change, write no card for it and say so in \`reply\`.
+</linked-boards>`;
 }
 
 export function renderMode(mode?: PlanMode): string {
@@ -1000,6 +1046,7 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
       absoluteAttachments(options.repoRoot, options.attachments ?? []),
       research,
       timeoutMs,
+      options.linkedBoards ?? [],
     ),
     images: options.images,
     budget,
@@ -1098,6 +1145,13 @@ function readPlanBody(candidate: string): Plan | null {
   const body = asObject(candidate) ?? asObject(stripTrailingCommas(candidate));
   if (!body) return null;
   const research = normaliseResearchQuestions(body.research);
+  const boards = [
+    ...new Set(
+      asStrings(body.boards)
+        .map((name) => name.trim())
+        .filter(Boolean),
+    ),
+  ];
   return {
     reply: typeof body.reply === "string" ? body.reply : "",
     questions: normaliseQuestions(body.questions),
@@ -1105,6 +1159,7 @@ function readPlanBody(candidate: string): Plan | null {
     // Absent when empty, so a plan with no research compares equal to one
     // written before the field existed.
     ...(research.length > 0 ? { research } : {}),
+    ...(boards.length > 0 ? { boards } : {}),
   };
 }
 
@@ -1263,6 +1318,7 @@ export function normaliseQuestions(value: unknown): PlanningQuestion[] {
 
 export function normaliseCard(card: Partial<DraftCard>): DraftCard {
   const thinking = parseThinkingLevel(typeof card.thinking === "string" ? card.thinking : null);
+  const board = typeof card.board === "string" ? card.board.trim() : "";
   return {
     // Empty here is normal: the server hands out ids, the model only echoes them.
     id: String(card.id ?? "").trim(),
@@ -1280,6 +1336,8 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
     assumed: asStrings(card.assumed),
     decided: asStrings(card.decided),
     ...(thinking ? { thinking } : {}),
+    // Kept as written; the server drops a card whose board the person did not include.
+    ...(board ? { board } : {}),
   };
 }
 
