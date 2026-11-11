@@ -1,8 +1,6 @@
-import { execFile } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { promisify } from "node:util";
 
 import { readRepoName } from "../repo/index.js";
 import { DEFAULT_API_URL, resolveConfig, type CloudConfig } from "./config.js";
@@ -33,9 +31,6 @@ import { refreshCredentials } from "./token.js";
 export const HEARTBEAT_INTERVAL_MS = 60_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 5_000;
 const MAX_NAME_LENGTH = 120;
-const GIT_TIMEOUT_MS = 3_000;
-
-const exec = promisify(execFile);
 
 /** The board id kept in `.zelio/board.json`, so a restart checks into the same board. */
 export interface BoardState {
@@ -63,32 +58,6 @@ export function loadOrCreateTunnelSecret(dir: string): string {
   writeFileSync(file, `${secret}\n`, { mode: 0o600 });
   chmodSync(file, 0o600);
   return secret;
-}
-
-/** sha256 as lowercase hex: stable across machines, and useless without the URL. */
-export function hashRemoteUrl(url: string): string {
-  return createHash("sha256").update(url.trim()).digest("hex");
-}
-
-async function readRemoteUrl(root: string): Promise<string | null> {
-  try {
-    const { stdout } = await exec("git", ["-C", root, "remote", "get-url", "origin"], {
-      timeout: GIT_TIMEOUT_MS,
-    });
-    const url = stdout.trim();
-    return url || null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The remote key for a repo, or null when it has no `origin`. A repo without
- * a remote can still have a board; it is found by the id saved beside it.
- */
-export async function readRemoteKey(root: string): Promise<string | null> {
-  const url = await readRemoteUrl(root);
-  return url ? hashRemoteUrl(url) : null;
 }
 
 export function readBoardState(file: string): BoardState | null {
@@ -279,7 +248,7 @@ export function createBoardPresence(options: BoardPresenceOptions): BoardPresenc
   let inFlight = false;
   let status: PresenceStatus = "unknown";
   let knownBoardId: string | null = null;
-  let identity: Promise<{ name: string; remoteKey: string | null }> | null = null;
+  let identity: Promise<{ name: string }> | null = null;
 
   /**
    * Asked once: the repo does not change identity while the server runs. The
@@ -288,12 +257,9 @@ export function createBoardPresence(options: BoardPresenceOptions): BoardPresenc
    */
   const identityFor = () =>
     (identity ??= (async () => {
-      const [repoName, remoteKey] = await Promise.all([
-        readRepoName(options.root),
-        readRemoteKey(options.root),
-      ]);
+      const repoName = await readRepoName(options.root);
       const name = repoName.trim().slice(0, MAX_NAME_LENGTH);
-      return { name: name || basename(resolve(options.root)) || "board", remoteKey };
+      return { name: name || basename(resolve(options.root)) || "board" };
     })());
 
   const noteOff = () => {
@@ -315,48 +281,48 @@ export function createBoardPresence(options: BoardPresenceOptions): BoardPresenc
     log.warn(`  Board presence: ${message}. Retrying in the background.`);
   };
 
-  /** Reuses a saved id only when it belongs to the same repo. */
-  const savedBoardId = (remoteKey: string | null): string | null => {
+  /**
+   * The id this folder registered. A state written with a remote key comes
+   * from builds that let the API merge every clone and worktree of one repo
+   * into a single board; it is not reused, so this folder gets its own.
+   */
+  const savedBoardId = (): string | null => {
     const saved = readBoardState(stateFile);
-    if (!saved || saved.remoteKey !== remoteKey) return null;
+    if (!saved || saved.remoteKey !== null) return null;
     return saved.boardId;
   };
 
-  const remember = (boardId: string, remoteKey: string | null) => {
+  const remember = (boardId: string) => {
     knownBoardId = boardId;
     writeBoardState(stateFile, {
       boardId,
-      remoteKey,
+      remoteKey: null,
       registeredAt: new Date().toISOString(),
     });
   };
 
   /**
-   * A repo without a remote cannot be upserted by `remoteKey`, so its saved
-   * id is checked first and only re-registered when the board is gone. A repo
-   * with a remote always re-registers once per process: that is what updates
-   * the name, and the API turns it into an update rather than a second row.
+   * One folder, one board. Two clones or worktrees of the same repo are two
+   * boards with two histories, so the board is found by the id saved in this
+   * folder's `.zelio/`, never by the repo's remote: registering with a remote
+   * key would let the API upsert every checkout of a repo into one row, and
+   * their check-ins and relays would cross. A saved id is checked first and
+   * only re-registered when the board is gone.
    */
-  async function ensureRegistered(
-    context: RequestContext,
-    name: string,
-    remoteKey: string | null,
-  ): Promise<void> {
-    if (!remoteKey) {
-      const saved = savedBoardId(null);
-      if (saved) {
-        try {
-          await call(context, "GET", `/v1/boards/${saved}`);
-          knownBoardId = saved;
-          return;
-        } catch (error) {
-          if (!(error instanceof BoardApiError) || error.status !== 404) throw error;
-        }
+  async function ensureRegistered(context: RequestContext, name: string): Promise<void> {
+    const saved = savedBoardId();
+    if (saved) {
+      try {
+        await call(context, "GET", `/v1/boards/${saved}`);
+        knownBoardId = saved;
+        return;
+      } catch (error) {
+        if (!(error instanceof BoardApiError) || error.status !== 404) throw error;
       }
     }
 
-    const payload = await call<unknown>(context, "POST", "/v1/boards", { name, remoteKey });
-    remember(boardIdOf(payload), remoteKey);
+    const payload = await call<unknown>(context, "POST", "/v1/boards", { name, remoteKey: null });
+    remember(boardIdOf(payload));
   }
 
   async function checkIn(): Promise<void> {
@@ -388,9 +354,9 @@ export function createBoardPresence(options: BoardPresenceOptions): BoardPresenc
         fetchImpl,
       };
 
-      const { name, remoteKey } = await identityFor();
+      const { name } = await identityFor();
 
-      if (!knownBoardId) await ensureRegistered(context, name, remoteKey);
+      if (!knownBoardId) await ensureRegistered(context, name);
 
       try {
         await call(context, "POST", `/v1/boards/${knownBoardId}/heartbeat`);
@@ -399,7 +365,7 @@ export function createBoardPresence(options: BoardPresenceOptions): BoardPresenc
         // Re-register once in the same beat rather than waiting a minute.
         if (!(error instanceof BoardApiError) || error.status !== 404) throw error;
         knownBoardId = null;
-        await ensureRegistered(context, name, remoteKey);
+        await ensureRegistered(context, name);
         await call(context, "POST", `/v1/boards/${knownBoardId}/heartbeat`);
       }
 

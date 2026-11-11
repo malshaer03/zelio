@@ -8,9 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   createBoardPresence,
-  hashRemoteUrl,
   readBoardState,
-  readRemoteKey,
+  writeBoardState,
   type BoardPresence,
 } from "../src/cloud/board.js";
 import { loadCredentials, saveCredentials, type Credentials } from "../src/cloud/credentials.js";
@@ -215,20 +214,6 @@ function presenceFor(
   });
 }
 
-describe("remote key", () => {
-  it("hashes the remote URL instead of sending it", async () => {
-    const remote = "https://github.com/example/zelio.git";
-    const repo = tempRepo(remote);
-
-    expect(await readRemoteKey(repo)).toBe(hashRemoteUrl(remote));
-    expect(await readRemoteKey(repo)).not.toContain("github");
-  });
-
-  it("has no key when the repo has no origin", async () => {
-    expect(await readRemoteKey(tempRepo(null))).toBeNull();
-  });
-});
-
 describe("board presence", () => {
   it("registers the repo, persists the id, and checks in", async () => {
     const remote = "https://github.com/example/zelio.git";
@@ -247,7 +232,8 @@ describe("board presence", () => {
     const body = api.calls[0]?.body ?? {};
     expect(Object.keys(body).toSorted()).toEqual(["name", "remoteKey"]);
     expect(body.name).toBe(basename(repo));
-    expect(body.remoteKey).toBe(hashRemoteUrl(remote));
+    // The board is this folder, not the repo: no key the API could merge on.
+    expect(body.remoteKey).toBeNull();
 
     // The one thing that must never cross the wire is the remote itself.
     expect(JSON.stringify(api.calls)).not.toContain(remote);
@@ -258,7 +244,7 @@ describe("board presence", () => {
     expect(log.warn).not.toHaveBeenCalled();
   });
 
-  it("updates the same board when the repo starts again", async () => {
+  it("checks into the same board when the folder starts again", async () => {
     const remote = "git@github.com:example/zelio.git";
     const repo = tempRepo(remote);
     const api = await startApi();
@@ -269,8 +255,43 @@ describe("board presence", () => {
     await presenceFor(repo, api, credentialsFile, log).checkIn();
 
     expect(api.boards.size).toBe(1);
-    expect(api.calls.filter((call) => call.path === "/v1/boards")).toHaveLength(2);
+    expect(
+      api.calls.filter((call) => call.method === "POST" && call.path === "/v1/boards"),
+    ).toHaveLength(1);
     expect(readBoardState(join(repo, ".zelio", "board.json"))?.boardId).toBe("board-1");
+  });
+
+  it("gives two clones of the same repo two boards", async () => {
+    const remote = "https://github.com/example/zelio.git";
+    const first = tempRepo(remote);
+    const second = tempRepo(remote);
+    const api = await startApi();
+    const log = { log: vi.fn(), warn: vi.fn() };
+
+    await presenceFor(first, api, saveCreds(first), log).checkIn();
+    await presenceFor(second, api, saveCreds(second), log).checkIn();
+
+    expect(api.boards.size).toBe(2);
+    const ids = [first, second].map(
+      (repo) => readBoardState(join(repo, ".zelio", "board.json"))?.boardId,
+    );
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  it("does not reuse a board an older build registered by remote", async () => {
+    const repo = tempRepo("https://github.com/example/zelio.git");
+    const api = await startApi();
+    const stateFile = join(repo, ".zelio", "board.json");
+    writeBoardState(stateFile, {
+      boardId: "shared-by-every-clone",
+      remoteKey: "abc123",
+      registeredAt: new Date(0).toISOString(),
+    });
+
+    await presenceFor(repo, api, saveCreds(repo), { log: vi.fn(), warn: vi.fn() }).checkIn();
+
+    expect(api.calls.some((call) => call.path.includes("shared-by-every-clone"))).toBe(false);
+    expect(readBoardState(stateFile)).toMatchObject({ boardId: "board-1", remoteKey: null });
   });
 
   it("checks in on the interval and stops on demand", async () => {
