@@ -11,6 +11,8 @@ import type {
 } from "../orchestrator/types.js";
 import { attachmentPaths } from "../attachments.js";
 import type { RepoIndex } from "../repo/index.js";
+import { MAX_ACTION_OUTPUT } from "../run/actions.js";
+import type { RunToolCall } from "../run/types.js";
 import { PROFILES, type AgentProfile, type ProfilePatch } from "../run/profiles.js";
 import { normaliseRunResult, type RunResult, type CommandEvidence } from "../run/result.js";
 import {
@@ -134,6 +136,44 @@ export interface Ticket extends SpecFields {
   confirmed_at: string | null;
 }
 
+/**
+ * What a comment offers the person beyond its text. A manager comment can point
+ * at the Workflows view, carry a ready-to-paste prompt for the user's own coding
+ * assistant, or carry an issue draft; `issue.url` is filled once it is filed.
+ */
+export interface CommentActions {
+  workflows?: boolean;
+  fixPrompt?: string;
+  issue?: { title: string; body: string; url?: string };
+}
+
+/** Tolerant read of the stored JSON: anything malformed is no actions at all. */
+function parseCommentActions(raw: unknown): CommentActions | undefined {
+  if (typeof raw !== "string" || !raw.trim()) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+  const value = parsed as Record<string, unknown>;
+  const actions: CommentActions = {};
+  if (typeof value.workflows === "boolean") actions.workflows = value.workflows;
+  if (typeof value.fixPrompt === "string") actions.fixPrompt = value.fixPrompt;
+  const issue = value.issue as Record<string, unknown> | null | undefined;
+  if (issue && typeof issue === "object") {
+    if (typeof issue.title === "string" && typeof issue.body === "string") {
+      actions.issue = {
+        title: issue.title,
+        body: issue.body,
+        ...(typeof issue.url === "string" ? { url: issue.url } : {}),
+      };
+    }
+  }
+  return actions;
+}
+
 export interface Comment {
   id: string;
   ticket_id: string;
@@ -146,6 +186,8 @@ export interface Comment {
   created_at: string;
   reply_to?: string | null;
   run_id?: string | null;
+  /** Absent on comments with no offered actions, and on rows whose JSON did not parse. */
+  actions?: CommentActions;
 }
 
 export interface AgentRunRecord {
@@ -443,7 +485,28 @@ const MIGRATIONS: readonly string[] = [
   CREATE INDEX IF NOT EXISTS idx_idempotency_created
     ON idempotency_keys(created_at);
   `,
+  `
+  -- Every completed tool call of a run, not the 12-row board trace. A manager
+  -- pass reads this to see repeats the trace has already dropped. Keyed by the
+  -- run and a sequence number, so a run's rows come back in the order they ran.
+  CREATE TABLE IF NOT EXISTS run_tool_calls (
+    run_id     TEXT NOT NULL,
+    seq        INTEGER NOT NULL,
+    tool       TEXT NOT NULL,
+    detail     TEXT NOT NULL DEFAULT '',
+    path       TEXT,
+    state      TEXT NOT NULL,
+    blocked    INTEGER NOT NULL DEFAULT 0,
+    started_at INTEGER NOT NULL,
+    ended_at   INTEGER NOT NULL,
+    output     TEXT,
+    PRIMARY KEY (run_id, seq)
+  );
+  `,
 ];
+
+/** A run keeps at most this many tool-call rows; later calls are not recorded. */
+export const MAX_RUN_TOOL_CALLS = 500;
 
 /** One planner turn, as it is stored. */
 export interface PlannerTurn {
@@ -543,6 +606,7 @@ function parseContext(value: unknown): string[] {
 }
 
 function toComment(row: Row): Comment {
+  const actions = parseCommentActions(row.actions);
   return {
     id: String(row.id),
     ticket_id: String(row.ticket_id),
@@ -556,6 +620,7 @@ function toComment(row: Row): Comment {
     created_at: String(row.created_at),
     reply_to: typeof row.reply_to === "string" ? row.reply_to : null,
     run_id: typeof row.run_id === "string" ? row.run_id : null,
+    ...(actions ? { actions } : {}),
   };
 }
 
@@ -737,6 +802,7 @@ export class ZelioDb {
     this.ensureColumn("comments", "blocker_kind", "TEXT");
     this.ensureColumn("comments", "reply_to", "TEXT");
     this.ensureColumn("comments", "run_id", "TEXT");
+    this.ensureColumn("comments", "actions", "TEXT");
     this.ensureColumn("agent_runs", "attempt", "INTEGER NOT NULL DEFAULT 1");
     this.ensureColumn("agent_runs", "input_tokens", "INTEGER");
     this.ensureColumn("agent_runs", "output_tokens", "INTEGER");
@@ -1215,6 +1281,11 @@ export class ZelioDb {
       // Explicit, like reset(): this must not depend on ON DELETE CASCADE being
       // enabled on whichever connection happens to run it.
       this.db.prepare("DELETE FROM comments WHERE ticket_id = ?").run(id);
+      this.db
+        .prepare(
+          "DELETE FROM run_tool_calls WHERE run_id IN (SELECT id FROM agent_runs WHERE ticket_id = ?)",
+        )
+        .run(id);
       this.db.prepare("DELETE FROM agent_runs WHERE ticket_id = ?").run(id);
       this.db.prepare("DELETE FROM tickets WHERE id = ?").run(id);
       this.db.exec("COMMIT");
@@ -1235,6 +1306,7 @@ export class ZelioDb {
     blocker_kind?: Comment["blocker_kind"];
     reply_to?: string | null;
     run_id?: string | null;
+    actions?: CommentActions | null;
   }): Comment {
     const comment: Comment = {
       id: randomUUID(),
@@ -1246,11 +1318,12 @@ export class ZelioDb {
       created_at: new Date().toISOString(),
       reply_to: input.reply_to ?? null,
       run_id: input.run_id ?? null,
+      ...(input.actions ? { actions: input.actions } : {}),
     };
     this.db
       .prepare(
-        `INSERT INTO comments (id, ticket_id, type, text, author, blocker_kind, created_at, reply_to, run_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO comments (id, ticket_id, type, text, author, blocker_kind, created_at, reply_to, run_id, actions)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         comment.id,
@@ -1262,9 +1335,30 @@ export class ZelioDb {
         comment.created_at,
         comment.reply_to ?? null,
         comment.run_id ?? null,
+        input.actions ? JSON.stringify(input.actions) : null,
       );
     this.emit({ type: "comment_added", comment });
     return comment;
+  }
+
+  /**
+   * Records where a filed issue lives on the comment that offered it. The
+   * stored actions are merged, not replaced; a comment with no issue draft has
+   * nothing to attach a link to, so it returns null like a missing comment.
+   */
+  setCommentIssueUrl(commentId: string, url: string): Comment | null {
+    const row = this.db.prepare("SELECT * FROM comments WHERE id = ?").get(commentId) as
+      | Row
+      | undefined;
+    if (!row) return null;
+    const current = parseCommentActions(row.actions);
+    if (!current?.issue) return null;
+
+    const actions: CommentActions = { ...current, issue: { ...current.issue, url } };
+    this.db
+      .prepare("UPDATE comments SET actions = ? WHERE id = ?")
+      .run(JSON.stringify(actions), commentId);
+    return toComment({ ...row, actions: JSON.stringify(actions) });
   }
 
   listComments(ticketId: string): Comment[] {
@@ -1562,6 +1656,72 @@ export class ZelioDb {
     this.db
       .prepare("UPDATE agent_runs SET command_evidence = ? WHERE id = ? AND state = 'running'")
       .run(JSON.stringify(evidence.slice(-64)), id);
+  }
+
+  /**
+   * Keep one completed tool call of a run. Once the run holds its cap the call
+   * is dropped, not paged: the first calls are the evidence, and a runaway loop
+   * must not grow the table without bound. Output is kept only for a failure.
+   */
+  recordToolCall(input: {
+    runId: string;
+    tool: string;
+    detail: string;
+    path: string | null;
+    state: "done" | "failed";
+    blocked: boolean;
+    startedAt: number;
+    endedAt: number;
+    output?: string | null;
+  }): boolean {
+    const counted = this.db
+      .prepare(
+        "SELECT count(*) AS n, COALESCE(MAX(seq), 0) AS top FROM run_tool_calls WHERE run_id = ?",
+      )
+      .get(input.runId) as { n: number; top: number };
+    if (counted.n >= MAX_RUN_TOOL_CALLS) return false;
+
+    const output =
+      input.state === "failed" && input.output?.trim()
+        ? input.output.trim().slice(-MAX_ACTION_OUTPUT)
+        : null;
+    this.db
+      .prepare(
+        `INSERT INTO run_tool_calls (run_id, seq, tool, detail, path, state, blocked,
+           started_at, ended_at, output)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.runId,
+        Number(counted.top) + 1,
+        input.tool,
+        input.detail,
+        input.path,
+        input.state,
+        input.blocked ? 1 : 0,
+        input.startedAt,
+        input.endedAt,
+        output,
+      );
+    return true;
+  }
+
+  /** Every recorded call of a run, in the order it ran. */
+  listToolCalls(runId: string): RunToolCall[] {
+    const rows = this.db
+      .prepare("SELECT * FROM run_tool_calls WHERE run_id = ? ORDER BY seq ASC")
+      .all(runId) as Row[];
+    return rows.map((row) => ({
+      seq: Number(row.seq),
+      tool: String(row.tool),
+      detail: String(row.detail ?? ""),
+      path: row.path == null ? null : String(row.path),
+      state: row.state === "failed" ? "failed" : "done",
+      blocked: Number(row.blocked) === 1,
+      startedAt: Number(row.started_at),
+      endedAt: Number(row.ended_at),
+      output: row.output == null ? null : String(row.output),
+    }));
   }
 
   /** Persist the declaration, human report, and ticket move as one transaction. */
@@ -2103,6 +2263,7 @@ export class ZelioDb {
       // Explicit, not trusting ON DELETE CASCADE: foreign_keys is per
       // connection and this must not depend on a pragma someone drops later.
       this.db.exec("DELETE FROM comments");
+      this.db.exec("DELETE FROM run_tool_calls");
       this.db.exec("DELETE FROM agent_runs");
       this.db.exec("DELETE FROM tickets");
       // The conversation goes with the board: it explains why these tickets

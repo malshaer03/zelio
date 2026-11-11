@@ -116,6 +116,7 @@ function panel({
   openWorkflows,
   profiles,
   effectiveHarness,
+  canCreateIssue = false,
 }: {
   ticketPatch?: Partial<Ticket>;
   comments?: Comment[];
@@ -126,6 +127,7 @@ function panel({
   openWorkflows?: () => void;
   profiles?: AgentProfile[];
   effectiveHarness?: string;
+  canCreateIssue?: boolean;
 } = {}) {
   return renderToStaticMarkup(
     createElement(TicketPanel, {
@@ -139,6 +141,8 @@ function panel({
       onClose: () => undefined,
       initialActionsOpen: rail === "settings",
       onOpenWorkflows: openWorkflows,
+      canCreateIssue,
+      onCreateIssue: canCreateIssue ? () => Promise.resolve({ url: "" }) : undefined,
     }),
   );
 }
@@ -439,6 +443,82 @@ describe("a manager suggestion in the timeline", () => {
     });
 
     expect(html).not.toContain("View in Workflows");
+  });
+});
+
+describe("manager comment actions in the activity rail", () => {
+  const managerNote = (actions: Comment["actions"], patch: Partial<Comment> = {}) =>
+    comment({
+      id: "m1",
+      type: "system",
+      author: "manager",
+      text: "Review found a flaky retry.",
+      actions,
+      ...patch,
+    });
+  const issue = { title: "Flaky retry", body: "The retry hides a race." };
+
+  it("offers a copy button for the fix prompt", () => {
+    const html = panel({
+      rail: "activity",
+      comments: [managerNote({ fixPrompt: "Fix the retry in src/run/retry.ts." })],
+    });
+
+    expect(html).toContain("Copy fix prompt");
+  });
+
+  it("offers Create GitHub issue only when the session may file issues", () => {
+    const comments = [managerNote({ issue })];
+
+    expect(panel({ rail: "activity", comments })).not.toContain("Create GitHub issue");
+    const html = panel({ rail: "activity", comments, canCreateIssue: true });
+    expect(html).toContain("Create GitHub issue");
+    expect(html).not.toContain("Issue filed");
+  });
+
+  it("replaces the issue button with a link once the comment carries its URL", () => {
+    const html = panel({
+      rail: "activity",
+      canCreateIssue: true,
+      comments: [
+        managerNote({
+          issue: { ...issue, url: "https://github.com/malshaer03/zelio/issues/9" },
+        }),
+      ],
+    });
+
+    expect(html).toContain('href="https://github.com/malshaer03/zelio/issues/9"');
+    expect(html).toContain('target="_blank"');
+    expect(html).toContain('rel="noreferrer noopener"');
+    expect(html).toContain("Issue filed");
+    expect(html).not.toContain("Create GitHub issue");
+  });
+
+  it("keeps View in Workflows for a comment that flags it in actions", () => {
+    const html = panel({
+      rail: "activity",
+      comments: [managerNote({ workflows: true })],
+      openWorkflows: () => undefined,
+    });
+
+    expect(html).toContain("View in Workflows");
+  });
+
+  it("shows no action buttons on a plain system comment", () => {
+    const html = panel({
+      rail: "activity",
+      canCreateIssue: true,
+      openWorkflows: () => undefined,
+      comments: [
+        comment({ id: "g1", type: "system", author: "git", text: "Committed the ticket changes" }),
+      ],
+    });
+
+    expect(html).toContain("Committed the ticket changes");
+    expect(html).not.toContain("View in Workflows");
+    expect(html).not.toContain("Copy fix prompt");
+    expect(html).not.toContain("Create GitHub issue");
+    expect(html).not.toContain("Issue filed");
   });
 });
 

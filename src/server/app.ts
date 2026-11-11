@@ -80,6 +80,7 @@ import {
 } from "../run/pr-merge.js";
 import { parseUnifiedDiff } from "../run/diff.js";
 import { pullRequestUrlIn } from "../run/pull-request.js";
+import { createIssue, prepareIssue } from "../run/issue.js";
 import { hasMentionInstruction, mentionedProfiles } from "../run/mentions.js";
 import { HarnessRuntime } from "../run/harness-runtime.js";
 import { consultLead, type LeadConsultant } from "../run/lead.js";
@@ -758,6 +759,7 @@ export function createApp({
     },
   });
   const mergeInFlight = new Set<string>();
+  const issueInFlight = new Set<string>();
   if (mergePollMs !== 0) mergeWatcher.start();
 
   let scheduling: Promise<void> | null = null;
@@ -2700,6 +2702,57 @@ export function createApp({
       );
     } finally {
       mergeInFlight.delete(ticket.id);
+    }
+  });
+
+  app.post("/api/tickets/:id/comments/:commentId/issue", async (c) => {
+    if (c.get("principal").kind !== "local") {
+      return c.json({ error: "filing issues is available from the local board only" }, 403);
+    }
+    const ticket = db.getTicket(c.req.param("id"));
+    if (!ticket) return c.json({ error: "no such ticket" }, 404);
+    const commentId = c.req.param("commentId");
+    const comment = db.listComments(ticket.id).find((item) => item.id === commentId);
+    if (!comment) return c.json({ error: "no such comment" }, 404);
+    if (!comment.actions?.issue) {
+      return c.json({ error: "this comment has no issue to file" }, 409);
+    }
+    if (comment.actions.issue.url) {
+      return c.json({ error: "this issue is already filed", url: comment.actions.issue.url }, 409);
+    }
+    const body = await c.req
+      .json<{ title?: unknown; body?: unknown }>()
+      .catch(() => ({}) as { title?: unknown; body?: unknown });
+    if (
+      typeof body.title !== "string" ||
+      !body.title.trim() ||
+      typeof body.body !== "string" ||
+      !body.body.trim()
+    ) {
+      return c.json({ error: "title and body are required" }, 400);
+    }
+    const issue = prepareIssue(body.title, body.body);
+    if (!issue) return c.json({ error: "the issue has no text left to file" }, 400);
+    // No await between the check and the add: a second submit sees the first.
+    if (issueInFlight.has(comment.id)) {
+      return c.json({ error: "this issue is already being filed" }, 409);
+    }
+    issueInFlight.add(comment.id);
+    try {
+      const filed = await createIssue({
+        ghCommand: ghCommand ?? "gh",
+        title: issue.title,
+        body: issue.body,
+      });
+      const updated = db.setCommentIssueUrl(comment.id, filed.url);
+      return c.json({ url: filed.url, comment: updated });
+    } catch (cause) {
+      return c.json(
+        { error: cause instanceof Error ? cause.message : "GitHub could not create the issue" },
+        409,
+      );
+    } finally {
+      issueInFlight.delete(comment.id);
     }
   });
 

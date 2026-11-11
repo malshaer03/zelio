@@ -153,6 +153,23 @@ export function actionDetail(tool: string, args: unknown): string {
 }
 
 /**
+ * The raw file a file-tool call names, unclipped, so two reads of one file can
+ * be matched. Null for every other tool and for a file tool with no path.
+ */
+export function actionPath(tool: string, args: unknown): string | null {
+  switch (tool) {
+    case "read":
+    case "edit":
+    case "write": {
+      const path = text(args, "path", "file_path").trim();
+      return path || null;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
  * Tool results arrive as `content` parts. Only text is useful on the board, and
  * a huge result is cut from the head: the last lines are what just happened.
  */

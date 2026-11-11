@@ -126,6 +126,18 @@ export function App() {
         : Promise.reject(new Error("No ticket is selected")),
     [api, selectedTicketId],
   );
+  // Filing is local-only, like merge: the server repeats the capability check.
+  const canCreateIssue = !remote && capabilities.includes("issue:create") && !offline;
+  const createSelectedIssue = useCallback(
+    async (commentId: string, issue: { title: string; body: string }) => {
+      if (!selectedTicketId) throw new Error("No ticket is selected");
+      const result = await api.createIssue(selectedTicketId, commentId, issue);
+      // The comment carries the issue URL now; read it back so the rail shows the link.
+      await loadComments(selectedTicketId).catch(() => undefined);
+      return result;
+    },
+    [api, selectedTicketId, loadComments],
+  );
   const notifications = useNotifications(openTicket, { canPush: remote, api });
   const dictation = useMemo<Dictation>(
     () => ({
@@ -932,6 +944,8 @@ export function App() {
             onLoadMergeOptions={loadSelectedMergeOptions}
             onMerge={mergeSelectedTicket}
             mergeRefreshKey={boardTick}
+            canCreateIssue={canCreateIssue}
+            onCreateIssue={createSelectedIssue}
             onDelete={async () => {
               // The delete removes the card from the board too; closing here means
               // the drawer is gone even when the live connection is down.

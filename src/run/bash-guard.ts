@@ -161,6 +161,19 @@ export function bashGuardReason(command: string): string | null {
   return null;
 }
 
+/** The refusal text the guard returns, as the tool output that reports it. */
+const REFUSAL_OUTPUT = /^zelio: `([^`]+)` is blocked in the developer bash tool\./;
+
+/**
+ * The reader a guard refusal names, or null when the output is anything else.
+ * Used to recognise a blocked call in a finished run, so the board can count
+ * guard blocks without the guard having to report them separately.
+ */
+export function bashGuardBlockedReader(output: string | null | undefined): string | null {
+  const match = REFUSAL_OUTPUT.exec(output?.trim() ?? "");
+  return match?.[1] ?? null;
+}
+
 export interface BashGuardToolCall {
   toolName: string;
   input?: Record<string, unknown>;

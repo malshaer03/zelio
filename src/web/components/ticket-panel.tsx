@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   Activity,
@@ -42,6 +42,7 @@ import { CommentComposer } from "./comment-composer";
 import { Markdown } from "./markdown";
 import { columnForState } from "./columns";
 import { RunTrace } from "./run-activity";
+import { toast } from "./ui/toast";
 
 /** Keep PR and issue URLs clickable without turning comments into HTML. */
 function TextWithLinks({ text }: { text: string }) {
@@ -332,6 +333,10 @@ export interface TicketPanelProps {
   initialActionsOpen?: boolean;
   /** Where a manager suggestion goes to be applied. Absent in tests. */
   onOpenWorkflows?: () => void;
+  /** Filing a GitHub issue is local-only; the server repeats the capability check. */
+  canCreateIssue?: boolean;
+  /** Files the issue for one manager comment; rejects with the server's message. */
+  onCreateIssue?: (commentId: string, issue: IssueDraft) => Promise<unknown>;
 }
 
 /**
@@ -391,6 +396,8 @@ export function TicketPanel({
   onClose,
   initialActionsOpen = false,
   onOpenWorkflows,
+  canCreateIssue = false,
+  onCreateIssue,
 }: TicketPanelProps) {
   const [diffOpen, setDiffOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(initialActionsOpen);
@@ -490,6 +497,8 @@ export function TicketPanel({
             onComment={onComment}
             onOpenDiff={() => setDiffOpen(true)}
             onOpenWorkflows={onOpenWorkflows}
+            canCreateIssue={canCreateIssue}
+            onCreateIssue={onCreateIssue}
           />
         </main>
       )}
@@ -508,6 +517,8 @@ function Overview({
   onComment,
   onOpenDiff,
   onOpenWorkflows,
+  canCreateIssue,
+  onCreateIssue,
 }: {
   ticket: Ticket;
   comments: Comment[];
@@ -519,6 +530,8 @@ function Overview({
   onComment?: (text: string) => Promise<Comment>;
   onOpenDiff: () => void;
   onOpenWorkflows?: () => void;
+  canCreateIssue?: boolean;
+  onCreateIssue?: (commentId: string, issue: IssueDraft) => Promise<unknown>;
 }) {
   const prUrl = pullRequestUrl(ticket, comments);
   const prNumber = prUrl?.match(/\/pull\/(\d+)/)?.[1];
@@ -728,6 +741,8 @@ function Overview({
           run={run}
           runRecord={runRecord}
           onOpenWorkflows={onOpenWorkflows}
+          canCreateIssue={canCreateIssue}
+          onCreateIssue={onCreateIssue}
         />
       </aside>
     </div>
@@ -1324,11 +1339,15 @@ function TicketActivity({
   run,
   runRecord,
   onOpenWorkflows,
+  canCreateIssue = false,
+  onCreateIssue,
 }: {
   comments: Comment[];
   run?: RunStatus;
   runRecord?: AgentRunRecord | null;
   onOpenWorkflows?: () => void;
+  canCreateIssue?: boolean;
+  onCreateIssue?: (commentId: string, issue: IssueDraft) => Promise<unknown>;
 }) {
   const events = comments
     .filter((comment) => !isConversation(comment))
@@ -1375,22 +1394,193 @@ function TicketActivity({
           events.map((comment) => (
             <div key={comment.id}>
               <CommentPreview comment={comment} compact={false} />
-              {comment.author === "manager" &&
-                comment.text.startsWith("Workflow suggestion") &&
-                onOpenWorkflows && (
-                  <button
-                    type="button"
-                    onClick={onOpenWorkflows}
-                    className="mt-2 ml-8 text-[12px] font-medium text-brand-soft-ink hover:underline"
-                  >
-                    View in Workflows
-                  </button>
-                )}
+              <ManagerCommentActions
+                comment={comment}
+                onOpenWorkflows={onOpenWorkflows}
+                canCreateIssue={canCreateIssue}
+                onCreateIssue={onCreateIssue}
+              />
             </div>
           ))
         )}
       </div>
     </section>
+  );
+}
+
+export type IssueDraft = { title: string; body: string };
+
+/**
+ * The buttons a manager comment offers beyond its text. "View in Workflows"
+ * also keeps the old text-prefix match for comments written before `actions`.
+ */
+function ManagerCommentActions({
+  comment,
+  onOpenWorkflows,
+  canCreateIssue,
+  onCreateIssue,
+}: {
+  comment: Comment;
+  onOpenWorkflows?: () => void;
+  canCreateIssue: boolean;
+  onCreateIssue?: (commentId: string, issue: IssueDraft) => Promise<unknown>;
+}) {
+  const actions = comment.actions;
+  const fixPrompt = actions?.fixPrompt;
+  const issue = actions?.issue;
+  const showWorkflows =
+    Boolean(onOpenWorkflows) &&
+    (actions?.workflows === true ||
+      (comment.author === "manager" && comment.text.startsWith("Workflow suggestion")));
+  const canFile = Boolean(issue && !issue.url && canCreateIssue && onCreateIssue);
+
+  const [promptShown, setPromptShown] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
+  const [draft, setDraft] = useState<IssueDraft>({ title: "", body: "" });
+  const [filing, setFiling] = useState(false);
+  const [filingError, setFilingError] = useState<string | null>(null);
+  // A second click before the first answer is the same issue, not another one.
+  const filingRef = useRef(false);
+
+  if (!showWorkflows && !fixPrompt && !issue) return null;
+
+  async function copyPrompt() {
+    if (!fixPrompt) return;
+    try {
+      await navigator.clipboard.writeText(fixPrompt);
+      toast.add({ type: "success", title: "Prompt copied" });
+    } catch {
+      setPromptShown(true);
+      toast.add({
+        type: "error",
+        title: "Could not copy the prompt",
+        description: "Copy it by hand from the box under the comment.",
+      });
+    }
+  }
+
+  function openForm() {
+    if (!issue) return;
+    setDraft({ title: issue.title, body: issue.body });
+    setFilingError(null);
+    setFormOpen(true);
+  }
+
+  async function fileIssue(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!onCreateIssue || filingRef.current) return;
+    filingRef.current = true;
+    setFiling(true);
+    setFilingError(null);
+    try {
+      await onCreateIssue(comment.id, draft);
+      setFormOpen(false);
+    } catch (cause) {
+      setFilingError(cause instanceof Error ? cause.message : "could not create the issue");
+    } finally {
+      filingRef.current = false;
+      setFiling(false);
+    }
+  }
+
+  const buttonClass = "text-[12px] font-medium text-brand-soft-ink hover:underline";
+
+  return (
+    <div className="mt-2 ml-8 space-y-2">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        {showWorkflows && (
+          <button type="button" onClick={onOpenWorkflows} className={buttonClass}>
+            View in Workflows
+          </button>
+        )}
+        {fixPrompt && (
+          <button type="button" onClick={() => void copyPrompt()} className={buttonClass}>
+            Copy fix prompt
+          </button>
+        )}
+        {issue?.url ? (
+          <a href={issue.url} target="_blank" rel="noreferrer noopener" className={buttonClass}>
+            Issue filed
+          </a>
+        ) : (
+          canFile &&
+          !formOpen && (
+            <button type="button" onClick={openForm} className={buttonClass}>
+              Create GitHub issue
+            </button>
+          )
+        )}
+      </div>
+      {promptShown && fixPrompt && (
+        <textarea
+          readOnly
+          aria-label="Fix prompt"
+          value={fixPrompt}
+          rows={6}
+          onFocus={(event) => event.currentTarget.select()}
+          className="w-full rounded-lg border border-line bg-surface p-2 font-mono text-[11.5px] text-ink"
+        />
+      )}
+      {canFile && formOpen && (
+        <form
+          aria-label="New GitHub issue"
+          onSubmit={(event) => void fileIssue(event)}
+          className="space-y-2.5 rounded-xl border border-line bg-[#fafafa] p-3"
+        >
+          <p className="text-[12px] leading-relaxed text-ink-soft">
+            This files a public issue on malshaer03/zelio. Review it first.
+          </p>
+          <label className="block space-y-1">
+            <span className="text-[11px] font-semibold tracking-wide text-ink-faint uppercase">
+              Title
+            </span>
+            <input
+              type="text"
+              aria-label="Issue title"
+              value={draft.title}
+              disabled={filing}
+              onChange={(event) => setDraft({ ...draft, title: event.target.value })}
+              className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12.5px] text-ink disabled:opacity-60"
+            />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-[11px] font-semibold tracking-wide text-ink-faint uppercase">
+              Body
+            </span>
+            <textarea
+              aria-label="Issue body"
+              value={draft.body}
+              rows={6}
+              disabled={filing}
+              onChange={(event) => setDraft({ ...draft, body: event.target.value })}
+              className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12.5px] text-ink disabled:opacity-60"
+            />
+          </label>
+          {filingError && (
+            <p role="alert" className="text-[12px] text-danger-ink">
+              {filingError}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="submit"
+              disabled={filing || !draft.title.trim()}
+              className="rounded-lg bg-brand px-2.5 py-1.5 text-[11.5px] font-semibold text-white hover:opacity-90 disabled:opacity-60"
+            >
+              {filing ? "Creating…" : "Create issue"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setFormOpen(false)}
+              disabled={filing}
+              className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11.5px] font-medium text-ink-soft hover:bg-[#f5f5f5] hover:text-ink disabled:opacity-60"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
   );
 }
 
