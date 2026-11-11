@@ -2613,6 +2613,10 @@ export function createApp({
           (options.methods.length === 0 ? "Repository has disabled all merge methods" : null),
         headSha: pr.headRefOid,
         mergeStateStatus: pr.mergeStateStatus,
+        checksWarning:
+          pr.mergeStateStatus === "BLOCKED" || pr.mergeStateStatus === "UNSTABLE"
+            ? "Checks (or required reviews) are not passing"
+            : null,
         methods: options.methods,
         defaultMethod: options.defaultMethod,
       });

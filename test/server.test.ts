@@ -277,6 +277,7 @@ describe("pull request merging", () => {
     const mergedFlag = join(worktree.path, ".fake-merged");
     const attemptedFlag = join(worktree.path, ".fake-attempted");
     const blockedFlag = join(worktree.path, ".fake-blocked");
+    const conflictFlag = join(worktree.path, ".fake-conflict");
     const wrongBranchFlag = join(worktree.path, ".fake-wrong-branch");
     const ghCommand = join(root, "fake-gh");
     writeFileSync(
@@ -287,9 +288,11 @@ if [ "$1" = "api" ]; then
 elif [ "$1" = "pr" ] && [ "$2" = "view" ]; then
   state=OPEN; mergedAt=""; mergeStateStatus=CLEAN; headRefName=${JSON.stringify(worktree.branch)}
   if [ -f ${JSON.stringify(mergedFlag)} ]; then state=MERGED; mergedAt=2026-11-10T12:00:00Z; fi
+  mergeable=MERGEABLE
   if [ -f ${JSON.stringify(blockedFlag)} ]; then mergeStateStatus=BLOCKED; fi
+  if [ -f ${JSON.stringify(conflictFlag)} ]; then mergeable=CONFLICTING; mergeStateStatus=DIRTY; fi
   if [ -f ${JSON.stringify(wrongBranchFlag)} ]; then headRefName=someone-elses-branch; fi
-  printf '{"state":"%s","mergedAt":"%s","url":"%s","headRefOid":"abc1234","headRefName":"%s","baseRefName":"main","mergeable":"MERGEABLE","mergeStateStatus":"%s"}\\n' "$state" "$mergedAt" ${JSON.stringify(prUrl)} "$headRefName" "$mergeStateStatus"
+  printf '{"state":"%s","mergedAt":"%s","url":"%s","headRefOid":"abc1234","headRefName":"%s","baseRefName":"main","mergeable":"%s","mergeStateStatus":"%s"}\\n' "$state" "$mergedAt" ${JSON.stringify(prUrl)} "$headRefName" "$mergeable" "$mergeStateStatus"
 elif [ "$1" = "pr" ] && [ "$2" = "merge" ]; then
   touch ${JSON.stringify(attemptedFlag)}
   if [ "$5" != "--match-head-commit" ] || [ "$6" != "abc1234" ]; then exit 3; fi
@@ -333,16 +336,21 @@ fi
     writeFileSync(blockedFlag, "blocked");
     const blockedOptions = await call(app, `/api/tickets/${created.id}/merge`, token);
     expect(await blockedOptions.json()).toMatchObject({
-      ready: false,
-      reason: "Required reviews or checks are still pending",
+      ready: true,
+      reason: null,
+      checksWarning: "Checks (or required reviews) are not passing",
     });
-    const blockedMerge = await post(app, `/api/tickets/${created.id}/merge`, token, {
+    writeFileSync(conflictFlag, "conflict");
+    const conflict = await post(app, `/api/tickets/${created.id}/merge`, token, {
       method: "squash",
       headSha: "abc1234",
     });
-    expect(blockedMerge.status).toBe(409);
+    expect(conflict.status).toBe(409);
+    expect((await conflict.json()).error).toBe("Resolve merge conflicts before merging");
     expect(existsSync(attemptedFlag)).toBe(false);
-    rmSync(blockedFlag);
+    rmSync(conflictFlag);
+
+    // The normal successful merge below exercises BLOCKED end to end.
 
     const stale = await post(app, `/api/tickets/${created.id}/merge`, token, {
       method: "squash",

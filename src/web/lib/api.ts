@@ -123,6 +123,7 @@ export interface MergeOptions {
   reason: string | null;
   headSha: string;
   mergeStateStatus: string;
+  checksWarning: string | null;
   methods: MergeMethod[];
   defaultMethod: MergeMethod | null;
 }

@@ -856,7 +856,11 @@ function MergeControl({
     Boolean(error) ||
     !options?.ready ||
     !allowed.includes(method);
-  const status = merged ? "Merged" : busy ? "A run is still using this ticket" : options?.reason;
+  const status = merged
+    ? "Merged"
+    : busy
+      ? "A run is still using this ticket"
+      : (options?.checksWarning ?? options?.reason);
 
   return (
     <div
