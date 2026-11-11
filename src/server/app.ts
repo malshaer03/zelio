@@ -1255,7 +1255,7 @@ export function createApp({
     if (plannerModel.length > 200 || developerModel.length > 200) {
       return c.json({ error: "model is too long" }, 400);
     }
-    db.clearProfileModels();
+    db.clearProfileRuntimeOverrides();
     setupStore.save({
       ...(legacy === undefined ? {} : { model: legacy }),
       plannerModel,

@@ -54,11 +54,19 @@ describe("machine setup API", () => {
         })
       ).json(),
     ).toMatchObject({ setup: { modelChosen: true } });
-    expect(db.listProfiles()).toEqual(beforeSave.map((profile) => ({ ...profile, model: "" })));
-    expect(db.getProfile("developer")?.model).toBe("");
+    expect(db.listProfiles()).toEqual(
+      beforeSave.map((profile) => ({ ...profile, model: "", harness: "" })),
+    );
+    expect(db.getProfile("developer")).toMatchObject({
+      model: "",
+      harness: "",
+      extraPrompt: "keep this",
+    });
     expect((await request(app, "/api/setup", { model: 123 })).status).toBe(400);
     expect((await request(app, "/api/setup", { model: "a".repeat(201) })).status).toBe(400);
-    expect(db.listProfiles()).toEqual(beforeSave.map((profile) => ({ ...profile, model: "" })));
+    expect(db.listProfiles()).toEqual(
+      beforeSave.map((profile) => ({ ...profile, model: "", harness: "" })),
+    );
   });
 
   it("discovers models for the selected harness by default and for an explicit override", async () => {
