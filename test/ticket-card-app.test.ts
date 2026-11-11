@@ -101,6 +101,39 @@ function apiResponse(input: RequestInfo | URL, init?: RequestInit): Response {
       return json({ workflows: {} });
     case "/api/settings":
       return json({ settings: { maxAgents: 2, plannerThinking: "high" } });
+    case "/api/providers":
+      return json({
+        providers: [
+          {
+            id: "pi",
+            label: "pi",
+            installed: true,
+            version: "1",
+            authenticated: false,
+            method: null,
+            providers: { anthropic: false, "openai-codex": false },
+            error: "Not connected",
+          },
+          {
+            id: "codex",
+            label: "Codex",
+            installed: false,
+            version: null,
+            authenticated: false,
+            method: null,
+            error: null,
+          },
+          {
+            id: "claude",
+            label: "Claude Code",
+            installed: true,
+            version: "2",
+            authenticated: true,
+            method: "claude.ai",
+            error: null,
+          },
+        ],
+      });
     case "/api/repo":
       return json({ name: "zelio", indexing: false, index: null });
     case "/api/tickets/T-122":
@@ -198,6 +231,24 @@ describe("ticket brief on the board route", () => {
     container.remove();
     window.sessionStorage.clear();
     vi.unstubAllGlobals();
+  });
+
+  it("reaches Providers from the App sidebar and shows native provider status", async () => {
+    await act(async () => root.render(createElement(App)));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const providers = container.querySelector<HTMLButtonElement>('button[aria-label="Providers"]');
+    expect(providers).not.toBeNull();
+    await act(async () => providers?.click());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(window.location.hash).toBe("#/providers");
+    expect(container.textContent).toContain("Providers");
+    expect(container.textContent).toContain("Not installed");
+    expect(container.textContent).toContain("Anthropic: Not connected");
+    expect(container.textContent).toContain("Connected · claude.ai");
   });
 
   it("shows accepted evidence, limitations, and pending assurance through App's ticket drawer", async () => {

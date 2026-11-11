@@ -4,6 +4,7 @@ import {
   ChartNoAxesColumnIncreasing,
   LayoutDashboard,
   NotebookPen,
+  Plug,
   Settings,
   Smartphone,
   UserRound,
@@ -19,6 +20,7 @@ export const NAV: { id: Page; label: string; icon: LucideIcon }[] = [
   { id: "insights", label: "Insights", icon: ChartNoAxesColumnIncreasing },
   { id: "integrations", label: "Integrations", icon: Blocks },
   { id: "agents", label: "Agents", icon: Bot },
+  { id: "providers", label: "Providers", icon: Plug },
   { id: "profile", label: "Profile", icon: UserRound },
   { id: "settings", label: "Settings", icon: Settings },
 ];

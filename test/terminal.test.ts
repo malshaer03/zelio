@@ -271,6 +271,39 @@ describe("the terminal panel's shells", () => {
     expect(gone.status).toBe(404);
   });
 
+  it("keeps provider status and native login local and rejects invalid inputs without launching", async () => {
+    const before = terminals.list().length;
+    const tunnelStatus = await app.request(
+      markTunnelRequest(request("/api/providers"), { kind: "tunnel", boardId: "board-1" }),
+    );
+    expect(tunnelStatus.status).toBe(403);
+    const tunnelLogin = await app.request(
+      markTunnelRequest(
+        request("/api/providers/login", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ id: "codex", method: "account" }),
+        }),
+        { kind: "tunnel", boardId: "board-1" },
+      ),
+    );
+    expect(tunnelLogin.status).toBe(403);
+    for (const payload of [
+      { id: "unknown", method: "api-key" },
+      { id: "pi", method: "account" },
+    ]) {
+      const invalid = await app.request(
+        request("/api/providers/login", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-zelio-token": token },
+          body: JSON.stringify(payload),
+        }),
+      );
+      expect(invalid.status).toBe(400);
+    }
+    expect(terminals.list()).toHaveLength(before);
+  });
+
   it("never gives the phone a shell", async () => {
     const phone = markTunnelRequest(request("/api/terminal/sessions", { method: "POST" }), {
       kind: "tunnel",

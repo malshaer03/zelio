@@ -94,7 +94,13 @@ import {
   VERIFIED_CODING_AGENT_PROMPT,
 } from "../run/prompt.js";
 import { listCodexModels } from "../run/codex-client.js";
-import { listHarnessModels } from "../run/harnesses.js";
+import {
+  checkHarnessAuth,
+  checkPiProviderAuth,
+  detectHarnesses,
+  listHarnessModels,
+  resolveHarnessCommand,
+} from "../run/harnesses.js";
 import type { ModelList } from "../run/models.js";
 import { profileFor, type ProfilePatch } from "../run/profiles.js";
 import { asMaxAgents, asPlannerThinking, type BoardSettings } from "../run/settings.js";
@@ -1820,6 +1826,99 @@ export function createApp({
       }
     }),
   );
+
+  app.get("/api/providers", async (c) => {
+    if (c.get("principal").kind !== "local")
+      return c.json({ error: "providers are local only" }, 403);
+    const detections = await detectHarnesses();
+    const providers = await Promise.all(
+      detections.map(async (tool) => {
+        if (!tool.installed)
+          return {
+            id: tool.id,
+            label: tool.label,
+            installed: false,
+            version: null,
+            authenticated: false,
+            method: null,
+            error: null,
+          };
+        if (tool.id === "pi") {
+          const details = await checkPiProviderAuth();
+          return {
+            id: tool.id,
+            label: tool.label,
+            installed: true,
+            version: tool.version,
+            authenticated: details.claude.ok || details.codex.ok,
+            method: null,
+            providers: { anthropic: details.claude.ok, "openai-codex": details.codex.ok },
+            error:
+              details.claude.ok || details.codex.ok
+                ? null
+                : `${details.claude.message}\n${details.codex.message}`,
+          };
+        }
+        const auth = await checkHarnessAuth(tool.id);
+        return {
+          id: tool.id,
+          label: tool.label,
+          installed: true,
+          version: tool.version,
+          authenticated: auth.ok,
+          method: auth.ok ? auth.method : null,
+          error: auth.ok ? null : auth.message,
+        };
+      }),
+    );
+    return c.json({ providers }, 200, { "Cache-Control": "no-store" });
+  });
+
+  app.post("/api/providers/login", async (c) => {
+    if (c.get("principal").kind !== "local")
+      return c.json({ error: "providers are local only" }, 403);
+    const body = (await c.req.json().catch(() => ({}))) as { id?: unknown; method?: unknown };
+    if (
+      !(["pi", "codex", "claude"] as unknown[]).includes(body.id) ||
+      !(["api-key", "account", "anthropic", "openai-codex"] as unknown[]).includes(body.method)
+    ) {
+      return c.json({ error: "unsupported provider or authentication method" }, 400);
+    }
+    const id = body.id as string;
+    const method = body.method as string;
+    if (
+      (id === "pi" && !["anthropic", "openai-codex"].includes(method)) ||
+      (id !== "pi" && !["api-key", "account"].includes(method))
+    ) {
+      return c.json({ error: "unsupported authentication method for provider" }, 400);
+    }
+    const command = await resolveHarnessCommand(id);
+    if (!command) return c.json({ error: `${id} is not installed` }, 409);
+    try {
+      const session = terminals.create({ cols: 100, rows: 24 });
+      const loginCommand =
+        id === "codex"
+          ? method === "api-key"
+            ? `"${command}" login --with-api-key`
+            : `"${command}" login`
+          : id === "claude"
+            ? method === "api-key"
+              ? `printf 'Anthropic API key: '; stty -echo; IFS= read -r ANTHROPIC_API_KEY; stty echo; printf '\\n'; export ANTHROPIC_API_KEY; "${command}"; unset ANTHROPIC_API_KEY`
+              : `"${command}" auth login --console`
+            : method === "anthropic"
+              ? `"${command}" --model anthropic/claude-sonnet-4-5`
+              : method === "openai-codex"
+                ? `"${command}" --model openai-codex/gpt-5`
+                : `"${command}"`;
+      terminals.input(session.id, `${loginCommand}\r`);
+      return c.json({ session }, 201);
+    } catch (cause) {
+      return c.json(
+        { error: cause instanceof Error ? cause.message : "could not launch native login" },
+        503,
+      );
+    }
+  });
 
   app.get("/api/terminal/sessions", (c) => {
     const denied = terminalOnly(c);

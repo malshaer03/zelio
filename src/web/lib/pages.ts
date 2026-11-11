@@ -7,6 +7,7 @@ export type Page =
   | "insights"
   | "integrations"
   | "agents"
+  | "providers"
   | "profile"
   | "settings";
 
@@ -19,6 +20,7 @@ export const PAGES: readonly Page[] = [
   "insights",
   "integrations",
   "agents",
+  "providers",
   "profile",
   "settings",
 ];

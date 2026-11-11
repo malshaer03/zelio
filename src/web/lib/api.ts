@@ -44,6 +44,19 @@ export interface WorkflowSuggestion {
 }
 
 /** What a harness listed, or why it could not. */
+export type ProviderId = "pi" | "codex" | "claude";
+export type ProviderMethod = "api-key" | "account" | "anthropic" | "openai-codex";
+export interface ProviderStatus {
+  id: ProviderId;
+  label: string;
+  installed: boolean;
+  version: string | null;
+  authenticated: boolean;
+  method: string | null;
+  providers?: { anthropic: boolean; "openai-codex": boolean };
+  error: string | null;
+}
+
 export interface AgentModelList {
   harness: string;
   models: string[];
@@ -706,6 +719,29 @@ export function createApi(token: string) {
      * The bottom panel's shells. A local-only surface: the routes answer 403
      * over the tunnel, so the panel never renders on a phone.
      */
+    async providers(): Promise<ProviderStatus[]> {
+      const response = await fetch("/api/providers", { headers });
+      if (!response.ok)
+        throw new BoardError(`providers unavailable (${response.status})`, response.status);
+      return ((await response.json()) as { providers: ProviderStatus[] }).providers;
+    },
+
+    async providerLogin(id: ProviderId, method: ProviderMethod): Promise<TerminalSession> {
+      const response = await write("/api/providers/login", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ id, method }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `login unavailable (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { session: TerminalSession }).session;
+    },
+
     async terminalSessions(): Promise<TerminalSession[]> {
       const response = await fetch("/api/terminal/sessions", { headers });
       if (!response.ok) {

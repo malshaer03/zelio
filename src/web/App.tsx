@@ -39,6 +39,7 @@ import { NewTaskDialog, type TaskTurn } from "./components/new-task";
 import { OfflineBanner } from "./components/offline-banner";
 import { PairGate } from "./components/pair-gate";
 import { PairPhoneDialog } from "./components/pair-phone";
+import { ProvidersPage } from "./components/providers";
 import { FirstRunModelDialog } from "./components/first-run-model";
 import {
   AgentEditor,
@@ -832,6 +833,9 @@ export function App() {
           )}
           {page === "insights" && <InsightsPage api={api} />}
           {page === "integrations" && <IntegrationsPage />}
+          {page === "providers" && (
+            <ProvidersPage api={api} onLogin={() => setTerminalOpen(true)} />
+          )}
           {page === "agents" && (
             <AgentsPage
               api={api}
