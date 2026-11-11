@@ -108,6 +108,24 @@ describe("the ticket card brief", () => {
     expect(html).toContain('aria-label="3 comments"');
   });
 
+  it("omits only the review state chip while retaining other card details", () => {
+    const html = card(
+      {
+        state: "review",
+        thinking: "high",
+        pr_url: "https://github.com/example/repo/pull/42",
+      },
+      live(),
+    );
+
+    expect(html).not.toContain("data-ticket-status");
+    expect(html).not.toContain("In review");
+    expect(html).toContain('data-thinking-level="high"');
+    expect(html).toContain("PR #42");
+    expect(html).toContain('data-mergeability="unknown"');
+    expect(html).toContain("Updated ");
+  });
+
   it("shows only metadata with a source value and does not invent a date or zero cost", () => {
     const html = card();
 

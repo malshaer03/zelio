@@ -118,15 +118,17 @@ export function TicketCard({
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <p className="text-[12px] font-medium text-ink-faint">{ticket.id}</p>
         <div className="ml-auto flex flex-wrap justify-end gap-1.5">
-          <span
-            className={cn(
-              "rounded-md px-2 py-1 text-[11.5px] font-medium",
-              STATE_COLORS[ticket.state],
-            )}
-            data-ticket-status={ticket.state}
-          >
-            {STATE_LABELS[ticket.state]}
-          </span>
+          {ticket.state !== "review" && (
+            <span
+              className={cn(
+                "rounded-md px-2 py-1 text-[11.5px] font-medium",
+                STATE_COLORS[ticket.state],
+              )}
+              data-ticket-status={ticket.state}
+            >
+              {STATE_LABELS[ticket.state]}
+            </span>
+          )}
           {thinking && (
             <span
               className={cn(
