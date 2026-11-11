@@ -218,6 +218,11 @@ export function TicketCard({
           {ticket.blocker_reason}
         </p>
       )}
+      {ticket.state === "todo" && ticket.quick && (
+        <p className="mt-3 text-[11.5px] leading-snug text-ink-faint">
+          {ticket.prepare_error ? "Needs you" : "Drafting"}
+        </p>
+      )}
       {isDraft && (
         <p className="mt-3 text-[11.5px] leading-snug text-ink-faint">
           Draft · {gaps.length ? `needs ${gaps.join(", ")}` : "needs confirming"}
