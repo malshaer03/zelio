@@ -25,7 +25,7 @@ import {
   type AttachmentImage,
 } from "../attachments.js";
 import { MAX_IMAGE_BYTES, MAX_MESSAGE_CHARS } from "../limits.js";
-import { summariseTurns } from "../metrics.js";
+import { newTaskTurns, summariseTurns } from "../metrics.js";
 import {
   TransitionError,
   canTransition,
@@ -1705,13 +1705,11 @@ export function createApp({
     const limit = Math.min(500, Math.max(1, Number(c.req.query("limit") ?? 200) || 200));
     const turns = db.listPlannerTurns(limit);
     const forDoor = (kind: string) => turns.filter((turn) => turn.kind === kind);
-    const forMode = (mode: string) => turns.filter((turn) => turn.mode === mode);
-
     return c.json({
       all: summariseTurns(turns),
       panel: summariseTurns(forDoor("panel")),
       task: summariseTurns(forDoor("task")),
-      newTask: summariseTurns(forMode("new-task")),
+      newTask: summariseTurns(newTaskTurns(turns)),
       // The two aggregates on Insights that are read from runs rather than
       // turns. Existing fields keep their shape; these are additions.
       tokens: db.tokenTotals(),
