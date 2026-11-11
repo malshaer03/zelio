@@ -61,7 +61,7 @@ describe("research questions from the intake", () => {
   });
 
   it("drops entries that cannot be asked, and caps paths at six", () => {
-    const long = "x".repeat(301);
+    const long = "x".repeat(20_001);
     const kept = normaliseResearchQuestions([
       { question: "   " },
       { question: long, paths: ["src"] },
@@ -170,7 +170,7 @@ describe("runOrchestrator by door", () => {
     });
 
     expect(seen[0]?.systemPrompt).toBe(NEW_TASK_INTAKE_PROMPT);
-    expect(seen[0]?.prompt).toContain('<budget tool-calls="5">');
+    expect(seen[0]?.noTools).toBe(true);
     expect(seen[0]?.prompt).toContain("<intake>");
     expect(plan.cards).toEqual([]);
     expect(plan.research).toEqual([
@@ -178,7 +178,7 @@ describe("runOrchestrator by door", () => {
     ]);
   });
 
-  it("runs the draft door with the draft prompt, four calls, and the findings", async () => {
+  it("runs the draft door with the draft prompt, two calls, and the findings", async () => {
     const seen: PlannerRequest[] = [];
     await runOrchestrator({
       repoRoot: process.cwd(),
@@ -189,7 +189,20 @@ describe("runOrchestrator by door", () => {
     });
 
     expect(seen[0]?.systemPrompt).toBe(NEW_TASK_PROMPT);
-    expect(seen[0]?.prompt).toContain('<budget tool-calls="4">');
+    expect(seen[0]?.prompt).toContain('<budget tool-calls="2">');
     expect(seen[0]?.prompt).toContain("<research>");
+  });
+
+  it("falls back to the twelve-call draft when no scout returned an answer", async () => {
+    const seen: PlannerRequest[] = [];
+    await runOrchestrator({
+      repoRoot: process.cwd(),
+      messages: [{ role: "user", content: "(new task) add a search box" }],
+      mode: "new-task",
+      research: [finding({ answer: "", error: "timed out" }), finding({ answer: "  " })],
+      planner: fakePlanner(fenced({ reply: "", questions: [], cards: [] }), seen),
+    });
+
+    expect(seen[0]?.prompt).toContain('<budget tool-calls="12">');
   });
 });

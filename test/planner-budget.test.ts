@@ -11,7 +11,6 @@ import {
   DEFAULT_TOOL_BUDGET,
   DRAFT_WITH_RESEARCH_TOOL_BUDGET,
   hasPlanBlock,
-  INTAKE_BUDGET_STEER,
   renderBudget,
   resolvePlannerBudget,
   resolveToolBudget,
@@ -161,15 +160,15 @@ describe("the planner's tool budget", () => {
 });
 
 describe("the intake and research budgets", () => {
-  it("gives the intake pass five calls, and the draft twelve or four with research", () => {
-    expect(DEFAULT_INTAKE_TOOL_BUDGET).toBe(5);
+  it("gives the intake pass no calls, and the draft twelve or two with research", () => {
+    expect(DEFAULT_INTAKE_TOOL_BUDGET).toBe(0);
     expect(DEFAULT_NEW_TASK_TOOL_BUDGET).toBe(12);
-    expect(DRAFT_WITH_RESEARCH_TOOL_BUDGET).toBe(4);
+    expect(DRAFT_WITH_RESEARCH_TOOL_BUDGET).toBe(2);
 
-    expect(resolvePlannerBudget("intake")).toBe(5);
+    expect(resolvePlannerBudget("intake")).toBe(0);
     expect(resolvePlannerBudget("new-task")).toBe(12);
-    expect(resolvePlannerBudget("new-task", undefined, true)).toBe(4);
-    expect(resolvePlannerBudget("intake", 3, true)).toBe(3);
+    expect(resolvePlannerBudget("new-task", undefined, true)).toBe(2);
+    expect(resolvePlannerBudget("intake", 3, true)).toBe(0);
     expect(resolvePlannerBudget("new-task", undefined, false)).toBe(12);
   });
 
@@ -193,19 +192,18 @@ describe("the intake and research budgets", () => {
       return sent;
     };
 
-    expect(await steers("intake")).toEqual([INTAKE_BUDGET_STEER]);
+    await expect(steers("intake")).rejects.toThrow("intake attempted a tool call");
     expect(await steers("new-task")).toEqual([BUDGET_STEER]);
-    expect(INTAKE_BUDGET_STEER).toContain("write the card now");
   });
 
   it("reads the env overrides per door, and an explicit budget still wins", () => {
     vi.stubEnv("ZELIO_INTAKE_BUDGET", "7");
     vi.stubEnv("ZELIO_NEW_TASK_BUDGET", "9");
     try {
-      expect(resolvePlannerBudget("intake")).toBe(7);
+      expect(resolvePlannerBudget("intake")).toBe(0);
       expect(resolvePlannerBudget("new-task", undefined, true)).toBe(9);
       expect(resolvePlannerBudget(undefined)).toBe(DEFAULT_TOOL_BUDGET);
-      expect(resolvePlannerBudget("intake", 2)).toBe(2);
+      expect(resolvePlannerBudget("intake", 2)).toBe(0);
     } finally {
       vi.unstubAllEnvs();
     }

@@ -61,7 +61,7 @@ import type {
   ResearchQuestion,
   TurnStatus,
 } from "../orchestrator/types.js";
-import { runResearch } from "../orchestrator/research.js";
+import { runResearch, taskResearchQuestions } from "../orchestrator/research.js";
 import { buildIndex, readHead, readRepoName, renderBrief, type RepoIndex } from "../repo/index.js";
 import {
   RunAlreadyActiveError,
@@ -2300,6 +2300,10 @@ export function createApp({
         conversation = db.appendMessage("user", said, "message", conversation.id);
       }
 
+      // Start scouts before the index and intake, using only the original description.
+      const intakeReading =
+        mode === "intake" ? startResearch(conversation.id, taskResearchQuestions(text)) : undefined;
+
       // Waiting here is usually free: the index is built at startup and the
       // head check is one git call. When it is not free — a first run, or a
       // checkout that just changed — the build is minutes of silence with no
@@ -2371,16 +2375,15 @@ export function createApp({
       if (mode !== "intake") {
         outcome = store(drafted);
       } else {
-        // The reading starts here and keeps going behind a question for the person.
-        const reading = startResearch(target.id, drafted.research ?? []);
-        if (normaliseQuestions(drafted.questions).length > 0 || drafted.cards.length > 0) {
-          outcome = store(drafted);
+        // Scouts have been running since the request arrived.
+        if (normaliseQuestions(drafted.questions).length > 0) {
+          outcome = store({ ...drafted, cards: [] });
         } else {
           // Nothing to ask and nothing drafted: the intake's row is recorded, then
           // the draft waits for the reading in this same request.
           measure({ ok: true });
-          pendingResearch.delete(target.id);
-          const readFirst = reading ? await awaitReading(reading) : undefined;
+          pendingResearch.delete(conversation.id);
+          const readFirst = intakeReading ? await awaitReading(intakeReading) : undefined;
           door = "new-task";
           rowStartedAt = Date.now();
           indexMs = 0;

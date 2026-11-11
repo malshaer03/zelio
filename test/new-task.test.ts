@@ -111,9 +111,9 @@ describe("one line into the planner", () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as { conversation: Turn };
     expect(body.conversation.plan?.cards).toHaveLength(1);
-    // One turn: the intake, which drafted the card itself. The description is
-    // the intake's door; the draft pass only runs when the intake asks for reading.
-    expect(modes).toEqual(["intake"]);
+    // Two passes in one request: the intake asks nothing, then the draft writes
+    // the card from the scouts' findings.
+    expect(modes).toEqual(["intake", "new-task"]);
     expect(body.conversation.messages[0]).toEqual({
       role: "user",
       content: "(new task) digests should be weekly",
@@ -269,7 +269,8 @@ describe("one line into the planner", () => {
     });
 
     expect(answer.status).toBe(200);
-    expect(modes).toEqual(["intake", "new-task"]);
+    // The intake drafts in its own request; the answer turn drafts again.
+    expect(modes).toEqual(["intake", "new-task", "new-task"]);
   });
 
   it("refuses a description with nothing in it", async () => {

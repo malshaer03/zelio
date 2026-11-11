@@ -15,6 +15,8 @@ export interface PlannerRequest {
   thinking?: ThinkingLevel;
   images?: AttachmentImage[];
   timeoutMs: number;
+  /** Intake is a single tool-free model turn. */
+  noTools?: boolean;
 }
 
 /**

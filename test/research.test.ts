@@ -90,7 +90,7 @@ describe("normaliseResearch", () => {
     expect(
       normaliseResearch([
         { question: "   " },
-        { question: "x".repeat(301) },
+        { question: "x".repeat(20_001) },
         null,
         "text",
         { question: 4 },

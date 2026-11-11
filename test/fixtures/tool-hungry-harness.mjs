@@ -81,6 +81,17 @@ rl.on("line", (line) => {
   if (record.type !== "prompt") return;
 
   const prompt = String(record.message ?? "");
+  if (process.argv.includes("--no-tools")) {
+    out({
+      type: "message_update",
+      assistantMessageEvent: {
+        type: "text_delta",
+        delta: JSON.stringify({ reply: "", questions: [], cards: [] }),
+      },
+    });
+    out({ type: "agent_settled" });
+    return;
+  }
 
   // The second prompt is the wrap-up, and the whole point of it is that it
   // arrives with the conversation still in the process.

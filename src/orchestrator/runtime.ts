@@ -196,10 +196,10 @@ export const MAX_CARDS = 7;
 export const DEFAULT_TOOL_BUDGET = 10;
 
 /**
- * The intake pass is short: a card for a small change, or the questions and
- * research that decide the next step. Five calls is the index plus a few reads.
+ * The intake pass reads nothing: the description and the repo index decide
+ * whether to ask. The scouts that read the repo started with the request.
  */
-export const DEFAULT_INTAKE_TOOL_BUDGET = 5;
+export const DEFAULT_INTAKE_TOOL_BUDGET = 0;
 
 /**
  * The draft pass with no research: the wizard reads the repo itself, so it
@@ -212,7 +212,7 @@ export const DEFAULT_NEW_TASK_TOOL_BUDGET = 12;
  * The draft pass when the intake already sent scouts: the findings are the
  * reading, so the draft only opens what it will cite.
  */
-export const DRAFT_WITH_RESEARCH_TOOL_BUDGET = 4;
+export const DRAFT_WITH_RESEARCH_TOOL_BUDGET = 2;
 
 /**
  * The intake pass is a short decision, not the expensive reading. Its thinking
@@ -256,14 +256,8 @@ export function resolvePlannerBudget(
   configured?: number,
   hasResearch = false,
 ): number {
+  if (mode === "intake") return DEFAULT_INTAKE_TOOL_BUDGET;
   if (configured !== undefined) return configured;
-  if (mode === "intake") {
-    return resolveToolBudget(
-      process.env.ZELIO_INTAKE_BUDGET,
-      "ZELIO_INTAKE_BUDGET",
-      DEFAULT_INTAKE_TOOL_BUDGET,
-    );
-  }
   if (mode === "new-task") {
     return resolveToolBudget(
       process.env.ZELIO_NEW_TASK_BUDGET,
@@ -298,10 +292,6 @@ At ${budget} the turn stops. Write the block from what you have read, and put ev
 
 /** Sent mid-turn, so the model reads it as the next thing the person said. */
 export const BUDGET_STEER = `You have used all of this turn's tool calls. Do not call another tool. Write the json block now, from what you have already read, and put every file you did not open in \`assumed\` as "field: what you assumed". If likely_files is a guess, say so there.`;
-
-/** The intake's steer: it may card a change it located, or list research. */
-export const INTAKE_BUDGET_STEER =
-  "You have used all of this pass's tool calls. Do not call another tool. If you can name the files that change and the test that proves it, write the card now; put anything you did not open in `assumed`. List research only if you still cannot say where the change goes.";
 
 /**
  * The second prompt when a stopped turn still has no block. The process keeps
@@ -401,8 +391,8 @@ export function renderMode(mode?: PlanMode): string {
     return `<intake>
 The person described the work in one box and has not left it. That description is the whole context.
 
-- Decide one thing: a card now for a small change, questions only the person can answer (at most three), or up to three research questions for read-only scouts.
-- Write no cards when you ask questions or list research. The draft is written after the reading comes back, so a card here would be written twice.
+- Ask only questions the person must answer (at most three), or return no questions.
+- Write no cards and no research questions. Scouts are already reading.
 - The reply is one or two sentences about the decision you made.
 </intake>`;
   }
@@ -411,7 +401,7 @@ The person described the work in one box and has not left it. That description i
   return `<new-task>
 The person described the work in one box and has not left it. That description is the whole context: there is no earlier conversation, no goal, no scope and no acceptance criteria behind it.
 
-- Do not send them away to write a better description. You have the repo; read it.
+- Do not send them away to write a better description. Use the scouts' findings; read only missing facts or when findings are unavailable.
 - Ask at most three questions, and only where the repo cannot answer. Everything else is a draft plus an \`assumed\` line.
 - Draft in this same turn. The cards are shown to the person in the same dialog they typed into, with every field editable, and they confirm or discard them there. An unanswered question is what the person is about to decide, not a reason to withhold the card.
 - A guess with a flag is better here than a question, because the person can edit a card and cannot edit a conversation.
@@ -813,9 +803,13 @@ export async function runPlannerSession(
         });
         report(event.label, event.tool);
 
+        if (options.mode === "intake") {
+          session.abort();
+          throw new OrchestratorError("output", "the intake attempted a tool call");
+        }
         if (budget > 0 && !steered && toolCalls >= budget) {
           steered = true;
-          session.steer(options.mode === "intake" ? INTAKE_BUDGET_STEER : BUDGET_STEER);
+          session.steer(BUDGET_STEER);
           report("Budget spent — writing the card", null);
         } else if (budget > 0 && !stopped && toolCalls > budget + BUDGET_OVERTUN) {
           stopped = true;
@@ -873,6 +867,7 @@ async function runHarness(options: HarnessOptions): Promise<string> {
     thinking: options.thinking,
     images: options.images,
     timeoutMs: options.timeoutMs,
+    noTools: options.mode === "intake",
   };
   const session = options.planner
     ? options.planner(request)
@@ -920,7 +915,11 @@ function promptFor(mode: PlanMode | undefined): string {
 
 export async function runOrchestrator(options: RunOptions): Promise<Plan> {
   const research = options.research ?? [];
-  const budget = resolvePlannerBudget(options.mode, options.budget, research.length > 0);
+  const budget = resolvePlannerBudget(
+    options.mode,
+    options.budget,
+    research.some((finding) => finding.answer.trim().length > 0),
+  );
 
   const text = await runHarness({
     repoRoot: options.repoRoot,

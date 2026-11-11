@@ -15,8 +15,20 @@ export const MAX_RESEARCH = 3;
 export const RESEARCH_TIMEOUT_MS = 90_000;
 export const RESEARCH_TOOLS = ["read", "grep", "find", "ls"] as const;
 
-const MAX_QUESTION_CHARS = 300;
+const MAX_QUESTION_CHARS = 20_000;
 const MAX_PATHS = 6;
+
+/** Deterministic, independent readings of the person's original request. */
+export function taskResearchQuestions(description: string): ResearchQuestion[] {
+  return [
+    `Where does this change belong? Identify relevant entry points, stores and routes.`,
+    `Which existing tests cover the relevant behavior and entry points?`,
+    `How does the closest existing feature implement similar behavior?`,
+  ].map((question) => ({
+    question: `${question}\n\nTask: ${description.slice(0, MAX_QUESTION_CHARS - 200)}`,
+    paths: [],
+  }));
+}
 
 /** Keeps only well-formed questions, in order, and caps them at MAX_RESEARCH. */
 export function normaliseResearch(value: unknown): ResearchQuestion[] {

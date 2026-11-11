@@ -71,6 +71,30 @@ function fakeResearch(delayMs = 0) {
   return { asked, runner };
 }
 
+/** A runner that holds every scout until the test releases them. */
+function gatedResearch() {
+  const started: ResearchQuestion[][] = [];
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const runner: ResearchRunner = async (questions, onFinding) => {
+    started.push(questions);
+    await gate;
+    return questions.map((item, index) => {
+      const finding: ResearchFinding = {
+        question: item.question,
+        answer: `read ${item.question}`,
+        error: null,
+        durationMs: 0,
+      };
+      onFinding(finding, index + 1, questions.length);
+      return finding;
+    });
+  };
+  return { started, release, runner };
+}
+
 interface Call {
   mode: PlanMode | undefined;
   research: ResearchFinding[] | undefined;
@@ -123,7 +147,8 @@ describe("the intake, the reading and the draft", () => {
     expect(first.conversation.plan?.questions).toHaveLength(1);
     expect(first.conversation.plan?.cards).toEqual([]);
     expect(first.conversation.plan).not.toHaveProperty("research");
-    expect(asked).toEqual([[ask]]);
+    expect(asked[0]).toHaveLength(3);
+    expect(asked[0]?.every((item) => item.question.includes("digests"))).toBe(true);
 
     const answer = await post(app, "/api/orchestrator/messages", token, {
       text: "The finance team reads it.",
@@ -135,9 +160,8 @@ describe("the intake, the reading and the draft", () => {
 
     expect(planner.calls.map((call) => call.mode)).toEqual(["intake", "new-task"]);
     const findings = planner.calls[1]!.research;
-    expect(findings).toHaveLength(1);
-    expect(findings![0]!.question).toBe(ask.question);
-    expect(findings![0]!.answer).toBe(`read ${ask.question}`);
+    expect(findings).toHaveLength(3);
+    expect(findings![0]!.question).toBe(asked[0]![0]!.question);
   });
 
   it("drafts in the same request when the intake asks nothing and drafts nothing", async () => {
@@ -158,21 +182,24 @@ describe("the intake, the reading and the draft", () => {
 
     expect(asked).toHaveLength(1);
     expect(planner.calls.map((call) => call.mode)).toEqual(["intake", "new-task"]);
-    expect(planner.calls[1]!.research).toHaveLength(1);
+    expect(planner.calls[1]!.research).toHaveLength(3);
   });
 
-  it("returns an intake's cards directly and never starts research", async () => {
+  it("ignores cards returned by intake and drafts after research", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
     const { asked, runner } = fakeResearch();
-    const planner = scriptedPlanner([{ reply: "Small change.", questions: [], cards: [card()] }]);
+    const planner = scriptedPlanner([
+      { reply: "Small change.", questions: [], cards: [card()] },
+      { reply: "Drafted.", questions: [], cards: [card()] },
+    ]);
     const app = createApp({ db, token, port: PORT, plan: planner.plan, research: runner });
 
     const response = await post(app, "/api/orchestrator/intent", token, { text: "digests" });
     const body = (await response.json()) as { conversation: Turn };
     expect(body.conversation.plan?.cards).toHaveLength(1);
-    expect(asked).toEqual([]);
-    expect(planner.calls.map((call) => call.mode)).toEqual(["intake"]);
+    expect(asked).toHaveLength(1);
+    expect(planner.calls.map((call) => call.mode)).toEqual(["intake", "new-task"]);
   });
 
   it("drafts once without findings when there is no research runner", async () => {
@@ -191,33 +218,53 @@ describe("the intake, the reading and the draft", () => {
     expect(planner.calls[1]!.research).toBeUndefined();
   });
 
-  it("makes the answer turn wait for slow research and still pass its findings", async () => {
+  it("starts the scouts before the intake is called", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
-    const { runner } = fakeResearch(200);
+    const { asked, runner } = fakeResearch();
+    const planner = scriptedPlanner([{ reply: "Looking.", questions: [], cards: [card()] }]);
+    const intake = planner.plan as unknown as (...args: unknown[]) => Promise<Plan>;
+    let scoutsAtIntake = -1;
+    const plan = ((...args: unknown[]) => {
+      if (planner.calls.length === 0) scoutsAtIntake = asked.length;
+      return intake(...args);
+    }) as never;
+    const app = createApp({ db, token, port: PORT, plan, research: runner });
+
+    await post(app, "/api/orchestrator/intent", token, { text: "digests" });
+    expect(scoutsAtIntake).toBe(1);
+  });
+
+  it("returns questions while scouts are still reading, and the answer turn waits for them", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const { started, release, runner } = gatedResearch();
     const planner = scriptedPlanner([
-      {
-        reply: "One question.",
-        questions: [question("Which team reads it?")],
-        cards: [],
-        research: [ask],
-      },
+      { reply: "One question.", questions: [question("Which team reads it?")], cards: [] },
       { reply: "Drafted it.", questions: [], cards: [card()] },
     ]);
     const app = createApp({ db, token, port: PORT, plan: planner.plan, research: runner });
 
+    // The gate is shut: the intent can only return if it does not wait for the scouts.
     const intent = await post(app, "/api/orchestrator/intent", token, { text: "digests" });
     const first = (await intent.json()) as { conversation: Turn };
-    // The intent returned while the scout was still reading.
-    expect(planner.calls).toHaveLength(1);
+    expect(first.conversation.plan?.questions).toHaveLength(1);
+    expect(started).toHaveLength(1);
+    expect(planner.calls.map((call) => call.mode)).toEqual(["intake"]);
 
-    const answer = await post(app, "/api/orchestrator/messages", token, {
+    const answer = post(app, "/api/orchestrator/messages", token, {
       text: "Finance.",
       conversationId: first.conversation.id,
     });
-    expect(answer.status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The draft has not started: it waits for the reading the intake began.
+    expect(planner.calls).toHaveLength(1);
+
+    release();
+    const response = await answer;
+    expect(response.status).toBe(200);
     expect(planner.calls[1]!.mode).toBe("new-task");
-    expect(planner.calls[1]!.research).toHaveLength(1);
+    expect(planner.calls[1]!.research).toHaveLength(3);
   });
 
   it("records a row for the intake, the reading and the draft", async () => {
@@ -245,6 +292,6 @@ describe("the intake, the reading and the draft", () => {
     const rows = db.listPlannerTurns(50);
     expect(rows.map((row) => row.mode).sort()).toEqual(["intake", "new-task", "research"]);
     const reading = rows.find((row) => row.mode === "research");
-    expect(reading).toMatchObject({ kind: "task", ok: true, questions: 1, cards: 0 });
+    expect(reading).toMatchObject({ kind: "task", ok: true, questions: 3, cards: 0 });
   });
 });
