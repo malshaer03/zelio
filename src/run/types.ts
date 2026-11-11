@@ -109,6 +109,27 @@ export interface AgentAction {
 }
 
 /**
+ * One completed tool call of a run, as persisted for the whole run. Unlike
+ * AgentAction, which is the bounded board trace, this keeps every call so a
+ * manager pass can see repeats the trace has already dropped.
+ */
+export interface RunToolCall {
+  seq: number;
+  tool: string;
+  /** What the call touched, clipped the same way as the trace row. */
+  detail: string;
+  /** The raw file path for read/edit/write-like tools; null otherwise. */
+  path: string | null;
+  state: "done" | "failed";
+  /** True when the bash guard refused the command before it ran. */
+  blocked: boolean;
+  startedAt: number;
+  endedAt: number;
+  /** Only failed calls keep output: the tail, clipped to MAX_ACTION_OUTPUT. */
+  output: string | null;
+}
+
+/**
  * Ephemeral activity for one running ticket. `done`, `failed`, `cancelled` and
  * `stalled` describe the run, never the ticket; only the agent (or a person)
  * moves the card itself.

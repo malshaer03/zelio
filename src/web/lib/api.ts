@@ -126,6 +126,13 @@ export interface MergeOptions {
   defaultMethod: MergeMethod | null;
 }
 
+/** What a comment offers beyond its text; mirrors the server's CommentActions. */
+export interface CommentActions {
+  workflows?: boolean;
+  fixPrompt?: string;
+  issue?: { title: string; body: string; url?: string };
+}
+
 export interface Comment {
   id: string;
   ticket_id: string;
@@ -136,6 +143,7 @@ export interface Comment {
   created_at: string;
   reply_to?: string | null;
   run_id?: string | null;
+  actions?: CommentActions;
 }
 
 /**
@@ -1026,6 +1034,29 @@ export function createApi(token: string) {
         throw new BoardError(body.error ?? `comment failed (${response.status})`, response.status);
       }
       return ((await response.json()) as { comment: Comment }).comment;
+    },
+
+    async createIssue(
+      ticketId: string,
+      commentId: string,
+      issue: { title: string; body: string },
+    ): Promise<{ url: string; comment: Comment | null }> {
+      const response = await write(
+        `/api/tickets/${encodeURIComponent(ticketId)}/comments/${encodeURIComponent(commentId)}/issue`,
+        {
+          method: "POST",
+          headers: { ...headers, "content-type": "application/json" },
+          body: JSON.stringify(issue),
+        },
+      );
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not create the issue (${response.status})`,
+          response.status,
+        );
+      }
+      return (await response.json()) as { url: string; comment: Comment | null };
     },
 
     /**

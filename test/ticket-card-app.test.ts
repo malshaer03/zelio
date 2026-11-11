@@ -59,6 +59,34 @@ let capabilities: string[] = [];
 let mergeBody: string | null = null;
 let mergeBlocked = false;
 let mergeReads = 0;
+let includeManager = false;
+let issueBody: string | null = null;
+let issueFiled = false;
+let issueStatus = 200;
+let issueError = "";
+let clipboardWrites: string[] = [];
+
+const ISSUE_URL = "https://github.com/malshaer03/zelio/issues/9";
+const FIX_PROMPT = "Guard the retry so the second attempt waits for the lock.";
+
+function managerNote() {
+  return {
+    id: "c-manager",
+    ticket_id: ticket.id,
+    type: "system",
+    author: "manager",
+    text: "Review found a race in the retry.",
+    blocker_kind: null,
+    created_at: ticket.updated_at,
+    actions: {
+      workflows: true,
+      fixPrompt: FIX_PROMPT,
+      issue: issueFiled
+        ? { title: "Flaky retry", body: "The retry hides a race.", url: ISSUE_URL }
+        : { title: "Flaky retry", body: "The retry hides a race." },
+    },
+  };
+}
 
 class QuietEventSource {
   addEventListener(): void {}
@@ -135,6 +163,7 @@ function apiResponse(input: RequestInfo | URL, init?: RequestInit): Response {
             blocker_kind: null,
             created_at: ticket.updated_at,
           },
+          ...(includeManager ? [managerNote()] : []),
         ],
         run: runRecord,
       });
@@ -146,6 +175,19 @@ function apiResponse(input: RequestInfo | URL, init?: RequestInit): Response {
         additions: 1,
         deletions: 0,
       });
+    case "/api/tickets/T-122/comments/c-manager/issue":
+      if (init?.method === "POST") {
+        issueBody = String(init.body ?? "");
+        if (issueStatus !== 200) {
+          return new Response(JSON.stringify({ error: issueError }), {
+            status: issueStatus,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        issueFiled = true;
+        return json({ url: ISSUE_URL, comment: null });
+      }
+      throw new Error("Unexpected GET on the issue route");
     case "/api/tickets/T-122/merge":
       if (init?.method === "POST") {
         mergeBody = String(init.body ?? "");
@@ -176,6 +218,21 @@ describe("ticket brief on the board route", () => {
     mergeBody = null;
     mergeBlocked = false;
     mergeReads = 0;
+    includeManager = false;
+    issueBody = null;
+    issueFiled = false;
+    issueStatus = 200;
+    issueError = "";
+    clipboardWrites = [];
+    Object.defineProperty(window.navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: (text: string) => {
+          clipboardWrites.push(text);
+          return Promise.resolve();
+        },
+      },
+    });
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
     window.sessionStorage.setItem("zelio.token", "test-token");
@@ -198,6 +255,7 @@ describe("ticket brief on the board route", () => {
     container.remove();
     window.sessionStorage.clear();
     vi.unstubAllGlobals();
+    Reflect.deleteProperty(window.navigator, "clipboard");
   });
 
   it("shows accepted evidence, limitations, and pending assurance through App's ticket drawer", async () => {
@@ -653,5 +711,103 @@ describe("ticket brief on the board route", () => {
         ).toBe(false),
       { timeout: 8_000, interval: 100 },
     );
+  });
+
+  async function openManagerTicket(sessionCapabilities: string[]): Promise<void> {
+    ticket.state = "review";
+    capabilities = sessionCapabilities;
+    includeManager = true;
+    await act(async () => {
+      root.render(createElement(App));
+    });
+    await vi.waitFor(() =>
+      expect(container.querySelector('[data-ticket-pr="122"]')).not.toBeNull(),
+    );
+    act(() => {
+      container
+        .querySelector('[data-ticket-pr="122"]')
+        ?.closest<HTMLElement>('[role="button"]')
+        ?.click();
+    });
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-ticket-panel="T-122"]')).not.toBeNull(),
+    );
+    await vi.waitFor(() => expect(findButton("Copy fix prompt")).toBeDefined());
+  }
+
+  function findButton(text: string): HTMLButtonElement | undefined {
+    return [...document.querySelectorAll("button")].find((item) =>
+      item.textContent?.includes(text),
+    );
+  }
+
+  function typeInto(element: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+    const proto =
+      element instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  it("files a GitHub issue from a manager comment through App after the reviewer edits it", async () => {
+    await openManagerTicket(["board:read", "issue:create"]);
+
+    act(() => findButton("Copy fix prompt")?.click());
+    await vi.waitFor(() => expect(clipboardWrites).toEqual([FIX_PROMPT]));
+
+    act(() => findButton("Create GitHub issue")?.click());
+    await vi.waitFor(() =>
+      expect(document.querySelector<HTMLInputElement>('[aria-label="Issue title"]')).not.toBeNull(),
+    );
+    const title = document.querySelector<HTMLInputElement>('[aria-label="Issue title"]');
+    const body = document.querySelector<HTMLTextAreaElement>('[aria-label="Issue body"]');
+    expect(title?.value).toBe("Flaky retry");
+    expect(document.body.textContent).toContain("This files a public issue on malshaer03/zelio.");
+    act(() => {
+      if (title) typeInto(title, "Flaky retry: wait for the lock");
+      if (body) typeInto(body, "Retry hides a race; edited by the reviewer.");
+    });
+    act(() => findButton("Create issue")?.click());
+
+    await vi.waitFor(() => expect(issueBody).not.toBeNull());
+    expect(JSON.parse(issueBody ?? "{}")).toEqual({
+      title: "Flaky retry: wait for the lock",
+      body: "Retry hides a race; edited by the reviewer.",
+    });
+    await vi.waitFor(() =>
+      expect(document.querySelector(`a[href="${ISSUE_URL}"]`)?.textContent).toContain(
+        "Issue filed",
+      ),
+    );
+    expect(findButton("Create GitHub issue")).toBeUndefined();
+  });
+
+  it("offers Copy fix prompt but no issue filing without the issue capability", async () => {
+    await openManagerTicket(["board:read"]);
+
+    expect(findButton("Copy fix prompt")).toBeDefined();
+    expect(findButton("Create GitHub issue")).toBeUndefined();
+    expect(findButton("View in Workflows")).toBeDefined();
+  });
+
+  it("keeps the issue form open and shows the server's refusal inline", async () => {
+    issueStatus = 409;
+    issueError = "An issue was already filed for this comment";
+    await openManagerTicket(["board:read", "issue:create"]);
+
+    act(() => findButton("Create GitHub issue")?.click());
+    await vi.waitFor(() =>
+      expect(document.querySelector('[aria-label="Issue title"]')).not.toBeNull(),
+    );
+    act(() => findButton("Create issue")?.click());
+
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+        "An issue was already filed for this comment",
+      ),
+    );
+    expect(document.querySelector('[aria-label="Issue title"]')).not.toBeNull();
+    expect(document.querySelector(`a[href="${ISSUE_URL}"]`)).toBeNull();
   });
 });

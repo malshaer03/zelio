@@ -8,11 +8,13 @@ import { absoluteAttachments } from "../attachments.js";
 import type { AgentRunRecord, Ticket, ZelioDb } from "../db/db.js";
 import {
   actionDetail,
+  actionPath,
   closeActions,
   finishAction,
   MAX_ACTION_OUTPUT,
   startAction,
 } from "./actions.js";
+import { bashGuardBlockedReader } from "./bash-guard.js";
 import {
   captureRunFacts,
   captureWorktree,
@@ -32,7 +34,7 @@ import { readRepoInstructions } from "../repo/instructions.js";
 import { buildDeveloperContextPack } from "./context.js";
 import type { HarnessDefaults } from "./harness-runtime.js";
 import { profileFor } from "./profiles.js";
-import { wasteSignals, type RetroReviewer } from "./retro.js";
+import { commentActionsFor, wasteSignalDetails, type RetroReviewer } from "./retro.js";
 import type {
   AgentAction,
   AgentRun,
@@ -140,7 +142,18 @@ interface ActiveRun {
   /** The bounded trace of tool calls, already shaped for the board. */
   actions: AgentAction[];
   /** The tail of the call that is running, kept only to explain a failure. */
-  toolCalls: Map<string, { output: string; command?: string }>;
+  toolCalls: Map<
+    string,
+    {
+      output: string;
+      command?: string;
+      /** What the call was, kept until it ends so the full history can record it. */
+      tool: string;
+      detail: string;
+      path: string | null;
+      startedAt: number;
+    }
+  >;
   commandEvidence: CommandEvidence[];
   /** The In Progress workflow checks, run by the board after the ticket's own verify commands. */
   checks: VerifyCheck[];
@@ -1326,6 +1339,7 @@ export class RunManager {
    */
   private reviewRun(
     ticketId: string,
+    runId: string,
     state: RunStatus["phase"],
     attempt: number,
     actions: AgentAction[],
@@ -1333,8 +1347,12 @@ export class RunManager {
     harness: string,
   ): void {
     if (!this.retro) return;
-    const signals = wasteSignals(actions, durationMs);
-    if (signals.length === 0) return;
+    // The trace keeps 12 rows; the full history is what shows repeated reads
+    // and guard blocks, so the manager reads every call the run recorded.
+    const details = wasteSignalDetails(actions, durationMs, this.db.listToolCalls(runId));
+    if (details.length === 0) return;
+    const signals = details.map((signal) => signal.text);
+    const signalCauses = Object.fromEntries(details.map((signal) => [signal.text, signal.cause]));
 
     const record = this.db.latestAgentRun(ticketId);
     const workflow = record?.workflow ?? emptyWorkflow();
@@ -1346,6 +1364,7 @@ export class RunManager {
       actions,
       workflow,
       signals,
+      signalCauses,
       harness,
     })
       .then((result) => {
@@ -1375,6 +1394,7 @@ export class RunManager {
               "",
               "Apply or dismiss it in Workflows.",
             ].join("\n"),
+            actions: commentActionsFor(result, details),
           });
         }
       })
@@ -1417,6 +1437,10 @@ export class RunManager {
             const args = event.args as { command?: unknown } | null;
             active.toolCalls.set(id, {
               output: "",
+              tool: event.tool,
+              detail: actionDetail(event.tool, event.args),
+              path: actionPath(event.tool, event.args),
+              startedAt: Date.now(),
               ...(event.tool === "bash" &&
               typeof args?.command === "string" &&
               args.command.length <= 3_000
@@ -1455,6 +1479,20 @@ export class RunManager {
             isError: event.isError,
             output: call?.output,
             callId: id,
+          });
+          // The full history keeps every completed call, not just the trace's
+          // tail. A refused bash command is still a call, marked as blocked.
+          const endedAt = Date.now();
+          this.db.recordToolCall({
+            runId,
+            tool: call?.tool ?? event.tool,
+            detail: call?.detail ?? "",
+            path: call?.path ?? null,
+            state: event.isError ? "failed" : "done",
+            blocked: event.isError && bashGuardBlockedReader(call?.output) !== null,
+            startedAt: call?.startedAt ?? endedAt,
+            endedAt,
+            output: call?.output,
           });
           if (call?.command && id) {
             active.commandEvidence.push({
@@ -1666,6 +1704,7 @@ export class RunManager {
     if (!active.job.outsideStage) {
       this.reviewRun(
         ticketId,
+        runId,
         final.phase,
         attempt,
         final.actions ?? [],

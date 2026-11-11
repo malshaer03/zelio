@@ -445,7 +445,7 @@ function errorMessage(error: unknown): string {
  * git and gh put their reason in stderr, but a failing commit or push hook
  * often prints to stdout; both are kept, and the message is the fallback.
  */
-function errorText(error: unknown): string {
+export function errorText(error: unknown): string {
   const failed = error as { stderr?: unknown; stdout?: unknown } | null;
   const parts = [failed?.stdout, failed?.stderr]
     .map((value) => (typeof value === "string" ? value.trim() : ""))
@@ -453,6 +453,6 @@ function errorText(error: unknown): string {
   return parts.length > 0 ? parts.join("\n") : errorMessage(error);
 }
 
-function tail(text: string, length: number): string {
+export function tail(text: string, length: number): string {
   return text.length > length ? text.slice(-length) : text;
 }
