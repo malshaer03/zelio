@@ -212,10 +212,24 @@ export const DEFAULT_INTAKE_TOOL_BUDGET = 0;
 export const DEFAULT_NEW_TASK_TOOL_BUDGET = 12;
 
 /**
- * The draft pass when the intake already sent scouts: the findings are the
- * reading, so the draft only opens what it will cite.
+ * The draft pass when every scout answered: the findings are the wide reading,
+ * so the draft only confirms what it cites and traces what they left open. Two
+ * was too few to do either — a draft that found a second cause had to write the
+ * card from a guess — and the whole turn uses well under half its deadline.
  */
-export const DRAFT_WITH_RESEARCH_TOOL_BUDGET = 2;
+export const DRAFT_WITH_RESEARCH_TOOL_BUDGET = 6;
+
+/**
+ * Whether the scouts did the reading the short draft budget assumes. One failed
+ * or timed-out scout leaves a hole the draft has to read for itself, so it gets
+ * the full budget, the same as a draft with no scouts at all.
+ */
+export function researchComplete(findings: readonly ResearchFinding[]): boolean {
+  return (
+    findings.length > 0 &&
+    findings.every((finding) => finding.error === null && finding.answer.trim().length > 0)
+  );
+}
 
 /**
  * The intake pass is a short decision, not the expensive reading. Its thinking
@@ -968,11 +982,7 @@ function promptFor(mode: PlanMode | undefined): string {
 
 export async function runOrchestrator(options: RunOptions): Promise<Plan> {
   const research = options.research ?? [];
-  const budget = resolvePlannerBudget(
-    options.mode,
-    options.budget,
-    research.some((finding) => finding.answer.trim().length > 0),
-  );
+  const budget = resolvePlannerBudget(options.mode, options.budget, researchComplete(research));
 
   const timeoutMs = options.timeoutMs ?? PLANNER_TIMEOUT_MS;
   const text = await runHarness({

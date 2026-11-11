@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { NEW_TASK_INTAKE_PROMPT, NEW_TASK_PROMPT } from "../src/orchestrator/new-task-prompt.js";
+import { taskResearchQuestions } from "../src/orchestrator/research.js";
 import {
   buildPrompt,
   normaliseResearchQuestions,
@@ -46,6 +47,20 @@ const finding = (overrides: Partial<ResearchFinding>): ResearchFinding => ({
 });
 
 describe("research questions from the intake", () => {
+  it("sends one scout to trace every path that sets the reported behavior", () => {
+    const [first] = taskResearchQuestions("i chose claude at setup but tickets still show luna");
+    // The terminal setup and a stored profile row were both missed by a scout
+    // that looked only for where the change belongs.
+    expect(first?.question).toContain("CLI commands, stored rows and config files");
+    expect(first?.question).toContain("which one wins");
+    expect(first?.question).toContain("tickets still show luna");
+  });
+
+  it("tells the draft not to scope out a found cause or a part in another repository", () => {
+    expect(NEW_TASK_PROMPT).toContain("Never exclude a path you found that could cause");
+    expect(NEW_TASK_PROMPT).toContain("lives in another repository");
+  });
+
   it("keeps valid questions, trims them, and caps the list at three", () => {
     const kept = normaliseResearchQuestions([
       { question: "  Where is the digest sent?  ", paths: [" src/mail ", ""] },
@@ -178,7 +193,7 @@ describe("runOrchestrator by door", () => {
     ]);
   });
 
-  it("runs the draft door with the draft prompt, two calls, and the findings", async () => {
+  it("runs the draft door with the draft prompt, six calls, and the findings", async () => {
     const seen: PlannerRequest[] = [];
     await runOrchestrator({
       repoRoot: process.cwd(),
@@ -189,7 +204,7 @@ describe("runOrchestrator by door", () => {
     });
 
     expect(seen[0]?.systemPrompt).toBe(NEW_TASK_PROMPT);
-    expect(seen[0]?.prompt).toContain('<budget tool-calls="2">');
+    expect(seen[0]?.prompt).toContain('<budget tool-calls="6">');
     expect(seen[0]?.prompt).toContain("<research>");
   });
 

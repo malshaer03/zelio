@@ -21,7 +21,7 @@ const MAX_PATHS = 6;
 /** Deterministic, independent readings of the person's original request. */
 export function taskResearchQuestions(description: string): ResearchQuestion[] {
   return [
-    `Where does this change belong? Identify relevant entry points, stores and routes.`,
+    `Where does this change belong? Identify relevant entry points, stores and routes. Trace every path that sets or reads the behavior the task describes — UI, API routes, CLI commands, stored rows and config files — and say which one wins when they disagree.`,
     `Which existing tests cover the relevant behavior and entry points?`,
     `How does the closest existing feature implement similar behavior?`,
   ].map((question) => ({
