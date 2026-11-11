@@ -39,6 +39,12 @@ const mean = (values: number[]): number =>
     ? 0
     : Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
 
+export function newTaskTurns(turns: PlannerTurn[]): PlannerTurn[] {
+  return turns.filter(
+    (turn) => turn.kind === "task" && ["intake", "research", "new-task"].includes(turn.mode ?? ""),
+  );
+}
+
 export function summariseTurns(turns: PlannerTurn[]): TurnSummary {
   const firsts = turns
     .map((turn) => turn.first_event_ms)

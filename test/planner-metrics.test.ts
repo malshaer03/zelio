@@ -116,21 +116,38 @@ describe("reading the log", () => {
   it("serves the aggregate by kind and by door", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
-    db.recordPlannerTurn(turn({ kind: "task", mode: "new-task", duration_ms: 40_000 }));
-    db.recordPlannerTurn(turn({ duration_ms: 20_000, tool_calls: 2 }));
+    db.recordPlannerTurn(
+      turn({ id: "draft", kind: "task", mode: "new-task", duration_ms: 40_000, tool_calls: 6 }),
+    );
+    db.recordPlannerTurn(
+      turn({ id: "intake", kind: "task", mode: "intake", duration_ms: 10_000, tool_calls: 2 }),
+    );
+    db.recordPlannerTurn(
+      turn({
+        id: "research",
+        kind: "task",
+        mode: "research",
+        ok: false,
+        duration_ms: 20_000,
+        tool_calls: 4,
+      }),
+    );
+    db.recordPlannerTurn(turn({ id: "panel", duration_ms: 5_000, tool_calls: 100 }));
     const app = createApp({ db, token, port: PORT });
 
     const body = (await (await get(app, token, "/api/metrics")).json()) as {
       all: { count: number; p50Ms: number; avgToolCalls: number };
       task: { count: number; p50Ms: number };
-      newTask: { count: number };
+      newTask: { count: number; failed: number; p50Ms: number; avgToolCalls: number };
+      panel: { count: number };
       recent: unknown[];
     };
 
-    expect(body.all.count).toBe(2);
-    expect(body.task).toMatchObject({ count: 1, p50Ms: 40_000 });
-    expect(body.newTask.count).toBe(1);
-    expect(body.recent).toHaveLength(2);
+    expect(body.all.count).toBe(4);
+    expect(body.task).toMatchObject({ count: 3 });
+    expect(body.panel.count).toBe(1);
+    expect(body.newTask).toMatchObject({ count: 3, failed: 1, p50Ms: 20_000, avgToolCalls: 4 });
+    expect(body.recent).toHaveLength(4);
   });
 
   it("adds a summed token tile without changing the existing metrics fields", async () => {

@@ -28,7 +28,7 @@ import {
   installHarness,
 } from "./run/harnesses.js";
 import { ZelioDb } from "./db/db.js";
-import { summariseTurns } from "./metrics.js";
+import { newTaskTurns, summariseTurns } from "./metrics.js";
 import { createApp } from "./server/app.js";
 import { loadOrCreateToken } from "./server/auth.js";
 import { seedDemoBoard } from "./server/demo.js";
@@ -268,7 +268,7 @@ async function metricsCommand(argv: string[]): Promise<number> {
     if (all.failed > 0) line("turns that failed", String(all.failed));
 
     // The wizard's door is the one people complain about, so it gets its own line.
-    const wizard = summariseTurns(turns.filter((turn) => turn.mode === "new-task"));
+    const wizard = summariseTurns(newTaskTurns(turns));
     if (wizard.count > 0) {
       console.log("");
       line(
