@@ -35,6 +35,8 @@ const TRANSITIONS: Record<State, readonly State[]> = {
   cancelled: [],
 };
 
+import type { VerifyCheck } from "./db.js";
+
 /** Fields that must be present before a proposed card can become a real ticket. */
 export interface SpecFields {
   goal: string;
@@ -46,6 +48,8 @@ export interface SpecFields {
    * rediscover. Optional: a card can be complete without any surprising facts.
    */
   context?: readonly string[];
+  /** Commands the board runs after the developer's turn; optional, like context. */
+  verify?: readonly VerifyCheck[];
 }
 
 export interface SpecCheck {

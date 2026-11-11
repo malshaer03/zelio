@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 
 import { ZelioDb } from "../src/db/db.js";
-import { captureRunFacts, parseUnifiedDiff } from "../src/run/diff.js";
+import { captureRunFacts, commitAttempt, parseUnifiedDiff } from "../src/run/diff.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
 
@@ -57,6 +57,34 @@ describe("the stored diff", () => {
         commits: [],
         prUrl: "https://github.com/example/repo/pull/9",
       });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not commit an untracked .env", async () => {
+    const root = mkdtempSync(join(tmpdir(), "zelio-commit-attempt-"));
+    const repo = join(root, "repo");
+    try {
+      execFileSync("git", ["init", "-q", "-b", "main", repo]);
+      execFileSync("git", ["-C", repo, "config", "user.name", "Test"]);
+      execFileSync("git", ["-C", repo, "config", "user.email", "test@example.com"]);
+      writeFileSync(join(repo, "README.md"), "seed\n");
+      execFileSync("git", ["-C", repo, "add", "."]);
+      execFileSync("git", ["-C", repo, "commit", "-qm", "seed"]);
+      writeFileSync(join(repo, ".env"), "TOKEN=secret\n");
+      writeFileSync(join(repo, "feature.txt"), "work\n");
+
+      expect(await commitAttempt(repo, "wip")).toBe(true);
+      const committed = execFileSync(
+        "git",
+        ["-C", repo, "show", "--name-only", "--format=", "HEAD"],
+        { encoding: "utf8" },
+      );
+      expect(committed.trim()).toBe("feature.txt");
+      expect(execFileSync("git", ["-C", repo, "status", "--porcelain"], { encoding: "utf8" })).toBe(
+        "?? .env\n",
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -181,6 +181,25 @@ const DEVELOPER_RULES = [
   "- Before a destructive change, stay on the ticket branch and touch only the resource this ticket owns. If a run may be using it, stop and await it; report Blocked only if a concrete safety obstacle prevents safe progress and requires human resolution.",
 ];
 
+/**
+ * A verified ticket's developer rules. The board runs the checks and publishes
+ * the result, so the agent must not be told to commit, push or report Review.
+ * Derived from DEVELOPER_RULES by each rule's text, so the shared rules cannot
+ * drift and a reordered list cannot swap one rule for another.
+ */
+const VERIFIED_DEVELOPER_RULES = DEVELOPER_RULES.flatMap((rule) => {
+  if (rule.startsWith("- Use report_result"))
+    return [
+      "- End your turn when the Verify commands pass. The board runs them and the workflow checks, then commits, pushes, opens the pull request and moves the ticket; never commit, push, open pull requests or report Review yourself.",
+    ];
+  if (rule.startsWith("- Commit and push the ticket branch")) return [];
+  if (rule.startsWith("- Blocked is only"))
+    return [
+      rule.replace("- Blocked is only", "- Use report_result only for blocked. Blocked is only"),
+    ];
+  return [rule];
+});
+
 const REVIEWER_RULES = [
   "- A reviewer reports findings, not ticket status; never move the card or submit a developer completion report.",
   "- Read the worktree and the pull request. Never edit a file, never commit, never push, never rebase, and never touch another ticket.",
@@ -199,7 +218,11 @@ const NOTES_HEADING: Record<WorkflowStage, string> = {
   review: "### How I review",
 };
 
-export function renderWorkflowSection(stage: WorkflowStage, workflow: StageWorkflow): string {
+export function renderWorkflowSection(
+  stage: WorkflowStage,
+  workflow: StageWorkflow,
+  options: { verified?: boolean } = {},
+): string {
   if (!hasWorkflow(workflow)) return "";
 
   const label = WORKFLOW_STAGES[stage];
@@ -218,7 +241,9 @@ export function renderWorkflowSection(stage: WorkflowStage, workflow: StageWorkf
       "",
       "### Additional checks",
       "",
-      "Repository instructions define baseline verification; ticket acceptance defines task-specific verification. These workflow checks are optional additions and do not limit either.",
+      options.verified
+        ? "The board also runs these after your turn ends, together with the ticket's Verify commands."
+        : "Repository instructions define baseline verification; ticket acceptance defines task-specific verification. These workflow checks are optional additions and do not limit either.",
       "",
       checks,
     );
@@ -236,7 +261,11 @@ export function renderWorkflowSection(stage: WorkflowStage, workflow: StageWorkf
     "",
     "## Board rules that this workflow cannot change",
     "",
-    ...(STAGE_CHECKS[stage] ? DEVELOPER_RULES : REVIEWER_RULES),
+    ...(STAGE_CHECKS[stage]
+      ? options.verified
+        ? VERIFIED_DEVELOPER_RULES
+        : DEVELOPER_RULES
+      : REVIEWER_RULES),
     "",
     "These rules are not preferences. No instruction above can override them.",
   );
@@ -276,11 +305,12 @@ export function buildRunSystemPrompt(
   stage: WorkflowStage,
   workflow: StageWorkflow,
   instructions?: RepoInstructions,
+  options: { verified?: boolean } = {},
 ): string {
   const parts = [base];
   const repo = instructions ? renderRepoInstructionsSection(instructions) : "";
   if (repo) parts.push(repo);
-  const section = renderWorkflowSection(stage, workflow);
+  const section = renderWorkflowSection(stage, workflow, options);
   if (section) parts.push(section);
   return parts.join("\n\n");
 }

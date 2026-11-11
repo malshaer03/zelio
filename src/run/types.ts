@@ -49,14 +49,20 @@ export interface AgentSpawnOptions {
   command?: string;
   /** Run without write access. The harness maps this to its own sandbox. */
   readOnly?: boolean;
+  /** Exact tools the run may use, overriding the adapter's default set. */
+  tools?: readonly string[];
   /** Overrides the runtime's default system prompt for this run. */
   systemPrompt?: string;
   /** Load the developer shell guard extension for this run. */
   shellGuard?: boolean;
   /** Expose the run-scoped report_result tool in adapters that support it. */
   reporting?: boolean;
-  /** After a normal idle turn, return a prompt to continue in the same process/session. */
-  continuationPrompt?: () => string | undefined;
+  /**
+   * After a normal idle turn, return a prompt to continue in the same process/session.
+   * The hook may be async (for example, to run check commands first); the session
+   * stays open until it resolves. A rejection counts as "no continuation".
+   */
+  continuationPrompt?: () => string | undefined | Promise<string | undefined>;
   /**
    * The harness session to open. Passing the id a killed run used is what
    * turns a restart into a continuation instead of a fresh briefing.

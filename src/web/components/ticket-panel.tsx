@@ -271,6 +271,17 @@ export function TicketFields({ ticket }: { ticket: Ticket }) {
           <FieldText text="None predicted." />
         )}
       </Field>
+      {(ticket.verify ?? []).length > 0 && (
+        <Field label="Verify">
+          <div className="space-y-0.5 text-[12px] leading-relaxed" data-field-text="">
+            {(ticket.verify ?? []).map((check) => (
+              <p key={`${check.label}\n${check.command}`} className="break-words">
+                {check.label} <code className="font-mono text-[11.5px]">{check.command}</code>
+              </p>
+            ))}
+          </div>
+        </Field>
+      )}
     </div>
   );
 }

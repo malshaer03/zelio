@@ -490,6 +490,9 @@ const app = createApp({
   agentPath,
   // A finished run gets one read-only manager pass when it shows waste. Off
   // with ZELIO_RETRO=off; absent in tests, which must spawn nothing extra.
+  // A stuck verified ticket gets one read-only consult of a stronger model before
+  // the person is asked. Off with ZELIO_LEAD=off.
+  leadEnabled: process.env.ZELIO_LEAD !== "off",
   retro:
     process.env.ZELIO_RETRO === "off"
       ? undefined

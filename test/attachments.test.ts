@@ -144,6 +144,7 @@ describe("the prompt a screenshot produces", () => {
         out_of_scope: "",
         acceptance: "The dialog matches.",
         likely_files: [],
+        verify: [],
         attachments: [saved.path],
         state: "todo",
         profile: null,

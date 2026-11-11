@@ -64,6 +64,8 @@ export const TICKET_RULES = `## What a ticket must contain
 - **at most four checks** — one card proves one behaviour. If the work needs a fifth check, it is more than one ticket: split it into cards that each stand alone, and let the person confirm every one. A card whose acceptance takes a paragraph to state is a project, and it will cost a run an hour to prove.
 - **the repository's own rules win** — if the repo documents how to work (\`AGENTS.md\`, \`CLAUDE.md\`), read it before writing acceptance. Its commands, tests and commit style are the person's standing preference, and a card that contradicts them is wrong.
 - **likely_files** — paths or directories you expect to be touched, from actually reading the repo. Navigation hints, not a permission boundary; necessary supporting files remain authorized.
+- **verify** — the commands the board runs to decide the card is done, each as \`{ "label", "command" }\`, at most six. Every acceptance criterion needs at least one command that would fail before the change and pass after it, usually an explicit-path test file the developer adds or extends. Use repo scripts or explicit test paths, never the full test suite.
+- **process stays out of the card** — how work is committed, pushed, reviewed or delegated belongs to the board, not the ticket. If the person's description contains process instructions such as "do not commit or push", "implement without delegation", "read AGENTS.md first" or "report changed files", leave them out of every field, including \`out_of_scope\`.
 - **context** — the facts the run would otherwise have to rediscover, one per line, as \`path:line — what is true there\` or \`reuse — the helper and where it lives\`. Not a summary of the card; the mechanism. If the ticket names a file, the run should not have to guess why. Every line is something you read; if you did not open the file, it belongs in \`assumed\`, not here.
 - **rationale** — one line: why this ticket exists, in the user's terms.
 - **assumed** — every choice you made yourself, as "field: what you assumed". Not "acceptance" — the actual assumption, e.g. "acceptance: assumed matching is case-insensitive". If you assumed nothing that changes behaviour, leave it empty. An assumption that changes how the work is built belongs in the goal or acceptance fields too: the developer run does not receive that field, so a mechanism kept only there is a mechanism the agent has to guess.
@@ -159,6 +161,7 @@ Reply in plain prose for the person: what you found, what you are unsure about, 
       "out_of_scope": "Full-text search over goals and comments.",
       "acceptance": "Typing 'token' filters the board to tickets whose title matches, ignoring case; clearing the box restores all columns; a failed query keeps the previous list and shows an error.",
       "likely_files": ["src/web/components/top-bar.tsx", "src/web/App.tsx"],
+      "verify": [{ "label": "title filter test", "command": "pnpm test test/top-bar.test.ts" }],
       "context": [
         "src/web/components/top-bar.tsx:41 — the search box already writes the filter to the URL",
         "reuse src/web/components/search-palette.tsx:41 — the palette already matches titles"

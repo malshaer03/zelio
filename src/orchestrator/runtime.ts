@@ -1,4 +1,5 @@
 import { absoluteAttachments, type AttachmentImage } from "../attachments.js";
+import { normaliseVerify } from "../db/db.js";
 import { actionDetail, finishAction, startAction } from "../run/actions.js";
 import { resolveThinkingLevel, parseThinkingLevel, type ThinkingLevel } from "../run/thinking.js";
 import type { AgentAction } from "../run/types.js";
@@ -402,6 +403,7 @@ export function fallbackHandoff(options: FallbackHandoffOptions): string {
           `  goal: ${oneLine(card.goal)}`,
           `  acceptance: ${oneLine(card.acceptance)}`,
           `  likely_files: ${card.likely_files.join(", ") || "none yet"}`,
+          `  verify: ${(card.verify ?? []).map((check) => `${check.label} → ${check.command}`).join("; ") || "none yet"}`,
           `  context: ${(card.context ?? []).map(oneLine).join("; ") || "none"}`,
         ].join("\n"),
       )
@@ -517,6 +519,7 @@ export function renderDraft(plan: Plan): string {
           : []),
         ...(overlapNotes.get(card.id)?.map((note) => `  FILES OVERLAP: ${note}`) ?? []),
         `  likely_files: ${card.likely_files.join(", ") || "none yet"}`,
+        `  verify: ${(card.verify ?? []).map((check) => `${check.label} → ${check.command}`).join("; ") || "none yet"}`,
         `  context: ${(card.context ?? []).map(oneLine).join("; ") || "none"}`,
         `  thinking: ${card.thinking ?? "default"}`,
         `  assumed: ${card.assumed.map(oneLine).join("; ") || "none"}`,
@@ -616,6 +619,7 @@ function buildSummaryPrompt(options: SummaryOptions): string {
             `  out_of_scope: ${oneLine(card.out_of_scope)}`,
             `  acceptance: ${oneLine(card.acceptance)}`,
             `  likely_files: ${card.likely_files.join(", ") || "none yet"}`,
+            `  verify: ${(card.verify ?? []).map((check) => `${check.label} → ${check.command}`).join("; ") || "none yet"}`,
             `  context: ${(card.context ?? []).map(oneLine).join("; ") || "none"}`,
           ].join("\n"),
         )
@@ -1114,6 +1118,7 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
     out_of_scope: String(card.out_of_scope ?? "").trim(),
     acceptance: String(card.acceptance ?? "").trim(),
     likely_files: asStrings(card.likely_files),
+    verify: normaliseVerify(card.verify),
     context: asStrings(card.context)
       .map((line) => clipContext(line, MAX_CONTEXT_CHARS))
       .filter(Boolean)

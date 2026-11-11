@@ -38,6 +38,46 @@ import {
   type State,
 } from "./lifecycle.js";
 
+/** A command the board runs after a developer turn to decide the ticket is done. */
+export interface VerifyCheck {
+  label: string;
+  command: string;
+}
+
+const MAX_VERIFY_CHECKS = 6;
+
+/**
+ * Keeps only well-formed checks: a label of 1-80 characters and a command of
+ * 1-300 characters, both trimmed. Anything else is dropped silently, and the
+ * list is capped at six. A non-array reads as no checks.
+ */
+export function normaliseVerify(value: unknown): VerifyCheck[] {
+  if (!Array.isArray(value)) return [];
+  const checks: VerifyCheck[] = [];
+  for (const entry of value) {
+    if (checks.length >= MAX_VERIFY_CHECKS) break;
+    if (!entry || typeof entry !== "object") continue;
+    const { label, command } = entry as { label?: unknown; command?: unknown };
+    if (typeof label !== "string" || typeof command !== "string") continue;
+    const trimmedLabel = label.trim();
+    const trimmedCommand = command.trim();
+    if (trimmedLabel.length < 1 || trimmedLabel.length > 80) continue;
+    if (trimmedCommand.length < 1 || trimmedCommand.length > 300) continue;
+    checks.push({ label: trimmedLabel, command: trimmedCommand });
+  }
+  return checks;
+}
+
+/** A malformed or hostile column reads as "no checks", never as a crash. */
+function parseVerify(value: unknown): VerifyCheck[] {
+  if (typeof value !== "string") return [];
+  try {
+    return normaliseVerify(JSON.parse(value));
+  } catch {
+    return [];
+  }
+}
+
 export interface Ticket extends SpecFields {
   id: string;
   title: string;
@@ -49,6 +89,8 @@ export interface Ticket extends SpecFields {
    * live in `.zelio/attachments/` and a deleted ticket leaves them orphaned.
    */
   attachments: string[];
+  /** Commands the board runs after the developer's turn; they decide whether the ticket is done. */
+  verify: VerifyCheck[];
   state: State;
   profile: string | null;
   /**
@@ -455,6 +497,7 @@ function toTicket(row: Row): Ticket {
     likely_files: JSON.parse(String(row.likely_files)) as string[],
     context: parseContext(row.context),
     attachments: parseAttachments(row.attachments),
+    verify: parseVerify(row.verify),
     state: String(row.state) as State,
     profile: row.profile === null ? null : String(row.profile),
     thinking: parseThinkingLevel(row.thinking === null ? null : String(row.thinking)) ?? null,
@@ -634,6 +677,7 @@ export interface NewTicket {
   likely_files?: string[];
   context?: string[];
   attachments?: string[];
+  verify?: VerifyCheck[];
   state?: State;
   profile?: string | null;
   thinking?: ThinkingLevel | null;
@@ -685,6 +729,7 @@ export class ZelioDb {
     this.ensureColumn("tickets", "pr_url", "TEXT");
     this.ensureColumn("tickets", "branch", "TEXT");
     this.ensureColumn("tickets", "archived_at", "TEXT");
+    this.ensureColumn("tickets", "verify", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("conversations", "summary", "TEXT");
     this.ensureColumn("conversations", "summary_from", "TEXT");
     this.ensureColumn("conversations", "kind", "TEXT NOT NULL DEFAULT 'panel'");
@@ -919,6 +964,7 @@ export class ZelioDb {
       likely_files: input.likely_files ?? [],
       context: input.context ?? [],
       attachments: input.attachments ?? [],
+      verify: normaliseVerify(input.verify),
       state,
       profile: input.profile ?? null,
       thinking,
@@ -937,9 +983,9 @@ export class ZelioDb {
     this.db
       .prepare(
         `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, context, attachments,
-           state, profile, thinking, blocker_kind, blocker_reason, blocker_unblock, quick,
+           verify, state, profile, thinking, blocker_kind, blocker_reason, blocker_unblock, quick,
            prepare_error, created_at, updated_at, confirmed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         ticket.id,
@@ -950,6 +996,7 @@ export class ZelioDb {
         JSON.stringify(ticket.likely_files),
         JSON.stringify(ticket.context),
         JSON.stringify(ticket.attachments),
+        JSON.stringify(ticket.verify),
         ticket.state,
         ticket.profile,
         thinking,
@@ -1013,13 +1060,14 @@ export class ZelioDb {
       out_of_scope: patch.out_of_scope?.trim() || ticket.out_of_scope,
       acceptance: patch.acceptance?.trim() || ticket.acceptance,
       likely_files: patch.likely_files?.length ? patch.likely_files : ticket.likely_files,
+      verify: patch.verify !== undefined ? normaliseVerify(patch.verify) : ticket.verify,
       context: patch.context?.length ? [...patch.context] : (ticket.context ?? []),
       prepare_error: clearPrepareError ? null : ticket.prepare_error,
       updated_at: now,
     };
     this.db
       .prepare(
-        `UPDATE tickets SET goal = ?, out_of_scope = ?, acceptance = ?, likely_files = ?, context = ?,
+        `UPDATE tickets SET goal = ?, out_of_scope = ?, acceptance = ?, likely_files = ?, verify = ?, context = ?,
            prepare_error = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
@@ -1027,6 +1075,7 @@ export class ZelioDb {
         next.out_of_scope,
         next.acceptance,
         JSON.stringify(next.likely_files),
+        JSON.stringify(next.verify),
         JSON.stringify(next.context),
         next.prepare_error ?? null,
         next.updated_at,

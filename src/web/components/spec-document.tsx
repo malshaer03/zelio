@@ -18,13 +18,51 @@ import { cn } from "../lib/utils";
  * where any click makes everything a field again is the form with extra steps.
  */
 
-type Block = "title" | "goal" | "context" | "out_of_scope" | "acceptance" | "likely_files";
+type Block =
+  | "title"
+  | "goal"
+  | "context"
+  | "out_of_scope"
+  | "acceptance"
+  | "verify"
+  | "likely_files";
+
+type Check = { label: string; command: string };
+
+/**
+ * The checks as the page writes them: one `label | command` line each. The
+ * separator is the only syntax the person has to know.
+ */
+function formatVerify(checks: Check[]): string {
+  return checks.map((check) => `${check.label} | ${check.command}`).join("\n");
+}
+
+/**
+ * Parses the block on save. The first ` | ` splits label from command; a line
+ * without one is a command alone, labelled with its first 40 characters.
+ */
+function parseVerify(text: string): Check[] {
+  const checks: Check[] = [];
+  for (const line of text.split("\n")) {
+    const at = line.indexOf(" | ");
+    const command = (at === -1 ? line : line.slice(at + 3)).trim();
+    if (!command) continue;
+    const label = at === -1 ? "" : line.slice(0, at).trim();
+    checks.push({ label: label || command.slice(0, 40).trim(), command });
+  }
+  return checks;
+}
 
 /** The headed sections under the rule, in the order a spec is read. */
 const SECTIONS: { block: Block; label: string; empty: string }[] = [
   { block: "context", label: "Context", empty: "No facts recorded yet" },
   { block: "out_of_scope", label: "Out of scope", empty: "Nothing ruled out yet" },
   { block: "acceptance", label: "Acceptance", empty: "Nothing to check yet" },
+  {
+    block: "verify",
+    label: "Verify",
+    empty: "No checks yet — the board can't verify this ticket",
+  },
   { block: "likely_files", label: "Likely files", empty: "No files named yet" },
 ];
 
@@ -37,15 +75,20 @@ export function SpecDocument({
   onChange: (patch: Partial<DraftCard>) => void;
 }) {
   const [editing, setEditing] = useState<Block | null>(null);
+  // Checks are typed as text and parsed when the block is left, so a half-typed
+  // line is not turned into a check on every keystroke.
+  const [verifyText, setVerifyText] = useState<string | null>(null);
 
   // The card is the source of truth: what is typed here is what the ticket gets,
   // not a draft of a draft.
   const read = (block: Block): string =>
     block === "likely_files"
       ? card.likely_files.join(", ")
-      : block === "context"
-        ? (card.context ?? []).join("\n")
-        : card[block];
+      : block === "verify"
+        ? (verifyText ?? formatVerify(card.verify ?? []))
+        : block === "context"
+          ? (card.context ?? []).join("\n")
+          : card[block];
 
   const write = (block: Block, value: string) => {
     switch (block) {
@@ -60,6 +103,9 @@ export function SpecDocument({
         return;
       case "acceptance":
         onChange({ acceptance: value });
+        return;
+      case "verify":
+        setVerifyText(value);
         return;
       case "context":
         onChange({
@@ -81,7 +127,13 @@ export function SpecDocument({
     }
   };
 
-  const done = () => setEditing(null);
+  const done = () => {
+    if (editing === "verify" && verifyText !== null) {
+      onChange({ verify: parseVerify(verifyText) });
+    }
+    setVerifyText(null);
+    setEditing(null);
+  };
 
   return (
     <div className="space-y-3">

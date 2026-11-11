@@ -183,7 +183,7 @@ describe("continuing an idle developer through the board", () => {
       expect(
         (await post(`/api/tickets/${ticket.id}/status`, { to: "review" }, ticketToken)).status,
       ).toBe(200);
-      expect(spawns[0]?.continuationPrompt?.()).toBeUndefined();
+      expect(await spawns[0]?.continuationPrompt?.()).toBeUndefined();
       await waitFor(() => db.latestAgentRun(ticket.id)?.state === "completed");
       expect(prompts()).toHaveLength(2);
       expect(db.getTicket(ticket.id)?.state).toBe("review");
@@ -232,7 +232,7 @@ describe("continuing an idle developer through the board", () => {
       ticketToken,
     );
     expect(report.status).toBe(200);
-    expect(spawns[0]?.continuationPrompt?.()).toBeUndefined();
+    expect(await spawns[0]?.continuationPrompt?.()).toBeUndefined();
     await waitFor(() => db.latestAgentRun(ticket.id)?.state === "completed");
     expect(prompts()).toHaveLength(2);
     expect(db.getTicket(ticket.id)?.blocker_reason).toBe(
@@ -248,7 +248,7 @@ describe("continuing an idle developer through the board", () => {
       (await cancelled.post(`/api/tickets/${cancelled.ticket.id}/transition`, { to: "cancelled" }))
         .status,
     ).toBe(200);
-    expect(cancelled.spawns[0]?.continuationPrompt?.()).toBeUndefined();
+    expect(await cancelled.spawns[0]?.continuationPrompt?.()).toBeUndefined();
     await waitFor(() => cancelled.db.latestAgentRun(cancelled.ticket.id)?.state === "cancelled");
     expect(cancelled.prompts()).toHaveLength(1);
 

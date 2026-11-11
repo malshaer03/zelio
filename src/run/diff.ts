@@ -1,6 +1,8 @@
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 
+import { commitTicketWork } from "./finish.js";
+
 const exec = promisify(execFile);
 const GIT_TIMEOUT_MS = 15_000;
 
@@ -99,25 +101,11 @@ export async function captureRunFacts(
 /**
  * Before a retry, whatever the failed attempt left uncommitted is committed on
  * the ticket branch. A retry must never lose work, and the next attempt needs a
- * known starting point rather than half-written files.
+ * known starting point rather than half-written files. Secret-looking files
+ * (env files, keys, the .zelio directory) are never staged.
  */
 export async function commitAttempt(path: string, message: string): Promise<boolean> {
-  try {
-    await git(path, ["add", "-A"]);
-    await git(path, [
-      "-c",
-      "user.name=zelio",
-      "-c",
-      "user.email=zelio@localhost",
-      "commit",
-      "-m",
-      message,
-    ]);
-    return true;
-  } catch {
-    // Nothing staged, or git refused: the tree is already where it was.
-    return false;
-  }
+  return (await commitTicketWork(path, message)).committed;
 }
 
 /**

@@ -1,6 +1,8 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { execFile } from "node:child_process";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { promisify } from "node:util";
 
 import { absoluteAttachments } from "../attachments.js";
 import type { AgentRunRecord, Ticket, ZelioDb } from "../db/db.js";
@@ -22,6 +24,8 @@ import {
   buildTicketPrompt,
   CODING_AGENT_PROMPT,
   RESUME_PROMPT,
+  VERIFIED_CODING_AGENT_PROMPT,
+  VERIFIED_RESUME_PROMPT,
   withExtraInstructions,
 } from "./prompt.js";
 import { readRepoInstructions } from "../repo/instructions.js";
@@ -50,6 +54,19 @@ import type { Worktree } from "./worktree.js";
 import { evidenceRevision } from "./evidence.js";
 import { resultComment, type RunResult, type CommandEvidence } from "./result.js";
 import { stripWorktreeCd } from "./actions.js";
+import {
+  commitTicketWork,
+  failureReport,
+  hasTicketChanges,
+  publishBranch,
+  runChecks,
+  ticketDiff,
+  type PublishResult,
+  type VerifyCheck,
+} from "./finish.js";
+import type { LeadConsultant, LeadDecision, LeadInput, LeadTrigger } from "./lead.js";
+
+const execFileAsync = promisify(execFile);
 
 export class RunAlreadyActiveError extends Error {
   constructor(ticketId: string) {
@@ -101,6 +118,8 @@ export interface RunJob {
   sourceCommentId?: string;
 }
 
+type LeadRequest = NonNullable<ActiveRun["leadRequest"]>;
+
 interface ActiveRun {
   run: AgentRun;
   job: RunJob;
@@ -123,6 +142,16 @@ interface ActiveRun {
   /** The tail of the call that is running, kept only to explain a failure. */
   toolCalls: Map<string, { output: string; command?: string }>;
   commandEvidence: CommandEvidence[];
+  /** The In Progress workflow checks, run by the board after the ticket's own verify commands. */
+  checks: VerifyCheck[];
+  /** Failed verification rounds so far; the board stops asking after MAX_VERIFY_ROUNDS. */
+  verifyRounds: number;
+  /** Set when the run ends with the lead to consult instead of a block or an escalation. */
+  leadRequest?: { trigger: LeadTrigger; reason: string; failure: string };
+  /** True while the board's completion gate is running for this run. */
+  gating: boolean;
+  /** Aborts the gate's running checks when the person cancels the run. */
+  gateAbort: AbortController;
   worktreePath: string;
   verification?: VerificationOutcome;
   /** Null until the harness reports usage; zeros are a real report, and a
@@ -165,9 +194,54 @@ export const MAX_RESUMES = 3;
 /** Idle developer turns may continue, but never beyond the attempt's deadline or this cap. */
 export const MAX_TURN_CONTINUATIONS = 2;
 
+/** Failed verification rounds before the board stops sending the run back and blocks the ticket. */
+export const MAX_VERIFY_ROUNDS = 3;
+
+/** Lead consultations per verified ticket before the person is asked directly. */
+export const MAX_LEAD_CONSULTS = 2;
+
+type GateOutcome =
+  | { kind: "skip" }
+  | { kind: "completed" }
+  | { kind: "escalated" }
+  | { kind: "continue"; prompt: string; summary: string };
+
 const CONTINUATION_PROMPT = `Your last turn ended without an accepted ticket status. This is the same run, session, worktree, and branch. Continue the original ticket and its acceptance criteria from the work already done; do not restart inspection or repeat passing checks on unchanged code.
 
 A summary, partial commit, or pull request is not completion. Finish the remaining implementation and required verification, then use report_result with the required evidence, limitations, and any previously agreed later assurance gates. Do not stop because work remains or ask to split the ticket; the planner owns decomposition. Report Blocked only for a concrete obstacle preventing further safe progress that requires an external resource, human decision, or resolution of a safety/explicit-constraint conflict. Name that obstacle and the specific unblock condition. Never claim Review for incomplete or unverified acceptance.`;
+
+const VERIFY_FAILED_PROMPT = `The board ran this ticket's checks after your turn and at least one failed. This is the same session and worktree. Read the output below, fix the cause, and end your turn again; the board will re-run the checks. Do not commit, push, or report a status yourself.`;
+
+const NO_CHANGES_PROMPT = `Your turn ended, but this worktree has no changes for the ticket yet. Implement the ticket so its Verify commands pass, then end your turn. Do not commit, push, or report a status yourself.`;
+
+const COMMIT_TYPES = new Set([
+  "feat",
+  "fix",
+  "chore",
+  "docs",
+  "refactor",
+  "test",
+  "perf",
+  "style",
+  "build",
+  "ci",
+]);
+
+/** A conventional subject from the ticket title, typed by the branch prefix when it names one. */
+function commitMessage(title: string, branch: string): string {
+  const prefix = branch.includes("/") ? branch.slice(0, branch.indexOf("/")) : "";
+  const type = COMMIT_TYPES.has(prefix) ? prefix : "feat";
+  return `${type}: ${title.trim().replace(/^./, (letter) => letter.toLowerCase())}`;
+}
+
+async function currentBranch(cwd: string): Promise<string> {
+  const { stdout } = await execFileAsync("git", ["-C", cwd, "branch", "--show-current"], {
+    timeout: 15_000,
+  }).catch(() => ({ stdout: "" }));
+  return String(stdout).trim();
+}
+
+const seconds = (ms: number): string => (ms / 1000).toFixed(1);
 
 /**
  * How many times one ticket may be tried, and when the board stops trying.
@@ -235,6 +309,8 @@ export class RunManager {
      */
     private readonly retro?: RetroReviewer,
     private readonly defaults: () => HarnessDefaults = () => ({ harness: "pi", model: "" }),
+    /** The stronger model a stuck verified ticket is sent to before the person. */
+    private readonly lead?: LeadConsultant,
   ) {
     this.retry = { ...DEFAULT_RETRY, ...retry };
   }
@@ -403,7 +479,7 @@ export class RunManager {
       });
       try {
         this.start(ticket, worktree, latest.attempt, {
-          prompt: RESUME_PROMPT,
+          prompt: (ticket.verify ?? []).length > 0 ? VERIFIED_RESUME_PROMPT : RESUME_PROMPT,
           profile: latest.profile ?? ticket.profile ?? "developer",
           label: "Resumed",
           retry: true,
@@ -429,7 +505,9 @@ export class RunManager {
       latest.job_source === "ticket"
         ? undefined
         : {
-            prompt: latest.job_prompt ?? RESUME_PROMPT,
+            prompt:
+              latest.job_prompt ??
+              ((ticket.verify ?? []).length > 0 ? VERIFIED_RESUME_PROMPT : RESUME_PROMPT),
             profile: latest.profile ?? ticket.profile ?? "developer",
             systemPrompt: latest.job_system_prompt ?? undefined,
             source: latest.job_source,
@@ -501,12 +579,21 @@ export class RunManager {
       seedId,
     });
     const statusToken = randomBytes(24).toString("hex");
-    const basePrompt = resolvedJob.systemPrompt ?? CODING_AGENT_PROMPT;
+    // A verified ticket's developer is told the board checks and publishes: it
+    // never commits, pushes or reports Review, so it gets its own doctrine.
+    const verified =
+      resolvedJob.profile === "developer" &&
+      stage === "in_progress" &&
+      !resolvedJob.outsideStage &&
+      (ticket.verify ?? []).length > 0;
+    const defaultPrompt = verified ? VERIFIED_CODING_AGENT_PROMPT : CODING_AGENT_PROMPT;
+    const basePrompt = resolvedJob.systemPrompt ?? defaultPrompt;
     // Empty extra prompt must leave the prompt untouched, including "undefined"
-    // so the runtime applies its own default exactly as before.
+    // so the runtime applies its own default exactly as before. A verified run
+    // always names its prompt, because the runtime default is the unverified one.
     const profilePrompt = profile.extraPrompt.trim()
       ? withExtraInstructions(basePrompt, profile.extraPrompt)
-      : resolvedJob.systemPrompt;
+      : (resolvedJob.systemPrompt ?? (verified ? VERIFIED_CODING_AGENT_PROMPT : undefined));
     // The repository's own AGENTS.md/CLAUDE.md comes before the workflow: it is
     // the person's standing word on this repo, and it is read at run time, so a
     // change to it takes effect on the next run without touching the board.
@@ -518,7 +605,9 @@ export class RunManager {
     // reads. With nothing configured it is a no-op and the prompt is untouched.
     const systemPrompt =
       hasWorkflow(workflow) || instructions.text
-        ? buildRunSystemPrompt(profilePrompt ?? CODING_AGENT_PROMPT, stage, workflow, instructions)
+        ? buildRunSystemPrompt(profilePrompt ?? defaultPrompt, stage, workflow, instructions, {
+            verified,
+          })
         : profilePrompt;
     const status: RunStatus = {
       ticketId: ticket.id,
@@ -609,6 +698,13 @@ export class RunManager {
       actions: [],
       toolCalls: new Map(),
       commandEvidence: [...(resolvedJob.resumeEvidence ?? [])],
+      checks:
+        stage === "in_progress" && !resolvedJob.outsideStage
+          ? workflow.checks.map((check) => ({ label: check.label, command: check.command }))
+          : [],
+      verifyRounds: 0,
+      gating: false,
+      gateAbort: new AbortController(),
       worktreePath: worktree.path,
       tokens: null,
       ...(resolvedJob.profile === "developer" ? { executionPhase: "inspect" as const } : {}),
@@ -622,7 +718,20 @@ export class RunManager {
     return status;
   }
 
-  private continuationPrompt(ticketId: string, runId: string): string | undefined {
+  private async continuationPrompt(ticketId: string, runId: string): Promise<string | undefined> {
+    const gate = await this.completionGate(ticketId, runId, false);
+    if (gate.kind === "completed" || gate.kind === "escalated") return undefined;
+    if (gate.kind === "continue") {
+      const current = this.active.get(ticketId);
+      if (current?.status.runId === runId) {
+        this.update(ticketId, current, {
+          label: `Fixing checks (round ${current.verifyRounds}/${MAX_VERIFY_ROUNDS})`,
+          tool: null,
+        });
+      }
+      return gate.prompt;
+    }
+
     const active = this.active.get(ticketId);
     if (
       !active ||
@@ -642,11 +751,241 @@ export class RunManager {
     return CONTINUATION_PROMPT;
   }
 
+  /**
+   * The board's own completion check for a verified In Progress ticket. The
+   * ticket's verify commands and the stage checks run in the worktree; when they
+   * pass, the board commits, pushes, opens the pull request and records the
+   * result. Anything else is a skip, which leaves the run to the ordinary flow.
+   */
+  private async completionGate(
+    ticketId: string,
+    runId: string,
+    final: boolean,
+  ): Promise<GateOutcome> {
+    const active = this.active.get(ticketId);
+    const ticket = this.db.getTicket(ticketId);
+    const job = active?.job;
+    if (
+      !active ||
+      !ticket ||
+      !job ||
+      active.status.runId !== runId ||
+      active.cancelled ||
+      active.settled ||
+      active.gating ||
+      job.profile !== "developer" ||
+      job.outsideStage ||
+      (job.stage ?? "in_progress") !== "in_progress" ||
+      ticket.state !== "in_progress" ||
+      ticket.verify.length === 0
+    )
+      return { kind: "skip" };
+
+    active.gating = true;
+    this.update(ticketId, active, { label: "Verifying", tool: null });
+    try {
+      return await this.verifyTicket(ticketId, runId, active, ticket, final);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      this.db.addComment({
+        ticket_id: ticketId,
+        type: "system",
+        author: "zelio",
+        text: `The board could not verify this run: ${message}`,
+      });
+      return { kind: "skip" };
+    } finally {
+      active.gating = false;
+    }
+  }
+
+  private async verifyTicket(
+    ticketId: string,
+    runId: string,
+    active: ActiveRun,
+    ticket: Ticket,
+    final: boolean,
+  ): Promise<GateOutcome> {
+    const cwd = active.worktreePath;
+    const max = MAX_VERIFY_ROUNDS;
+
+    const changed = await hasTicketChanges(cwd);
+    if (!this.isLive(ticketId, active)) return { kind: "skip" };
+    if (!changed) {
+      return this.failRound(ticketId, runId, active, final, {
+        prompt: NO_CHANGES_PROMPT,
+        summary: "no changes for the ticket",
+        blocked: {
+          summary: `The ticket still has no changes after ${max} verification rounds.`,
+          reason: `the worktree still has no changes for the ticket after ${max} verification rounds`,
+          unblock:
+            "Implement the ticket so its Verify commands pass, then mention @developer to continue.",
+          detail: "",
+        },
+      });
+    }
+
+    const checks = [...ticket.verify, ...active.checks];
+    const env = this.agentPath
+      ? { ...process.env, PATH: `${this.agentPath}:${process.env.PATH ?? ""}` }
+      : process.env;
+    const results = await runChecks(cwd, checks, { env, signal: active.gateAbort.signal });
+    if (!this.isLive(ticketId, active)) return { kind: "skip" };
+
+    for (const result of results) {
+      active.commandEvidence.push({
+        id: randomUUID(),
+        command: result.command,
+        outcome: result.passed ? "passed" : "failed",
+        revision: null,
+      });
+    }
+    active.commandEvidence = active.commandEvidence.slice(-64);
+    this.db.recordCommandEvidence(runId, active.commandEvidence);
+
+    const failed = results.find((result) => !result.passed);
+    if (failed) {
+      const detail = failureReport(results);
+      return this.failRound(ticketId, runId, active, final, {
+        prompt: `${VERIFY_FAILED_PROMPT}\n\n${detail}`,
+        summary: failed.label,
+        blocked: {
+          summary: `The board's checks still fail after ${max} rounds.`,
+          reason: `Check "${failed.label}" still fails after ${max} verification rounds: ${failed.command}`,
+          unblock:
+            "Fix the failing check or correct the ticket's verify commands, then mention @developer to continue.",
+          detail,
+        },
+      });
+    }
+
+    const branch = ticket.branch?.trim() || (await currentBranch(cwd));
+    if (!this.isLive(ticketId, active)) return { kind: "skip" };
+    const commit = await commitTicketWork(cwd, commitMessage(ticket.title, branch));
+    if (!this.isLive(ticketId, active)) return { kind: "skip" };
+    if (commit.error) {
+      const hook = `The commit hook failed:\n\n\`\`\`text\n${commit.error}\n\`\`\``;
+      return this.failRound(ticketId, runId, active, final, {
+        prompt: `${VERIFY_FAILED_PROMPT}\n\n${hook}`,
+        summary: "the commit hook failed",
+        blocked: {
+          summary: `The commit hook still fails after ${max} rounds.`,
+          reason: `The commit hook still fails after ${max} verification rounds`,
+          unblock: "Fix the commit hook failure, then mention @developer to continue.",
+          detail: hook,
+        },
+      });
+    }
+
+    const prBody = [
+      `## Goal\n\n${ticket.goal.trim() || ticket.title}`,
+      `## Acceptance\n\n${ticket.acceptance.trim() || "See the ticket."}`,
+      [
+        "## Verified by Zelio",
+        ...results.map(
+          (result) =>
+            `- ${result.label}: \`${result.command}\` — passed in ${seconds(result.durationMs)}s`,
+        ),
+      ].join("\n"),
+    ].join("\n\n");
+    const publish: PublishResult = branch
+      ? await publishBranch(
+          cwd,
+          branch,
+          { title: ticket.title, body: prBody },
+          { gh: this.ghCommand },
+        )
+      : { pushed: false, prUrl: null, error: "the worktree is not on a branch" };
+    if (!this.isLive(ticketId, active)) return { kind: "skip" };
+
+    const summary = [
+      `Verified by the board: ${results.length} ${results.length === 1 ? "check" : "checks"} passed.`,
+      publish.prUrl ? `Pull request: ${publish.prUrl}.` : "",
+      publish.error
+        ? `Publishing failed: ${publish.error}. The work is committed on ${branch} at ${commit.head?.slice(0, 7) ?? "an unknown commit"}.`
+        : "",
+      commit.refused.length ? `Not committed (secret-looking): ${commit.refused.join(", ")}.` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const report: RunResult = {
+      outcome: "ready_for_review",
+      summary,
+      required_evidence: results.map((result) => ({
+        requirement: result.label,
+        result: "met" as const,
+        evidence: `exit 0 in ${seconds(result.durationMs)}s`,
+        command: result.command,
+      })),
+      remaining_assurance: [],
+    };
+    this.db.recordAgentResult(runId, report, resultComment(report));
+    if (publish.prUrl) this.db.setPullRequest(ticketId, publish.prUrl);
+    active.settled = true;
+    this.update(ticketId, active, { label: "Finishing", tool: null });
+    return { kind: "completed" };
+  }
+
+  /** One failed round: send the run back while rounds remain, otherwise block the ticket. */
+  private failRound(
+    ticketId: string,
+    runId: string,
+    active: ActiveRun,
+    final: boolean,
+    round: {
+      prompt: string;
+      summary: string;
+      blocked: { summary: string; reason: string; unblock: string; detail: string };
+    },
+  ): GateOutcome {
+    active.verifyRounds += 1;
+    if (active.verifyRounds > MAX_VERIFY_ROUNDS) {
+      const { blocked } = round;
+      const current = this.db.getTicket(ticketId);
+      if (current && this.canConsultLead(current)) {
+        active.leadRequest = {
+          trigger: "checks_failing",
+          reason: blocked.reason,
+          failure: blocked.detail,
+        };
+        active.settled = true;
+        this.update(ticketId, active, { label: "Asking the lead", tool: null });
+        return { kind: "escalated" };
+      }
+      const report: RunResult = {
+        outcome: "blocked",
+        summary: blocked.summary,
+        required_evidence: [],
+        remaining_assurance: [],
+        reason: `${current ? this.leadLimitNote(current) : ""}${blocked.reason}`,
+        unblock: blocked.unblock,
+      };
+      const text = [resultComment(report), blocked.detail].filter(Boolean).join("\n\n");
+      this.db.recordAgentResult(runId, report, text);
+      active.settled = true;
+      this.update(ticketId, active, { label: "Finishing", tool: null });
+      return { kind: "escalated" };
+    }
+    // After the process has gone there is no session to send the prompt to.
+    if (final) this.update(ticketId, active, { label: "Checks failed", tool: null });
+    return { kind: "continue", prompt: round.prompt, summary: round.summary };
+  }
+
+  private isLive(ticketId: string, active: ActiveRun): boolean {
+    return (
+      this.active.get(ticketId) === active &&
+      !active.cancelled &&
+      !active.settled &&
+      this.db.getTicket(ticketId)?.state === "in_progress"
+    );
+  }
+
   cancel(ticketId: string): boolean {
     const active = this.active.get(ticketId);
     if (!active) return false;
     active.cancelled = true;
     this.update(ticketId, active, { label: "Cancelling", tool: null });
+    active.gateAbort.abort();
     active.run.abort();
     return true;
   }
@@ -667,10 +1006,20 @@ export class RunManager {
   async reportResult(
     ticketId: string,
     report: RunResult,
-  ): Promise<{ ok: true; ticket: Ticket } | { ok: false; error: string }> {
+  ): Promise<{ ok: true; ticket: Ticket; escalated?: true } | { ok: false; error: string }> {
     const active = this.active.get(ticketId);
     if (!active || active.cancelled || active.job.outsideStage || active.job.stage === "review") {
       return { ok: false, error: "no writable ticket run is accepting results" };
+    }
+    if (
+      report.outcome === "ready_for_review" &&
+      (this.db.getTicket(ticketId)?.verify.length ?? 0) > 0
+    ) {
+      return {
+        ok: false,
+        error:
+          "This ticket is verified by the board. End your turn instead: the board runs its checks and, if they pass, commits, pushes, opens the pull request and moves the ticket to Review. Do not report Review yourself.",
+      };
     }
     const recorded = this.db.getAgentRun(active.status.runId)?.result_report;
     if (recorded) {
@@ -710,6 +1059,28 @@ export class RunManager {
       this.db.getTicket(ticketId)?.state !== "in_progress"
     ) {
       return { ok: false, error: "the run changed while this result was being validated" };
+    }
+    if (report.outcome === "blocked") {
+      // A verified ticket's blocker goes to the lead first; the run ends here
+      // either way, so the developer's report becomes the lead's question.
+      const current = this.db.getTicket(ticketId);
+      if (current && this.canConsultLead(current)) {
+        this.db.addComment({
+          ticket_id: ticketId,
+          type: "comment",
+          author: active.job.profile || "developer",
+          text: resultComment(report),
+          run_id: active.status.runId,
+        });
+        active.leadRequest = {
+          trigger: "developer_blocked",
+          reason: report.reason ?? report.summary,
+          failure: report.unblock ?? "",
+        };
+        active.settled = true;
+        this.update(ticketId, active, { label: "Asking the lead", tool: null });
+        return { ok: true, ticket: current, escalated: true };
+      }
     }
     const ticket = this.db.recordAgentResult(active.status.runId, report, resultComment(report));
     active.settled = true;
@@ -1191,7 +1562,16 @@ export class RunManager {
     // `in_progress` did not report, and the card keeps claiming a job nobody is
     // doing. The run says so instead of letting that pass, and the ticket is
     // left untouched: only the agent or a person moves it.
-    const stalled = !cancelled && !failed && this.db.getTicket(ticketId)?.state === "in_progress";
+    // A run that ended without its ticket moving may still have finished its
+    // work: the board runs the gate here for harnesses with no in-session hook.
+    let gate: GateOutcome = { kind: "skip" };
+    if (!cancelled && !failed && this.db.getTicket(ticketId)?.state === "in_progress") {
+      gate = await this.completionGate(ticketId, runId, true);
+    }
+    // A request to the lead leaves the ticket In Progress while the lead reads
+    // it; that is the board's own question, not a stall.
+    const open = !cancelled && !failed && this.db.getTicket(ticketId)?.state === "in_progress";
+    const stalled = open && !active.leadRequest;
     const attempt = active.status.attempt ?? 1;
     const job = active.job;
     // Recorded before the decision, so the breaker counts the failure that just
@@ -1199,10 +1579,24 @@ export class RunManager {
     // retries never inherits the ticket's original brief.
     const decision = stalled && job.retry !== false ? this.retryDecision(attempt) : "none";
     if (stalled) {
+      const cause =
+        gate.kind === "continue" ? `checks failed: ${gate.summary}` : stallReason(exitCode);
       error =
         decision === "hold"
-          ? `${stallReason(exitCode)}; not retrying, because ${this.stalls.length} runs stalled recently and the harness looks unhealthy`
-          : stallReason(exitCode);
+          ? `${cause}; not retrying, because ${this.stalls.length} runs stalled recently and the harness looks unhealthy`
+          : cause;
+    }
+    // Attempts are spent: a verified ticket goes to the lead before the person.
+    if (decision === "escalate") {
+      const current = this.db.getTicket(ticketId);
+      if (current && this.canConsultLead(current)) {
+        const failedAction = active.actions.findLast((action) => action.state === "failed");
+        active.leadRequest = {
+          trigger: "no_status",
+          reason: error ?? stallReason(exitCode),
+          failure: failedAction?.output ?? "",
+        };
+      }
     }
 
     const state = cancelled ? "cancelled" : failed ? "failed" : stalled ? "stalled" : "completed";
@@ -1220,6 +1614,7 @@ export class RunManager {
         failedAction
           ? `Last failed tool: ${failedAction.detail}. ${failedAction.output ?? ""}`
           : "",
+        gate.kind === "continue" ? gate.prompt : "",
         "Worktree and commits are preserved.",
       ]
         .filter(Boolean)
@@ -1237,9 +1632,11 @@ export class RunManager {
       ? "Run cancelled"
       : failed
         ? "Run failed"
-        : stalled
-          ? "No status reported"
-          : "Run finished";
+        : active.leadRequest
+          ? "Asking the lead"
+          : stalled
+            ? "No status reported"
+            : "Run finished";
     const final: RunStatus = {
       ...active.status,
       label,
@@ -1277,7 +1674,8 @@ export class RunManager {
       );
     }
 
-    if (decision === "escalate") this.escalate(ticketId, attempt);
+    if (decision === "escalate" && !active.leadRequest) this.escalate(ticketId, attempt);
+    if (active.leadRequest) void this.runLead(ticketId, worktree, active, active.leadRequest);
   }
 
   /**
@@ -1359,6 +1757,211 @@ export class RunManager {
     }
   }
 
+  private leadConsults(ticketId: string): number {
+    return this.db.listComments(ticketId).filter((comment) => comment.author === "lead").length;
+  }
+
+  private canConsultLead(ticket: Ticket): boolean {
+    return (
+      !!this.lead && ticket.verify.length > 0 && this.leadConsults(ticket.id) < MAX_LEAD_CONSULTS
+    );
+  }
+
+  /** Said ahead of a block or an escalation once a verified ticket has used up its lead consults. */
+  private leadLimitNote(ticket: Ticket): string {
+    return this.lead &&
+      ticket.verify.length > 0 &&
+      this.leadConsults(ticket.id) >= MAX_LEAD_CONSULTS
+      ? `The lead already intervened ${MAX_LEAD_CONSULTS} times. `
+      : "";
+  }
+
+  /**
+   * One read-only consult of the lead, after the run has ended. The ticket stays
+   * In Progress with no process behind it until the answer is applied here. This
+   * never throws: an unanswered or broken consult blocks the ticket as before.
+   */
+  private async runLead(
+    ticketId: string,
+    worktree: Worktree,
+    active: ActiveRun,
+    request: LeadRequest,
+  ): Promise<void> {
+    const lead = this.lead;
+    const current = this.db.getTicket(ticketId);
+    if (!lead || !current || current.state !== "in_progress" || this.active.has(ticketId)) return;
+    try {
+      const consult = this.leadConsults(ticketId) + 1;
+      this.db.addComment({
+        ticket_id: ticketId,
+        type: "system",
+        author: "zelio",
+        text: `Asking the lead to look (consult ${consult} of ${MAX_LEAD_CONSULTS}): ${request.reason}`,
+      });
+
+      let decision: LeadDecision | null = null;
+      let problem: string | null = null;
+      try {
+        const input: LeadInput = {
+          ticketId,
+          title: current.title,
+          goal: current.goal,
+          outOfScope: current.out_of_scope,
+          acceptance: current.acceptance,
+          verify: current.verify,
+          trigger: request.trigger,
+          reason: request.reason,
+          failure: request.failure,
+          diff: await ticketDiff(worktree.path),
+          actions: active.actions
+            .slice(-25)
+            .map(
+              (action) =>
+                `[${action.state === "failed" ? "FAILED" : action.state}] ${action.detail}`,
+            ),
+          consult,
+          worktreePath: worktree.path,
+        };
+        decision = await lead(input).catch(() => null);
+      } catch (cause) {
+        problem = cause instanceof Error ? cause.message : String(cause);
+      }
+
+      const live = this.db.getTicket(ticketId);
+      if (!live || live.state !== "in_progress" || this.active.has(ticketId)) {
+        this.db.addComment({
+          ticket_id: ticketId,
+          type: "system",
+          author: "zelio",
+          text: "The lead answered after the ticket moved; its answer was not applied.",
+        });
+        return;
+      }
+
+      if (!decision) {
+        this.blockForLead(
+          ticketId,
+          request,
+          problem === null ? null : `The lead failed: ${problem}`,
+        );
+        return;
+      }
+      try {
+        this.applyLead(ticketId, worktree, decision);
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        this.blockForLead(ticketId, request, `The lead's answer could not be applied: ${message}`);
+      }
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      this.db.addComment({
+        ticket_id: ticketId,
+        type: "system",
+        author: "zelio",
+        text: `The board could not consult the lead: ${message}`,
+      });
+    }
+  }
+
+  private applyLead(ticketId: string, worktree: Worktree, decision: LeadDecision): void {
+    if (decision.decision === "guide") {
+      this.db.addComment({
+        ticket_id: ticketId,
+        type: "decision",
+        author: "lead",
+        text: `Lead guidance:\n\n${decision.guidance}`,
+      });
+      const ticket = this.db.getTicket(ticketId);
+      if (ticket) this.restartWithLead(ticket, worktree, decision.guidance);
+      return;
+    }
+
+    if (decision.decision === "revise") {
+      const updated = this.db.updateSpec(ticketId, {
+        ...(decision.verify ? { verify: decision.verify } : {}),
+        ...(decision.acceptance ? { acceptance: decision.acceptance } : {}),
+      });
+      if (!updated) return;
+      const changed = [decision.verify ? "verify" : "", decision.acceptance ? "acceptance" : ""]
+        .filter(Boolean)
+        .join(" and ");
+      const verify = decision.verify
+        ? `\n\nVerify:\n${decision.verify.map((check) => `- ${check.label}: ${check.command}`).join("\n")}`
+        : "";
+      const acceptance = decision.acceptance ? `\n\nAcceptance:\n${decision.acceptance}` : "";
+      this.db.addComment({
+        ticket_id: ticketId,
+        type: "decision",
+        author: "lead",
+        text: `Lead revised the ticket (${changed}):\n\n${decision.guidance}${verify}${acceptance}`,
+      });
+      this.restartWithLead(updated, worktree, decision.guidance);
+      return;
+    }
+
+    const options = decision.options.map((option, index) => `${index + 1}) ${option}`);
+    this.db.transition(ticketId, "blocked", {
+      blocker_kind: "needs_human",
+      blocker_reason: decision.question,
+      blocker_unblock: `Reply with one of: ${options.join("; ")} — then mention @developer.`,
+    });
+    this.db.addComment({
+      ticket_id: ticketId,
+      type: "blocker",
+      author: "lead",
+      blocker_kind: "needs_human",
+      text: [decision.question, options.join("\n")].join("\n\n"),
+    });
+  }
+
+  /** The lead could not decide: the ticket blocks with the reason it was asked about. */
+  private blockForLead(ticketId: string, request: LeadRequest, note: string | null): void {
+    this.db.transition(ticketId, "blocked", {
+      blocker_kind: "decision",
+      blocker_reason: request.reason,
+      blocker_unblock:
+        "The lead could not decide. Fix the failing check or answer the developer's question, then mention @developer to continue.",
+    });
+    const text = [
+      `The lead could not decide. ${request.reason}${request.failure ? `\n\n${request.failure}` : ""}`,
+      note,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    this.db.addComment({ ticket_id: ticketId, type: "blocker", author: "zelio", text });
+  }
+
+  /** The developer again, from the start, with the lead's guidance added to the brief. */
+  private restartWithLead(ticket: Ticket, worktree: Worktree, guidance: string): void {
+    try {
+      this.start(ticket, worktree, 1, {
+        prompt: `${buildTicketPrompt(
+          ticket,
+          { number: 1, of: this.retry.maxAttempts },
+          this.db.listComments(ticket.id),
+          absoluteAttachments(this.repoRoot, ticket.attachments),
+        )}\n\n## Guidance from the lead\n\n${guidance}`,
+        profile: ticket.profile ?? "developer",
+        label: "Following the lead",
+        retry: true,
+        source: "ticket",
+      });
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      this.db.addComment({
+        ticket_id: ticket.id,
+        type: "system",
+        author: "zelio",
+        text: `Could not restart the developer: ${message}`,
+      });
+      this.db.transition(ticket.id, "blocked", {
+        blocker_kind: "decision",
+        blocker_reason: "the developer could not be restarted with the lead's guidance",
+        blocker_unblock: "Check the server log, then mention @developer to continue.",
+      });
+    }
+  }
+
   /** Exhaustion is an execution stall, not an agent-declared human blocker. */
   private escalate(ticketId: string, attempt: number): void {
     const ticket = this.db.getTicket(ticketId);
@@ -1372,7 +1975,7 @@ export class RunManager {
       ticket_id: ticketId,
       type: "system",
       author: "zelio",
-      text: `Execution needs attention: ${reason}. ${unblock} Mention @developer to continue the preserved work.`,
+      text: `${this.leadLimitNote(ticket)}Execution needs attention: ${reason}. ${unblock} Mention @developer to continue the preserved work.`,
     });
   }
 }

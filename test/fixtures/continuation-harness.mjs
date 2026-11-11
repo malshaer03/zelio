@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { appendFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const mode = process.env.PI_CONTINUATION_MODE ?? "repeat";
@@ -17,6 +18,12 @@ lines.on("line", (line) => {
       JSON.stringify({ ...message, pid: process.pid, cwd: process.cwd(), argv: process.argv }) +
         "\n",
     );
+  }
+
+  // PI_GATE_WRITES: files to write in the worktree on a given prompt number.
+  for (const write of JSON.parse(process.env.PI_GATE_WRITES ?? "[]")) {
+    if (write.prompt === prompts)
+      writeFileSync(join(process.cwd(), write.path), write.content ?? "");
   }
 
   if (prompts > 1 && ["reject", "unacknowledged", "handled"].includes(mode)) {

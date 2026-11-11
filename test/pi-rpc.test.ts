@@ -9,6 +9,8 @@ const fixture = join(process.cwd(), "test/fixtures/steer-harness.mjs");
 const continuationFixture = join(process.cwd(), "test/fixtures/continuation-harness.mjs");
 const made: string[] = [];
 
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 afterEach(() => {
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -142,6 +144,79 @@ describe("Pi RPC turn continuation", () => {
     expect(prompts()).toHaveLength(1);
   });
 
+  it("continues when an async continuation hook resolves with a prompt", async () => {
+    const { pi, env, prompts } = setup();
+    let continuations = 0;
+    const run = pi.spawn(process.cwd(), "original ticket", {
+      env,
+      continuationPrompt: async () => {
+        await sleep(50);
+        return ++continuations <= 2 ? "finish the original ticket" : undefined;
+      },
+    });
+    const events = [];
+    for await (const event of run.events) events.push(event);
+
+    expect(prompts().map((prompt) => prompt.message)).toEqual([
+      "original ticket",
+      "finish the original ticket",
+      "finish the original ticket",
+    ]);
+    expect(new Set(prompts().map((prompt) => prompt.pid)).size).toBe(1);
+    expect(events.filter((event) => event.type === "settled")).toHaveLength(3);
+    expect(events.at(-1)).toEqual({ type: "exit", code: 0, stderr: "", timedOut: false });
+  });
+
+  it("ends the run normally when an async continuation hook resolves undefined", async () => {
+    const { pi, env, prompts } = setup();
+    const continuationPrompt = vi.fn(async () => {
+      await sleep(50);
+      return undefined;
+    });
+    const run = pi.spawn(process.cwd(), "ticket", { env, continuationPrompt });
+    const events = [];
+    for await (const event of run.events) events.push(event);
+
+    expect(continuationPrompt).toHaveBeenCalledTimes(1);
+    expect(prompts()).toHaveLength(1);
+    expect(events.at(-1)).toEqual({ type: "exit", code: 0, stderr: "", timedOut: false });
+  });
+
+  it("treats a rejected async continuation hook as no continuation", async () => {
+    const { pi, env, prompts } = setup();
+    const continuationPrompt = vi.fn(async () => {
+      await sleep(10);
+      throw new Error("check command crashed");
+    });
+    const run = pi.spawn(process.cwd(), "ticket", { env, continuationPrompt });
+    const events = [];
+    for await (const event of run.events) events.push(event);
+
+    expect(continuationPrompt).toHaveBeenCalledTimes(1);
+    expect(prompts()).toHaveLength(1);
+    expect(events.at(-1)).toEqual({ type: "exit", code: 0, stderr: "", timedOut: false });
+  });
+
+  it("sends no continuation when aborted while the async hook is pending", async () => {
+    const { pi, env, prompts } = setup();
+    let hookDone: Promise<unknown> = Promise.resolve();
+    const run = pi.spawn(process.cwd(), "ticket", {
+      env,
+      continuationPrompt: () => {
+        hookDone = sleep(50);
+        return hookDone.then(() => "must not be submitted");
+      },
+    });
+    for await (const event of run.events) {
+      if (event.type === "settled") run.abort();
+      if (event.type === "exit") expect(event.timedOut).toBe(false);
+    }
+    await hookDone;
+    await sleep(20);
+    expect(run.aborted).toBe(true);
+    expect(prompts()).toHaveLength(1);
+  });
+
   it("keeps the original deadline instead of extending it for idle turns", async () => {
     const { pi, env } = setup("hold-continuation", 2_000);
     const continuationPrompt = vi.fn(() => "continue");
@@ -150,6 +225,23 @@ describe("Pi RPC turn continuation", () => {
     for await (const event of run.events) events.push(event);
     expect(continuationPrompt).toHaveBeenCalledTimes(1);
     expect(events.at(-1)).toMatchObject({ type: "exit", timedOut: true });
+  });
+});
+
+describe("Pi RPC tool allow-list", () => {
+  it("passes an explicit tool list to --tools instead of the developer set", async () => {
+    const { pi, env, prompts } = setup();
+    const run = pi.spawn(process.cwd(), "lead", {
+      env,
+      readOnly: true,
+      tools: ["read", "grep", "find", "ls"],
+    });
+    for await (const event of run.events) void event;
+
+    const argv = prompts()[0]!.argv;
+    const index = argv.indexOf("--tools");
+    expect(index).toBeGreaterThan(-1);
+    expect(argv[index + 1]).toBe("read,grep,find,ls");
   });
 });
 

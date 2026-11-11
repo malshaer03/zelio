@@ -181,7 +181,7 @@ export class PiRpcRuntime implements AgentRuntime {
         ...(options.shellGuard ? ["--extension", BASH_GUARD_EXTENSION.href] : []),
         ...(reporting ? ["--extension", RESULT_TOOL_EXTENSION.href] : []),
         "--tools",
-        [...DEVELOPER_TOOLS, ...(reporting ? ["report_result"] : [])].join(","),
+        [...(options.tools ?? DEVELOPER_TOOLS), ...(reporting ? ["report_result"] : [])].join(","),
         "--no-skills",
         "--no-prompt-templates",
         "--system-prompt",
@@ -378,20 +378,33 @@ export class PiRpcRuntime implements AgentRuntime {
           turnSettled = true;
           settleMessages(false);
           push({ type: "settled" });
-          const continuation =
-            !finished && !aborted && !timedOut && turnCanContinue && !options.readOnly
-              ? options.continuationPrompt?.()
-              : undefined;
-          if (continuation?.trim() && !finished && !aborted && !timedOut) {
-            turnSettled = false;
-            turnCanContinue = false;
-            void sendMessage("prompt", continuation).then((accepted) => {
-              if (!accepted && !child.stdin.destroyed && !child.stdin.writableEnded) {
-                child.stdin.end();
-              }
-            });
-          } else if (!child.stdin.destroyed && !child.stdin.writableEnded) {
-            child.stdin.end();
+          const endStdin = () => {
+            if (!child.stdin.destroyed && !child.stdin.writableEnded) child.stdin.end();
+          };
+          const mayContinue =
+            !finished && !aborted && !timedOut && turnCanContinue && !options.readOnly;
+          if (!mayContinue || !options.continuationPrompt) {
+            endStdin();
+          } else {
+            // The hook may be async; stdin stays open until it resolves.
+            const decision = new Promise<string | undefined>((resolve) =>
+              resolve(options.continuationPrompt?.()),
+            );
+            void decision.then(
+              (continuation) => {
+                // State may have changed while the hook was pending.
+                if (continuation?.trim() && !finished && !aborted && !timedOut) {
+                  turnSettled = false;
+                  turnCanContinue = false;
+                  void sendMessage("prompt", continuation).then((accepted) => {
+                    if (!accepted) endStdin();
+                  });
+                } else {
+                  endStdin();
+                }
+              },
+              () => endStdin(),
+            );
           }
         }
       }

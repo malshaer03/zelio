@@ -25,6 +25,7 @@ const ticket = (likely_files: string[]): Ticket => ({
   acceptance: "Tests pass",
   likely_files,
   attachments: [],
+  verify: [],
   state: "in_progress",
   profile: "developer",
   thinking: null,

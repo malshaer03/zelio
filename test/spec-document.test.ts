@@ -213,6 +213,51 @@ describe("a ready spec in the new-task review stage", () => {
     ]);
   });
 
+  it("shows the checks as label and command lines", async () => {
+    await open([
+      card({ verify: [{ label: "digest test", command: "pnpm test test/digest.test.ts" }] }),
+    ]);
+
+    expect(block("verify")?.textContent).toBe("digest test | pnpm test test/digest.test.ts");
+  });
+
+  it("says the board cannot verify a ticket with no checks", async () => {
+    await open([card()]);
+
+    expect(block("verify")?.textContent).toBe("No checks yet — the board can't verify this ticket");
+  });
+
+  it("saves the typed checks, parsed, when the block is left", async () => {
+    const onConfirm = await open([card()]);
+
+    click(block("verify"));
+    const field = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="verify"]')!;
+    type(
+      field,
+      [
+        "digest test | pnpm test test/digest.test.ts",
+        "pnpm vitest run test/digest-weekly-send.test.ts",
+        "",
+        "  Typecheck  |  pnpm typecheck  ",
+      ].join("\n"),
+    );
+    act(() => {
+      field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+
+    click(button("Confirm"));
+    const [, cards] = onConfirm.mock.calls[0] as unknown as [string, DraftCard[], string[]];
+    expect(cards[0]!.verify).toEqual([
+      { label: "digest test", command: "pnpm test test/digest.test.ts" },
+      // No separator: the whole line is the command, its first 40 characters the label.
+      {
+        label: "pnpm vitest run test/digest-weekly-send.",
+        command: "pnpm vitest run test/digest-weekly-send.test.ts",
+      },
+      { label: "Typecheck", command: "pnpm typecheck" },
+    ]);
+  });
+
   it("still names a missing title or acceptance, and keeps confirm blocked", async () => {
     await open([card({ title: "", acceptance: "  " })]);
 

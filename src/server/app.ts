@@ -6,7 +6,13 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import QRCode from "qrcode";
 
-import type { Comment, NewTicket, Ticket, ZelioDb } from "../db/db.js";
+import {
+  normaliseVerify,
+  type Comment,
+  type NewTicket,
+  type Ticket,
+  type ZelioDb,
+} from "../db/db.js";
 import {
   AttachmentError,
   absoluteAttachments,
@@ -72,6 +78,7 @@ import { parseUnifiedDiff } from "../run/diff.js";
 import { pullRequestUrlIn } from "../run/pull-request.js";
 import { hasMentionInstruction, mentionedProfiles } from "../run/mentions.js";
 import { HarnessRuntime } from "../run/harness-runtime.js";
+import { consultLead, type LeadConsultant } from "../run/lead.js";
 import type { RetroReviewer } from "../run/retro.js";
 import {
   buildCommentPrompt,
@@ -80,6 +87,7 @@ import {
   COMMENT_AGENT_PROMPT,
   CONFLICT_AGENT_PROMPT,
   REVIEW_AGENT_PROMPT,
+  VERIFIED_CODING_AGENT_PROMPT,
 } from "../run/prompt.js";
 import { listCodexModels } from "../run/codex-client.js";
 import { listHarnessModels } from "../run/harnesses.js";
@@ -187,6 +195,13 @@ export interface AppOptions {
    * run's evidence. Absent in tests and when the person turns it off.
    */
   retro?: RetroReviewer;
+  /**
+   * The stronger model a stuck verified ticket is sent to before the person.
+   * Injected in tests; absent otherwise, and then `leadEnabled` decides.
+   */
+  lead?: LeadConsultant;
+  /** Consult the built-in lead, the planner's harness and model, when no `lead` is injected. */
+  leadEnabled?: boolean;
   /** Backstop for a ticket run. Defaults to 30 minutes. */
   runTimeoutMs?: number;
   /** How many ticket agents may write to the repo at once. Defaults to 2. */
@@ -405,6 +420,8 @@ export function createApp({
   runtime,
   runTimeoutMs,
   retro,
+  lead,
+  leadEnabled,
   maxRunning,
   prepare,
   prepareTicket,
@@ -498,9 +515,20 @@ export function createApp({
     // but never derive ticket state from this event.
     if (status.phase !== "running") void scheduleTickets();
   };
+  const agentRuntime = runtime ?? new HarnessRuntime({ timeoutMs: runTimeoutMs });
+  const leadConsultant: LeadConsultant | undefined =
+    lead ??
+    (leadEnabled
+      ? (input) =>
+          consultLead(input, {
+            runtime: agentRuntime,
+            command: effectiveHarness(),
+            model: effectivePlannerModel() || undefined,
+          })
+      : undefined);
   const runs = new RunManager(
     db,
-    runtime ?? new HarnessRuntime({ timeoutMs: runTimeoutMs }),
+    agentRuntime,
     publishRun,
     `http://127.0.0.1:${port}`,
     agentPath,
@@ -511,6 +539,7 @@ export function createApp({
     root,
     retro,
     () => ({ harness: effectiveHarness(), model: effectiveDeveloperModel() }),
+    leadConsultant,
   );
 
   /**
@@ -608,6 +637,7 @@ export function createApp({
       acceptance: ticket.acceptance,
       likely_files: [...ticket.likely_files],
       context: [...(ticket.context ?? [])],
+      verify: [...ticket.verify],
       rationale: "",
       assumed: [],
       decided: [],
@@ -623,6 +653,12 @@ export function createApp({
       ...(typeof value.acceptance === "string" ? { acceptance: value.acceptance } : {}),
       ...(Array.isArray(value.likely_files) ? { likely_files: value.likely_files } : {}),
       ...(Array.isArray(value.context) ? { context: value.context } : {}),
+      // Only a non-empty list is carried. The prepare pass hands back a card that
+      // always has a verify array (an omitted one reads as []), so an empty one
+      // here means "not said", and a prepare pass must not wipe checks a person set.
+      ...(Array.isArray(value.verify) && value.verify.length > 0
+        ? { verify: normaliseVerify(value.verify) }
+        : {}),
     };
   }
 
@@ -825,7 +861,13 @@ export function createApp({
           )
         : buildCommentPrompt(ticket, comment, absoluteAttachments(root, ticket.attachments)),
       profile: profile.name,
-      systemPrompt: reviewer ? REVIEW_AGENT_PROMPT : COMMENT_AGENT_PROMPT,
+      // A verified ticket's developer never commits or reports Review: the board
+      // checks and publishes, so its comment runs get the verified doctrine.
+      systemPrompt: reviewer
+        ? REVIEW_AGENT_PROMPT
+        : (ticket.verify ?? []).length > 0
+          ? VERIFIED_CODING_AGENT_PROMPT
+          : COMMENT_AGENT_PROMPT,
       // The reviewer reads the Review column's standing instructions; a comment
       // run by the developer stays on In Progress, where the ticket is worked.
       ...(reviewer ? { stage: "review" as const } : {}),
@@ -1121,6 +1163,9 @@ export function createApp({
     const result = await runs.reportResult(id, parsed.report);
     if (!result.ok) return c.json({ error: result.error }, 409);
     notePullRequest(id, parsed.report.summary);
+    // The lead now reads the blocker; the run ends with the report as its outcome.
+    if (result.escalated)
+      return c.json({ accepted: true, state: "blocked", escalated: true, ticket: result.ticket });
     return c.json({ accepted: true, state: result.ticket.state, ticket: result.ticket });
   });
 
@@ -1158,6 +1203,17 @@ export function createApp({
     if (!ticket) return c.json({ error: "no such ticket" }, 404);
     if (ticket.state !== "in_progress") {
       return c.json({ error: `ticket is ${ticket.state}` }, 409);
+    }
+
+    if (to === "review" && (ticket.verify ?? []).length > 0) {
+      return c.json(
+        {
+          error:
+            "This ticket is verified by the board. End your turn instead: the board runs its checks and, if they pass, commits, pushes, opens the pull request and moves the ticket to Review.",
+          code: "verified_by_board",
+        },
+        409,
+      );
     }
 
     if (to === "review") {
@@ -1770,6 +1826,7 @@ export function createApp({
       out_of_scope: asText(body.out_of_scope),
       acceptance: asText(body.acceptance),
       attachments,
+      verify: normaliseVerify(body.verify),
       likely_files: Array.isArray(body.likely_files)
         ? body.likely_files.filter((file): file is string => typeof file === "string")
         : [],

@@ -1,4 +1,5 @@
 import type { AgentAction } from "../run/types.js";
+import type { VerifyCheck } from "../db/db.js";
 import type { ThinkingLevel } from "../run/thinking.js";
 
 export interface DraftCard {
@@ -20,6 +21,8 @@ export interface DraftCard {
    * the planner's understanding has into the run.
    */
   context?: string[];
+  /** Commands the board runs after the developer's turn to decide the card is done. */
+  verify?: VerifyCheck[];
   rationale: string;
   /**
    * How much thinking the developer run should spend on this card. The planner

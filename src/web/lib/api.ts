@@ -82,6 +82,8 @@ export interface Ticket {
   likely_files: string[];
   /** Facts the planner verified; the run gets them in its brief. */
   context?: string[];
+  /** Commands the board runs after the developer's turn to decide the card is done. */
+  verify?: { label: string; command: string }[];
   /** Screenshot paths relative to the repo root; the run gets them in its brief. */
   attachments: string[];
   state: State;
@@ -298,6 +300,8 @@ export interface SpecCandidate {
   acceptance: string;
   likely_files: string[];
   context?: string[];
+  /** Optional: verify is never a gap, so a card without it is still complete. */
+  verify?: { label: string; command: string }[];
 }
 
 export function checkSpecGaps(ticket: SpecCandidate): string[] {
