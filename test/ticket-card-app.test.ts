@@ -195,10 +195,11 @@ function apiResponse(input: RequestInfo | URL, init?: RequestInit): Response {
       }
       mergeReads += 1;
       return json({
-        ready: !mergeBlocked,
-        reason: mergeBlocked ? "Required reviews or checks are still pending" : null,
+        ready: true,
+        reason: null,
+        checksWarning: mergeBlocked ? "Checks (or required reviews) are not passing" : null,
         headSha: "abc1234",
-        mergeStateStatus: "CLEAN",
+        mergeStateStatus: mergeBlocked ? "BLOCKED" : "CLEAN",
         methods: ["merge", "squash"],
         defaultMethod: "squash",
       });
@@ -671,7 +672,7 @@ describe("ticket brief on the board route", () => {
     expect(document.querySelector("[data-merge-control]")).toBeNull();
   });
 
-  it("keeps the merge button disabled while GitHub reports required checks pending", async () => {
+  it("keeps merge enabled and warns inline while GitHub reports required checks pending", async () => {
     ticket.state = "review";
     capabilities = ["board:read", "pr:merge"];
     mergeBlocked = true;
@@ -689,14 +690,14 @@ describe("ticket brief on the board route", () => {
     });
     await vi.waitFor(() =>
       expect(document.querySelector('[data-merge-control] [role="status"]')?.textContent).toContain(
-        "Required reviews or checks are still pending",
+        "Checks (or required reviews) are not passing",
       ),
     );
     expect(
       document.querySelector<HTMLButtonElement>(
         '[data-merge-control] button[aria-label^="Merge pull request"]',
       )?.disabled,
-    ).toBe(true);
+    ).toBe(false);
     mergeBlocked = false;
     await vi.waitFor(() => expect(mergeReads).toBeGreaterThan(1), {
       timeout: 8_000,
