@@ -213,6 +213,7 @@ describe("ticket brief on the board route", () => {
 
   beforeEach(() => {
     ticket.state = "done";
+    snapshot.tickets = [ticket];
     principalKind = "local";
     capabilities = [];
     mergeBody = null;
@@ -357,7 +358,9 @@ describe("ticket brief on the board route", () => {
     expect(document.body.textContent).not.toContain("Also run checks named on the ticket");
   });
 
-  it("shows snapshot PR, assignee, branch, run status, and cost through App", async () => {
+  it("omits the review chip and keeps the done chip through App", async () => {
+    ticket.state = "review";
+    snapshot.tickets = [ticket, { ...ticket, id: "T-123", title: "Done ticket", state: "done" }];
     await act(async () => {
       root.render(createElement(App));
     });
@@ -371,6 +374,8 @@ describe("ticket brief on the board route", () => {
     expect(container.querySelector('[data-ticket-branch="docs/ticket-render"]')).not.toBeNull();
     expect(container.textContent).not.toContain("zelio/T-122");
     expect(container.querySelector('[data-run-status="done"]')).toBeNull();
+    expect(container.querySelector('[data-ticket-status="review"]')).toBeNull();
+    expect(container.textContent).not.toContain("In review");
     expect(container.querySelector('[data-ticket-status="done"]')).not.toBeNull();
     expect(container.querySelector('[data-thinking-level="high"]')).not.toBeNull();
     expect(container.querySelector('[data-ticket-cost="0.06"]')).not.toBeNull();
