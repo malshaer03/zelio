@@ -153,9 +153,16 @@ describe("what the wizard's planner must not inherit", () => {
 
 describe("the intake pass", () => {
   it("names the three decisions and carries the card and output rules", () => {
-    expect(NEW_TASK_INTAKE_PROMPT).toContain("A small change you can card now");
+    expect(NEW_TASK_INTAKE_PROMPT).toContain("A change you can card now");
     expect(NEW_TASK_INTAKE_PROMPT).toContain("Questions for the person");
     expect(NEW_TASK_INTAKE_PROMPT).toContain("Research, then draft");
+    expect(NEW_TASK_INTAKE_PROMPT).toContain(
+      "You can name the files that change and the test that will prove it, even when that is two or three files.",
+    );
+    expect(NEW_TASK_INTAKE_PROMPT).toContain(
+      "You cannot yet say where the change goes, or honest acceptance needs facts from parts of the repo you have not found.",
+    );
+    expect(NEW_TASK_INTAKE_PROMPT).not.toContain("It touches one screen, one route or one module");
     expect(NEW_TASK_INTAKE_PROMPT).toContain(TICKET_RULES);
     expect(NEW_TASK_INTAKE_PROMPT).toContain(OUTPUT_CONTRACT);
     expect(NEW_TASK_INTAKE_PROMPT).toContain(PLANNING_METHOD);

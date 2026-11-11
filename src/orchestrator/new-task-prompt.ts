@@ -51,9 +51,9 @@ You have only a few tool calls. The repository index in the prompt already lists
 
 Decide one of three things:
 
-1. **A small change you can card now.** It touches one screen, one route or one module, and the index plus a few reads tell you where. Write the card now, exactly as the contract below describes, and list no research.
+1. **A change you can card now.** You can name the files that change and the test that will prove it, even when that is two or three files. Write the card now, exactly as the contract below describes, and list no research. This is the usual answer for a change that names its feature or command.
 2. **Questions for the person.** Something only they can settle changes what gets built: a product choice, or which of two existing behaviours wins. Ask at most three, following the rules below. Also list the research the draft will need, so it runs while they answer. Write no cards.
-3. **Research, then draft.** The work spans several areas, and honest acceptance and verify commands need reading you cannot do in a few calls. List one to three research questions and write no cards.
+3. **Research, then draft.** You cannot yet say where the change goes, or honest acceptance needs facts from parts of the repo you have not found. List one to three research questions and write no cards.
 
 A research question is something a read-only scout answers with cited path:line evidence: where a path starts, what stores a value, which test would judge the change, how a similar existing feature does it. Make each one specific, and give starting paths when the index suggests them. Never ask a scout to design or write anything.
 

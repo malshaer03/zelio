@@ -5,9 +5,21 @@ import { describe, expect, it } from "vitest";
 
 import { PiRpcRuntime } from "../src/run/pi-rpc.js";
 import { PROFILES, profileFor } from "../src/run/profiles.js";
-import { parseThinkingLevel, resolveThinkingLevel, thinkingArgs } from "../src/run/thinking.js";
+import {
+  capThinking,
+  parseThinkingLevel,
+  resolveThinkingLevel,
+  thinkingArgs,
+} from "../src/run/thinking.js";
 
 describe("thinking levels", () => {
+  it("caps a level at the lower of the two, and never raises one", () => {
+    expect(capThinking("high", "medium")).toBe("medium");
+    expect(capThinking("medium", "medium")).toBe("medium");
+    expect(capThinking("low", "medium")).toBe("low");
+    expect(capThinking("max", "medium")).toBe("medium");
+  });
+
   it("parses pi's levels and rejects anything else", () => {
     expect(parseThinkingLevel("low")).toBe("low");
     expect(parseThinkingLevel(" HIGH ")).toBe("high");

@@ -2,19 +2,23 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
+import type { PlannerSession } from "../src/orchestrator/session.js";
 import {
+  BUDGET_STEER,
   buildPrompt,
   DEFAULT_INTAKE_TOOL_BUDGET,
   DEFAULT_NEW_TASK_TOOL_BUDGET,
   DEFAULT_TOOL_BUDGET,
   DRAFT_WITH_RESEARCH_TOOL_BUDGET,
   hasPlanBlock,
+  INTAKE_BUDGET_STEER,
   renderBudget,
   resolvePlannerBudget,
   resolveToolBudget,
   runOrchestrator,
+  runPlannerSession,
 } from "../src/orchestrator/runtime.js";
-import type { TurnStatus } from "../src/orchestrator/types.js";
+import type { PlanMode, TurnStatus } from "../src/orchestrator/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
 
@@ -157,16 +161,41 @@ describe("the planner's tool budget", () => {
 });
 
 describe("the intake and research budgets", () => {
-  it("gives the intake pass five calls, and the draft twelve or six with research", () => {
+  it("gives the intake pass five calls, and the draft twelve or four with research", () => {
     expect(DEFAULT_INTAKE_TOOL_BUDGET).toBe(5);
     expect(DEFAULT_NEW_TASK_TOOL_BUDGET).toBe(12);
-    expect(DRAFT_WITH_RESEARCH_TOOL_BUDGET).toBe(6);
+    expect(DRAFT_WITH_RESEARCH_TOOL_BUDGET).toBe(4);
 
     expect(resolvePlannerBudget("intake")).toBe(5);
     expect(resolvePlannerBudget("new-task")).toBe(12);
-    expect(resolvePlannerBudget("new-task", undefined, true)).toBe(6);
+    expect(resolvePlannerBudget("new-task", undefined, true)).toBe(4);
     expect(resolvePlannerBudget("intake", 3, true)).toBe(3);
     expect(resolvePlannerBudget("new-task", undefined, false)).toBe(12);
+  });
+
+  it("steers the intake with its own message, and the draft with the shared one", async () => {
+    const steers = async (mode: PlanMode) => {
+      const sent: string[] = [];
+      const session: PlannerSession = {
+        events: (async function* () {
+          yield { type: "tool_start", tool: "read", args: { path: "a" }, label: "Reading a" };
+          yield { type: "settled" };
+          yield { type: "exit", code: 0, stderr: "", timedOut: false };
+        })(),
+        steer: (text) => sent.push(text),
+        interrupt: () => {},
+        prompt: () => {},
+        close: () => {},
+        abort: () => {},
+        aborted: false,
+      };
+      await runPlannerSession(session, { budget: 1, mode, timeoutMs: 5_000 });
+      return sent;
+    };
+
+    expect(await steers("intake")).toEqual([INTAKE_BUDGET_STEER]);
+    expect(await steers("new-task")).toEqual([BUDGET_STEER]);
+    expect(INTAKE_BUDGET_STEER).toContain("write the card now");
   });
 
   it("reads the env overrides per door, and an explicit budget still wins", () => {

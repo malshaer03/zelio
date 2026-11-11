@@ -39,6 +39,7 @@ import {
   MAX_CARDS,
   OrchestratorError,
   EMPTY_TURN_STATS,
+  INTAKE_THINKING_CAP,
   assignIds,
   fallbackHandoff,
   normaliseCard,
@@ -97,7 +98,12 @@ import { listHarnessModels } from "../run/harnesses.js";
 import type { ModelList } from "../run/models.js";
 import { profileFor, type ProfilePatch } from "../run/profiles.js";
 import { asMaxAgents, asPlannerThinking, type BoardSettings } from "../run/settings.js";
-import { parseThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "../run/thinking.js";
+import {
+  capThinking,
+  parseThinkingLevel,
+  THINKING_LEVELS,
+  type ThinkingLevel,
+} from "../run/thinking.js";
 import type { AgentRuntime, RunStatus } from "../run/types.js";
 import {
   WORKFLOW_STAGES,
@@ -2310,6 +2316,11 @@ export function createApp({
       // One planner run. Its stats are its own, so the row it writes is too.
       const planOnce = (passMode: PlanMode | undefined, findings?: ResearchFinding[]) => {
         stats = EMPTY_TURN_STATS;
+        // The intake decides, it does not read at length: its level is capped in
+        // this one place so the injected test planner and the real one agree.
+        const level = options.thinking ?? plannerThinkingForTurn();
+        const passThinking =
+          passMode === "intake" ? capThinking(level, INTAKE_THINKING_CAP) : level;
         return runPlan(
           conversation.messages,
           brief,
@@ -2323,7 +2334,7 @@ export function createApp({
           },
           attachments,
           images,
-          options.thinking,
+          passThinking,
           findings,
         );
       };

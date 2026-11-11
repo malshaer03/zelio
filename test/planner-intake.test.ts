@@ -105,7 +105,7 @@ describe("research findings in the draft prompt", () => {
     expect(text).toContain("### Where does the digest send start?\nsrc/mail/send.ts:12 starts it.");
     expect(text).toContain("### Which test?\nFailed: timed out after 60s");
     expect(text).toContain("### What stores it?\ndb/digests.ts:4\n\n(Partial: budget)");
-    expect(text).toContain("Treat them as already read");
+    expect(text).toContain("Cite them as they are: do not reopen a file a finding already cites.");
     expect(text.endsWith("</research>")).toBe(true);
   });
 
@@ -178,7 +178,7 @@ describe("runOrchestrator by door", () => {
     ]);
   });
 
-  it("runs the draft door with the draft prompt, six calls, and the findings", async () => {
+  it("runs the draft door with the draft prompt, four calls, and the findings", async () => {
     const seen: PlannerRequest[] = [];
     await runOrchestrator({
       repoRoot: process.cwd(),
@@ -189,7 +189,7 @@ describe("runOrchestrator by door", () => {
     });
 
     expect(seen[0]?.systemPrompt).toBe(NEW_TASK_PROMPT);
-    expect(seen[0]?.prompt).toContain('<budget tool-calls="6">');
+    expect(seen[0]?.prompt).toContain('<budget tool-calls="4">');
     expect(seen[0]?.prompt).toContain("<research>");
   });
 });

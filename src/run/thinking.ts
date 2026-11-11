@@ -34,6 +34,14 @@ export function resolveThinkingLevel(
   return level;
 }
 
+/**
+ * The lower of the two levels, by position in THINKING_LEVELS. A cap cannot
+ * raise a level: a cap above the level returns the level unchanged.
+ */
+export function capThinking(level: ThinkingLevel, cap: ThinkingLevel): ThinkingLevel {
+  return THINKING_LEVELS.indexOf(level) <= THINKING_LEVELS.indexOf(cap) ? level : cap;
+}
+
 /** The argv fragment that tells pi which level to run at. */
 export function thinkingArgs(level: ThinkingLevel | undefined): string[] {
   return level ? ["--thinking", level] : [];

@@ -212,7 +212,13 @@ export const DEFAULT_NEW_TASK_TOOL_BUDGET = 12;
  * The draft pass when the intake already sent scouts: the findings are the
  * reading, so the draft only opens what it will cite.
  */
-export const DRAFT_WITH_RESEARCH_TOOL_BUDGET = 6;
+export const DRAFT_WITH_RESEARCH_TOOL_BUDGET = 4;
+
+/**
+ * The intake pass is a short decision, not the expensive reading. Its thinking
+ * is capped here so five calls do not each spend a long reasoning round.
+ */
+export const INTAKE_THINKING_CAP: ThinkingLevel = "medium";
 
 /** Extra tool calls a stopped turn may make before the process is killed. */
 const BUDGET_OVERTUN = 3;
@@ -292,6 +298,10 @@ At ${budget} the turn stops. Write the block from what you have read, and put ev
 
 /** Sent mid-turn, so the model reads it as the next thing the person said. */
 export const BUDGET_STEER = `You have used all of this turn's tool calls. Do not call another tool. Write the json block now, from what you have already read, and put every file you did not open in \`assumed\` as "field: what you assumed". If likely_files is a guess, say so there.`;
+
+/** The intake's steer: it may card a change it located, or list research. */
+export const INTAKE_BUDGET_STEER =
+  "You have used all of this pass's tool calls. Do not call another tool. If you can name the files that change and the test that proves it, write the card now; put anything you did not open in `assumed`. List research only if you still cannot say where the change goes.";
 
 /**
  * The second prompt when a stopped turn still has no block. The process keeps
@@ -380,7 +390,7 @@ export function renderResearch(findings: ResearchFinding[]): string {
   });
 
   return `<research>
-While the person answered, read-only scouts read the repository. Their findings are below, with citations. Treat them as already read: open a file only to confirm a line you will cite in context or in a verify command. A failed finding means that reading did not happen, so read it yourself if the card depends on it.
+While the person answered, read-only scouts read the repository. Their findings are below, with path:line citations. Cite them as they are: do not reopen a file a finding already cites. Open a file only when a finding failed or the card needs a fact no finding covers.
 
 ${sections.join("\n\n")}
 </research>`;
@@ -724,6 +734,7 @@ interface HarnessOptions {
   images?: AttachmentImage[];
   /** Zero means the turn is not bounded. */
   budget?: number;
+  mode?: PlanMode;
   onStatus?: (status: TurnStatus) => void;
   onStats?: (stats: TurnStats) => void;
 }
@@ -734,6 +745,8 @@ export interface PlannerLoopOptions {
   systemPrompt?: string;
   prompt?: string;
   budget?: number;
+  /** The door's mode: the intake is steered with its own, shorter message. */
+  mode?: PlanMode;
   timeoutMs: number;
   onStatus?: (status: TurnStatus) => void;
   onStats?: (stats: TurnStats) => void;
@@ -802,7 +815,7 @@ export async function runPlannerSession(
 
         if (budget > 0 && !steered && toolCalls >= budget) {
           steered = true;
-          session.steer(BUDGET_STEER);
+          session.steer(options.mode === "intake" ? INTAKE_BUDGET_STEER : BUDGET_STEER);
           report("Budget spent — writing the card", null);
         } else if (budget > 0 && !stopped && toolCalls > budget + BUDGET_OVERTUN) {
           stopped = true;
@@ -870,6 +883,7 @@ async function runHarness(options: HarnessOptions): Promise<string> {
     systemPrompt: options.systemPrompt,
     prompt: options.prompt,
     budget: options.budget,
+    mode: options.mode,
     timeoutMs: options.timeoutMs,
     onStatus: options.onStatus,
     onStats: options.onStats,
@@ -935,6 +949,7 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
     ),
     images: options.images,
     budget,
+    mode: options.mode,
     id: "plan-1",
     onStatus: options.onStatus,
     onStats: options.onStats,

@@ -106,4 +106,29 @@ describe("board settings", () => {
     // The intake asks nothing here, so the draft runs too; both get the turn's level.
     expect(seen).toEqual(["low", "low"]);
   });
+
+  it("caps the intake at medium, and leaves the draft at the turn's level", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const seen: unknown[] = [];
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      mergePollMs: 0,
+      plan: ((...args: unknown[]) => {
+        seen.push(args[6]);
+        seen.push(args[10]);
+        return Promise.resolve({ reply: "", questions: [], cards: [] });
+      }) as never,
+    });
+
+    const response = await request(app, "/api/orchestrator/intent", token, "POST", {
+      text: "add a digest",
+      thinking: "high",
+    });
+    expect(response.status).toBe(200);
+    // Each pass records its mode and its level: the intake first, then the draft.
+    expect(seen).toEqual(["intake", "medium", "new-task", "high"]);
+  });
 });
