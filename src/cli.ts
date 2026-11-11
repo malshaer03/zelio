@@ -7,15 +7,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 import { createBoardPresence } from "./cloud/board.js";
-import {
-  accessTokenFor,
-  fetchMe,
-  loginCommand,
-  logoutCommand,
-  whoamiCommand,
-} from "./cloud/command.js";
-import { resolveConfig } from "./cloud/config.js";
-import { loadCredentials, rememberApiUrl } from "./cloud/credentials.js";
+import { checkStoredLogin, loginCommand, logoutCommand, whoamiCommand } from "./cloud/command.js";
 import { pairCommand } from "./cloud/pair.js";
 import { watchPushNudges } from "./cloud/push-nudge.js";
 import { createBoardRelay } from "./cloud/relay.js";
@@ -365,48 +357,6 @@ if (argv[0] === "logout") {
   process.exit(process.exitCode);
 }
 
-/**
- * A credentials file is not the same as a working login: the token may be
- * expired, or issued for a different API than the one this run points at.
- * Refresh an expiring token now; when that fails, the caller runs the login
- * flow instead of opening a panel that cannot talk to the cloud.
- */
-async function hasUsableLogin(args: string[]): Promise<boolean> {
-  const stored = loadCredentials();
-  if (!stored) return false;
-
-  // Carry an existing login's API into settings so it outlives `logout`.
-  if (stored.apiUrl) rememberApiUrl(stored.apiUrl);
-
-  const index = args.indexOf("--api-url");
-  const candidate = index >= 0 ? args[index + 1] : undefined;
-  const flagged = candidate && !candidate.startsWith("--") ? candidate : undefined;
-  const wanted = (flagged ?? process.env.ZELIO_API_URL)?.trim();
-
-  // A login belongs to one API. Pointing the board elsewhere is a new login,
-  // not a board that silently mints against the wrong audience.
-  if (stored.apiUrl && wanted && stored.apiUrl.replace(/\/+$/, "") !== wanted.replace(/\/+$/, "")) {
-    return false;
-  }
-
-  try {
-    const config = resolveConfig({
-      issuer: stored.issuer,
-      clientId: stored.clientId,
-      resource: stored.resource,
-      apiUrl: stored.apiUrl,
-    });
-    rememberApiUrl(config.apiUrl);
-    const credentials = await accessTokenFor(config, stored);
-    // A valid token can still belong to another deployment: ask this API. An
-    // unreachable API is not a bad login — the local board stays usable.
-    const result = await fetchMe(config, credentials.accessToken);
-    return result.ok || result.kind === "unreachable";
-  } catch {
-    return false;
-  }
-}
-
 const options = parseArgs(argv);
 
 const zelioDir = join(options.root, ".zelio");
@@ -501,7 +451,12 @@ registerBoard(boardRegistry, { root: options.root, port: options.port, pid: proc
 // --no-open pass through with the same argv. On success the callback tab is
 // sent to `url`, so the login tab becomes the board instead of a dead end.
 let redirected = false;
-if (!(await hasUsableLogin(argv))) {
+const storedLogin = await checkStoredLogin(argv);
+if (storedLogin.kind === "plan_required") {
+  console.error(`\n  ${storedLogin.message}\n`);
+  process.exit(1);
+}
+if (storedLogin.kind === "login") {
   const code = await loginCommand(argv, { openBrowser, returnTo: url });
   if (code !== 0) process.exit(code);
   redirected = true;
