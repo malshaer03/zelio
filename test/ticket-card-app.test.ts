@@ -372,8 +372,11 @@ describe("ticket brief on the board route", () => {
     expect(container.querySelector('[data-ticket-branch="docs/ticket-render"]')).not.toBeNull();
     expect(container.textContent).not.toContain("zelio/T-122");
     expect(container.querySelector("[data-run-status]")).toBeNull();
-    expect(container.querySelector('[data-ticket-status="done"]')).not.toBeNull();
+    expect(container.querySelector("[data-ticket-status]")).toBeNull();
     expect(container.querySelector('[data-thinking-level="high"]')).not.toBeNull();
+    expect(container.querySelector('[data-column="done"]')?.getAttribute("aria-label")).toBe(
+      "Complete",
+    );
     expect(container.querySelector('[data-ticket-cost="0.06"]')).not.toBeNull();
     expect(container.textContent).toContain("$0.06");
   });

@@ -97,7 +97,8 @@ describe("the ticket card brief", () => {
       pr_url: "https://github.com/example/repo/pull/42",
     });
     expect(html.indexOf("T-1")).toBeLessThan(html.indexOf("Add a settings rail tab"));
-    expect(html).toContain('data-ticket-status="todo"');
+    expect(html).not.toContain("data-ticket-status");
+    expect(html).not.toContain("In review");
     expect(html).toContain('data-thinking-level="high"');
     expect(html.indexOf('data-thinking-level="high"')).toBeLessThan(
       html.indexOf("Add a settings rail tab"),
