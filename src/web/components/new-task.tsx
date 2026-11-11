@@ -28,6 +28,7 @@ import {
   isTextEntry,
   pickImages,
   picksPayload,
+  recommendedAnswers,
   SKIP_ANSWER,
   type PlanPick,
 } from "../lib/capture";
@@ -119,7 +120,12 @@ export function NewTaskDialog({
     attachments: string[],
     thinking: ThinkingLevel,
   ) => Promise<TaskTurn>;
-  onConfirm: (session: string, cards: DraftCard[], attachments: string[]) => Promise<void>;
+  onConfirm: (
+    session: string,
+    cards: DraftCard[],
+    attachments: string[],
+    options?: { quick?: boolean },
+  ) => Promise<void>;
   onDiscard: (session: string, cards: DraftCard[]) => Promise<void>;
   /** A screenshot, stored by the board; the answer is the path to send back. */
   onUpload: (file: File) => Promise<string>;
@@ -293,6 +299,38 @@ export function NewTaskDialog({
       );
     } catch (cause) {
       setLocal(message(cause, "the planner could not take that answer"));
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const auto = async () => {
+    const said = text.trim();
+    if (!said || stuck) return;
+    setWorking(true);
+    setLocal(null);
+    try {
+      let turn = await onStart(said, await uploadShots(), thinking);
+      let rounds = 0;
+      while (turn.plan?.questions.length && rounds < MAX_ROUNDS) {
+        const answers = recommendedAnswers(turn.plan.questions);
+        if (answers.answers.length !== turn.plan.questions.length)
+          throw new Error("A question has no recommended option");
+        turn = await onAnswer(turn.id, answers.text, answers.answers, uploaded.current, thinking);
+        rounds += 1;
+      }
+      const cards = turn.plan?.cards ?? [];
+      if (!cards.length) throw new Error("The planner did not draft a ticket");
+      const title = said.split("\\n")[0]!.slice(0, 120);
+      await onConfirm(
+        turn.id,
+        cards.map((card, index) => (index === 0 ? { ...card, title } : card)),
+        uploaded.current,
+        { quick: true },
+      );
+      onClose();
+    } catch (cause) {
+      setLocal(message(cause, "the planner could not draft the ticket"));
     } finally {
       setWorking(false);
     }
@@ -662,6 +700,14 @@ export function NewTaskDialog({
                 <CornerDownLeft className="size-3.5" />
                 Shift+Enter for a new line
               </Hint>
+              <button
+                type="button"
+                disabled={stuck || !text.trim()}
+                onClick={() => void auto()}
+                className="ml-auto rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+              >
+                Auto
+              </button>
             </>
           )}
 

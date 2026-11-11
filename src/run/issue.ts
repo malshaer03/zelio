@@ -60,7 +60,9 @@ export async function createIssue(options: CreateIssueOptions): Promise<{ url: s
     if (!url) throw new Error("gh did not print an issue URL");
     return { url };
   } catch (error) {
-    throw new Error(tail(redactCredentials(failureText(error)), ERROR_TAIL_CHARS));
+    throw new Error(tail(redactCredentials(failureText(error)), ERROR_TAIL_CHARS), {
+      cause: error,
+    });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
