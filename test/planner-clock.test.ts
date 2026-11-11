@@ -4,6 +4,7 @@ import { PLAN_TURN_CLIENT_WAIT_MS, PLAN_TURN_DEADLINE_MS } from "../src/limits.j
 import {
   buildPrompt,
   CLOCK_STEER,
+  clockSteerDelay,
   renderClock,
   runOrchestrator,
   runPlannerSession,
@@ -45,7 +46,7 @@ function slowSession(calls: string[], finishAfterMs: number | null): PlannerSess
 describe("the planner's wall clock", () => {
   it("says the seconds in the prompt, and nothing when there is no clock", () => {
     expect(renderClock(170_000)).toContain('<clock seconds="170">');
-    expect(renderClock(170_000)).toContain("about 119 seconds");
+    expect(renderClock(170_000)).toContain("about 35 seconds left");
     expect(renderClock(0)).toBe("");
     expect(renderClock(Number.NaN)).toBe("");
   });
@@ -62,12 +63,17 @@ describe("the planner's wall clock", () => {
     expect(PLAN_TURN_DEADLINE_MS).toBeLessThan(PLAN_TURN_CLIENT_WAIT_MS);
   });
 
-  it("asks for the block at 70% and does not move the abort", async () => {
+  it("warns a short pass at its midpoint instead of at once", () => {
+    expect(clockSteerDelay(170_000)).toBe(135_000);
+    expect(clockSteerDelay(20_000)).toBe(10_000);
+  });
+
+  it("asks for the block in the last 35 seconds and does not move the abort", async () => {
     vi.useFakeTimers();
     try {
       const calls: string[] = [];
       const run = runPlannerSession(slowSession(calls, null), {
-        timeoutMs: 10_000,
+        timeoutMs: 100_000,
         systemPrompt: "s",
         prompt: "p",
       });
@@ -76,14 +82,14 @@ describe("the planner's wall clock", () => {
         (error: Error) => error.message,
       );
 
-      await vi.advanceTimersByTimeAsync(6_900);
+      await vi.advanceTimersByTimeAsync(64_900);
       expect(calls).not.toContain("clock-steer");
       await vi.advanceTimersByTimeAsync(200);
       expect(calls).toContain("clock-steer");
       expect(calls).not.toContain("abort");
 
       // The limit itself is untouched: the turn still gets every second.
-      await vi.advanceTimersByTimeAsync(3_000);
+      await vi.advanceTimersByTimeAsync(35_000);
       expect(calls).toContain("abort");
       await expect(settled).resolves.toBe("the orchestrator timed out");
     } finally {

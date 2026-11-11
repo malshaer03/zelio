@@ -296,8 +296,17 @@ At ${budget} the turn stops. Write the block from what you have read, and put ev
 /** Sent mid-turn, so the model reads it as the next thing the person said. */
 export const BUDGET_STEER = `You have used all of this turn's tool calls. Do not call another tool. Write the json block now, from what you have already read, and put every file you did not open in \`assumed\` as "field: what you assumed". If likely_files is a guess, say so there.`;
 
-/** Where in a pass's time the planner is told to stop reading and write the block. */
-export const CLOCK_STEER_AT = 0.7;
+/**
+ * How much of a pass is left when the planner is told to write the block.
+ * A tail, not a share of the time: a turn that finishes on its own is never
+ * nudged, and only one about to be cut off is asked to wrap up.
+ */
+export const CLOCK_STEER_TAIL_MS = 35_000;
+
+/** When into a pass the warning goes out. A short pass is warned at its midpoint, not at once. */
+export function clockSteerDelay(timeoutMs: number): number {
+  return Math.max(timeoutMs - CLOCK_STEER_TAIL_MS, timeoutMs * 0.5);
+}
 
 /**
  * The wall clock, said in the prompt as the tool budget is.
@@ -311,11 +320,11 @@ export const CLOCK_STEER_AT = 0.7;
 export function renderClock(timeoutMs: number): string {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return "";
   const seconds = Math.max(1, Math.round(timeoutMs / 1000));
-  const warn = Math.round(seconds * CLOCK_STEER_AT);
+  const tail = Math.round((timeoutMs - clockSteerDelay(timeoutMs)) / 1000);
   return `<clock seconds="${seconds}">
-This turn runs on a wall clock of ${seconds} seconds, and it ends at zero whether or not the block is written. Reading and thinking both spend it, and an attached screenshot makes each model call slower.
+You are planning this ticket against a wall clock of ${seconds} seconds, so balance quality and speed. Read what the card has to cite and think as much as it needs, no more: do not rush a card that needs evidence, and do not tour the repo for one that does not. A screenshot makes each model call slower.
 
-At about ${warn} seconds you will be told to write the block. Do that at once, from what you have read, and put every file you did not open in \`assumed\`. A card with honest flags is this door working; a turn cut off with no block is it failing.
+If the turn is still going with about ${tail} seconds left you will be asked to write the block. Do it then, from what you have read, and put every file you did not open in \`assumed\`. The turn ends at zero whether or not the block is written, and a card with honest flags beats no card.
 </clock>`;
 }
 
@@ -828,7 +837,7 @@ export async function runPlannerSession(
           if (hasPlanBlock(text)) return;
           session.steer(CLOCK_STEER);
           report("Time is nearly spent — writing the card", null);
-        }, options.timeoutMs * CLOCK_STEER_AT);
+        }, clockSteerDelay(options.timeoutMs));
 
   try {
     for await (const event of session.events) {
