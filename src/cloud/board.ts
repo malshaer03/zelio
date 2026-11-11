@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { hostname } from "node:os";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
@@ -31,6 +32,23 @@ import { refreshCredentials } from "./token.js";
 export const HEARTBEAT_INTERVAL_MS = 60_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 5_000;
 const MAX_NAME_LENGTH = 120;
+
+/**
+ * Where a board runs, for telling two checkouts of one repo apart in the board
+ * list: the machine's name without the mDNS suffix, and the folder's last path
+ * segment. Never the full path, which carries the home directory.
+ */
+export function boardPlace(
+  root: string,
+  machineName: string = hostname(),
+): { machine: string | null; folder: string | null } {
+  const machine = machineName
+    .replace(/\.local$/i, "")
+    .trim()
+    .slice(0, MAX_NAME_LENGTH);
+  const folder = basename(resolve(root)).trim().slice(0, MAX_NAME_LENGTH);
+  return { machine: machine || null, folder: folder || null };
+}
 
 /** The board id kept in `.zelio/board.json`, so a restart checks into the same board. */
 export interface BoardState {
@@ -321,7 +339,12 @@ export function createBoardPresence(options: BoardPresenceOptions): BoardPresenc
       }
     }
 
-    const payload = await call<unknown>(context, "POST", "/v1/boards", { name, remoteKey: null });
+    // An API from before machine and folder existed drops the unknown keys.
+    const payload = await call<unknown>(context, "POST", "/v1/boards", {
+      name,
+      remoteKey: null,
+      ...boardPlace(options.root),
+    });
     remember(boardIdOf(payload));
   }
 

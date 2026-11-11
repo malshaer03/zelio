@@ -7,6 +7,7 @@ import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  boardPlace,
   createBoardPresence,
   readBoardState,
   writeBoardState,
@@ -214,6 +215,19 @@ function presenceFor(
   });
 }
 
+describe("board place", () => {
+  it("names the machine without its mDNS suffix and the folder by its last segment", () => {
+    expect(boardPlace("/Users/someone/code/zelio-review", "Studio.local")).toEqual({
+      machine: "Studio",
+      folder: "zelio-review",
+    });
+  });
+
+  it("reports nothing rather than an empty name", () => {
+    expect(boardPlace("/", "")).toEqual({ machine: null, folder: null });
+  });
+});
+
 describe("board presence", () => {
   it("registers the repo, persists the id, and checks in", async () => {
     const remote = "https://github.com/example/zelio.git";
@@ -230,8 +244,11 @@ describe("board presence", () => {
     ]);
 
     const body = api.calls[0]?.body ?? {};
-    expect(Object.keys(body).toSorted()).toEqual(["name", "remoteKey"]);
+    expect(Object.keys(body).toSorted()).toEqual(["folder", "machine", "name", "remoteKey"]);
     expect(body.name).toBe(basename(repo));
+    expect(body.folder).toBe(basename(repo));
+    // The folder's name only: the path above it carries the home directory.
+    expect(JSON.stringify(body)).not.toContain(tmpdir());
     // The board is this folder, not the repo: no key the API could merge on.
     expect(body.remoteKey).toBeNull();
 
