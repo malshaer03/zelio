@@ -24,7 +24,7 @@ import {
   sniffImage,
   type AttachmentImage,
 } from "../attachments.js";
-import { MAX_IMAGE_BYTES, MAX_MESSAGE_CHARS } from "../limits.js";
+import { MAX_IMAGE_BYTES, MAX_MESSAGE_CHARS, PLAN_TURN_DEADLINE_MS } from "../limits.js";
 import { newTaskTurns, summariseTurns } from "../metrics.js";
 import {
   TransitionError,
@@ -194,6 +194,7 @@ export interface AppOptions {
     images?: AttachmentImage[],
     thinking?: ThinkingLevel,
     research?: ResearchFinding[],
+    timeoutMs?: number,
   ) => Promise<Plan>;
   /** Injected in tests so the handoff summary does not spawn a subprocess. */
   summarize?: (request: SummaryRequest) => Promise<string>;
@@ -337,6 +338,9 @@ function terminalRefusal(c: Context<AuthEnv>, cause: unknown) {
   }
   throw cause;
 }
+
+/** A pass never gets less than this, so a late draft still has room to write one card. */
+const MIN_PASS_MS = 20_000;
 
 const MAX_MESSAGES = 20;
 
@@ -1077,6 +1081,7 @@ export function createApp({
       images: AttachmentImage[] = [],
       thinking?: ThinkingLevel,
       findings?: ResearchFinding[],
+      timeoutMs?: number,
     ) =>
       runOrchestrator({
         repoRoot: root,
@@ -1101,6 +1106,7 @@ export function createApp({
         onStatus,
         onStats,
         research: findings,
+        timeoutMs,
       }));
 
   // A test that injected the planner explicitly asked for no subprocess. Only
@@ -2338,6 +2344,9 @@ export function createApp({
           images,
           passThinking,
           findings,
+          // What is left of the request, not a fresh clock per pass: the intake,
+          // the scouts and the draft share one deadline, and the planner is told it.
+          Math.max(MIN_PASS_MS, PLAN_TURN_DEADLINE_MS - (Date.now() - startedAt)),
         );
       };
 
