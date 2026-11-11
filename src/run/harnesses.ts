@@ -3,6 +3,7 @@ import { accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 
+import { listCodexModels } from "./codex-client.js";
 import { listAgentModels, type ModelList } from "./models.js";
 
 export interface HarnessDefinition {
@@ -274,8 +275,7 @@ export async function checkHarnessAuth(id: string, deps: AuthDeps = {}): Promise
 
 export async function listHarnessModels(command: string, deps: ModelDeps = {}): Promise<ModelList> {
   if (basename(command) === "codex") {
-    if (deps.listCodex) return deps.listCodex(command);
-    return { models: [], error: "Codex model discovery is not wired yet" };
+    return (deps.listCodex ?? listCodexModels)(command);
   }
   return (deps.listFlag ?? listAgentModels)(command);
 }

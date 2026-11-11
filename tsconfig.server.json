@@ -12,7 +12,16 @@
     "declaration": false,
     "sourceMap": true,
     "verbatimModuleSyntax": true,
+    "jsx": "react-jsx",
     "types": ["node"]
   },
-  "include": ["src/cli.ts", "src/server", "src/db", "src/orchestrator", "src/cloud", "src/voice"]
+  "include": [
+    "src/cli.ts",
+    "src/server",
+    "src/setup",
+    "src/db",
+    "src/orchestrator",
+    "src/cloud",
+    "src/voice"
+  ]
 }

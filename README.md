@@ -46,11 +46,12 @@ npx zelio
 
 A board opens in your browser. Everything stays on your machine — your repo, your keys, your harness, your model.
 
-On a new machine, the terminal setup asks you to choose **pi** or **Codex** and
-installs the selected CLI if it is missing. The same harness runs the planner
-and profiles without an explicit harness. On the first board visit, choose one
-model for planning and agents, or select **Use harness default**. Run `zelio
-setup` any time to choose or check the harness again.
+On a new machine, the terminal setup takes a minute: pick the **harness**
+(pi or Codex), then the **planner model**, then the **developer model**. It
+installs the selected CLI if it is missing. Each model list starts with
+**Harness default**. There is no thinking-effort question: the planner picks the
+effort for each ticket. The same harness runs the planner and profiles without
+an explicit harness. Run `zelio setup` any time to choose or check again.
 
 Codex must already have a stored sign-in from `codex login` or
 `codex login --with-api-key`. Zelio checks that sign-in and never accepts an

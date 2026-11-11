@@ -151,10 +151,9 @@ describe("harness registry", () => {
     expect(calls).toEqual(["flag", "codex"]);
   });
 
-  it("reports Codex discovery as unwired until the client is injected", async () => {
-    await expect(listHarnessModels("/tmp/codex")).resolves.toEqual({
-      models: [],
-      error: "Codex model discovery is not wired yet",
-    });
+  it("lists Codex models through the real client by default and reports a failed catalog as an error", async () => {
+    const result = await listHarnessModels("/nonexistent/codex");
+    expect(result.models).toEqual([]);
+    expect(result.error).toEqual(expect.any(String));
   });
 });

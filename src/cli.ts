@@ -21,12 +21,6 @@ import { watchPushNudges } from "./cloud/push-nudge.js";
 import { createBoardRelay } from "./cloud/relay.js";
 import { readHead } from "./repo/index.js";
 import { reviewRunWithManager } from "./run/retro.js";
-import {
-  checkHarnessAuth,
-  checkPiProviderAuth,
-  detectHarnesses,
-  installHarness,
-} from "./run/harnesses.js";
 import { ZelioDb } from "./db/db.js";
 import { newTaskTurns, summariseTurns } from "./metrics.js";
 import { createApp } from "./server/app.js";
@@ -35,8 +29,8 @@ import { seedDemoBoard } from "./server/demo.js";
 import { createKeepAwake } from "./run/keep-awake.js";
 import { parseThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "./run/thinking.js";
 import { ticketCommand } from "./ticket-cli.js";
-import { defaultSetupPath, fileSetupStore, loadSetup, saveSetup } from "./setup/config.js";
-import { ensureSetup } from "./setup/onboarding.js";
+import { fileSetupStore } from "./setup/config.js";
+import { runSetup } from "./setup/run.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 
@@ -323,40 +317,6 @@ function setupRoot(argv: string[]): string {
     if (argv[i] === "--root") root = resolve(argv[++i] ?? root);
   }
   return root;
-}
-
-/**
- * The terminal setup is deliberately before login: the browser login tab is a
- * distraction while a harness is installing or waiting for a sign-in check.
- */
-async function runSetup(options: {
-  root: string;
-  demo: boolean;
-  explicitHarness?: string;
-  force: boolean;
-}): Promise<void> {
-  const zelioDir = join(options.root, ".zelio");
-  const file = defaultSetupPath();
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    await ensureSetup({
-      isTTY: Boolean(process.stdin.isTTY),
-      existingBoard: existsSync(join(zelioDir, "zelio.db")),
-      demo: options.demo,
-      explicitHarness: options.explicitHarness,
-      force: options.force,
-      load: () => loadSetup(file),
-      save: (patch) => saveSetup(patch, file),
-      detect: () => detectHarnesses(),
-      install: installHarness,
-      auth: (id) => checkHarnessAuth(id),
-      providerAuth: () => checkPiProviderAuth(),
-      ask: (question) => rl.question(question),
-      log: (message) => console.log(message),
-    });
-  } finally {
-    rl.close();
-  }
 }
 
 const argv = process.argv.slice(2);
