@@ -126,7 +126,12 @@ export function NewTaskDialog({
     attachments: string[],
     options?: { quick?: boolean },
   ) => Promise<void>;
-  onQuick: (card: DraftCard, attachments: string[]) => Promise<void>;
+  /**
+   * Auto hands the card and the raw screenshots to the board and closes the
+   * dialog without waiting: uploading, creating and confirming happen after,
+   * and a failure is the board's to show, not this dialog's.
+   */
+  onQuick: (card: DraftCard, screenshots: File[]) => void;
   onDiscard: (session: string, cards: DraftCard[]) => Promise<void>;
   /** A screenshot, stored by the board; the answer is the path to send back. */
   onUpload: (file: File) => Promise<string>;
@@ -305,33 +310,25 @@ export function NewTaskDialog({
     }
   };
 
-  const auto = async () => {
+  const auto = () => {
     const said = text.trim();
     if (!said || stuck) return;
-    setWorking(true);
-    setLocal(null);
-    try {
-      const title = said.split("\\n")[0]!.slice(0, 120);
-      await onQuick(
-        {
-          id: "",
-          title,
-          goal: said,
-          out_of_scope: "",
-          acceptance: "",
-          likely_files: [],
-          rationale: "",
-          assumed: [],
-          decided: [],
-        },
-        await uploadShots(),
-      );
-      onClose();
-    } catch (cause) {
-      setLocal(message(cause, "the planner could not draft the ticket"));
-    } finally {
-      setWorking(false);
-    }
+    const title = said.split("\n")[0]!.slice(0, 120);
+    onQuick(
+      {
+        id: "",
+        title,
+        goal: said,
+        out_of_scope: "",
+        acceptance: "",
+        likely_files: [],
+        rationale: "",
+        assumed: [],
+        decided: [],
+      },
+      shots.map((shot) => shot.file),
+    );
+    onClose();
   };
 
   const confirm = async () => {
@@ -701,7 +698,7 @@ export function NewTaskDialog({
               <button
                 type="button"
                 disabled={stuck || !text.trim()}
-                onClick={() => void auto()}
+                onClick={auto}
                 className="ml-auto rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
               >
                 Auto

@@ -162,6 +162,7 @@ export function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
+  const [quickError, setQuickError] = useState<string | null>(null);
   /** Standing instructions, keyed by stage. An empty object means board defaults. */
   const [workflows, setWorkflows] = useState<Partial<Record<WorkflowStage, StageWorkflow>>>({});
   /** Manager proposals waiting for a person, newest first. */
@@ -457,10 +458,35 @@ export function App() {
     return { id: conversation.id, plan: conversation.plan };
   };
 
-  /** Confirming is permission to run, exactly as it is in the drafts dialog. */
-  const quickTask = async (card: DraftCard, attachments: string[]) => {
-    const ticket = await createTicket(card, attachments, { quick: true });
-    await api.confirmTicket(ticket.id, { quick: true });
+  /**
+   * Auto closes its dialog before any of this runs, so a failure has no dialog
+   * to show it in. It lands in the banner under the header instead.
+   */
+  const quickTask = (card: DraftCard, screenshots: File[]) => {
+    setQuickError(null);
+    void (async () => {
+      const attachments: string[] = [];
+      let created = false;
+      try {
+        for (const file of screenshots) {
+          // Sequential on purpose: the order the person attached them in.
+          // oxlint-disable-next-line no-await-in-loop
+          attachments.push((await api.uploadImage(file)).path);
+        }
+        const ticket = await createTicket(card, attachments, { quick: true });
+        created = true;
+        // Confirming is permission to run, exactly as it is in the drafts dialog.
+        await api.confirmTicket(ticket.id, { quick: true });
+      } catch (cause) {
+        if (!created && attachments.length) void api.deleteImages(attachments);
+        const reason = cause instanceof Error ? cause.message : String(cause);
+        setQuickError(
+          created
+            ? `"${card.title}" was created but could not be started: ${reason}`
+            : `Auto could not create "${card.title}": ${reason}`,
+        );
+      }
+    })();
   };
 
   const confirmTask = async (
@@ -719,6 +745,22 @@ export function App() {
               {(error || moveError) && (
                 <div className="border-b border-danger-line bg-danger-soft px-4 py-2 text-[13px] text-danger-ink">
                   {error ? `${error} — is the \`zelio\` process still running?` : moveError}
+                </div>
+              )}
+
+              {quickError && (
+                <div
+                  role="alert"
+                  className="flex items-center gap-3 border-b border-danger-line bg-danger-soft px-4 py-2 text-[13px] text-danger-ink"
+                >
+                  <span className="min-w-0 flex-1">{quickError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setQuickError(null)}
+                    className="shrink-0 rounded px-1.5 py-0.5 text-[12px] hover:bg-picked"
+                  >
+                    Dismiss
+                  </button>
                 </div>
               )}
 
