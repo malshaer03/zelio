@@ -11,7 +11,7 @@ import {
   type TurnStatus,
 } from "./api";
 import { boardReducer, EMPTY_BOARD, MOVE_IN_MS, MOVE_OUT_MS } from "./move-motion";
-import { readCachedSnapshot, writeCachedSnapshot } from "./snapshot-cache";
+import { readCachedSnapshot, snapshotCacheKey, writeCachedSnapshot } from "./snapshot-cache";
 
 function mergeComments(current: Comment[] = [], incoming: Comment[]): Comment[] {
   const byId = new Map(current.map((comment) => [comment.id, comment]));
@@ -54,6 +54,11 @@ export function useBoard(token: string) {
    * question is still open; `false` on a tokenless local tab means TokenGate.
    */
   const [remote, setRemote] = useState<boolean | null>(null);
+  /** The phone's board, from its tunnel session; names its snapshot cache. */
+  const [tunnelBoardId, setTunnelBoardId] = useState<string | null>(null);
+  /** Which board's slot the snapshot cache reads and writes; null caches nothing. */
+  const cacheKey = useRef<string | null>(null);
+  const [cacheKeyReady, setCacheKeyReady] = useState<string | null>(null);
   const [capabilities, setCapabilities] = useState<string[]>([]);
   const [turnStatus, setTurnStatus] = useState<TurnStatus | null>(null);
   /** Live ticket runs, keyed by ticket id. Ephemeral, like the planner status. */
@@ -143,7 +148,9 @@ export function useBoard(token: string) {
         );
         setLastUpdated(snapshot.serverTime);
         liveLoaded.current = true;
-        void writeCachedSnapshot(snapshot, snapshot.serverTime);
+        if (cacheKey.current) {
+          void writeCachedSnapshot(cacheKey.current, snapshot, snapshot.serverTime);
+        }
         setConnected(true);
         setOffline(null);
         setUnauthorized(false);
@@ -191,6 +198,7 @@ export function useBoard(token: string) {
         if (cancelled) return;
         setCapabilities(me.capabilities);
         if (me.principal.kind === "tunnel") {
+          setTunnelBoardId(me.principal.boardId ?? null);
           setRemote(true);
           setUnauthorized(false);
           setRevoked(false);
@@ -218,14 +226,30 @@ export function useBoard(token: string) {
     };
   }, [api, token]);
 
+  // The cache slot belongs to one board: a local tab's token is per folder, a
+  // phone's tunnel session names its board. Until one is known nothing is read
+  // or written, so a second board never paints the first one's tickets.
   useEffect(() => {
-    if (!token && !remote) return;
     let cancelled = false;
+    cacheKey.current = null;
+    setCacheKeyReady(null);
+    void snapshotCacheKey({ token, boardId: remote ? tunnelBoardId : null }).then((key) => {
+      if (cancelled) return;
+      cacheKey.current = key;
+      setCacheKeyReady(key);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, remote, tunnelBoardId]);
 
-    // Paint the last snapshot immediately, then let the live read replace it.
-    // A phone that opens in a tunnel should not stare at an empty board.
+  // Paint the last snapshot immediately, then let the live read replace it.
+  // A phone that opens in a tunnel should not stare at an empty board.
+  useEffect(() => {
+    if (!cacheKeyReady) return;
+    let cancelled = false;
     void (async () => {
-      const cached = await readCachedSnapshot();
+      const cached = await readCachedSnapshot(cacheKeyReady);
       if (cancelled || !cached || liveLoaded.current) return;
       dispatch({ type: "loaded", tickets: cached.snapshot.tickets });
       setArchived(cached.snapshot.archived ?? []);
@@ -236,11 +260,14 @@ export function useBoard(token: string) {
       );
       setLastUpdated(cached.savedAt);
     })();
-
-    void loadSnapshot(true);
     return () => {
       cancelled = true;
     };
+  }, [cacheKeyReady]);
+
+  useEffect(() => {
+    if (!token && !remote) return;
+    void loadSnapshot(true);
   }, [api, token, remote, loadSnapshot]);
 
   // Version skew is only visible across the tunnel: /api/rev carries the build

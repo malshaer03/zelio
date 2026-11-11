@@ -9,7 +9,38 @@ import type { Snapshot } from "./api";
 
 const DB_NAME = "zelio-board";
 const STORE = "snapshots";
-const KEY = "last";
+/**
+ * The single slot earlier builds used for every board. Two folders served on
+ * the same port, or two boards opened on one phone, painted each other's
+ * tickets from it, so it is deleted on the next write and never read.
+ */
+const LEGACY_KEY = "last";
+
+/**
+ * Which board a cached snapshot belongs to. A local tab is named by its token,
+ * which `.zelio/` keeps per folder; a phone by the board id its tunnel session
+ * carries. The token is hashed so a secret never lands in IndexedDB. Without
+ * either, or without WebCrypto, there is no key and nothing is cached: a blank
+ * first frame is better than another board's tickets.
+ */
+export async function snapshotCacheKey(input: {
+  token: string;
+  boardId?: string | null;
+}): Promise<string | null> {
+  if (input.boardId) return `board:${input.boardId}`;
+  if (!input.token) return null;
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) return null;
+  try {
+    const digest = await subtle.digest("SHA-256", new TextEncoder().encode(input.token));
+    const hex = Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("");
+    return `local:${hex}`;
+  } catch {
+    return null;
+  }
+}
 
 export interface CachedSnapshot {
   snapshot: Snapshot;
@@ -36,7 +67,7 @@ function open(): Promise<IDBDatabase | null> {
   });
 }
 
-export async function readCachedSnapshot(): Promise<CachedSnapshot | null> {
+export async function readCachedSnapshot(key: string): Promise<CachedSnapshot | null> {
   const db = await open();
   if (!db) return null;
   return new Promise((resolve) => {
@@ -49,7 +80,7 @@ export async function readCachedSnapshot(): Promise<CachedSnapshot | null> {
     };
     try {
       const transaction = db.transaction(STORE, "readonly");
-      const request = transaction.objectStore(STORE).get(KEY);
+      const request = transaction.objectStore(STORE).get(key);
       request.addEventListener("success", () => {
         const value = request.result as CachedSnapshot | undefined;
         finish(value && value.snapshot ? value : null);
@@ -62,7 +93,11 @@ export async function readCachedSnapshot(): Promise<CachedSnapshot | null> {
   });
 }
 
-export async function writeCachedSnapshot(snapshot: Snapshot, savedAt: string): Promise<void> {
+export async function writeCachedSnapshot(
+  key: string,
+  snapshot: Snapshot,
+  savedAt: string,
+): Promise<void> {
   const db = await open();
   if (!db) return;
   await new Promise<void>((resolve) => {
@@ -75,7 +110,9 @@ export async function writeCachedSnapshot(snapshot: Snapshot, savedAt: string): 
     };
     try {
       const transaction = db.transaction(STORE, "readwrite");
-      transaction.objectStore(STORE).put({ snapshot, savedAt }, KEY);
+      const store = transaction.objectStore(STORE);
+      store.put({ snapshot, savedAt }, key);
+      store.delete(LEGACY_KEY);
       transaction.addEventListener("complete", finish);
       transaction.addEventListener("error", finish);
       transaction.addEventListener("abort", finish);

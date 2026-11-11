@@ -23,6 +23,7 @@ import { ZelioDb } from "./db/db.js";
 import { newTaskTurns, summariseTurns } from "./metrics.js";
 import { createApp } from "./server/app.js";
 import { loadOrCreateToken } from "./server/auth.js";
+import { choosePort, PORT_ATTEMPTS } from "./server/port.js";
 import { seedDemoBoard } from "./server/demo.js";
 import { createKeepAwake } from "./run/keep-awake.js";
 import { parseThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "./run/thinking.js";
@@ -35,6 +36,8 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 interface Options {
   root: string;
   port: number;
+  /** --port was given: a taken port is an error, not a reason to move. */
+  portExplicit: boolean;
   open: boolean;
   demo: boolean;
   keepAwake: boolean;
@@ -66,6 +69,7 @@ function parseArgs(argv: string[]): Options {
   const options: Options = {
     root: process.cwd(),
     port: 7400,
+    portExplicit: false,
     open: true,
     demo: false,
     keepAwake: false,
@@ -75,8 +79,10 @@ function parseArgs(argv: string[]): Options {
     if (arg === "--no-open") options.open = false;
     else if (arg === "--demo") options.demo = true;
     else if (arg === "--keep-awake") options.keepAwake = true;
-    else if (arg === "--port") options.port = Number(argv[++i] ?? options.port);
-    else if (arg === "--root") options.root = resolve(argv[++i] ?? options.root);
+    else if (arg === "--port") {
+      options.port = Number(argv[++i] ?? options.port);
+      options.portExplicit = true;
+    } else if (arg === "--root") options.root = resolve(argv[++i] ?? options.root);
     else if (arg === "--harness") options.harness = argv[++i];
     else if (arg === "--planner-thinking") options.plannerThinking = thinkingLevel(arg, argv[++i]);
     else if (arg === "--planner-budget") options.plannerBudget = toolBudget(arg, argv[++i]);
@@ -101,7 +107,7 @@ function usage(): string {
     "       zelio whoami",
     "       zelio logout",
     "",
-    "  --port <n>     port for the local board (default 7400)",
+    "  --port <n>     port for the local board (default 7400, else the next free one)",
     "  --root <dir>   repo the board belongs to (default: cwd)",
     "  --harness <cmd>  agent command to run: pi, codex or claude (default: ZELIO_HARNESS or pi)",
     "  --planner-thinking <level>  planner thinking (default: high)",
@@ -384,6 +390,20 @@ if (options.demo) seedDemoBoard(db);
 // has no reason to keep a laptop out of sleep, and `--keep-awake` is asked for
 // per run, not installed on the machine.
 const keepAwake = options.keepAwake ? createKeepAwake() : null;
+
+// Another folder's board may already hold the default port. Pick before the app
+// is built, because its origin check is bound to the port it serves on.
+const port = await choosePort(options.port, options.portExplicit);
+if (port === null) {
+  console.error(
+    options.portExplicit
+      ? `\n  Port ${options.port} is already in use. Pick another with --port <n>.\n`
+      : `\n  Ports ${options.port}-${options.port + PORT_ATTEMPTS - 1} are all in use. ` +
+          "Close another board or pick a port with --port <n>.\n",
+  );
+  process.exit(1);
+}
+options.port = port;
 
 const webRoot = join(here, "web");
 // The phone compares this with /api/version. A commit is a good build identity
