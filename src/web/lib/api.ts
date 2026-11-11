@@ -167,6 +167,9 @@ export interface AgentRunRecord {
   output_tokens: number | null;
   /** What the harness priced the run at. Null means it reported no price. */
   cost: number | null;
+  /** Harness and model this run used; absent on records from older servers. */
+  harness?: string | null;
+  model?: string | null;
 }
 
 /** The Insights tile's one real number, plus the run counts it is made of. */

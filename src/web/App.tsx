@@ -984,7 +984,6 @@ export function App() {
             runRecord={runRecords[selectedTicket.id]}
             diff={ticketDiff}
             profiles={profiles}
-            effectiveHarness={setup?.effectiveHarness || setup?.harness || "pi"}
             onComment={(text) => addComment(selectedTicket.id, text)}
             canWrite={canWrite && !selectedTicket.archived_at}
             canDelete={!remote}

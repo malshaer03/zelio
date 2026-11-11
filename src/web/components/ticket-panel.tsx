@@ -39,6 +39,7 @@ import type {
 } from "../lib/api";
 import { cn, formatRunCost } from "../lib/utils";
 import { CommentComposer } from "./comment-composer";
+import { HarnessIcon } from "./harness-icon";
 import { Markdown } from "./markdown";
 import { columnForState } from "./columns";
 import { RunTrace } from "./run-activity";
@@ -315,7 +316,6 @@ export interface TicketPanelProps {
   /** Agents a comment can mention; omitted in tests that do not render the composer. */
   profiles?: AgentProfile[];
   /** Setup default inherited by profiles without their own harness. */
-  effectiveHarness?: string;
   /** Posting a comment is a server round-trip, so the composer can show it. */
   onComment?: (text: string) => Promise<Comment>;
   /** Deleting is the one destructive write this panel can make. */
@@ -384,7 +384,6 @@ export function TicketPanel({
   runRecord,
   diff,
   profiles = [],
-  effectiveHarness,
   onComment,
   onDelete,
   canWrite = true,
@@ -493,7 +492,6 @@ export function TicketPanel({
             runRecord={runRecord}
             diff={diff}
             profiles={profiles}
-            effectiveHarness={effectiveHarness}
             onComment={onComment}
             onOpenDiff={() => setDiffOpen(true)}
             onOpenWorkflows={onOpenWorkflows}
@@ -513,7 +511,6 @@ function Overview({
   runRecord,
   diff,
   profiles,
-  effectiveHarness,
   onComment,
   onOpenDiff,
   onOpenWorkflows,
@@ -526,7 +523,6 @@ function Overview({
   runRecord?: AgentRunRecord | null;
   diff?: DiffSummary | null;
   profiles: AgentProfile[];
-  effectiveHarness?: string;
   onComment?: (text: string) => Promise<Comment>;
   onOpenDiff: () => void;
   onOpenWorkflows?: () => void;
@@ -536,7 +532,8 @@ function Overview({
   const prUrl = pullRequestUrl(ticket, comments);
   const prNumber = prUrl?.match(/\/pull\/(\d+)/)?.[1];
   const assignedProfile = profiles.find((profile) => profile.name === ticket.profile);
-  const harness = assignedProfile?.harness || effectiveHarness;
+  const runHarness = runRecord?.harness?.trim() || "";
+  const runModel = runRecord?.model?.trim() || "";
   const effort = ticket.thinking ?? assignedProfile?.thinking;
   const column = columnForState(ticket.state);
   const cost = runCost(run, runRecord);
@@ -597,28 +594,20 @@ function Overview({
                 <Bot className="size-3.5" />@{ticket.profile}
               </span>
             )}
-            {assignedProfile?.model && (
-              <span
-                className={chip}
-                data-ticket-model={assignedProfile.model}
-                title="Current assigned profile model"
-              >
+            {runModel && (
+              <span className={chip} data-ticket-model={runModel} title="Model of the latest run">
                 <Sparkles className="size-3.5 text-brand-soft-ink" />
-                {assignedProfile.model}
+                {runModel}
               </span>
             )}
-            {harness && (
+            {runHarness && (
               <span
                 className={chip}
-                data-ticket-harness={harness}
-                title={
-                  assignedProfile?.harness
-                    ? "Current assigned profile harness"
-                    : "Setup default harness"
-                }
+                data-ticket-harness={runHarness}
+                title="Harness of the latest run"
               >
-                <FileCode2 className="size-3.5" aria-hidden="true" />
-                {harness}
+                <HarnessIcon harness={runHarness} />
+                {runHarness}
               </span>
             )}
             {prUrl && (
