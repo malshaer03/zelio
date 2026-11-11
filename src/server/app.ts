@@ -56,8 +56,11 @@ import type {
   Plan,
   PlanAnswer,
   PlanMode,
+  ResearchFinding,
+  ResearchQuestion,
   TurnStatus,
 } from "../orchestrator/types.js";
+import { runResearch } from "../orchestrator/research.js";
 import { buildIndex, readHead, readRepoName, renderBrief, type RepoIndex } from "../repo/index.js";
 import {
   RunAlreadyActiveError,
@@ -146,6 +149,23 @@ export interface PhonePairing {
   pair(): { url: string; expiresAt: string } | null;
 }
 
+/** Runs an intake's research questions as read-only scouts; see `startResearch`. */
+export type ResearchRunner = (
+  questions: ResearchQuestion[],
+  onFinding: (finding: ResearchFinding, done: number, total: number) => void,
+) => Promise<ResearchFinding[]>;
+
+/** Reading a turn started before the person answered. Kept per conversation. */
+interface PendingResearch {
+  promise: Promise<ResearchFinding[]>;
+  done: number;
+  total: number;
+  listener?: (done: number, total: number) => void;
+}
+
+/** How long a settled reading waits for its answer turn before it is dropped. */
+const PENDING_RESEARCH_TTL_MS = 15 * 60_000;
+
 export interface AppOptions {
   db: ZelioDb;
   token: string;
@@ -166,6 +186,8 @@ export interface AppOptions {
     onStats?: (stats: TurnStats) => void,
     attachments?: string[],
     images?: AttachmentImage[],
+    thinking?: ThinkingLevel,
+    research?: ResearchFinding[],
   ) => Promise<Plan>;
   /** Injected in tests so the handoff summary does not spawn a subprocess. */
   summarize?: (request: SummaryRequest) => Promise<string>;
@@ -202,6 +224,10 @@ export interface AppOptions {
   lead?: LeadConsultant;
   /** Consult the built-in lead, the planner's harness and model, when no `lead` is injected. */
   leadEnabled?: boolean;
+  /** Injected in tests so no scout subprocess is spawned for an intake's research. */
+  research?: ResearchRunner;
+  /** Run the intake's research scouts with the planner's harness when no `research` is injected. */
+  researchEnabled?: boolean;
   /** Backstop for a ticket run. Defaults to 30 minutes. */
   runTimeoutMs?: number;
   /** How many ticket agents may write to the repo at once. Defaults to 2. */
@@ -422,6 +448,8 @@ export function createApp({
   retro,
   lead,
   leadEnabled,
+  research,
+  researchEnabled,
   maxRunning,
   prepare,
   prepareTicket,
@@ -516,6 +544,104 @@ export function createApp({
     if (status.phase !== "running") void scheduleTickets();
   };
   const agentRuntime = runtime ?? new HarnessRuntime({ timeoutMs: runTimeoutMs });
+  // Resolved once. A test injects `research`; the CLI turns the scouts on with
+  // `researchEnabled`; otherwise an intake never has research to start.
+  const researchRunner: ResearchRunner | undefined =
+    research ??
+    (researchEnabled
+      ? (questions, onFinding) =>
+          runResearch(questions, {
+            runtime: agentRuntime,
+            cwd: root,
+            command: effectiveHarness(),
+            model: effectiveDeveloperModel() || undefined,
+            onFinding,
+          })
+      : undefined);
+  // Readings started by an intake, keyed by the conversation they belong to. The
+  // answer turn takes its own; a reading nobody asks for is dropped after a while.
+  const pendingResearch = new Map<string, PendingResearch>();
+
+  const startResearch = (
+    conversationId: string,
+    questions: ResearchQuestion[],
+  ): PendingResearch | undefined => {
+    if (!researchRunner || questions.length === 0) return undefined;
+    const startedAt = Date.now();
+    const reading: PendingResearch = {
+      promise: Promise.resolve([]),
+      done: 0,
+      total: questions.length,
+    };
+    // One row per reading, like a planner turn. It never throws.
+    const record = (ok: boolean, error: string | null) => {
+      try {
+        db.recordPlannerTurn({
+          conversation_id: conversationId,
+          kind: "task",
+          mode: "research",
+          ok,
+          error,
+          duration_ms: Date.now() - startedAt,
+          index_ms: 0,
+          first_event_ms: null,
+          harness_ms: Date.now() - startedAt,
+          tool_calls: 0,
+          tool_errors: 0,
+          tool_budget: 0,
+          capped: null,
+          prompt_chars: 0,
+          output_chars: 0,
+          questions: questions.length,
+          cards: 0,
+          started_at: new Date(startedAt).toISOString(),
+        });
+      } catch {
+        // The log is diagnostics only.
+      }
+    };
+    reading.promise = Promise.resolve()
+      .then(() =>
+        researchRunner(questions, (_finding, done, total) => {
+          reading.done = done;
+          reading.total = total;
+          reading.listener?.(done, total);
+        }),
+      )
+      .then(
+        (findings) => {
+          record(true, null);
+          return findings;
+        },
+        (cause: unknown) => {
+          record(false, describeError(cause));
+          return [];
+        },
+      );
+    pendingResearch.set(conversationId, reading);
+    void reading.promise.then(() => {
+      const timer = setTimeout(() => {
+        if (pendingResearch.get(conversationId) === reading) {
+          pendingResearch.delete(conversationId);
+        }
+      }, PENDING_RESEARCH_TTL_MS);
+      timer.unref();
+    });
+    return reading;
+  };
+
+  /** Shows the reading as it goes, and waits for all of it. */
+  const awaitReading = async (reading: PendingResearch): Promise<ResearchFinding[]> => {
+    const status = (done: number, total: number) =>
+      publish({ label: `Reading the repo (${done}/${total})`, tool: "explore" });
+    status(reading.done, reading.total);
+    reading.listener = status;
+    try {
+      return await reading.promise;
+    } finally {
+      reading.listener = undefined;
+    }
+  };
   const leadConsultant: LeadConsultant | undefined =
     lead ??
     (leadEnabled
@@ -944,6 +1070,7 @@ export function createApp({
       attachments: string[] = [],
       images: AttachmentImage[] = [],
       thinking?: ThinkingLevel,
+      findings?: ResearchFinding[],
     ) =>
       runOrchestrator({
         repoRoot: root,
@@ -967,6 +1094,7 @@ export function createApp({
         workflow: db.getStageWorkflow("in_progress"),
         onStatus,
         onStats,
+        research: findings,
       }));
 
   // A test that injected the planner explicitly asked for no subprocess. Only
@@ -2038,6 +2166,8 @@ export function createApp({
     planning = true;
     publish({ label: "Thinking", tool: null });
     const startedAt = Date.now();
+    // The intake and the draft are two rows; each one is timed from its own start.
+    let rowStartedAt = startedAt;
     let indexMs = 0;
     let stats: TurnStats = EMPTY_TURN_STATS;
     let kind = "panel";
@@ -2061,7 +2191,7 @@ export function createApp({
           mode: door,
           ok: outcome.ok,
           error: outcome.error ?? null,
-          duration_ms: Date.now() - startedAt,
+          duration_ms: Date.now() - rowStartedAt,
           index_ms: indexMs,
           first_event_ms: stats.firstEventMs,
           harness_ms: stats.harnessMs,
@@ -2073,7 +2203,7 @@ export function createApp({
           output_chars: stats.outputChars,
           questions: outcome.questions ?? 0,
           cards: outcome.cards ?? 0,
-          started_at: new Date(startedAt).toISOString(),
+          started_at: new Date(rowStartedAt).toISOString(),
         });
       } catch {
         // The log is diagnostics; losing one row must never lose the turn.
@@ -2175,38 +2305,82 @@ export function createApp({
         publish({ label: "Indexing the repo", tool: "index" }),
       );
       indexMs = Date.now() - indexStarted;
-      const drafted = await runPlan(
-        conversation.messages,
-        index ? renderBrief(index) : "",
-        draft,
-        board,
-        publish,
-        handoff,
-        mode,
-        (measured) => {
-          stats = measured;
-        },
-        attachments,
-        images,
-        options.thinking,
-      );
-      // Card identity is the server's, not the model's: the draft it just wrote
-      // has to line up with the draft a person may already be editing.
-      const assigned = assignIds(drafted, draft);
-      // Clamped again here on purpose. The parser already did it, but a plan can
-      // also arrive from an injected planner, and a fifth question costs the
-      // person attention either way.
-      const next = { ...assigned, questions: normaliseQuestions(assigned.questions) };
-      // The assistant turn is the prose. Questions are structured now, so they
-      // live in `plan` and the panel draws them as cards with their options;
-      // pasting them here as well would show every question twice.
-      const cards =
-        answered.decided.length > 0 ? applyDecided(next.cards, answered.decided) : next.cards;
-      if (next.reply) db.appendMessage("assistant", next.reply, "message", conversation.id);
-      const saved = db.setPlan({ ...next, cards }, conversation.id);
+      const brief = index ? renderBrief(index) : "";
+
+      // One planner run. Its stats are its own, so the row it writes is too.
+      const planOnce = (passMode: PlanMode | undefined, findings?: ResearchFinding[]) => {
+        stats = EMPTY_TURN_STATS;
+        return runPlan(
+          conversation.messages,
+          brief,
+          draft,
+          board,
+          publish,
+          handoff,
+          passMode,
+          (measured) => {
+            stats = measured;
+          },
+          attachments,
+          images,
+          options.thinking,
+          findings,
+        );
+      };
+
+      // Saves what the planner decided. Research is a planner input, not part of
+      // the plan the dialog reads, so it is not stored.
+      const store = (drafted: Plan) => {
+        // Card identity is the server's, not the model's: the draft it just wrote
+        // has to line up with the draft a person may already be editing.
+        const assigned = assignIds(drafted, draft);
+        // Clamped again here on purpose: a fifth question costs the person attention.
+        const next = { ...assigned, questions: normaliseQuestions(assigned.questions) };
+        const cards =
+          answered.decided.length > 0 ? applyDecided(next.cards, answered.decided) : next.cards;
+        // The assistant turn is the prose. Questions live in `plan` and are drawn as cards.
+        if (next.reply) db.appendMessage("assistant", next.reply, "message", conversation.id);
+        const saved = db.setPlan(
+          { reply: next.reply, questions: next.questions, cards },
+          conversation.id,
+        );
+        return { saved, questions: next.questions.length, cards: cards.length };
+      };
+
+      // An answer turn in the wizard reads what its intake started, first.
+      let findings: ResearchFinding[] | undefined;
+      if (mode === "new-task") {
+        const reading = pendingResearch.get(target.id);
+        if (reading) {
+          pendingResearch.delete(target.id);
+          findings = await awaitReading(reading);
+        }
+      }
+
+      const drafted = await planOnce(mode, findings);
+      let outcome: ReturnType<typeof store>;
+      if (mode !== "intake") {
+        outcome = store(drafted);
+      } else {
+        // The reading starts here and keeps going behind a question for the person.
+        const reading = startResearch(target.id, drafted.research ?? []);
+        if (normaliseQuestions(drafted.questions).length > 0 || drafted.cards.length > 0) {
+          outcome = store(drafted);
+        } else {
+          // Nothing to ask and nothing drafted: the intake's row is recorded, then
+          // the draft waits for the reading in this same request.
+          measure({ ok: true });
+          pendingResearch.delete(target.id);
+          const readFirst = reading ? await awaitReading(reading) : undefined;
+          door = "new-task";
+          rowStartedAt = Date.now();
+          indexMs = 0;
+          outcome = store(await planOnce("new-task", readFirst));
+        }
+      }
       session = conversation.id;
-      measure({ ok: true, questions: next.questions.length, cards: cards.length });
-      return saved;
+      measure({ ok: true, questions: outcome.questions, cards: outcome.cards });
+      return outcome.saved;
     } catch (cause) {
       // A failed turn is the most interesting row in the log: it is the only one
       // that says how long the person waited for nothing.
@@ -2294,7 +2468,7 @@ export function createApp({
     try {
       return c.json({
         conversation: await planTurn(`(new task) ${text}`, {
-          mode: "new-task",
+          mode: "intake",
           conversationId: session.id,
           attachments,
           thinking: thinking ?? undefined,
@@ -2303,6 +2477,7 @@ export function createApp({
     } catch (cause) {
       // The client never got this session's id, so nothing can ever address it.
       // A failed first turn leaves a row nobody can see and nobody can close.
+      pendingResearch.delete(session.id);
       db.deleteConversation(session.id);
       return turnRefusal(c, cause);
     }

@@ -493,6 +493,8 @@ const app = createApp({
   // A stuck verified ticket gets one read-only consult of a stronger model before
   // the person is asked. Off with ZELIO_LEAD=off.
   leadEnabled: process.env.ZELIO_LEAD !== "off",
+  // Read-only scouts answer the intake's research questions. Off with ZELIO_RESEARCH=off.
+  researchEnabled: process.env.ZELIO_RESEARCH !== "off",
   retro:
     process.env.ZELIO_RETRO === "off"
       ? undefined

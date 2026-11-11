@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { OUTPUT_CONTRACT, PLANNING_METHOD, TICKET_RULES } from "../src/orchestrator/contract.js";
-import { NEW_TASK_PROMPT } from "../src/orchestrator/new-task-prompt.js";
+import { NEW_TASK_INTAKE_PROMPT, NEW_TASK_PROMPT } from "../src/orchestrator/new-task-prompt.js";
 import { ORCHESTRATOR_PROMPT } from "../src/orchestrator/prompt.js";
 import { parsePlan } from "../src/orchestrator/runtime.js";
 
@@ -148,5 +148,23 @@ describe("what the wizard's planner must not inherit", () => {
 
   it("stays a smaller document than the chat's, because it has less to say", () => {
     expect(NEW_TASK_PROMPT.length).toBeLessThan(ORCHESTRATOR_PROMPT.length);
+  });
+});
+
+describe("the intake pass", () => {
+  it("names the three decisions and carries the card and output rules", () => {
+    expect(NEW_TASK_INTAKE_PROMPT).toContain("A small change you can card now");
+    expect(NEW_TASK_INTAKE_PROMPT).toContain("Questions for the person");
+    expect(NEW_TASK_INTAKE_PROMPT).toContain("Research, then draft");
+    expect(NEW_TASK_INTAKE_PROMPT).toContain(TICKET_RULES);
+    expect(NEW_TASK_INTAKE_PROMPT).toContain(OUTPUT_CONTRACT);
+    expect(NEW_TASK_INTAKE_PROMPT).toContain(PLANNING_METHOD);
+  });
+
+  it("asks for the research field, and only for this pass", () => {
+    expect(NEW_TASK_INTAKE_PROMPT).toContain("## Research field (this pass only)");
+    expect(NEW_TASK_INTAKE_PROMPT).toContain('"research"');
+    expect(NEW_TASK_INTAKE_PROMPT).toContain('"cards" is []');
+    expect(NEW_TASK_PROMPT).not.toContain("Research field");
   });
 });

@@ -4,7 +4,7 @@ import { actionDetail, finishAction, startAction } from "../run/actions.js";
 import { resolveThinkingLevel, parseThinkingLevel, type ThinkingLevel } from "../run/thinking.js";
 import type { AgentAction } from "../run/types.js";
 import { renderWorkflowBrief, type StageWorkflow } from "../run/workflow.js";
-import { NEW_TASK_PROMPT } from "./new-task-prompt.js";
+import { NEW_TASK_INTAKE_PROMPT, NEW_TASK_PROMPT } from "./new-task-prompt.js";
 import {
   MAX_CARD_CHECKS,
   MAX_CARD_CONTEXT,
@@ -22,8 +22,13 @@ import type {
   PlanningOption,
   PlanningQuestion,
   PlanMode,
+  ResearchFinding,
   TurnStatus,
 } from "./types.js";
+import { MAX_RESEARCH, normaliseResearch as normaliseResearchQuestions } from "./research.js";
+
+/** Research questions are parsed by the module that runs them. */
+export { MAX_RESEARCH, normaliseResearchQuestions };
 
 export { toolLabel } from "./pi-session.js";
 
@@ -124,6 +129,8 @@ export interface RunOptions {
   images?: AttachmentImage[];
   /** The door the person came through, when it changes what this turn is for. */
   mode?: PlanMode;
+  /** What the intake's scouts found; the draft reads it as already read. */
+  research?: ResearchFinding[];
   /** Defaults to ZELIO_HARNESS or `pi`. */
   command?: string;
   /** A harness-neutral planner session; the command is the fallback. */
@@ -189,14 +196,23 @@ export const MAX_CARDS = 7;
 export const DEFAULT_TOOL_BUDGET = 10;
 
 /**
- * The new-task door gets more room.
- *
- * A chat can read a little, ask, and read again next turn. The wizard has one
- * description and one turn, so every file that matters has to be read now:
- * three to five reads plus the tests is not looking around, it is the minimum
- * evidence a checkable card needs.
+ * The intake pass is short: a card for a small change, or the questions and
+ * research that decide the next step. Five calls is the index plus a few reads.
  */
-export const DEFAULT_NEW_TASK_TOOL_BUDGET = 30;
+export const DEFAULT_INTAKE_TOOL_BUDGET = 5;
+
+/**
+ * The draft pass with no research: the wizard reads the repo itself, so it
+ * needs the room to trace a change end to end. Twelve, down from thirty, because
+ * the scouts now do the wide reading and the draft confirms what it cites.
+ */
+export const DEFAULT_NEW_TASK_TOOL_BUDGET = 12;
+
+/**
+ * The draft pass when the intake already sent scouts: the findings are the
+ * reading, so the draft only opens what it will cite.
+ */
+export const DRAFT_WITH_RESEARCH_TOOL_BUDGET = 6;
 
 /** Extra tool calls a stopped turn may make before the process is killed. */
 const BUDGET_OVERTUN = 3;
@@ -224,17 +240,35 @@ export function resolveToolBudget(
 /**
  * The door decides the ceiling.
  *
- * An explicit budget (a CLI flag, or a test) wins for both doors. Otherwise each
+ * An explicit budget (a CLI flag, or a test) wins for every door. Otherwise each
  * door reads its own env var and falls back to its own default, so raising the
- * wizard's room does not also raise the chat's.
+ * wizard's room does not also raise the chat's. The draft door's default depends
+ * on whether scouts ran first.
  */
-export function resolvePlannerBudget(mode: PlanMode | undefined, configured?: number): number {
+export function resolvePlannerBudget(
+  mode: PlanMode | undefined,
+  configured?: number,
+  hasResearch = false,
+): number {
   if (configured !== undefined) return configured;
-  const newTask = mode === "new-task";
+  if (mode === "intake") {
+    return resolveToolBudget(
+      process.env.ZELIO_INTAKE_BUDGET,
+      "ZELIO_INTAKE_BUDGET",
+      DEFAULT_INTAKE_TOOL_BUDGET,
+    );
+  }
+  if (mode === "new-task") {
+    return resolveToolBudget(
+      process.env.ZELIO_NEW_TASK_BUDGET,
+      "ZELIO_NEW_TASK_BUDGET",
+      hasResearch ? DRAFT_WITH_RESEARCH_TOOL_BUDGET : DEFAULT_NEW_TASK_TOOL_BUDGET,
+    );
+  }
   return resolveToolBudget(
-    newTask ? process.env.ZELIO_NEW_TASK_BUDGET : process.env.ZELIO_PLANNER_BUDGET,
-    newTask ? "ZELIO_NEW_TASK_BUDGET" : "ZELIO_PLANNER_BUDGET",
-    newTask ? DEFAULT_NEW_TASK_TOOL_BUDGET : DEFAULT_TOOL_BUDGET,
+    process.env.ZELIO_PLANNER_BUDGET,
+    "ZELIO_PLANNER_BUDGET",
+    DEFAULT_TOOL_BUDGET,
   );
 }
 
@@ -276,6 +310,7 @@ export function buildPrompt(
   budget = 0,
   workflow: StageWorkflow | null = null,
   attachments: string[] = [],
+  research: ResearchFinding[] = [],
 ): string {
   // Notes are records for the panel (a handoff divider), not things either
   // person said. They are stored in the transcript but not replayed as speech.
@@ -301,6 +336,8 @@ export function buildPrompt(
   if (draft) parts.push(draft);
   const tickets = renderBoard(board);
   if (tickets) parts.push(tickets);
+  const findings = mode === "new-task" ? renderResearch(research) : "";
+  if (findings) parts.push(findings);
   const workflowBrief = workflow ? renderWorkflowBrief(workflow) : "";
   if (workflowBrief) parts.push(workflowBrief);
   const shots = renderScreenshots(attachments);
@@ -324,7 +361,41 @@ export function buildPrompt(
  * planner asking three good questions and asking the person to explain
  * themselves first.
  */
+/**
+ * The scouts' findings, as the draft reads them. Each answer is already cited,
+ * so the draft is told to treat it as read and to open a file only to confirm a
+ * line it will cite. A failed scout is said so, and the draft reads that file.
+ */
+export function renderResearch(findings: ResearchFinding[]): string {
+  if (findings.length === 0) return "";
+
+  const sections = findings.map((finding) => {
+    const answer = finding.answer.trim();
+    const error = finding.error?.trim() ?? "";
+    let body: string;
+    if (answer && error) body = `${answer}\n\n(Partial: ${error})`;
+    else if (answer) body = answer;
+    else body = `Failed: ${error || "no answer was returned"}`;
+    return `### ${finding.question.trim()}\n${body}`;
+  });
+
+  return `<research>
+While the person answered, read-only scouts read the repository. Their findings are below, with citations. Treat them as already read: open a file only to confirm a line you will cite in context or in a verify command. A failed finding means that reading did not happen, so read it yourself if the card depends on it.
+
+${sections.join("\n\n")}
+</research>`;
+}
+
 export function renderMode(mode?: PlanMode): string {
+  if (mode === "intake") {
+    return `<intake>
+The person described the work in one box and has not left it. That description is the whole context.
+
+- Decide one thing: a card now for a small change, questions only the person can answer (at most three), or up to three research questions for read-only scouts.
+- Write no cards when you ask questions or list research. The draft is written after the reading comes back, so a card here would be written twice.
+- The reply is one or two sentences about the decision you made.
+</intake>`;
+  }
   if (mode !== "new-task") return "";
 
   return `<new-task>
@@ -826,8 +897,16 @@ export async function summarizeConversation(options: SummaryOptions): Promise<st
   return summary;
 }
 
+/** Each door has its own doctrine; the chat's is the default. */
+function promptFor(mode: PlanMode | undefined): string {
+  if (mode === "intake") return NEW_TASK_INTAKE_PROMPT;
+  if (mode === "new-task") return NEW_TASK_PROMPT;
+  return ORCHESTRATOR_PROMPT;
+}
+
 export async function runOrchestrator(options: RunOptions): Promise<Plan> {
-  const budget = resolvePlannerBudget(options.mode, options.budget);
+  const research = options.research ?? [];
+  const budget = resolvePlannerBudget(options.mode, options.budget, research.length > 0);
 
   const text = await runHarness({
     repoRoot: options.repoRoot,
@@ -841,7 +920,7 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
     // The door decides who you are. A description in the dialog is a different
     // job from a conversation in the panel, and a mode flag on one prompt could
     // not grow one without dragging the other along.
-    systemPrompt: options.mode === "new-task" ? NEW_TASK_PROMPT : ORCHESTRATOR_PROMPT,
+    systemPrompt: promptFor(options.mode),
     prompt: buildPrompt(
       options.messages,
       options.brief ?? "",
@@ -852,6 +931,7 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
       budget,
       options.workflow ?? null,
       absoluteAttachments(options.repoRoot, options.attachments ?? []),
+      research,
     ),
     images: options.images,
     budget,
@@ -948,10 +1028,14 @@ function braceSlice(text: string): string | null {
 function readPlanBody(candidate: string): Plan | null {
   const body = asObject(candidate) ?? asObject(stripTrailingCommas(candidate));
   if (!body) return null;
+  const research = normaliseResearchQuestions(body.research);
   return {
     reply: typeof body.reply === "string" ? body.reply : "",
     questions: normaliseQuestions(body.questions),
     cards: Array.isArray(body.cards) ? body.cards.map(normaliseCard) : [],
+    // Absent when empty, so a plan with no research compares equal to one
+    // written before the field existed.
+    ...(research.length > 0 ? { research } : {}),
   };
 }
 

@@ -4,8 +4,10 @@ import { describe, expect, it, vi } from "vitest";
 import { ZelioDb } from "../src/db/db.js";
 import {
   buildPrompt,
+  DEFAULT_INTAKE_TOOL_BUDGET,
   DEFAULT_NEW_TASK_TOOL_BUDGET,
   DEFAULT_TOOL_BUDGET,
+  DRAFT_WITH_RESEARCH_TOOL_BUDGET,
   hasPlanBlock,
   renderBudget,
   resolvePlannerBudget,
@@ -151,5 +153,32 @@ describe("the planner's tool budget", () => {
     expect(turn.ok).toBe(true);
     expect(turn.capped).toBe("hard");
     expect(turn.tool_calls).toBeLessThan(2 + 4 + 2);
+  });
+});
+
+describe("the intake and research budgets", () => {
+  it("gives the intake pass five calls, and the draft twelve or six with research", () => {
+    expect(DEFAULT_INTAKE_TOOL_BUDGET).toBe(5);
+    expect(DEFAULT_NEW_TASK_TOOL_BUDGET).toBe(12);
+    expect(DRAFT_WITH_RESEARCH_TOOL_BUDGET).toBe(6);
+
+    expect(resolvePlannerBudget("intake")).toBe(5);
+    expect(resolvePlannerBudget("new-task")).toBe(12);
+    expect(resolvePlannerBudget("new-task", undefined, true)).toBe(6);
+    expect(resolvePlannerBudget("intake", 3, true)).toBe(3);
+    expect(resolvePlannerBudget("new-task", undefined, false)).toBe(12);
+  });
+
+  it("reads the env overrides per door, and an explicit budget still wins", () => {
+    vi.stubEnv("ZELIO_INTAKE_BUDGET", "7");
+    vi.stubEnv("ZELIO_NEW_TASK_BUDGET", "9");
+    try {
+      expect(resolvePlannerBudget("intake")).toBe(7);
+      expect(resolvePlannerBudget("new-task", undefined, true)).toBe(9);
+      expect(resolvePlannerBudget(undefined)).toBe(DEFAULT_TOOL_BUDGET);
+      expect(resolvePlannerBudget("intake", 2)).toBe(2);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

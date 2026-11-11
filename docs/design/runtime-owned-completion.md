@@ -66,7 +66,27 @@ turns the lead off.
 The new-task dialog and the ticket drawer show the verify commands; the dialog
 edits them as one `label | command` line each.
 
-## Next steps (not in this branch)
+## Step 3: the new-task planner in three passes
 
-- Planner pipeline: questions first, background scout, context pack.
-- Codemap and replay evals over past tickets.
+One planner turn used to do everything in sequence (reading, questions, the
+card) with up to thirty tool calls at four to five seconds each; on Nov 10 a
+draft took 85–170s. The dialog now runs:
+
+1. **Intake** (`mode: "intake"`, five tool calls): asks the person its questions,
+   writes the card at once for a small change, or names up to three research
+   questions.
+2. **Research**: read-only scouts on the developer model answer those questions
+   in parallel (`src/orchestrator/research.ts`), while the person answers.
+3. **Draft** (`mode: "new-task"`, six tool calls with findings, twelve without):
+   writes the cards from the cited findings instead of touring the repo again.
+
+With no questions, the intent request runs all three passes itself; the web
+dialog is unchanged. Every pass is a planner_turns row (`intake`, `research`,
+`new-task`), so the gain is measurable. `ZELIO_RESEARCH=off` skips research.
+
+## Next steps
+
+- Codemap: per-module summaries and a file-to-test map updated on merge, so
+  intake can card more changes without reading.
+- Replay evals over past tickets: time to first question, time to card,
+  tickets reaching Review without a person, lead consults per ticket.

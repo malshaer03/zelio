@@ -1,0 +1,186 @@
+/**
+ * The research step between intake and draft: each question the intake named
+ * gets its own read-only scout, and the scouts run side by side while the
+ * person answers the planner's questions.
+ *
+ * Every scout uses the same read-only contract as the repo scout in explore.ts
+ * (read, grep, find, ls; no writes, no shell). A scout that fails, times out or
+ * is cancelled still yields a finding, so one bad question never hides the rest.
+ */
+import type { AgentRun, AgentRuntime } from "../run/types.js";
+import { SCOUT_MAX_ANSWER_CHARS, SCOUT_PROMPT } from "./explore.js";
+import type { ResearchFinding, ResearchQuestion } from "./types.js";
+
+export const MAX_RESEARCH = 3;
+export const RESEARCH_TIMEOUT_MS = 90_000;
+export const RESEARCH_TOOLS = ["read", "grep", "find", "ls"] as const;
+
+const MAX_QUESTION_CHARS = 300;
+const MAX_PATHS = 6;
+
+/** Keeps only well-formed questions, in order, and caps them at MAX_RESEARCH. */
+export function normaliseResearch(value: unknown): ResearchQuestion[] {
+  if (!Array.isArray(value)) return [];
+  const questions: ResearchQuestion[] = [];
+  for (const item of value) {
+    if (questions.length >= MAX_RESEARCH) break;
+    if (!item || typeof item !== "object") continue;
+    const record = item as { question?: unknown; paths?: unknown };
+    const question = typeof record.question === "string" ? record.question.trim() : "";
+    if (question.length === 0 || question.length > MAX_QUESTION_CHARS) continue;
+    const paths = Array.isArray(record.paths)
+      ? record.paths
+          .filter((path): path is string => typeof path === "string")
+          .map((path) => path.trim())
+          .filter((path) => path.length > 0)
+          .slice(0, MAX_PATHS)
+      : [];
+    questions.push({ question, paths });
+  }
+  return questions;
+}
+
+export function researchPrompt(question: ResearchQuestion): string {
+  const paths = question.paths.filter((path) => path.trim().length > 0);
+  return [
+    "Question:",
+    question.question,
+    ...(paths.length > 0 ? ["", "Start here:", ...paths.map((path) => `- ${path}`)] : []),
+    "",
+    "Answer with findings and cited paths. No card, no code, no plan.",
+  ].join("\n");
+}
+
+export interface ResearchOptions {
+  runtime: AgentRuntime;
+  cwd: string;
+  command?: string;
+  model?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  onFinding?: (finding: ResearchFinding, done: number, total: number) => void;
+}
+
+type Outcome = { kind: "ended"; error: string | null } | { kind: "timeout" | "cancelled" };
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function clip(answer: string): string {
+  return answer.length > SCOUT_MAX_ANSWER_CHARS ? answer.slice(0, SCOUT_MAX_ANSWER_CHARS) : answer;
+}
+
+function stopRun(run: AgentRun): void {
+  try {
+    run.abort();
+  } catch {
+    // A run that is already gone has nothing left to stop.
+  }
+}
+
+/** One question, one scout. Never rejects. */
+async function scout(
+  question: ResearchQuestion,
+  options: Required<Pick<ResearchOptions, "runtime" | "cwd" | "timeoutMs">> &
+    Pick<ResearchOptions, "command" | "model" | "signal">,
+): Promise<ResearchFinding> {
+  const started = Date.now();
+  const finding = (answer: string, error: string | null): ResearchFinding => ({
+    question: question.question,
+    answer,
+    error,
+    durationMs: Date.now() - started,
+  });
+
+  if (options.signal?.aborted) return finding("", "cancelled");
+
+  let run: AgentRun;
+  try {
+    run = options.runtime.spawn(options.cwd, researchPrompt(question), {
+      readOnly: true,
+      tools: RESEARCH_TOOLS,
+      systemPrompt: SCOUT_PROMPT,
+      thinking: "low",
+      ...(options.command ? { command: options.command } : {}),
+      ...(options.model ? { model: options.model } : {}),
+    });
+  } catch (error) {
+    return finding("", messageOf(error));
+  }
+
+  let text = "";
+  const reading: Promise<Outcome> = (async (): Promise<Outcome> => {
+    try {
+      for await (const event of run.events) {
+        if (event.type === "text") text += event.text;
+        if (event.type === "exit") break;
+      }
+      return { kind: "ended", error: null };
+    } catch (error) {
+      return { kind: "ended", error: messageOf(error) };
+    }
+  })();
+
+  let resolveStop: (outcome: Outcome) => void = () => {};
+  const stopped = new Promise<Outcome>((resolve) => {
+    resolveStop = resolve;
+  });
+  const timer = setTimeout(() => resolveStop({ kind: "timeout" }), options.timeoutMs);
+  const onAbort = () => resolveStop({ kind: "cancelled" });
+  options.signal?.addEventListener("abort", onAbort, { once: true });
+
+  try {
+    const outcome = await Promise.race([reading, stopped]);
+    if (outcome.kind === "ended") {
+      if (outcome.error !== null) return finding("", outcome.error);
+      const answer = text.trim();
+      return answer ? finding(clip(answer), null) : finding("", "the scout returned nothing");
+    }
+
+    stopRun(run);
+    if (outcome.kind === "cancelled") return finding("", "cancelled");
+
+    const seconds = Number((options.timeoutMs / 1000).toFixed(3));
+    const partial = clip(text.trim());
+    return partial
+      ? finding(partial, `timed out after ${seconds}s; answer is partial`)
+      : finding("", `timed out after ${seconds}s`);
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+/**
+ * Runs every question concurrently, in its own read-only scout. Results keep
+ * the input order; onFinding fires as each one finishes. Never rejects.
+ */
+export async function runResearch(
+  questions: ResearchQuestion[],
+  options: ResearchOptions,
+): Promise<ResearchFinding[]> {
+  const items = normaliseResearch(questions);
+  const total = items.length;
+  let done = 0;
+
+  return Promise.all(
+    items.map(async (question) => {
+      const finding = await scout(question, {
+        runtime: options.runtime,
+        cwd: options.cwd,
+        command: options.command?.trim() || undefined,
+        model: options.model?.trim() || undefined,
+        timeoutMs: options.timeoutMs ?? RESEARCH_TIMEOUT_MS,
+        signal: options.signal,
+      });
+      done += 1;
+      try {
+        options.onFinding?.(finding, done, total);
+      } catch {
+        // A listener must not sink the other scouts.
+      }
+      return finding;
+    }),
+  );
+}

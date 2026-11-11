@@ -111,9 +111,9 @@ describe("one line into the planner", () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as { conversation: Turn };
     expect(body.conversation.plan?.cards).toHaveLength(1);
-    // One turn, and it is the new-task turn: the planner is told the person
-    // described the work rather than arriving mid-conversation.
-    expect(modes).toEqual(["new-task"]);
+    // One turn: the intake, which drafted the card itself. The description is
+    // the intake's door; the draft pass only runs when the intake asks for reading.
+    expect(modes).toEqual(["intake"]);
     expect(body.conversation.messages[0]).toEqual({
       role: "user",
       content: "(new task) digests should be weekly",
@@ -269,7 +269,7 @@ describe("one line into the planner", () => {
     });
 
     expect(answer.status).toBe(200);
-    expect(modes).toEqual(["new-task", "new-task"]);
+    expect(modes).toEqual(["intake", "new-task"]);
   });
 
   it("refuses a description with nothing in it", async () => {

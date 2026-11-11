@@ -103,6 +103,7 @@ describe("board settings", () => {
       thinking: "low",
     });
     expect(response.status).toBe(200);
-    expect(seen).toEqual(["low"]);
+    // The intake asks nothing here, so the draft runs too; both get the turn's level.
+    expect(seen).toEqual(["low", "low"]);
   });
 });

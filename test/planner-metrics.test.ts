@@ -57,7 +57,10 @@ describe("measuring a turn from the process", () => {
     expect(recorded).toBeDefined();
     // The wizard's door, on its own session.
     expect(recorded!.kind).toBe("task");
+    // The fake intake asks nothing and drafts nothing, so the draft pass runs in
+    // the same request and its row is the newest; the intake's row is older.
     expect(recorded!.mode).toBe("new-task");
+    expect(db.listPlannerTurns(5).map((row) => row.mode)).toContain("intake");
     expect(recorded!.ok).toBe(true);
     // Everything here came from the subprocess, not from an assumption.
     expect(recorded!.tool_calls).toBe(2);

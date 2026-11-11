@@ -64,8 +64,32 @@ export interface PlanningQuestion {
   evidence?: string;
 }
 
-/** Which door the person came through. Only capture differs; the rules do not. */
-export type PlanMode = "new-task";
+/**
+ * Which door the person came through, and for the new-task dialog which step.
+ * `intake` is the dialog's first, short pass: questions, a card for a small
+ * change, or the reading the draft will need. `new-task` drafts the card.
+ */
+export type PlanMode = "new-task" | "intake";
+
+/**
+ * One thing the intake wants read before the draft: a question a read-only
+ * scout answers with cited paths while the person answers the questions.
+ */
+export interface ResearchQuestion {
+  question: string;
+  /** Files or directories to start from; a hint, not a fence. */
+  paths: string[];
+}
+
+/** What one scout found, or why it found nothing. */
+export interface ResearchFinding {
+  question: string;
+  /** The scout's cited answer; empty when it failed. */
+  answer: string;
+  /** Why the scout produced nothing (timeout, spawn failure); null on success. */
+  error: string | null;
+  durationMs: number;
+}
 
 /** One answer from the panel: an option the person clicked, or typed words. */
 export interface PlanAnswer {
@@ -78,6 +102,8 @@ export interface Plan {
   reply: string;
   questions: PlanningQuestion[];
   cards: DraftCard[];
+  /** Intake only: what to read before drafting. Absent or empty otherwise. */
+  research?: ResearchQuestion[];
 }
 
 /**

@@ -25,7 +25,7 @@ export const SCOUT_TIMEOUT_MS = 90_000;
 /** More than this is a document, not an answer to one question. */
 export const SCOUT_MAX_ANSWER_CHARS = 8_000;
 
-const SCOUT_PROMPT = `You are a read-only repository scout for Zelio's planner. You answer one question about this repo with evidence, then stop.
+export const SCOUT_PROMPT = `You are a read-only repository scout for Zelio's planner. You answer one question about this repo with evidence, then stop.
 
 Rules:
 - Read the repo. You cannot write, run a shell, or change anything.
