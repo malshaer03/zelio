@@ -61,38 +61,40 @@ const type = (text: string) => {
   });
 };
 
+const dialog = (over: Partial<Parameters<typeof NewTaskDialog>[0]>) =>
+  createElement(NewTaskDialog, {
+    busy: false,
+    status: null,
+    indexing: false,
+    onStart: async () => new Promise<never>(() => undefined),
+    onAnswer: async () => new Promise<never>(() => undefined),
+    onConfirm: async () => undefined,
+    onQuick: () => undefined,
+    onDiscard: async () => undefined,
+    onUpload: async () => "",
+    onClose: () => undefined,
+    dictation,
+    ...over,
+  });
+const autoButton = () =>
+  [...container.querySelectorAll("button")].find(
+    (item) => item.textContent === "Auto",
+  ) as HTMLButtonElement;
+
 describe("Auto task mode", () => {
-  it("is disabled without a description and confirms the planner draft as quick", async () => {
+  it("is disabled without a description and closes before the board has answered", () => {
     const onConfirm = vi.fn(async () => undefined);
     const onStart = vi.fn(async () => new Promise<never>(() => undefined));
     const onAnswer = vi.fn(async () => new Promise<never>(() => undefined));
-    const onQuick = vi.fn(async () => undefined);
+    // The board never answers: a close that waited on it would never happen.
+    const onQuick = vi.fn(() => new Promise<never>(() => undefined) as unknown as void);
     const onClose = vi.fn();
-    mount(
-      createElement(NewTaskDialog, {
-        busy: false,
-        status: null,
-        indexing: false,
-        onStart,
-        onAnswer,
-        onConfirm,
-        onQuick,
-        onDiscard: async () => undefined,
-        onUpload: async () => "",
-        onClose,
-        dictation,
-      }),
-    );
-    const button = container.querySelector<HTMLButtonElement>("button:not([aria-label])");
-    const auto = [...container.querySelectorAll("button")].find(
-      (item) => item.textContent === "Auto",
-    ) as HTMLButtonElement;
-    expect(auto.disabled).toBe(true);
+    mount(dialog({ onStart, onAnswer, onConfirm, onQuick, onClose }));
+    expect(autoButton().disabled).toBe(true);
     type("Ship the widget");
-    expect(auto.disabled).toBe(false);
-    await act(async () => {
-      auto.click();
-    });
+    expect(autoButton().disabled).toBe(false);
+    // No await: the close is part of the click, not of anything it started.
+    act(() => autoButton().click());
     expect(onQuick).toHaveBeenCalledWith(
       expect.objectContaining({
         title: "Ship the widget",
@@ -102,11 +104,28 @@ describe("Auto task mode", () => {
       }),
       [],
     );
+    expect(onClose).toHaveBeenCalledOnce();
     expect(onStart).not.toHaveBeenCalled();
     expect(onAnswer).not.toHaveBeenCalled();
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("closes without uploading an attached screenshot first", () => {
+    const onUpload = vi.fn(async () => new Promise<string>(() => undefined));
+    const onQuick = vi.fn();
+    const onClose = vi.fn();
+    mount(dialog({ onUpload, onQuick, onClose }));
+    const picker = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const file = new File(["png"], "shot.png", { type: "image/png" });
+    Object.defineProperty(picker, "files", { value: [file], configurable: true });
+    act(() => {
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    type("First line\nsecond line");
+    act(() => autoButton().click());
+    expect(onUpload).not.toHaveBeenCalled();
+    expect(onQuick).toHaveBeenCalledWith(expect.objectContaining({ title: "First line" }), [file]);
     expect(onClose).toHaveBeenCalledOnce();
-    expect(button).toBeTruthy();
   });
 
   it("shows the prepare status sticker on Todo quick tickets", () => {

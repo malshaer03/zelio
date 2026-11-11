@@ -110,6 +110,31 @@ describe("quick tickets", () => {
     expect((await tickets(app, token)).find((item) => item.id === ticket.id)?.state).toBe("queued");
   });
 
+  it("answers create and confirm at once while the prepare pass is still running", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      maxRunning: 0,
+      prepare: () => new Promise<never>(() => undefined),
+    });
+
+    const started = Date.now();
+    const created = await post(app, token, "/api/tickets", {
+      title: "Slow planner",
+      goal: "Slow planner",
+      quick: true,
+    });
+    const ticket = ((await created.json()) as { ticket: Ticket }).ticket;
+    const response = await post(app, token, `/api/tickets/${ticket.id}/confirm`, { quick: true });
+
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { ticket: Ticket }).ticket.state).toBe("todo");
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
   it("uses the planner's prepare turn to fill the gaps", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
