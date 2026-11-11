@@ -12,6 +12,7 @@ import {
   DRAFT_WITH_RESEARCH_TOOL_BUDGET,
   hasPlanBlock,
   renderBudget,
+  researchComplete,
   resolvePlannerBudget,
   resolveToolBudget,
   runOrchestrator,
@@ -160,16 +161,33 @@ describe("the planner's tool budget", () => {
 });
 
 describe("the intake and research budgets", () => {
-  it("gives the intake pass no calls, and the draft twelve or two with research", () => {
+  it("gives the intake pass no calls, and the draft twelve or six with research", () => {
     expect(DEFAULT_INTAKE_TOOL_BUDGET).toBe(0);
     expect(DEFAULT_NEW_TASK_TOOL_BUDGET).toBe(12);
-    expect(DRAFT_WITH_RESEARCH_TOOL_BUDGET).toBe(2);
+    expect(DRAFT_WITH_RESEARCH_TOOL_BUDGET).toBe(6);
 
     expect(resolvePlannerBudget("intake")).toBe(0);
     expect(resolvePlannerBudget("new-task")).toBe(12);
-    expect(resolvePlannerBudget("new-task", undefined, true)).toBe(2);
+    expect(resolvePlannerBudget("new-task", undefined, true)).toBe(6);
     expect(resolvePlannerBudget("intake", 3, true)).toBe(0);
     expect(resolvePlannerBudget("new-task", undefined, false)).toBe(12);
+  });
+
+  it("keeps the short draft budget only when every scout answered", () => {
+    const answered = { question: "q", answer: "src/a.ts:1", error: null, durationMs: 1 };
+    expect(researchComplete([answered, answered])).toBe(true);
+    expect(researchComplete([])).toBe(false);
+    // One failed or timed-out scout leaves a hole the draft has to read for itself.
+    expect(researchComplete([answered, { ...answered, answer: "", error: "spawn failed" }])).toBe(
+      false,
+    );
+    expect(
+      researchComplete([
+        answered,
+        { ...answered, error: "timed out after 90s; answer is partial" },
+      ]),
+    ).toBe(false);
+    expect(researchComplete([answered, { ...answered, answer: "  " }])).toBe(false);
   });
 
   it("steers the intake with its own message, and the draft with the shared one", async () => {
