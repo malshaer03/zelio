@@ -284,14 +284,21 @@ export function renderWorkflowSection(
  * itself.
  */
 export function renderRepoInstructionsSection(instructions: RepoInstructions): string {
-  if (!instructions.text) return "";
-  const names = instructions.files.join(" and ");
+  const loaded = instructions.loadedByHarness ?? [];
+  if (!instructions.text && loaded.length === 0) return "";
+  const names = [...loaded, ...instructions.files].join(" and ");
+  const precedence = `Treat it as the person's first word on how work is done here: which commands prove a change, how commits are written, which files to leave alone. Where it disagrees with the In Progress workflow below, follow the repository file. Where it disagrees with the board rules at the end, the board rules win.`;
+  // A file the harness already put in the session is named, not pasted: the
+  // precedence still has to be said, the text does not have to be sent twice.
+  const where =
+    loaded.length > 0
+      ? `${names} ships with the repository. ${loaded.join(" and ")} is already in this session, loaded by the harness from the worktree. ${precedence}`
+      : `${names} ships with the repository. ${precedence}`;
   return [
     "## How this repository says to work",
     "",
-    `${names} ships with the repository. Treat it as the person's first word on how work is done here: which commands prove a change, how commits are written, which files to leave alone. Where it disagrees with the In Progress workflow below, follow the repository file. Where it disagrees with the board rules at the end, the board rules win.`,
-    "",
-    instructions.text,
+    where,
+    ...(instructions.text ? ["", instructions.text] : []),
   ].join("\n");
 }
 

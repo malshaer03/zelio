@@ -42,6 +42,7 @@ import {
   EMPTY_TURN_STATS,
   INTAKE_THINKING_CAP,
   assignIds,
+  cardVerify,
   fallbackHandoff,
   normaliseCard,
   normaliseQuestions,
@@ -2555,7 +2556,16 @@ export function createApp({
         // A card for a board the person did not include would run where nobody
         // agreed to it. It is dropped, and the reply says so.
         const strays = next.cards.filter((card) => card.board && !included.includes(card.board));
-        const kept = next.cards.filter((card) => !card.board || included.includes(card.board));
+        // The workflow's checks run after every turn on this board; a card that
+        // repeats them reports each one twice. A linked board has its own workflow.
+        const workflowCommands = (db.getStageWorkflow("in_progress")?.checks ?? []).map(
+          (check) => check.command,
+        );
+        const kept = next.cards
+          .filter((card) => !card.board || included.includes(card.board))
+          .map((card) =>
+            card.board ? card : { ...card, verify: cardVerify(card.verify, workflowCommands) },
+          );
         const cards = answered.decided.length > 0 ? applyDecided(kept, answered.decided) : kept;
         const reply =
           strays.length > 0

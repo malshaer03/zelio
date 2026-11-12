@@ -1,13 +1,43 @@
 import { CodexClient, type CodexNotification } from "./codex-client.js";
-import { CODING_AGENT_PROMPT } from "./prompt.js";
+import { CODING_AGENT_PROMPT, TOOL_READING_RULE } from "./prompt.js";
 import type { ThinkingLevel } from "./thinking.js";
 import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "./types.js";
 
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 const KILL_GRACE_MS = 2_000;
 
+/**
+ * Codex has a shell and apply_patch, not Pi's read/grep tools. Told to avoid
+ * `cat`, `sed` and shell grep with nothing in their place, it reads files
+ * through `python3 -c 'Path(...).read_text()'` one-liners instead: slower,
+ * unbounded, and unreadable in the run's trace. This is its reading rule.
+ */
+export const CODEX_READING_RULE =
+  "Read a file with `sed -n 'START,ENDp' <path>` (or `nl -ba <path> | sed -n 'START,ENDp'` for line numbers), in bounded ranges; search with `rg -n <pattern> <paths>`; list files with `rg --files`; edit with apply_patch. Never read files through python, node or a whole-file `cat`.";
+
 const CODEX_TOOLS_NOTE = `## Codex tools
-Use the tools available in this Codex session. When a named read, search, or edit tool is not available, use the shell or Codex's patch tool instead. References to Pi-specific tools or batching apply only when those tools are available; they do not prevent you from inspecting, editing, verifying, and reporting this ticket.`;
+This session has a shell and apply_patch, not separate read, search or edit tools. References to Pi-specific tools or batching apply only when those tools are available; they do not prevent you from inspecting, editing, verifying, and reporting this ticket.`;
+
+/**
+ * The developer instructions Codex receives: the board's prompt with the Pi
+ * reading rule swapped for Codex's, then the Codex tools note. A stored prompt
+ * from an earlier run carries the old sentence too, so the swap happens here,
+ * at spawn. A prompt without that sentence (a scout's, a custom job's) gets the
+ * rule in the note instead, so every Codex run is told how to read.
+ */
+export function codexInstructions(systemPrompt: string): string {
+  if (systemPrompt.includes(TOOL_READING_RULE)) {
+    return `${systemPrompt.replaceAll(TOOL_READING_RULE, CODEX_READING_RULE)}\n\n${CODEX_TOOLS_NOTE}`;
+  }
+  return `${systemPrompt}\n\n${CODEX_TOOLS_NOTE} ${CODEX_READING_RULE}`;
+}
+
+/**
+ * Codex adds the working directory's AGENTS.md to every thread on its own, as a
+ * message of its own. A board that also pastes it into the developer
+ * instructions sends the same file twice on every request.
+ */
+export const CODEX_INSTRUCTION_FILES = ["AGENTS.md"] as const;
 
 interface CodexRuntimeOptions {
   command?: string;
@@ -34,6 +64,52 @@ interface TokenBreakdown {
   cachedInputTokens?: number;
   cacheWriteInputTokens?: number;
   outputTokens?: number;
+}
+
+/** Where this run's token count starts, and a fallback sum when no total is sent. */
+interface TokenLedger {
+  base: { input: number; output: number } | null;
+  summed: { input: number; output: number };
+}
+
+/**
+ * This run's tokens, from Codex's thread usage. `total` is the whole thread's,
+ * so a resumed thread already carries earlier runs: the run's share is the
+ * total now minus the total before its first request. `cachedInputTokens` and
+ * `cacheWriteInputTokens` are parts of `inputTokens` (Codex's `totalTokens` is
+ * input plus output), so they are not added again. Without a total, each
+ * update's `last` is one request and they are summed.
+ */
+export function runUsage(
+  ledger: TokenLedger,
+  total: TokenBreakdown | undefined,
+  last: TokenBreakdown | undefined,
+): { input: number; output: number } | null {
+  const of = (tokens: TokenBreakdown | undefined) => ({
+    input: tokens?.inputTokens ?? 0,
+    output: tokens?.outputTokens ?? 0,
+  });
+  if (total) {
+    const now = of(total);
+    if (!ledger.base) {
+      const first = of(last);
+      ledger.base = {
+        input: Math.max(0, now.input - first.input),
+        output: Math.max(0, now.output - first.output),
+      };
+    }
+    return {
+      input: Math.max(0, now.input - ledger.base.input),
+      output: Math.max(0, now.output - ledger.base.output),
+    };
+  }
+  if (!last) return null;
+  const one = of(last);
+  ledger.summed = {
+    input: ledger.summed.input + one.input,
+    output: ledger.summed.output + one.output,
+  };
+  return { ...ledger.summed };
 }
 
 const clip = (value: string, max: number): string => {
@@ -149,6 +225,10 @@ export class CodexRuntime implements AgentRuntime {
     return true;
   }
 
+  instructionFilesFromHarness(): readonly string[] {
+    return CODEX_INSTRUCTION_FILES;
+  }
+
   spawn(cwd: string, prompt: string, options: AgentSpawnOptions = {}): AgentRun {
     const queue = new EventQueue();
     const client = new CodexClient(
@@ -164,6 +244,7 @@ export class CodexRuntime implements AgentRuntime {
     let usage: { input: number; output: number } | null = null;
     let killTimer: NodeJS.Timeout | undefined;
     const textDeltas = new Set<string>();
+    const tokens: TokenLedger = { base: null, summed: { input: 0, output: 0 } };
 
     const finish = (event: AgentEvent): void => {
       if (finished) return;
@@ -200,7 +281,7 @@ export class CodexRuntime implements AgentRuntime {
     const run = async (): Promise<void> => {
       try {
         await client.initialize();
-        const instructions = `${options.systemPrompt ?? CODING_AGENT_PROMPT}\n\n${CODEX_TOOLS_NOTE}`;
+        const instructions = codexInstructions(options.systemPrompt ?? CODING_AGENT_PROMPT);
         const sandbox = options.readOnly ? "read-only" : "danger-full-access";
         const thread = (
           threadId
@@ -290,6 +371,7 @@ export class CodexRuntime implements AgentRuntime {
             setUsage: (next) => {
               usage = next;
             },
+            tokens,
             finish,
             stopProcess,
           });
@@ -340,6 +422,7 @@ export class CodexRuntime implements AgentRuntime {
       queue: EventQueue;
       textDeltas: Set<string>;
       setUsage: (usage: { input: number; output: number } | null) => void;
+      tokens: TokenLedger;
       finish: (event: AgentEvent) => void;
       stopProcess: () => void;
     },
@@ -415,18 +498,10 @@ export class CodexRuntime implements AgentRuntime {
 
     if (notification.method === "thread/tokenUsage/updated") {
       const params = notification.params as {
-        tokenUsage?: { last?: TokenBreakdown };
+        tokenUsage?: { last?: TokenBreakdown; total?: TokenBreakdown };
       };
-      const last = params.tokenUsage?.last;
-      if (last) {
-        context.setUsage({
-          input:
-            (last.inputTokens ?? 0) +
-            (last.cachedInputTokens ?? 0) +
-            (last.cacheWriteInputTokens ?? 0),
-          output: last.outputTokens ?? 0,
-        });
-      }
+      const usage = runUsage(context.tokens, params.tokenUsage?.total, params.tokenUsage?.last);
+      if (usage) context.setUsage(usage);
       return;
     }
   }

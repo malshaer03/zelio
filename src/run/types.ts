@@ -75,6 +75,12 @@ export interface AgentSpawnOptions {
 export interface AgentRuntime {
   /** True when the harness creates the session id and reports it later. */
   sessionIdFromHarness?(command?: string): boolean;
+  /**
+   * Repository instruction files the harness reads into the session itself.
+   * The board leaves them out of its own prompt so the run does not read the
+   * same file twice; it still says where they stand against the board rules.
+   */
+  instructionFilesFromHarness?(command?: string): readonly string[];
   spawn(cwd: string, prompt: string, options?: AgentSpawnOptions): AgentRun;
 }
 
