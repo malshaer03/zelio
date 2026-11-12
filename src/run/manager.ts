@@ -71,7 +71,22 @@ import {
 } from "./finish.js";
 import type { LeadConsultant, LeadDecision, LeadInput, LeadTrigger } from "./lead.js";
 import { MAX_AUTO_REVIEWS, type ReviewConsultant } from "./auto-review.js";
-import { redCheck } from "./red-check.js";
+import { isTestPath, redCheck, ticketChanges } from "./red-check.js";
+import {
+  MAX_TEST_REVIEWS,
+  TEST_REVIEW_CHANGES_PROMPT,
+  TEST_REVIEW_HEADING,
+  TESTS_FIRST_PROMPT,
+  TESTS_MISSING_PROMPT,
+  TESTS_PASS_ALREADY_PROMPT,
+  approvalComment,
+  approvedTests,
+  implementPrompt,
+  testsChangedPrompt,
+  testsDiff,
+  testsOnlyPrompt,
+  weakenedTests,
+} from "./tests-first.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -211,6 +226,13 @@ interface ActiveRun {
   startTree: string | null;
   /** Set once the run was sent back for ending without changing anything. */
   idleSentBack: boolean;
+  /**
+   * Where a tests-first run is: writing only the tests, or implementing against
+   * tests the board approved. Null for a run that is not tests first.
+   */
+  testsPhase: "tests" | "implement" | null;
+  /** The approved tests this run must not weaken, while it implements. */
+  approved: { sha: string; files: string[] } | null;
   /** Set when the run ends with the lead to consult instead of a block or an escalation. */
   leadRequest?: { trigger: LeadTrigger; reason: string; failure: string };
   /** True while the board's completion gate is running for this run. */
@@ -413,6 +435,11 @@ export class RunManager {
      * Off, the board trusts the checks as written.
      */
     private readonly redCheckEnabled = false,
+    /**
+     * A verified ticket's first runs write only the tests, which must fail and
+     * pass a test review before the developer implements against them.
+     */
+    private readonly testsFirstEnabled = false,
   ) {
     this.retry = { ...DEFAULT_RETRY, ...retry };
   }
@@ -757,6 +784,25 @@ export class RunManager {
       ...(snapshot ? { workflow: workflowSummary(stage, workflow) } : {}),
     };
 
+    // Tests first applies to the ticket's own brief, not to a person's send-back:
+    // a follow-up may change what the tests should say. The phase is read back
+    // from the board's approval comment, so a restart or a retry picks it up.
+    const approved =
+      this.testsFirstEnabled &&
+      resolvedJob.profile === "developer" &&
+      resolvedJob.source === "ticket" &&
+      !resolvedJob.outsideStage &&
+      ticket.verify.length > 0
+        ? { tests: approvedTests(this.db.listComments(ticket.id)) }
+        : null;
+    const testsPhase = !approved ? null : approved.tests ? "implement" : "tests";
+    const phaseBrief =
+      resolvedJob.sessionId || !testsPhase
+        ? ""
+        : testsPhase === "tests"
+          ? TESTS_FIRST_PROMPT
+          : implementPrompt(approved!.tests!.sha, approved!.tests!.files);
+
     // Read before the harness starts, so no edit of the run can land in it.
     const startTree =
       resolvedJob.profile === "developer" && resolvedJob.expectsChange
@@ -781,7 +827,7 @@ export class RunManager {
         resolvedJob.profile === "developer" &&
         resolvedJob.source === "ticket" &&
         !resolvedJob.sessionId
-          ? `${resolvedJob.prompt}\n\n${buildDeveloperContextPack(worktree.path, ticket)}`
+          ? `${resolvedJob.prompt}\n\n${buildDeveloperContextPack(worktree.path, ticket)}${phaseBrief ? `\n\n${phaseBrief}` : ""}`
           : resolvedJob.prompt;
       run = this.runtime.spawn(worktree.path, prompt, {
         env,
@@ -845,6 +891,8 @@ export class RunManager {
       redSentBack: false,
       startTree,
       idleSentBack: false,
+      testsPhase,
+      approved: testsPhase === "implement" ? (approved?.tests ?? null) : null,
       gating: false,
       gateAbort: new AbortController(),
       worktreePath: worktree.path,
@@ -951,6 +999,9 @@ export class RunManager {
     const cwd = active.worktreePath;
     const max = MAX_VERIFY_ROUNDS;
 
+    if (active.testsPhase === "tests")
+      return this.testsGate(ticketId, runId, active, ticket, final);
+
     const changed = await hasTicketChanges(cwd);
     if (!this.isLive(ticketId, active)) return { kind: "skip" };
     if (!changed) {
@@ -990,6 +1041,29 @@ export class RunManager {
           detail: "",
         },
       });
+    }
+
+    // Implementing against approved tests: they may grow, never lose a line.
+    if (active.testsPhase === "implement" && active.approved) {
+      const weakened = await weakenedTests(cwd, active.approved.sha, active.approved.files);
+      if (!this.isLive(ticketId, active)) return { kind: "skip" };
+      if (weakened.length > 0) {
+        const fingerprint = await worktreeFingerprint(cwd);
+        if (!this.isLive(ticketId, active)) return { kind: "skip" };
+        return this.failRound(ticketId, runId, active, final, {
+          prompt: testsChangedPrompt(weakened),
+          summary: "the approved tests were changed",
+          check: "approved tests kept",
+          fingerprint,
+          blocked: {
+            summary: `The approved tests were still changed after ${max} rounds.`,
+            reason: `the approved tests ${weakened.join(", ")} were changed or cut after ${max} verification rounds`,
+            unblock:
+              "Restore the approved tests, or mention @developer with the change you want to the tests.",
+            detail: "",
+          },
+        });
+      }
     }
 
     const checks = [...ticket.verify, ...active.checks];
@@ -1168,6 +1242,199 @@ export class RunManager {
   }
 
   /**
+   * The end of a tests-only turn. The tests must be the only change, must fail
+   * on the code as it is, and must pass the test review; then the board commits
+   * them and the same session goes on to implement against them. Anything else
+   * sends the turn back the way a failed check does.
+   */
+  private async testsGate(
+    ticketId: string,
+    runId: string,
+    active: ActiveRun,
+    ticket: Ticket,
+    final: boolean,
+  ): Promise<GateOutcome> {
+    const cwd = active.worktreePath;
+    const max = MAX_VERIFY_ROUNDS;
+    const sendBack = async (prompt: string, summary: string, reason: string) => {
+      const fingerprint = await worktreeFingerprint(cwd);
+      if (!this.isLive(ticketId, active)) return { kind: "skip" } as const;
+      return this.failRound(ticketId, runId, active, final, {
+        prompt,
+        summary,
+        check: summary,
+        fingerprint,
+        blocked: {
+          summary: `The tests were still not ready after ${max} rounds: ${summary}.`,
+          reason: `${reason} after ${max} verification rounds`,
+          unblock:
+            "Write tests that fail on the current code and check what was asked, then mention @developer to continue.",
+          detail: "",
+        },
+      });
+    };
+
+    const changes = await ticketChanges(cwd);
+    if (!this.isLive(ticketId, active)) return { kind: "skip" };
+    if (!changes) {
+      // Without a base the board cannot tell tests from code; it does not hold
+      // the ticket for that, and the run implements without the test phase.
+      this.db.addComment({
+        ticket_id: ticketId,
+        type: "system",
+        author: "zelio",
+        text: "The board could not find the base to check the tests against, so this ticket skips the test phase.",
+      });
+      active.testsPhase = null;
+      return this.verifyTicket(ticketId, runId, active, ticket, final);
+    }
+    const tests = changes.files.filter(isTestPath);
+    const others = changes.files.filter((file) => !isTestPath(file));
+    if (tests.length === 0) {
+      return sendBack(TESTS_MISSING_PROMPT, "no tests were written", "no test file changed");
+    }
+    if (others.length > 0) {
+      return sendBack(
+        testsOnlyPrompt(others),
+        "files outside tests changed",
+        `files outside tests changed in the test phase (${others.join(", ")})`,
+      );
+    }
+
+    // The code is untouched, so the ticket's checks run here exactly as they
+    // would on the old code: one of them has to fail.
+    this.update(ticketId, active, { label: "Checking the tests fail", tool: null });
+    const env = this.agentPath
+      ? { ...process.env, PATH: `${this.agentPath}:${process.env.PATH ?? ""}` }
+      : process.env;
+    const results = await runChecks(cwd, ticket.verify, { env, signal: active.gateAbort.signal });
+    if (!this.isLive(ticketId, active)) return { kind: "skip" };
+    if (results.length === ticket.verify.length && results.every((result) => result.passed)) {
+      return sendBack(
+        TESTS_PASS_ALREADY_PROMPT,
+        "the tests pass without the change",
+        "the tests pass on the code before the change",
+      );
+    }
+
+    const diff = await testsDiff(cwd, changes.mergeBase, tests);
+    if (!this.isLive(ticketId, active)) return { kind: "skip" };
+    const review = await this.testReview(ticketId, active, ticket, diff);
+    if (review) return review;
+    if (!this.isLive(ticketId, active)) return { kind: "skip" };
+
+    const commit = await commitTicketWork(cwd, `test: ${ticket.title}`);
+    if (!this.isLive(ticketId, active)) return { kind: "skip" };
+    if (commit.error || !commit.head) {
+      const hook = commit.error
+        ? `The commit hook failed:\n\n\`\`\`text\n${commit.error}\n\`\`\``
+        : "The board could not commit the tests.";
+      return sendBack(
+        `${VERIFY_FAILED_PROMPT}\n\n${hook}`,
+        "the tests could not be committed",
+        "the tests could not be committed",
+      );
+    }
+    this.db.addComment({
+      ticket_id: ticketId,
+      type: "system",
+      author: "zelio",
+      text: approvalComment(commit.head, tests),
+    });
+    active.testsPhase = "implement";
+    active.approved = { sha: commit.head, files: tests };
+    // The test phase's rounds were spent on the tests; implementing starts fresh.
+    active.verifyRounds = 0;
+    active.lastFailure = undefined;
+    return {
+      kind: "continue",
+      prompt: implementPrompt(commit.head, tests),
+      summary: "the tests were approved",
+      label: "Implementing against the approved tests",
+    };
+  }
+
+  /**
+   * The reviewer reads the tests alone against the person's request. Null means
+   * approve them: they passed, the review gave no usable answer or is not
+   * configured, or it has sent them back as often as it may.
+   */
+  private async testReview(
+    ticketId: string,
+    active: ActiveRun,
+    ticket: Ticket,
+    diff: string,
+  ): Promise<GateOutcome | null> {
+    const reviewer = this.reviewer;
+    if (!reviewer) return null;
+    const note = (text: string) =>
+      this.db.addComment({ ticket_id: ticketId, type: "system", author: "zelio", text });
+    const earlier = this.db
+      .listComments(ticketId)
+      .filter(
+        (comment) =>
+          comment.author === "reviewer" &&
+          comment.type === "review" &&
+          comment.text.startsWith(TEST_REVIEW_HEADING),
+      )
+      .map((comment) => comment.text.slice(TEST_REVIEW_HEADING.length).trim());
+    if (earlier.length >= MAX_TEST_REVIEWS) {
+      note(
+        `The test review sent the tests back ${MAX_TEST_REVIEWS} times; the board approves them as they are, with the last findings above for Review.`,
+      );
+      return null;
+    }
+
+    const round = earlier.length + 1;
+    this.update(ticketId, active, { label: "Reviewing the tests", tool: null });
+    let verdict: Awaited<ReturnType<ReviewConsultant>> = null;
+    try {
+      verdict = await reviewer({
+        ticketId,
+        title: ticket.title,
+        goal: ticket.goal,
+        outOfScope: ticket.out_of_scope,
+        acceptance: ticket.acceptance,
+        context: [...(ticket.context ?? [])],
+        screenshots: absoluteAttachments(this.repoRoot, ticket.attachments),
+        diff,
+        round,
+        earlier,
+        worktreePath: active.worktreePath,
+        focus: "tests",
+      });
+    } catch {
+      verdict = null;
+    }
+    if (!this.isLive(ticketId, active)) return { kind: "skip" };
+    if (!verdict) {
+      note("The test review gave no usable answer, so the board approves the tests unreviewed.");
+      return null;
+    }
+    if (verdict.verdict === "pass") {
+      this.db.addComment({
+        ticket_id: ticketId,
+        type: "review",
+        author: "reviewer",
+        text: `Test review passed: ${verdict.summary}`,
+      });
+      return null;
+    }
+    this.db.addComment({
+      ticket_id: ticketId,
+      type: "review",
+      author: "reviewer",
+      text: `${TEST_REVIEW_HEADING}\n\n${verdict.findings}`,
+    });
+    return {
+      kind: "continue",
+      prompt: `${TEST_REVIEW_CHANGES_PROMPT}\n\n## Test review findings\n\n${verdict.findings}`,
+      summary: "the test review asked for changes",
+      label: `Revising the tests (round ${round}/${MAX_TEST_REVIEWS})`,
+    };
+  }
+
+  /**
    * The automatic review between passing checks and publishing. Null means go
    * on and publish: the review passed, gave no usable answer, is not
    * configured, or has already sent this ticket back as often as it may. A
@@ -1215,6 +1482,7 @@ export class RunManager {
         round,
         earlier,
         worktreePath: active.worktreePath,
+        testsReviewed: approvedTests(this.db.listComments(ticketId)) !== null,
       });
     } catch {
       verdict = null;

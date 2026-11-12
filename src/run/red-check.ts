@@ -38,6 +38,27 @@ export function isTestPath(path: string): boolean {
 }
 
 /**
+ * Every path the ticket changed against the base it branched from: committed,
+ * uncommitted and untracked, deleted files included. Null when there is no base
+ * to compare with.
+ */
+export async function ticketChanges(
+  worktreePath: string,
+): Promise<{ mergeBase: string; files: string[] } | null> {
+  const base = await baseRef(worktreePath);
+  if (!base) return null;
+  const mergeBase = (await git(worktreePath, ["merge-base", "HEAD", base])).trim();
+  const changed = (await git(worktreePath, ["diff", "--name-only", "-z", mergeBase])).split("\0");
+  const untracked = (
+    await git(worktreePath, ["ls-files", "--others", "--exclude-standard", "-z"])
+  ).split("\0");
+  return {
+    mergeBase,
+    files: [...new Set([...changed, ...untracked])].filter((path) => path !== ""),
+  };
+}
+
+/**
  * Runs `checks` on the merge-base with the worktree's test changes copied in,
  * in a temporary detached worktree that is always removed. Never throws: any
  * failure to run is `unavailable`, which must never block the ticket.
@@ -51,17 +72,10 @@ export async function redCheck(
   let tmp: string | null = null;
   let tree: string | null = null;
   try {
-    const base = await baseRef(worktreePath);
-    if (!base) return { kind: "unavailable", reason: "no base branch to compare against" };
-    const mergeBase = (await git(worktreePath, ["merge-base", "HEAD", base])).trim();
-
-    const changed = (await git(worktreePath, ["diff", "--name-only", "-z", mergeBase])).split("\0");
-    const untracked = (
-      await git(worktreePath, ["ls-files", "--others", "--exclude-standard", "-z"])
-    ).split("\0");
-    const candidates = [...new Set([...changed, ...untracked])].filter(
-      (path) => path !== "" && isTestPath(path),
-    );
+    const changes = await ticketChanges(worktreePath);
+    if (!changes) return { kind: "unavailable", reason: "no base branch to compare against" };
+    const { mergeBase } = changes;
+    const candidates = changes.files.filter(isTestPath);
     const present = await Promise.all(candidates.map((path) => exists(join(worktreePath, path))));
     const testFiles = candidates.filter((_, index) => present[index]);
 

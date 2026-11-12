@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   AUTO_REVIEW_PROMPT,
+  TEST_REVIEW_PROMPT,
   consultReviewer,
   readReviewVerdict,
   reviewPacket,
@@ -119,6 +120,34 @@ function fakeRuntime(mode: "answer" | "hang", text = "") {
   };
   return { runtime, spawns };
 }
+
+describe("the test review and the narrowed final review", () => {
+  it("frames a tests-only review as such and labels the diff as the tests", () => {
+    const packet = reviewPacket({ ...input, focus: "tests" });
+    expect(packet).toContain("This is test review 1 on this ticket.");
+    expect(packet).toContain("The tests:");
+    expect(packet).not.toContain("The change:");
+  });
+
+  it("points the final review at what tests cannot show once the tests were reviewed", () => {
+    const packet = reviewPacket({ ...input, testsReviewed: true });
+    expect(packet).toContain("The tests were reviewed against the person's request");
+    expect(packet).toContain("did the change pass the tests honestly");
+    expect(reviewPacket(input)).not.toContain("The tests were reviewed");
+  });
+
+  it("asks the test reviewer whether each part of the request is tested", () => {
+    expect(TEST_REVIEW_PROMPT).toContain("The developer has written only the tests");
+    expect(TEST_REVIEW_PROMPT).toContain('each part of the goal\'s "Done when"');
+    expect(TEST_REVIEW_PROMPT).toContain("could pass without the behaviour");
+  });
+
+  it("uses the test reviewer's prompt for a tests-only review", async () => {
+    const fake = fakeRuntime("answer", fenced({ verdict: "pass", summary: "Covers it." }));
+    await consultReviewer({ ...input, focus: "tests" }, { runtime: fake.runtime });
+    expect(fake.spawns[0]?.options?.systemPrompt).toBe(TEST_REVIEW_PROMPT);
+  });
+});
 
 describe("consultReviewer", () => {
   it("spawns a read-only reviewer with the profile's harness, model and effort", async () => {
