@@ -673,20 +673,23 @@ export function NewTaskDialog({
             </span>
           ) : null}
           {(stage === "describe" || stage === "questions") && (
-            <>
+            <div className="flex items-center gap-1 rounded-lg border border-line bg-surface p-1">
               <ModelPicker
                 value={model}
                 models={plannerModels}
                 onChange={setModel}
                 disabled={stuck}
+                className="[&>button]:border-0 [&>button]:bg-transparent [&>button]:px-1.5 [&>button]:py-1"
               />
+              <span className="h-4 border-l border-line" />
               <ThinkingSlider
                 value={thinking}
                 defaultValue={defaultThinking}
                 onChange={setThinking}
                 disabled={stuck}
+                className="[&>button]:border-0 [&>button]:bg-transparent [&>button]:px-1.5 [&>button]:py-1"
               />
-            </>
+            </div>
           )}
           {stage === "describe" && (
             <>
