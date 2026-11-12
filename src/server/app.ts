@@ -94,6 +94,7 @@ import { hasMentionInstruction, mentionedProfiles } from "../run/mentions.js";
 import { HarnessRuntime } from "../run/harness-runtime.js";
 import { consultLead, type LeadConsultant } from "../run/lead.js";
 import { consultReviewer, type ReviewConsultant } from "../run/auto-review.js";
+import { unrunnableCheck } from "../run/verify-commands.js";
 import type { RetroReviewer } from "../run/retro.js";
 import {
   buildCommentPrompt,
@@ -2206,6 +2207,15 @@ export function createApp({
       return c.json({ error: `${named} is not a repository on this board` }, 400);
     }
     const originalIntent = originalIntentOf(draft.conversationId);
+    // A check whose program does not exist can never pass, whatever the
+    // developer does; it is refused here, where the person can still fix it.
+    const verify = normaliseVerify(body.verify);
+    const unrunnable = unrunnableCheck(
+      verify,
+      (named && db.listRepos().find((repo) => repo.name === named)?.root) || root,
+      agentPath ? { ...process.env, PATH: `${agentPath}:${process.env.PATH ?? ""}` } : process.env,
+    );
+    if (unrunnable) return c.json({ error: unrunnable }, 400);
 
     const ticket = db.createTicket({
       title: body.title.trim(),
@@ -2213,7 +2223,7 @@ export function createApp({
       out_of_scope: asText(body.out_of_scope),
       acceptance: asText(body.acceptance),
       attachments,
-      verify: normaliseVerify(body.verify),
+      verify,
       likely_files: Array.isArray(body.likely_files)
         ? body.likely_files.filter((file): file is string => typeof file === "string")
         : [],
