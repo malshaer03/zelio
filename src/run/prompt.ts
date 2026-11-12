@@ -254,7 +254,7 @@ export function buildTicketPrompt(
     `Likely files: ${ticket.likely_files.join(", ") || "not predicted"}`,
     ...(verify.length > 0
       ? [
-          `## Verify\n${verify.map((check) => `- ${check.label}: \`${check.command}\``).join("\n")}\nThe board runs these after your turn ends; they decide whether the ticket is done.`,
+          `## Verify\n${verify.map((check) => `- ${check.label}: \`${check.command}\``).join("\n")}\nThe board runs these after your turn ends. They are the minimum: done means the person gets what they asked for, including what their screenshots show.`,
         ]
       : []),
     ...screenshots,

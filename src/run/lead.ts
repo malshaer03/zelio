@@ -1,6 +1,14 @@
 import { normaliseVerify } from "../db/db.js";
+import {
+  READ_ONLY_TOOLS,
+  boundedText,
+  fencedOr,
+  lastJsonObject,
+  listed,
+  readOnlyAnswer,
+} from "./consult.js";
 import type { VerifyCheck } from "./finish.js";
-import type { AgentRun, AgentRuntime } from "./types.js";
+import type { AgentRuntime } from "./types.js";
 
 /**
  * The lead is a stronger model consulted before a person is bothered. It reads
@@ -53,7 +61,7 @@ export type LeadDecision =
 
 export type LeadConsultant = (input: LeadInput) => Promise<LeadDecision | null>;
 
-export const LEAD_TOOLS = ["read", "grep", "find", "ls"] as const;
+export const LEAD_TOOLS = READ_ONLY_TOOLS;
 
 const LEAD_TIMEOUT_MS = 180_000;
 
@@ -82,17 +90,6 @@ const TRIGGER_WORDS: Record<LeadTrigger, string> = {
   no_status: "the developer stopped without finishing",
 };
 
-/** A fence longer than any backtick run in the diff, so the diff cannot close it early. */
-function fenceFor(text: string): string {
-  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((match) => match[0].length));
-  return "`".repeat(Math.max(3, longest + 1));
-}
-
-/** A bulleted list, or "(none)" so an empty section still reads as checked. */
-function listed(lines: string[]): string[] {
-  return lines.length > 0 ? lines.map((line) => `- ${line}`) : ["(none)"];
-}
-
 export function leadPacket(input: LeadInput): string {
   const verify =
     input.verify.length > 0
@@ -102,13 +99,7 @@ export function leadPacket(input: LeadInput): string {
     input.actions.length > 0
       ? input.actions.map((action, index) => `${index + 1}. ${action}`)
       : ["(none)"];
-  const diffText = input.diff.replace(/\s+$/, "");
-  const diff = diffText.trim()
-    ? (() => {
-        const fence = fenceFor(diffText);
-        return [`${fence}diff`, diffText, fence];
-      })()
-    : ["(no changes)"];
+  const diff = fencedOr(input.diff, "diff", "(no changes)");
   const earlier =
     input.earlier.length > 0
       ? [
@@ -156,27 +147,10 @@ export function leadPacket(input: LeadInput): string {
   ].join("\n");
 }
 
-/** A trimmed string of bounded length, or null. */
-function boundedText(value: unknown, min: number, max: number): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length >= min && trimmed.length <= max ? trimmed : null;
-}
-
 /** The last fenced block, or the whole answer when the model skipped fences. */
 export function readLeadDecision(text: string): LeadDecision | null {
-  const blocks = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)];
-  const candidate = blocks.length > 0 ? blocks.at(-1)?.[1] : text;
-  if (!candidate) return null;
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(candidate.trim());
-  } catch {
-    return null;
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-  const record = parsed as Record<string, unknown>;
+  const record = lastJsonObject(text);
+  if (!record) return null;
 
   switch (record.decision) {
     case "guide": {
@@ -234,52 +208,13 @@ export async function consultLead(
   input: LeadInput,
   options: { runtime: AgentRuntime; command?: string; model?: string; timeoutMs?: number },
 ): Promise<LeadDecision | null> {
-  const timeoutMs = options.timeoutMs ?? LEAD_TIMEOUT_MS;
-  const command = options.command?.trim();
-  const model = options.model?.trim();
-
-  let run: AgentRun;
-  try {
-    run = options.runtime.spawn(input.worktreePath, leadPacket(input), {
-      readOnly: true,
-      tools: LEAD_TOOLS,
-      systemPrompt: LEAD_PROMPT,
-      thinking: "high",
-      ...(command ? { command } : {}),
-      ...(model ? { model } : {}),
-    });
-  } catch {
-    return null;
-  }
-
-  let text = "";
-  const reading = (async (): Promise<"done" | "failed"> => {
-    try {
-      for await (const event of run.events) {
-        if (event.type === "text") text += event.text;
-        if (event.type === "exit") break;
-      }
-      return "done";
-    } catch {
-      return "failed";
-    }
-  })();
-
-  let timer: NodeJS.Timeout | undefined;
-  const timedOut = new Promise<"timeout">((resolve) => {
-    timer = setTimeout(() => resolve("timeout"), timeoutMs);
+  const text = await readOnlyAnswer(input.worktreePath, leadPacket(input), {
+    runtime: options.runtime,
+    systemPrompt: LEAD_PROMPT,
+    thinking: "high",
+    timeoutMs: options.timeoutMs ?? LEAD_TIMEOUT_MS,
+    ...(options.command ? { command: options.command } : {}),
+    ...(options.model ? { model: options.model } : {}),
   });
-
-  try {
-    const outcome = await Promise.race([reading, timedOut]);
-    if (outcome !== "done") {
-      run.abort();
-      return null;
-    }
-    return readLeadDecision(text);
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+  return text === null ? null : readLeadDecision(text);
 }

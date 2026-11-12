@@ -93,6 +93,7 @@ import { createIssue, prepareIssue } from "../run/issue.js";
 import { hasMentionInstruction, mentionedProfiles } from "../run/mentions.js";
 import { HarnessRuntime } from "../run/harness-runtime.js";
 import { consultLead, type LeadConsultant } from "../run/lead.js";
+import { consultReviewer, type ReviewConsultant } from "../run/auto-review.js";
 import type { RetroReviewer } from "../run/retro.js";
 import {
   buildCommentPrompt,
@@ -248,6 +249,14 @@ export interface AppOptions {
   lead?: LeadConsultant;
   /** Consult the built-in lead, the planner's harness and model, when no `lead` is injected. */
   leadEnabled?: boolean;
+  /**
+   * The read-only review between a verified ticket's passing checks and its
+   * pull request. Injected in tests; absent otherwise, and then
+   * `autoReviewEnabled` decides.
+   */
+  autoReview?: ReviewConsultant;
+  /** Review with the reviewer profile's harness, model and thinking when no `autoReview` is injected. */
+  autoReviewEnabled?: boolean;
   /** Injected in tests so no scout subprocess is spawned for an intake's research. */
   research?: ResearchRunner;
   /** Run the intake's research scouts with the planner's harness when no `research` is injected. */
@@ -485,6 +494,8 @@ export function createApp({
   retro,
   lead,
   leadEnabled,
+  autoReview,
+  autoReviewEnabled,
   research,
   researchEnabled,
   maxRunning,
@@ -733,6 +744,25 @@ export function createApp({
             model: effectivePlannerModel() || undefined,
           })
       : undefined);
+  // The reviewer profile, as the person edited it on the Agents page, decides
+  // the harness, model and effort; an empty field falls back like a run's does.
+  const reviewConsultant: ReviewConsultant | undefined =
+    autoReview ??
+    (autoReviewEnabled
+      ? (input) => {
+          const profile = db.getProfile("reviewer") ?? profileFor("reviewer");
+          const command = profile.harness.trim() || effectiveHarness();
+          const model =
+            profile.model.trim() ||
+            (command === effectiveHarness() ? effectiveDeveloperModel() : "");
+          return consultReviewer(input, {
+            runtime: agentRuntime,
+            command,
+            thinking: profile.thinking,
+            ...(model ? { model } : {}),
+          });
+        }
+      : undefined);
   /**
    * The checkout root a ticket's worktree, branch and merge watch live in: its
    * added repository, or the home repo when it names none. A card whose repo was
@@ -771,6 +801,7 @@ export function createApp({
     () => ({ harness: effectiveHarness(), model: effectiveDeveloperModel() }),
     leadConsultant,
     rootFor,
+    reviewConsultant,
   );
 
   /**
