@@ -94,13 +94,14 @@ function emitTurn(threadId, turnId) {
         reasoningOutputTokens: 0,
         totalTokens: 20,
       },
+      // The thread's total grows with each turn, as Codex's does.
       total: {
-        inputTokens: 10,
-        cachedInputTokens: 5,
-        cacheWriteInputTokens: 2,
-        outputTokens: 3,
+        inputTokens: 10 * (active?.turn ?? 1),
+        cachedInputTokens: 5 * (active?.turn ?? 1),
+        cacheWriteInputTokens: 2 * (active?.turn ?? 1),
+        outputTokens: 3 * (active?.turn ?? 1),
         reasoningOutputTokens: 0,
-        totalTokens: 20,
+        totalTokens: 20 * (active?.turn ?? 1),
       },
     },
   });
