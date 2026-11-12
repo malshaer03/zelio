@@ -23,7 +23,7 @@ import { retireWorktree, worktreePath } from "./worktree.js";
  *   to review and no merge to approve, and leaving it would fill the review
  *   column with cards that can never leave it.
  *
- * This is a read-only observer. It asks `gh` about the ticket's own branch, and
+ * This is a read-only observer. It asks `gh` about the ticket's recorded PR, and
  * only the facts it needs come back. It never merges, never pushes the ticket's
  * work, and never touches the local base branch. The close it writes is the
  * card's ending and the retirement of the checkout and branch that went with it.
@@ -64,7 +64,7 @@ const asText = (value: unknown): string | null =>
   typeof value === "string" && value ? value : null;
 
 /**
- * What `gh` thinks of the checkout's pull request. Everything that is not a
+ * What `gh` thinks of the recorded pull request. Everything that is not a
  * clean answer — no `gh`, no login, no network, no PR, output that does not
  * parse — becomes `null`: an observation that could not be made is not an
  * error the person needs to see.
@@ -73,13 +73,20 @@ const asText = (value: unknown): string | null =>
  * moment around a merge; a PR with a merge timestamp is merged, whatever the
  * state says, and this watcher must never delete work that landed.
  */
-export async function readPullRequest(path: string, ghCommand = "gh"): Promise<PullRequest | null> {
+export async function readPullRequest(
+  path: string,
+  prUrl: string,
+  ghCommand = "gh",
+): Promise<PullRequest | null> {
+  // Never let an empty value or a branch name select the checkout's PR.
+  if (!/^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*\/?$/.test(prUrl)) return null;
   try {
     const { stdout } = await exec(
       ghCommand,
       [
         "pr",
         "view",
+        prUrl,
         "--json",
         "state,url,mergedAt,mergeable,mergeStateStatus,baseRefOid,headRefOid",
       ],
@@ -248,7 +255,7 @@ export class MergeWatcher {
    * around a merge, and the next pass sees `MERGED`. Only a close that survives
    * two passes is treated as the person saying the work is not landing.
    */
-  private readonly closedOnce = new Set<string>();
+  private readonly closedOnce = new Map<string, string>();
   private readonly observations = new Map<string, "mergeable" | "conflicting" | "unknown">();
 
   getMergeability(ticketId: string): "mergeable" | "conflicting" | "unknown" {
@@ -335,23 +342,30 @@ export class MergeWatcher {
     } catch {
       return; // An id that cannot name a checkout cannot have one either.
     }
-    // `gh` run from the repo root would answer about whatever branch the person
-    // has checked out. Only the ticket's own checkout is the ticket's PR.
+    // Only observe tickets with an existing checkout; never create one to poll.
     if (!existsSync(join(path, ".git"))) {
       setObservation("unknown");
       return;
     }
 
-    const pr = await readPullRequest(path, this.ghCommand);
-    if (!pr) {
+    const prUrl = ticket.pr_url;
+    if (!prUrl) {
+      this.closedOnce.delete(ticket.id);
       setObservation("unknown");
       return;
     }
-
-    // `gh` took a moment; the person may have sent the card back meanwhile, in
-    // which case the PR is no longer this board's to reconcile.
+    const pr = await readPullRequest(path, prUrl, this.ghCommand);
+    // The card or its recorded PR may have changed while `gh` was answering.
     const current = this.db.getTicket(ticket.id);
-    if (!current || current.state !== "review") return;
+    if (!current || current.state !== "review" || current.pr_url !== prUrl) {
+      this.closedOnce.delete(ticket.id);
+      return;
+    }
+    if (!pr) {
+      this.closedOnce.delete(ticket.id);
+      setObservation("unknown");
+      return;
+    }
 
     setObservation(
       pr.mergeable === "MERGEABLE" && pr.mergeStateStatus !== "DIRTY"
@@ -365,8 +379,8 @@ export class MergeWatcher {
     // `CLOSED` for one poll and `MERGED` on the next, and the card must not be
     // deleted for a state GitHub was still settling.
     if (pr.state === "CLOSED") {
-      if (!this.closedOnce.has(ticket.id)) {
-        this.closedOnce.add(ticket.id);
+      if (this.closedOnce.get(ticket.id) !== prUrl) {
+        this.closedOnce.set(ticket.id, prUrl);
         return;
       }
       this.closedOnce.delete(ticket.id);
