@@ -79,6 +79,7 @@ number inflates. Three rules keep a run in minutes:
   test file is usually under ten, and the full suite is ~97s idle and several
   minutes when several runs share the machine. Past that budget, kill the command
   and report what you were checking rather than waiting for it.
+- **`test/agent-run.test.ts` takes about two minutes alone, so it is the one file to wait out, not restart.** Run it once. If the shell returns while it still runs, read that session's output rather than starting it again, and never run two copies at once. While iterating, run only your changed tests with `-t '<name>'`; leave the whole file for the final check.
 - **Do not create disposable verification scripts.** Put durable verification
   in `test/`. If a check cannot be run cheaply, report that limitation honestly;
   do not treat ticket size, complexity, or remaining implementation as a reason
