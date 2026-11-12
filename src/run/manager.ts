@@ -70,6 +70,7 @@ import {
 } from "./finish.js";
 import type { LeadConsultant, LeadDecision, LeadInput, LeadTrigger } from "./lead.js";
 import { MAX_AUTO_REVIEWS, type ReviewConsultant } from "./auto-review.js";
+import { redCheck } from "./red-check.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -78,6 +79,14 @@ export const REVIEW_CHANGES_HEADING = "Automatic review: changes needed before R
 
 /** Sent to the developer with the reviewer's findings, the way a failed check's output is. */
 export const REVIEW_CHANGES_PROMPT = `The board's checks pass, but the automatic review found that the work does not yet give the person what they asked for. The checks are the minimum; done means the person gets what they asked for. Read the findings below, open the ticket's screenshots if it has any, make the change, and end your turn when it is done. Do not argue with a finding by restating the acceptance: if a finding is wrong, say why in your reply and change nothing for it.`;
+
+/** Sent when the ticket's checks also pass on the code before the change; the test files it copied are named after it. */
+export const RED_CHECK_PROMPT =
+  "The board's checks pass, but they also pass on the code before your change, with your test changes copied in. So they do not test what the ticket asks for. Add or extend tests that fail without your change and pass with it, one for each acceptance criterion including its failure case, then end your turn. Do not weaken or delete existing assertions. If the ticket is a refactor that must not change behaviour, say so in your reply and end your turn without new tests.";
+
+/** Said on the ticket when the tests still pass without the change after the one send-back. */
+export const RED_CHECK_STILL_PASSES =
+  "The ticket's checks still pass on the code before the change, so they do not prove it. That is expected for a refactor; otherwise, check the tests in review.";
 
 export class RunAlreadyActiveError extends Error {
   constructor(ticketId: string) {
@@ -176,6 +185,12 @@ interface ActiveRun {
   repeat: { key: string; count: number };
   /** Set once the repeat nudge was sent; it goes out at most once per run. */
   nudged: boolean;
+  /**
+   * Set once the run was sent back because its tests pass without the change.
+   * A second time it goes on with a note: a refactor's tests are meant to pass
+   * both ways, and the board cannot tell one from a weak test.
+   */
+  redSentBack: boolean;
   /** Set when the run ends with the lead to consult instead of a block or an escalation. */
   leadRequest?: { trigger: LeadTrigger; reason: string; failure: string };
   /** True while the board's completion gate is running for this run. */
@@ -372,6 +387,12 @@ export class RunManager {
      * publishes on passing checks alone.
      */
     private readonly reviewer?: ReviewConsultant,
+    /**
+     * Once a verified ticket's checks pass, they must also fail on the code
+     * before the change, with only the developer's test files copied in.
+     * Off, the board trusts the checks as written.
+     */
+    private readonly redCheckEnabled = false,
   ) {
     this.retry = { ...DEFAULT_RETRY, ...retry };
   }
@@ -796,6 +817,7 @@ export class RunManager {
       verified: ticket.verify.length > 0,
       repeat: { key: "", count: 0 },
       nudged: false,
+      redSentBack: false,
       gating: false,
       gateAbort: new AbortController(),
       worktreePath: worktree.path,
@@ -974,6 +996,50 @@ export class RunManager {
           detail,
         },
       });
+    }
+
+    // Passing checks must also fail on the code before the change; otherwise
+    // they prove nothing, and the developer is asked for tests that do.
+    if (this.redCheckEnabled) {
+      this.update(ticketId, active, {
+        label: "Checking the tests fail without the change",
+        tool: null,
+      });
+      const red = await redCheck(cwd, ticket.verify, { env, signal: active.gateAbort.signal });
+      if (!this.isLive(ticketId, active)) return { kind: "skip" };
+      if (red.kind === "proves-nothing" && active.redSentBack) {
+        this.db.addComment({
+          ticket_id: ticketId,
+          type: "system",
+          author: "zelio",
+          text: RED_CHECK_STILL_PASSES,
+        });
+      } else if (red.kind === "proves-nothing") {
+        active.redSentBack = true;
+        const fingerprint = await worktreeFingerprint(cwd);
+        if (!this.isLive(ticketId, active)) return { kind: "skip" };
+        return this.failRound(ticketId, runId, active, final, {
+          prompt: `${RED_CHECK_PROMPT}\n\nTest files the board copied onto the old code: ${red.testFiles.join(", ") || "none"}`,
+          summary: "the tests pass without the change",
+          check: "tests fail without the change",
+          fingerprint,
+          blocked: {
+            summary: `The ticket's tests still pass without the change after ${max} rounds.`,
+            reason: `The Verify commands pass on the code before the change after ${max} verification rounds, so they do not test the ticket`,
+            unblock:
+              "Add tests that fail without the change, or correct the ticket's verify commands, then mention @developer to continue.",
+            detail: "",
+          },
+        });
+      }
+      if (red.kind === "unavailable") {
+        this.db.addComment({
+          ticket_id: ticketId,
+          type: "system",
+          author: "zelio",
+          text: `The board could not check that the tests fail without the change: ${red.reason}`,
+        });
+      }
     }
 
     // Checks prove what they test; the review asks whether the person got what

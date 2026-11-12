@@ -257,6 +257,8 @@ export interface AppOptions {
   autoReview?: ReviewConsultant;
   /** Review with the reviewer profile's harness, model and thinking when no `autoReview` is injected. */
   autoReviewEnabled?: boolean;
+  /** Passing checks must also fail on the code before the change. Off in tests unless set. */
+  redCheckEnabled?: boolean;
   /** Injected in tests so no scout subprocess is spawned for an intake's research. */
   research?: ResearchRunner;
   /** Run the intake's research scouts with the planner's harness when no `research` is injected. */
@@ -496,6 +498,7 @@ export function createApp({
   leadEnabled,
   autoReview,
   autoReviewEnabled,
+  redCheckEnabled,
   research,
   researchEnabled,
   maxRunning,
@@ -802,6 +805,7 @@ export function createApp({
     leadConsultant,
     rootFor,
     reviewConsultant,
+    redCheckEnabled ?? false,
   );
 
   /**

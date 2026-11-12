@@ -336,7 +336,8 @@ export async function ticketDiff(cwd: string, maxChars = 12_000): Promise<string
   }
 }
 
-async function baseRef(cwd: string): Promise<string | null> {
+/** The base the ticket is compared with: `origin/<default>`, else local `main`, else null. */
+export async function baseRef(cwd: string): Promise<string | null> {
   const name = await defaultBase(cwd, "origin");
   const candidates = [`origin/${name}`, "main"];
   const found = await Promise.all(
