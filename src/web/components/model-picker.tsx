@@ -102,9 +102,8 @@ export function ModelPicker({
         data-model={value}
         className="flex max-w-[11rem] items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] font-medium text-ink-soft hover:bg-picked disabled:opacity-30"
       >
-        <span className="text-ink-faint">Model</span>
         <span className="truncate">{modelLabel(value)}</span>
-        {effort && <span className="text-ink-faint">· {effort}</span>}
+        {!!effort && <span className="text-ink-faint">· {effort}</span>}
         <ChevronDown className="size-3.5 shrink-0 text-ink-faint" strokeWidth={2} />
       </button>
 
@@ -209,7 +208,7 @@ export function ModelPicker({
                     }}
                     className="flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[12.5px] text-ink-soft hover:bg-muted"
                   >
-                    Effort: {level.charAt(0).toUpperCase() + level.slice(1)}{" "}
+                    {level.charAt(0).toUpperCase() + level.slice(1)}{" "}
                     {level === effort && <Check className="size-3.5" />}
                   </button>
                 ))}
