@@ -428,6 +428,8 @@ const app = createApp({
   // A verified ticket whose checks pass is reviewed against the person's request
   // before it is published. Off with ZELIO_AUTO_REVIEW=off.
   autoReviewEnabled: process.env.ZELIO_AUTO_REVIEW !== "off",
+  // Passing checks must also fail on the code before the change. Off with ZELIO_RED_CHECK=off.
+  redCheckEnabled: process.env.ZELIO_RED_CHECK !== "off",
   // Read-only scouts answer the intake's research questions. Off with ZELIO_RESEARCH=off.
   researchEnabled: process.env.ZELIO_RESEARCH !== "off",
   retro:
