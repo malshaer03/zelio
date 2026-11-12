@@ -257,7 +257,7 @@ async function metricsCommand(argv: string[]): Promise<number> {
     line("tool calls (avg)", String(all.avgToolCalls));
     line("waiting on the map", `${all.avgIndexMs}ms`);
     // A ceiling nothing ever reaches is a ceiling that is not doing anything.
-    if (all.capped > 0) line("turns at the budget", String(all.capped));
+    if (all.capped > 0) line("turns cut short (budget or clock)", String(all.capped));
     if (all.failed > 0) line("turns that failed", String(all.failed));
 
     // The wizard's door is the one people complain about, so it gets its own line.

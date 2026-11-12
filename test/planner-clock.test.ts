@@ -4,11 +4,14 @@ import { PLAN_TURN_CLIENT_WAIT_MS, PLAN_TURN_DEADLINE_MS } from "../src/limits.j
 import {
   buildPrompt,
   CLOCK_STEER,
+  CLOCK_WRAPUP,
   clockSteerDelay,
+  clockStopDelay,
   renderClock,
   runOrchestrator,
   runPlannerSession,
 } from "../src/orchestrator/runtime.js";
+import type { TurnStats } from "../src/orchestrator/runtime.js";
 import type { PlannerRequest, PlannerSession } from "../src/orchestrator/session.js";
 import type { AgentEvent } from "../src/run/types.js";
 
@@ -38,6 +41,57 @@ function slowSession(calls: string[], finishAfterMs: number | null): PlannerSess
     abort: () => {
       calls.push("abort");
       resolve();
+    },
+    aborted: false,
+  };
+}
+
+/**
+ * A planner that keeps thinking until it is interrupted, then settles; given
+ * the wrap-up prompt it writes the block. The events are pushed as the loop
+ * calls in, the way a harness answers its commands.
+ */
+function wrappableSession(calls: string[]): PlannerSession {
+  const queue: AgentEvent[] = [];
+  let wake: (() => void) | null = null;
+  let done = false;
+  const push = (...events: AgentEvent[]) => {
+    queue.push(...events);
+    wake?.();
+  };
+  return {
+    events: (async function* () {
+      for (;;) {
+        if (queue.length === 0) {
+          if (done) return;
+          // oxlint-disable-next-line no-await-in-loop
+          await new Promise<void>((resolve) => (wake = resolve));
+          wake = null;
+          continue;
+        }
+        const event = queue.shift() as AgentEvent;
+        yield event;
+        if (event.type === "exit") return;
+      }
+    })(),
+    steer: (text) => calls.push(text === CLOCK_STEER ? "clock-steer" : "steer"),
+    interrupt: () => {
+      calls.push("interrupt");
+      push({ type: "settled" } as AgentEvent);
+    },
+    prompt: (text) => {
+      calls.push(text === CLOCK_WRAPUP ? "clock-wrapup" : "prompt");
+      push({ type: "text", text: block } as AgentEvent, { type: "settled" } as AgentEvent);
+    },
+    close: () => {
+      calls.push("close");
+      done = true;
+      push(exit);
+    },
+    abort: () => {
+      calls.push("abort");
+      done = true;
+      push({ type: "exit", code: 1, stderr: "", timedOut: true } as AgentEvent);
     },
     aborted: false,
   };
@@ -92,6 +146,63 @@ describe("the planner's wall clock", () => {
       await vi.advanceTimersByTimeAsync(35_000);
       expect(calls).toContain("abort");
       await expect(settled).resolves.toBe("the orchestrator timed out");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops a pass near its end, keeping its last quarter when it is short", () => {
+    expect(clockStopDelay(170_000)).toBe(150_000);
+    expect(clockStopDelay(20_000)).toBe(15_000);
+    expect(clockStopDelay(170_000)).toBeGreaterThan(clockSteerDelay(170_000));
+  });
+
+  it("stops a turn with no block before the deadline and gets the card from what it read", async () => {
+    vi.useFakeTimers();
+    try {
+      const calls: string[] = [];
+      let stats: TurnStats | null = null;
+      const run = runPlannerSession(wrappableSession(calls), {
+        timeoutMs: 100_000,
+        systemPrompt: "s",
+        prompt: "p",
+        onStats: (measured) => (stats = measured),
+      });
+
+      await vi.advanceTimersByTimeAsync(80_100);
+      // Warned at 65s, stopped at 80s, written without tools well inside 100s.
+      expect(calls).toEqual(["clock-steer", "interrupt", "clock-wrapup", "close"]);
+      await expect(run).resolves.toContain('"cards":[]');
+      expect(calls).not.toContain("abort");
+      expect(stats!.capped).toBe("clock");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("returns a card written before the clock ran out instead of a timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      const calls: string[] = [];
+      // The block is written early, but the process keeps going until it is aborted.
+      const session = slowSession(calls, null);
+      const events = session.events;
+      session.events = (async function* () {
+        yield { type: "text", text: block } as AgentEvent;
+        yield* events;
+      })();
+      const run = runPlannerSession(session, { timeoutMs: 10_000, systemPrompt: "s", prompt: "p" });
+      const settled = run.then(
+        (text) => text,
+        (error: Error) => error.message,
+      );
+
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(calls).toContain("abort");
+      // A turn that already wrote its card is neither warned nor stopped.
+      expect(calls).not.toContain("clock-steer");
+      expect(calls).not.toContain("interrupt");
+      await expect(settled).resolves.toContain('"cards":[]');
     } finally {
       vi.useRealTimers();
     }
