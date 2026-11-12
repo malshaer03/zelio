@@ -81,7 +81,7 @@ function apiResponse(input: RequestInfo | URL): Response {
     case "/api/workflows":
       return json({ workflows: {} });
     case "/api/settings":
-      return json({ settings: { maxAgents: 2, plannerThinking: "high" } });
+      return json({ settings: { maxAgents: 2, plannerThinking: "high", testsFirstEnabled: true } });
     case "/api/repo":
       return json({ name: "zelio", indexing: false, index: null });
     case `/api/tickets/${archived.id}`:

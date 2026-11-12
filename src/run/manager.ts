@@ -174,6 +174,8 @@ interface ActiveRun {
   command: string;
   status: RunStatus;
   statusToken: string;
+  /** Captured at start so later preference edits apply only to the next run. */
+  testsFirstEnabled: boolean;
   startHead: string | null;
   cancelled: boolean;
   settled: boolean;
@@ -439,7 +441,7 @@ export class RunManager {
      * A verified ticket's first runs write only the tests, which must fail and
      * pass a test review before the developer implements against them.
      */
-    private readonly testsFirstEnabled = false,
+    private readonly testsFirstEnabled: () => boolean = () => false,
   ) {
     this.retry = { ...DEFAULT_RETRY, ...retry };
   }
@@ -654,6 +656,7 @@ export class RunManager {
 
   start(ticket: Ticket, worktree: Worktree, attempt = 1, job?: RunJob): RunStatus {
     if (this.active.has(ticket.id)) throw new RunAlreadyActiveError(ticket.id);
+    const testsFirstEnabled = this.testsFirstEnabled();
 
     const resolvedJob: RunJob = job ?? {
       prompt: buildTicketPrompt(
@@ -788,7 +791,7 @@ export class RunManager {
     // a follow-up may change what the tests should say. The phase is read back
     // from the board's approval comment, so a restart or a retry picks it up.
     const approved =
-      this.testsFirstEnabled &&
+      testsFirstEnabled &&
       resolvedJob.profile === "developer" &&
       resolvedJob.source === "ticket" &&
       !resolvedJob.outsideStage &&
@@ -869,6 +872,7 @@ export class RunManager {
       command,
       status,
       statusToken,
+      testsFirstEnabled,
       startHead: worktreeHead(worktree.path),
       cancelled: false,
       settled: false,
@@ -1483,7 +1487,8 @@ export class RunManager {
         round,
         earlier,
         worktreePath: active.worktreePath,
-        testsReviewed: approvedTests(this.db.listComments(ticketId)) !== null,
+        testsReviewed:
+          active.testsFirstEnabled && approvedTests(this.db.listComments(ticketId)) !== null,
       });
     } catch {
       verdict = null;

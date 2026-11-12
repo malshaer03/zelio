@@ -1605,6 +1605,42 @@ export function SettingsPage({
 
       {error && <p className="mt-3 text-[12px] text-danger-ink">{error}</p>}
       <div className="mt-4 space-y-4">
+        <section className="rounded-2xl border border-line bg-surface p-5">
+          <h2 className="text-[14px] font-semibold text-ink">Tests first</h2>
+          <p className="mt-1 text-[12.5px] text-ink-soft">
+            Verified tickets write tests first, the board checks they fail and reviews them, then
+            the developer implements.
+          </p>
+          <label className="mt-4 flex items-center justify-between gap-4">
+            <span className="text-[12.5px] text-ink-soft">Enable tests first</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings?.testsFirstEnabled ?? true}
+              aria-label="Tests first"
+              disabled={saving || settings?.testsFirstForcedOff === true}
+              onClick={() =>
+                void save({ testsFirstEnabled: !(settings?.testsFirstEnabled ?? true) })
+              }
+              className={cn(
+                "relative h-6 w-10 shrink-0 rounded-full transition-colors disabled:opacity-40",
+                (settings?.testsFirstEnabled ?? true) ? "bg-ink" : "bg-line-strong",
+              )}
+            >
+              <span
+                className={cn(
+                  "absolute top-0.5 left-0.5 size-5 rounded-full bg-canvas shadow-sm transition-transform",
+                  (settings?.testsFirstEnabled ?? true) && "translate-x-4",
+                )}
+              />
+            </button>
+          </label>
+          {settings?.testsFirstForcedOff && (
+            <p className="mt-2 text-[11.5px] text-ink-faint">
+              The environment or app configuration forces tests first off.
+            </p>
+          )}
+        </section>
         <section className="rounded-2xl border border-line bg-surface p-5" data-settings-theme="">
           <h2 className="text-[14px] font-semibold text-ink">Theme</h2>
           <p className="mt-1 text-[12.5px] text-ink-soft">

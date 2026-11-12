@@ -259,10 +259,7 @@ export interface AppOptions {
   autoReviewEnabled?: boolean;
   /** Passing checks must also fail on the code before the change. Off in tests unless set. */
   redCheckEnabled?: boolean;
-  /**
-   * A verified ticket's developer writes only the tests first; they must fail
-   * and pass a test review before it implements. Off in tests unless set.
-   */
+  /** A host-level false forces tests-first off; otherwise the board setting applies. */
   testsFirstEnabled?: boolean;
   /** Injected in tests so no scout subprocess is spawned for an intake's research. */
   research?: ResearchRunner;
@@ -551,6 +548,9 @@ export function createApp({
   // Likewise for the planner: a CLI flag beats the saved choice; the saved
   // choice beats the runtime's env/default.
   const plannerThinkingForTurn = () => plannerThinking ?? db.getBoardSettings().plannerThinking;
+  const testsFirstForcedOff = () =>
+    testsFirstEnabled === false || process.env.ZELIO_TESTS_FIRST === "off";
+  const testsFirstForRun = () => !testsFirstForcedOff() && db.getBoardSettings().testsFirstEnabled;
   const prepareOverride = prepare ?? prepareTicket;
 
   // One planning run at a time. Two in flight would cost twice and race on
@@ -812,7 +812,7 @@ export function createApp({
     rootFor,
     reviewConsultant,
     redCheckEnabled ?? false,
-    testsFirstEnabled ?? false,
+    testsFirstForRun,
   );
 
   /**
@@ -1407,7 +1407,16 @@ export function createApp({
    * Board-scoped settings. They are read by the server on every allocation and
    * planner turn, so a save takes effect without a restart.
    */
-  app.get("/api/settings", (c) => c.json({ settings: db.getBoardSettings() }));
+  const effectiveBoardSettings = (): BoardSettings => {
+    const settings = db.getBoardSettings();
+    const forcedOff = testsFirstForcedOff();
+    return {
+      ...settings,
+      testsFirstEnabled: forcedOff ? false : settings.testsFirstEnabled,
+      testsFirstForcedOff: forcedOff,
+    };
+  };
+  app.get("/api/settings", (c) => c.json({ settings: effectiveBoardSettings() }));
 
   const setupResponse = () => ({
     ...setupStore.read(),
@@ -1447,8 +1456,11 @@ export function createApp({
 
   app.put("/api/settings", async (c) => {
     const body = await c.req
-      .json<{ maxAgents?: unknown; plannerThinking?: unknown }>()
-      .catch(() => ({}) as { maxAgents?: unknown; plannerThinking?: unknown });
+      .json<{ maxAgents?: unknown; plannerThinking?: unknown; testsFirstEnabled?: unknown }>()
+      .catch(
+        () =>
+          ({}) as { maxAgents?: unknown; plannerThinking?: unknown; testsFirstEnabled?: unknown },
+      );
 
     const patch: Partial<BoardSettings> = {};
     if (body.maxAgents !== undefined) {
@@ -1461,9 +1473,15 @@ export function createApp({
       if (!chosen) return c.json({ error: "unknown thinking level" }, 400);
       patch.plannerThinking = chosen;
     }
+    if (body.testsFirstEnabled !== undefined) {
+      if (typeof body.testsFirstEnabled !== "boolean")
+        return c.json({ error: "testsFirstEnabled must be a boolean" }, 400);
+      patch.testsFirstEnabled = body.testsFirstEnabled;
+    }
     if (Object.keys(patch).length === 0) return c.json({ error: "nothing to save" }, 400);
 
-    const settings = db.setBoardSettings(patch);
+    db.setBoardSettings(patch);
+    const settings = effectiveBoardSettings();
     // Raising the cap should start queued work now, not at the next unrelated
     // event. Lowering it never kills a run; it only stops new ones.
     if (patch.maxAgents !== undefined) void scheduleTickets();

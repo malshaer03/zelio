@@ -104,7 +104,11 @@ describe("archiving Complete from its column menu", () => {
           case "/api/workflows":
             return Promise.resolve(json({ workflows: {} }));
           case "/api/settings":
-            return Promise.resolve(json({ settings: { maxAgents: 2, plannerThinking: "high" } }));
+            return Promise.resolve(
+              json({
+                settings: { maxAgents: 2, plannerThinking: "high", testsFirstEnabled: true },
+              }),
+            );
           case "/api/repo":
             return Promise.resolve(json({ name: "zelio", indexing: false, index: null }));
           default:

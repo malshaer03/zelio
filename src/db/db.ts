@@ -19,6 +19,7 @@ import {
   asMaxAgents,
   asPlannerThinking,
   DEFAULT_MAX_AGENTS,
+  DEFAULT_TESTS_FIRST_ENABLED,
   DEFAULT_PLANNER_THINKING,
   type BoardSettings,
 } from "../run/settings.js";
@@ -2184,9 +2185,16 @@ export class ZelioDb {
   getBoardSettings(): BoardSettings {
     const maxAgents = this.metaValue("max_agents");
     const plannerThinking = this.metaValue("planner_thinking");
+    const testsFirstEnabled = this.metaValue("tests_first_enabled");
     return {
       maxAgents: asMaxAgents(maxAgents) ?? DEFAULT_MAX_AGENTS,
       plannerThinking: asPlannerThinking(plannerThinking) ?? DEFAULT_PLANNER_THINKING,
+      testsFirstEnabled:
+        testsFirstEnabled === "true"
+          ? true
+          : testsFirstEnabled === "false"
+            ? false
+            : DEFAULT_TESTS_FIRST_ENABLED,
     };
   }
 
@@ -2196,6 +2204,9 @@ export class ZelioDb {
     }
     if (patch.plannerThinking !== undefined) {
       this.writeMeta("planner_thinking", patch.plannerThinking);
+    }
+    if (patch.testsFirstEnabled !== undefined) {
+      this.writeMeta("tests_first_enabled", String(patch.testsFirstEnabled));
     }
     return this.getBoardSettings();
   }

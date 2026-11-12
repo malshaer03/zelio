@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
 import { createApp } from "../src/server/app.js";
@@ -35,15 +38,49 @@ function request(
 describe("board settings", () => {
   it("starts from two agents and high planner thinking", () => {
     const db = new ZelioDb(":memory:");
-    expect(db.getBoardSettings()).toEqual({ maxAgents: 2, plannerThinking: "high" });
+    expect(db.getBoardSettings()).toEqual({
+      maxAgents: 2,
+      plannerThinking: "high",
+      testsFirstEnabled: true,
+    });
   });
 
   it("saves a partial patch and keeps the other value", () => {
     const db = new ZelioDb(":memory:");
     db.setBoardSettings({ maxAgents: 4 });
-    expect(db.getBoardSettings()).toEqual({ maxAgents: 4, plannerThinking: "high" });
-    db.setBoardSettings({ plannerThinking: "low" });
-    expect(db.getBoardSettings()).toEqual({ maxAgents: 4, plannerThinking: "low" });
+    expect(db.getBoardSettings()).toEqual({
+      maxAgents: 4,
+      plannerThinking: "high",
+      testsFirstEnabled: true,
+    });
+    db.setBoardSettings({ plannerThinking: "low", testsFirstEnabled: false });
+    expect(db.getBoardSettings()).toEqual({
+      maxAgents: 4,
+      plannerThinking: "low",
+      testsFirstEnabled: false,
+    });
+  });
+
+  it("persists the tests-first choice across a board restart", () => {
+    const directory = mkdtempSync(join(tmpdir(), "zelio-settings-"));
+    const file = join(directory, "board.sqlite");
+    try {
+      const db = new ZelioDb(file);
+      try {
+        db.setBoardSettings({ testsFirstEnabled: false });
+      } finally {
+        db.close();
+      }
+
+      const restarted = new ZelioDb(file);
+      try {
+        expect(restarted.getBoardSettings().testsFirstEnabled).toBe(false);
+      } finally {
+        restarted.close();
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("serves and validates the settings API", async () => {
@@ -53,6 +90,8 @@ describe("board settings", () => {
     expect(((await initial.json()) as { settings: unknown }).settings).toEqual({
       maxAgents: 2,
       plannerThinking: "high",
+      testsFirstEnabled: true,
+      testsFirstForcedOff: false,
     });
 
     const saved = await request(app, "/api/settings", token, "PUT", { maxAgents: 5 });
@@ -71,6 +110,57 @@ describe("board settings", () => {
       (await request(app, "/api/settings", token, "PUT", { plannerThinking: "turbo" })).status,
     ).toBe(400);
     expect((await request(app, "/api/settings", token, "PUT", {})).status).toBe(400);
+    const turnedOff = await request(app, "/api/settings", token, "PUT", {
+      testsFirstEnabled: false,
+    });
+    expect(
+      ((await turnedOff.json()) as { settings: { testsFirstEnabled: boolean } }).settings
+        .testsFirstEnabled,
+    ).toBe(false);
+    expect(
+      (await request(app, "/api/settings", token, "PUT", { testsFirstEnabled: "false" })).status,
+    ).toBe(400);
+  });
+
+  it("reports an explicit app override as an effective forced-off setting", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({ db, token, port: PORT, mergePollMs: 0, testsFirstEnabled: false });
+    const response = await request(app, "/api/settings", token);
+    expect(
+      (
+        (await response.json()) as {
+          settings: { testsFirstEnabled: boolean; testsFirstForcedOff: boolean };
+        }
+      ).settings,
+    ).toMatchObject({
+      testsFirstEnabled: false,
+      testsFirstForcedOff: true,
+    });
+    expect(db.getBoardSettings().testsFirstEnabled).toBe(true);
+  });
+
+  it("reports environment-forced off while keeping the saved preference", async () => {
+    vi.stubEnv("ZELIO_TESTS_FIRST", "off");
+    try {
+      const db = new ZelioDb(":memory:");
+      const token = generateToken();
+      const app = createApp({ db, token, port: PORT, mergePollMs: 0 });
+      const response = await request(app, "/api/settings", token);
+      expect(
+        (
+          (await response.json()) as {
+            settings: { testsFirstEnabled: boolean; testsFirstForcedOff: boolean };
+          }
+        ).settings,
+      ).toMatchObject({
+        testsFirstEnabled: false,
+        testsFirstForcedOff: true,
+      });
+      expect(db.getBoardSettings().testsFirstEnabled).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("refuses a per-turn thinking value it does not know", async () => {

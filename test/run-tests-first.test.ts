@@ -9,6 +9,7 @@ import type { ReviewConsultant, ReviewInput, ReviewVerdict } from "../src/run/au
 import { PiRpcRuntime } from "../src/run/pi-rpc.js";
 import {
   TEST_REVIEW_HEADING,
+  TESTS_APPROVED_PREFIX,
   TESTS_FIRST_PROMPT,
   TESTS_PASS_ALREADY_PROMPT,
 } from "../src/run/tests-first.js";
@@ -50,7 +51,11 @@ const code = (prompt: number): Write => ({ prompt, path: "state.txt", content: "
  * real worktree whose writes per prompt are `writes`, and a fake reviewer that
  * answers the test review and the final review from separate queues.
  */
-function setup(writes: Write[], verdicts: { tests?: ReviewVerdict[] } = {}) {
+function setup(
+  writes: Write[],
+  verdicts: { tests?: ReviewVerdict[] } = {},
+  testsFirstOverride: boolean | undefined = true,
+) {
   const root = mkdtempSync(join(tmpdir(), "zelio-tests-first-run-"));
   made.push(root);
   const inRoot = (...args: string[]) =>
@@ -114,7 +119,7 @@ function setup(writes: Write[], verdicts: { tests?: ReviewVerdict[] } = {}) {
     mergePollMs: 0,
     ghCommand: gh,
     autoReview,
-    testsFirstEnabled: true,
+    testsFirstEnabled: testsFirstOverride,
   });
   const ticket = db.createTicket({
     title: "Write the state file",
@@ -153,7 +158,17 @@ function setup(writes: Write[], verdicts: { tests?: ReviewVerdict[] } = {}) {
     const branch = db.getTicket(ticket.id)?.branch ?? "";
     return inRoot("log", "--format=%s", `main..${branch}`).trim().split("\n");
   };
-  return { db, ticket, start, prompts, reviews, texts, trail, subjects };
+  const settings = (method = "GET", testsFirstEnabled?: boolean) =>
+    app.request(`http://${HOST}/api/settings`, {
+      method,
+      headers: {
+        host: HOST,
+        "x-zelio-token": token,
+        ...(testsFirstEnabled === undefined ? {} : { "content-type": "application/json" }),
+      },
+      ...(testsFirstEnabled === undefined ? {} : { body: JSON.stringify({ testsFirstEnabled }) }),
+    });
+  return { db, ticket, start, prompts, reviews, texts, trail, subjects, settings };
 }
 
 async function waitFor(check: () => boolean, what: () => string): Promise<void> {
@@ -162,10 +177,20 @@ async function waitFor(check: () => boolean, what: () => string): Promise<void> 
 
 describe("tests first: tests are written, checked and reviewed before the code", () => {
   it("approves failing, reviewed tests, then implements against them", async () => {
-    const { db, ticket, start, prompts, reviews, texts, trail, subjects } = setup([
+    const { db, ticket, start, prompts, reviews, texts, trail, subjects, settings } = setup([
       test(1),
       code(2),
     ]);
+    const initialSettings = await settings();
+    expect(
+      ((await initialSettings.json()) as { settings: { testsFirstEnabled: boolean } }).settings
+        .testsFirstEnabled,
+    ).toBe(true);
+    const savedSettings = await settings("PUT", true);
+    expect(
+      ((await savedSettings.json()) as { settings: { testsFirstEnabled: boolean } }).settings
+        .testsFirstEnabled,
+    ).toBe(true);
     expect((await start()).status).toBe(200);
     await waitFor(() => db.getTicket(ticket.id)?.state === "review", trail);
 
@@ -236,4 +261,46 @@ describe("tests first: tests are written, checked and reviewed before the code",
     );
     expect(prompts()).toHaveLength(3);
   }, 45_000);
+});
+
+it("uses an API-saved off preference for the next run and skips test review", async () => {
+  const { db, ticket, start, prompts, reviews, settings } = setup(
+    [test(1), code(1)],
+    {},
+    undefined,
+  );
+  const approval = `${TESTS_APPROVED_PREFIX}0123456789abcdef: test/state.sh. The developer may now implement.`;
+  db.addComment({ ticket_id: ticket.id, type: "system", author: "zelio", text: approval });
+  const approvalsBefore = db
+    .listComments(ticket.id)
+    .filter((comment) => comment.text.startsWith(TESTS_APPROVED_PREFIX))
+    .map((comment) => comment.text);
+  const initial = await settings();
+  expect(
+    ((await initial.json()) as { settings: { testsFirstEnabled: boolean } }).settings
+      .testsFirstEnabled,
+  ).toBe(true);
+  const saved = await settings("PUT", false);
+  expect(
+    ((await saved.json()) as { settings: { testsFirstEnabled: boolean } }).settings
+      .testsFirstEnabled,
+  ).toBe(false);
+
+  expect((await start()).status).toBe(200);
+  await waitFor(
+    () => db.getTicket(ticket.id)?.state === "review",
+    () => `state ${db.getTicket(ticket.id)?.state}`,
+  );
+  expect(prompts()).toHaveLength(1);
+  expect(prompts()[0]).not.toContain(TESTS_FIRST_PROMPT);
+  expect(prompts()[0]).not.toContain("Implement against the approved tests");
+  expect(reviews.map((review) => review.focus ?? "result")).toEqual(["result"]);
+  expect(reviews[0]?.testsReviewed).toBe(false);
+  expect(
+    db
+      .listComments(ticket.id)
+      .filter((comment) => comment.text.startsWith(TESTS_APPROVED_PREFIX))
+      .map((comment) => comment.text),
+  ).toEqual(approvalsBefore);
+  expect(approvalsBefore).toEqual([approval]);
 });

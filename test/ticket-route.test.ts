@@ -55,6 +55,7 @@ const snapshot: Snapshot = {
   runStatuses: [],
   serverTime: "2026-11-08T09:00:00.000Z",
 };
+let testsFirstEnabled = true;
 
 class QuietEventSource {
   addEventListener(): void {}
@@ -82,7 +83,7 @@ function apiResponse(pathname: string): Response {
     case "/api/workflows":
       return json({ workflows: {} });
     case "/api/settings":
-      return json({ settings: { maxAgents: 2, plannerThinking: "high" } });
+      return json({ settings: { maxAgents: 2, plannerThinking: "high", testsFirstEnabled } });
     case "/api/repo":
       return json({ name: "zelio", indexing: false, index: null });
     case `/api/tickets/${live.id}`:
@@ -117,11 +118,19 @@ describe("the board's #/ticket/<id> route, through App", () => {
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
     requests = [];
+    testsFirstEnabled = true;
     vi.stubGlobal(
       "fetch",
       vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
         const { pathname } = new URL(String(input), window.location.href);
         requests.push(`${init?.method ?? "GET"} ${pathname}`);
+        if (pathname === "/api/settings" && init?.method === "PUT") {
+          testsFirstEnabled = (JSON.parse(String(init.body)) as { testsFirstEnabled: boolean })
+            .testsFirstEnabled;
+          return Promise.resolve(
+            json({ settings: { maxAgents: 2, plannerThinking: "high", testsFirstEnabled } }),
+          );
+        }
         return Promise.resolve(apiResponse(pathname));
       }),
     );
@@ -191,7 +200,7 @@ describe("the board's #/ticket/<id> route, through App", () => {
     expect(document.querySelector("[data-ticket-panel]")).toBeNull();
     expect(requests.some((request) => request.includes("/api/tickets/T-404"))).toBe(false);
 
-    act(() => navigateHash("#/settings"));
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')?.click());
     await vi.waitFor(() => expect(container.textContent).toContain("Board settings"), {
       timeout: 15_000,
     });
@@ -204,5 +213,33 @@ describe("the board's #/ticket/<id> route, through App", () => {
       { timeout: 15_000 },
     );
     expect(document.querySelector("[data-ticket-panel]")).toBeNull();
+  });
+
+  it("reaches Settings through the board route and saves the tests-first toggle", async () => {
+    await act(async () => {
+      root.render(createElement(App));
+    });
+    await vi.waitFor(
+      () =>
+        expect(container.querySelector(`[aria-label="Open ${live.id} timeline"]`)).not.toBeNull(),
+      { timeout: 15_000 },
+    );
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')?.click());
+    const toggle = await vi.waitFor(
+      () => {
+        const found = container.querySelector<HTMLButtonElement>(
+          'button[role="switch"][aria-label="Tests first"]',
+        );
+        if (!found) throw new Error("Tests first toggle is not rendered");
+        return found;
+      },
+      { timeout: 15_000 },
+    );
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    await act(async () => {
+      toggle.click();
+    });
+    await vi.waitFor(() => expect(testsFirstEnabled).toBe(false));
+    expect(requests).toContain("PUT /api/settings");
   });
 });
