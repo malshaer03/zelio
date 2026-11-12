@@ -311,6 +311,44 @@ describe("reading the orchestrator's output", () => {
     expect(() => parsePlan(broken)).toThrow(/plan block that could not be read/);
   });
 
+  it("reads a card that quotes a fenced command, even after prose with braces", () => {
+    // The block used to close on the backticks inside the body string. The
+    // whole-message fallback then started at the prose's `{` and failed too, so
+    // a correct plan was reported as unreadable.
+    const fence = "```";
+    const block = JSON.stringify(
+      {
+        reply: "One card.",
+        questions: [],
+        cards: [{ title: "Pick", goal: `Run:\n${fence}bash\npnpm test\n${fence}` }],
+      },
+      null,
+      2,
+    );
+    const plan = parsePlan(
+      `The dialog passes { harness, model } today.\n\n${fence}json\n${block}\n${fence}\n`,
+    );
+    expect(plan.cards).toHaveLength(1);
+    expect(plan.cards[0]!.goal).toContain(`${fence}bash`);
+    // A closing fence glued to the brace still closes the block.
+    expect(
+      parsePlan(`{ prose }\n${fence}json\n{"reply":"tight","questions":[],"cards":[]}${fence}`)
+        .reply,
+    ).toBe("tight");
+  });
+
+  it("keeps what the model wrote on the unreadable-block error", () => {
+    const broken = 'Here you go.\n```json\n{"reply":"half","questions":[\n```';
+    let caught: unknown;
+    try {
+      parsePlan(broken);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(OrchestratorError);
+    expect((caught as OrchestratorError).output).toBe(broken);
+  });
+
   it("still answers in prose when the braces are prose", () => {
     const said = "Use the `{a: 1}` form in the config — that I can draft.";
     expect(parsePlan(said).reply).toBe(said);

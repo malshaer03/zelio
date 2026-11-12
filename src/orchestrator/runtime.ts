@@ -44,11 +44,18 @@ export { toolLabel } from "./pi-session.js";
 
 export class OrchestratorError extends Error {
   kind: "harness" | "timeout" | "output";
+  /**
+   * What the model wrote, when the failure is in that text. The planner runs on
+   * an ephemeral session, so this is the only copy: without it an unreadable
+   * block can be described but never looked at.
+   */
+  output: string | null;
 
-  constructor(kind: "harness" | "timeout" | "output", message: string) {
+  constructor(kind: "harness" | "timeout" | "output", message: string, output?: string) {
     super(message);
     this.name = "OrchestratorError";
     this.kind = kind;
+    this.output = output ?? null;
   }
 }
 
@@ -1102,7 +1109,7 @@ export function parsePlan(text: string): Plan {
     if (plan) return plan;
   }
 
-  if (blocks.length > 0) throw new OrchestratorError("output", UNREADABLE_PLAN);
+  if (blocks.length > 0) throw new OrchestratorError("output", UNREADABLE_PLAN, text);
 
   const reply = text.trim();
   if (!reply) throw new OrchestratorError("output", "the orchestrator returned nothing");
@@ -1129,10 +1136,18 @@ function candidates(text: string): string[] {
  * last one wins: when the prompt shows an example, the real answer comes after
  * it. Some models drop the fence or upper-case the language tag, so the body is
  * tried on its merits rather than by its tag.
+ *
+ * A block closes only on a fence that ends its line. A card body that quotes a
+ * command as `"…\n```bash\npnpm test\n```"` carries backticks inside a JSON
+ * string, and closing on those cut the plan off mid-string: the turn failed as
+ * unreadable over a fence the model wrote correctly. Inside a string the next
+ * character is never a real newline, so the fence that ends the line is the
+ * block's own.
  */
 function fencedBlocks(text: string): string[] {
   const blocks: string[] = [];
-  for (const match of text.matchAll(/```[ \t]*([A-Za-z0-9_-]*)[ \t]*\r?\n([\s\S]*?)(?:```|$)/g)) {
+  const fence = /```[ \t]*([A-Za-z0-9_-]*)[ \t]*\r?\n([\s\S]*?)(?:```(?=[ \t]*(?:\r?\n|$))|$)/g;
+  for (const match of text.matchAll(fence)) {
     const body = (match[2] ?? "").trim();
     if (body.startsWith("{")) blocks.push(body);
   }
