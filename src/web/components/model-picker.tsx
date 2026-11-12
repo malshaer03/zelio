@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, ChevronRight } from "lucide-react";
 import { THINKING_LEVELS, type ThinkingLevel } from "../../run/thinking.js";
 
 import { cn } from "../lib/utils";
@@ -52,15 +52,22 @@ export function ModelPicker({
   onEffortChange?: (level: ThinkingLevel) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [section, setSection] = useState<"model" | "effort" | null>(null);
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
     const onPointer = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
+      if (!root.current?.contains(event.target as Node)) {
+        setOpen(false);
+        setSection(null);
+      }
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        setOpen(false);
+        setSection(null);
+      }
     };
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
@@ -73,6 +80,7 @@ export function ModelPicker({
   const choose = (model: string) => {
     onChange(model);
     setOpen(false);
+    setSection(null);
   };
 
   const rows = ["", ...(value && !models.includes(value) ? [value] : []), ...models];
@@ -83,7 +91,10 @@ export function ModelPicker({
       <button
         type="button"
         disabled={disabled}
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => {
+          setOpen((current) => !current);
+          setSection(null);
+        }}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`${name}: ${value || "default"}`}
@@ -106,61 +117,116 @@ export function ModelPicker({
             direction === "up" ? "bottom-full mb-1.5" : "top-full mt-1.5",
           )}
         >
-          {rows.map((model) => {
-            const picked = model === value;
-            return (
-              <button
-                key={model || "default"}
-                type="button"
-                role="menuitemradio"
-                aria-checked={picked}
-                data-model={model}
-                onClick={() => choose(model)}
-                className={cn(
-                  "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-[12.5px] transition-colors",
-                  picked
-                    ? "bg-picked font-medium text-ink"
-                    : "text-ink-soft hover:bg-muted hover:text-ink",
-                )}
-              >
-                <span className="truncate">
-                  {model ||
-                    (defaultLabel ? `Default (${modelLabel(defaultLabel)})` : "Harness default")}
-                </span>
-                {picked && <Check className="size-3.5 shrink-0 text-ink-soft" strokeWidth={2} />}
-              </button>
-            );
-          })}
-          {effort && onEffortChange && (
+          {!section && (
             <>
-              <div role="separator" className="my-1 border-t border-line" />
-              {THINKING_LEVELS.map((level) => (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => setSection("model")}
+                className="flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[12.5px] text-ink-soft hover:bg-muted"
+              >
+                Model <ChevronRight className="size-3.5" />
+              </button>
+              {effort && onEffortChange && (
                 <button
-                  key={level}
                   type="button"
-                  role="menuitemradio"
-                  aria-checked={level === effort}
-                  onClick={() => onEffortChange(level)}
+                  role="menuitem"
+                  onClick={() => setSection("effort")}
                   className="flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[12.5px] text-ink-soft hover:bg-muted"
                 >
-                  Effort: {level.charAt(0).toUpperCase() + level.slice(1)}{" "}
-                  {level === effort && <Check className="size-3.5" />}
+                  Effort <span>{effort}</span>
+                  <ChevronRight className="size-3.5" />
                 </button>
-              ))}
-              <button
-                type="button"
-                aria-label={`Reset to ${defaultEffort}`}
-                onClick={() => onEffortChange(defaultEffort)}
-                className="px-2 py-1 text-[12px] text-ink-faint"
-              >
-                Reset to {defaultEffort}
-              </button>
+              )}
             </>
           )}
-          {models.length === 0 && (
-            <p className="px-2 py-1 text-[11.5px] leading-snug text-ink-faint">
-              The harness listed no models; set one on the Agents page.
-            </p>
+          {section === "model" && (
+            <>
+              <button
+                type="button"
+                onClick={() => setSection(null)}
+                className="w-full px-2 py-1 text-left text-[12px] text-ink-faint"
+              >
+                ‹ Model
+              </button>
+              {rows.map((model) => {
+                const picked = model === value;
+                return (
+                  <button
+                    key={model || "default"}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={picked}
+                    data-model={model}
+                    onClick={() => choose(model)}
+                    className={cn(
+                      "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-[12.5px] transition-colors",
+                      picked
+                        ? "bg-picked font-medium text-ink"
+                        : "text-ink-soft hover:bg-muted hover:text-ink",
+                    )}
+                  >
+                    <span className="truncate">
+                      {model ||
+                        (defaultLabel
+                          ? `Default (${modelLabel(defaultLabel)})`
+                          : "Harness default")}
+                    </span>
+                    {picked && (
+                      <Check className="size-3.5 shrink-0 text-ink-soft" strokeWidth={2} />
+                    )}
+                  </button>
+                );
+              })}
+              {models.length === 0 && (
+                <p className="px-2 py-1 text-[11.5px] leading-snug text-ink-faint">
+                  The harness listed no models; set one on the Agents page.
+                </p>
+              )}
+            </>
+          )}
+          {section === "effort" && effort && onEffortChange && (
+            <>
+              <button
+                type="button"
+                onClick={() => setSection(null)}
+                className="w-full px-2 py-1 text-left text-[12px] text-ink-faint"
+              >
+                ‹ Effort
+              </button>
+              <>
+                <div role="separator" className="my-1 border-t border-line" />
+                {THINKING_LEVELS.map((level) => (
+                  <button
+                    key={level}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={level === effort}
+                    onClick={() => {
+                      onEffortChange(level);
+                      setOpen(false);
+                      setSection(null);
+                    }}
+                    className="flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[12.5px] text-ink-soft hover:bg-muted"
+                  >
+                    Effort: {level.charAt(0).toUpperCase() + level.slice(1)}{" "}
+                    {level === effort && <Check className="size-3.5" />}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  aria-label={`Reset to ${defaultEffort}`}
+                  onClick={() => {
+                    onEffortChange(defaultEffort);
+                    setOpen(false);
+                    setSection(null);
+                  }}
+                  className="px-2 py-1 text-[12px] text-ink-faint"
+                >
+                  Reset to {defaultEffort}
+                </button>
+              </>
+            </>
           )}
         </div>
       )}

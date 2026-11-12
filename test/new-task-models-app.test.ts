@@ -201,6 +201,11 @@ describe("New Task model and effort through App", () => {
   it("sends the planner model picked in the footer and remembers it", async () => {
     await open();
     click(button('button[aria-label^="Planner model:"]')!);
+    click(
+      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) =>
+        item.textContent?.includes("Model"),
+      )!,
+    );
     await vi.waitFor(() => expect(row("codex-big")).toBeTruthy(), { timeout: 15_000 });
     click(row("codex-big")!);
 
@@ -220,6 +225,11 @@ describe("New Task model and effort through App", () => {
 
     // Back to the developer profile's own model.
     click(button('button[aria-label^="Run model:"]')!);
+    click(
+      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) =>
+        item.textContent?.includes("Model"),
+      )!,
+    );
     click(row("")!);
     expect(button('button[aria-label="Run model: default"]')).toBeTruthy();
 
