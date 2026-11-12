@@ -632,7 +632,8 @@ function Overview({
           </div>
           <section aria-label="Acceptance criteria" className="border-t border-line py-7">
             <h2 className="flex items-center gap-3 text-lg font-semibold text-ink">
-              <span aria-hidden="true">🎯</span>Acceptance criteria
+              <CheckCircle2 className="size-5 text-ink-soft" aria-hidden="true" />
+              Acceptance criteria
             </h2>
             <AcceptanceList text={ticket.acceptance} />
           </section>
