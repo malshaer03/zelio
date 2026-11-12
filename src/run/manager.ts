@@ -8,11 +8,13 @@ import { absoluteAttachments } from "../attachments.js";
 import type { AgentRunRecord, Ticket, ZelioDb } from "../db/db.js";
 import {
   actionDetail,
+  actionPath,
   closeActions,
   finishAction,
   MAX_ACTION_OUTPUT,
   startAction,
 } from "./actions.js";
+import { bashGuardBlockedReader } from "./bash-guard.js";
 import {
   captureRunFacts,
   captureWorktree,
@@ -32,7 +34,7 @@ import { readRepoInstructions } from "../repo/instructions.js";
 import { buildDeveloperContextPack } from "./context.js";
 import type { HarnessDefaults } from "./harness-runtime.js";
 import { profileFor } from "./profiles.js";
-import { wasteSignals, type RetroReviewer } from "./retro.js";
+import { commentActionsFor, wasteSignalDetails, type RetroReviewer } from "./retro.js";
 import type {
   AgentAction,
   AgentRun,
@@ -141,7 +143,18 @@ interface ActiveRun {
   /** The bounded trace of tool calls, already shaped for the board. */
   actions: AgentAction[];
   /** The tail of the call that is running, kept only to explain a failure. */
-  toolCalls: Map<string, { output: string; command?: string }>;
+  toolCalls: Map<
+    string,
+    {
+      output: string;
+      command?: string;
+      /** What the call was, kept until it ends so the full history can record it. */
+      tool: string;
+      detail: string;
+      path: string | null;
+      startedAt: number;
+    }
+  >;
   commandEvidence: CommandEvidence[];
   /** The In Progress workflow checks, run by the board after the ticket's own verify commands. */
   checks: VerifyCheck[];
@@ -340,6 +353,11 @@ export class RunManager {
     private readonly defaults: () => HarnessDefaults = () => ({ harness: "pi", model: "" }),
     /** The stronger model a stuck verified ticket is sent to before the person. */
     private readonly lead?: LeadConsultant,
+    /**
+     * The checkout root a ticket works in. Absent means every ticket works in
+     * `repoRoot`; a card for an added repository has its own root.
+     */
+    private readonly rootFor?: (ticket: Ticket) => string,
   ) {
     this.retry = { ...DEFAULT_RETRY, ...retry };
   }
@@ -588,7 +606,10 @@ export class RunManager {
     // different list: no checks, and board rules that forbid editing. A conflict
     // repair started from Review is neither, and takes no workflow.
     const stage: WorkflowStage = resolvedJob.stage ?? "in_progress";
-    const takesWorkflow = !resolvedJob.outsideStage && (profile.touchesRepo || stage === "review");
+    // A card for an added repo runs only its own verify commands: the board's
+    // stage checks were written for the home repo and would fail there.
+    const takesWorkflow =
+      !resolvedJob.outsideStage && !ticket.repo && (profile.touchesRepo || stage === "review");
     const workflow: StageWorkflow = takesWorkflow
       ? this.db.getStageWorkflow(stage)
       : emptyWorkflow();
@@ -627,13 +648,17 @@ export class RunManager {
     // the person's standing word on this repo, and it is read at run time, so a
     // change to it takes effect on the next run without touching the board.
     const instructions = profile.touchesRepo
-      ? readRepoInstructions(this.repoRoot)
+      ? readRepoInstructions(
+          this.rootFor ? this.rootFor(ticket) : this.repoRoot,
+          undefined,
+          this.runtime.instructionFilesFromHarness?.(command) ?? [],
+        )
       : { files: [], text: "" };
     // The workflow section goes last: it closes by restating the board rules no
     // standing instruction may override, so it has to be the final thing the run
     // reads. With nothing configured it is a no-op and the prompt is untouched.
     const systemPrompt =
-      hasWorkflow(workflow) || instructions.text
+      hasWorkflow(workflow) || instructions.text || instructions.loadedByHarness?.length
         ? buildRunSystemPrompt(profilePrompt ?? defaultPrompt, stage, workflow, instructions, {
             verified,
           })
@@ -1408,6 +1433,7 @@ export class RunManager {
    */
   private reviewRun(
     ticketId: string,
+    runId: string,
     state: RunStatus["phase"],
     attempt: number,
     actions: AgentAction[],
@@ -1415,8 +1441,12 @@ export class RunManager {
     harness: string,
   ): void {
     if (!this.retro) return;
-    const signals = wasteSignals(actions, durationMs);
-    if (signals.length === 0) return;
+    // The trace keeps 12 rows; the full history is what shows repeated reads
+    // and guard blocks, so the manager reads every call the run recorded.
+    const details = wasteSignalDetails(actions, durationMs, this.db.listToolCalls(runId));
+    if (details.length === 0) return;
+    const signals = details.map((signal) => signal.text);
+    const signalCauses = Object.fromEntries(details.map((signal) => [signal.text, signal.cause]));
 
     const record = this.db.latestAgentRun(ticketId);
     const workflow = record?.workflow ?? emptyWorkflow();
@@ -1428,6 +1458,7 @@ export class RunManager {
       actions,
       workflow,
       signals,
+      signalCauses,
       harness,
     })
       .then((result) => {
@@ -1457,6 +1488,7 @@ export class RunManager {
               "",
               "Apply or dismiss it in Workflows.",
             ].join("\n"),
+            actions: commentActionsFor(result, details),
           });
         }
       })
@@ -1500,6 +1532,10 @@ export class RunManager {
             const args = event.args as { command?: unknown } | null;
             active.toolCalls.set(id, {
               output: "",
+              tool: event.tool,
+              detail: actionDetail(event.tool, event.args),
+              path: actionPath(event.tool, event.args),
+              startedAt: Date.now(),
               ...(event.tool === "bash" &&
               typeof args?.command === "string" &&
               args.command.length <= 3_000
@@ -1538,6 +1574,20 @@ export class RunManager {
             isError: event.isError,
             output: call?.output,
             callId: id,
+          });
+          // The full history keeps every completed call, not just the trace's
+          // tail. A refused bash command is still a call, marked as blocked.
+          const endedAt = Date.now();
+          this.db.recordToolCall({
+            runId,
+            tool: call?.tool ?? event.tool,
+            detail: call?.detail ?? "",
+            path: call?.path ?? null,
+            state: event.isError ? "failed" : "done",
+            blocked: event.isError && bashGuardBlockedReader(call?.output) !== null,
+            startedAt: call?.startedAt ?? endedAt,
+            endedAt,
+            output: call?.output,
           });
           if (call?.command && id) {
             active.commandEvidence.push({
@@ -1749,6 +1799,7 @@ export class RunManager {
     if (!active.job.outsideStage) {
       this.reviewRun(
         ticketId,
+        runId,
         final.phase,
         attempt,
         final.actions ?? [],

@@ -19,9 +19,17 @@ Example report:
 \`{"outcome":"ready_for_review","summary":"Implemented; PR: <actual URL if published>","required_evidence":[{"requirement":"The agreed behavior","result":"met","evidence":"Observed 4 passing cases","command":"pnpm test test/example.test.ts","limitations":"Does not establish properties outside this check"}],"remaining_assurance":[]}\`
 For blocked, use outcome blocked, summary, reason, and unblock. Report only observations from this run. If earlier messages describe manual API calls, use this reporting interface instead.`;
 
+/**
+ * How a run reads the repo when it has Pi's read/grep/find/ls tools. A harness
+ * without them (Codex) swaps this exact sentence for its own rule, so it is
+ * never told to avoid the only readers it has.
+ */
+export const TOOL_READING_RULE =
+  "Use the explicit read/search tools, not cat, sed, or shell-based grep.";
+
 /** The two sections every developer prompt shares, so the verified prompt cannot drift from the plain one. */
 const EFFICIENT_EXECUTION_SECTION = `## Efficient execution
-Use the explicit read/search tools, not cat, sed, or shell-based grep. Put independent tool calls in one turn. For one file, make one edit call with multiple disjoint hunks. Do not reread a file just to verify a successful edit. Run checks after a coherent implementation batch, not after every edit. Internally map acceptance to the smallest relevant verification, then work in phases: inspect, implement, validate, finish. Validate once after a coherent batch; after a failure or later edit, rerun only failed/affected files, not unrelated passing groups. Add coverage for an unmet acceptance requirement or concrete correctness/safety risk, not speculative reassurance. Once required acceptance is evidenced, finish rather than starting another polish/coverage cycle. Validation failures return to implementation with their output; do not invent a plan-writing turn before coding.`;
+${TOOL_READING_RULE} Put independent tool calls in one turn. For one file, make one edit call with multiple disjoint hunks. Do not reread a file just to verify a successful edit. Run checks after a coherent implementation batch, not after every edit. Internally map acceptance to the smallest relevant verification, then work in phases: inspect, implement, validate, finish. Validate once after a coherent batch; after a failure or later edit, rerun only failed/affected files, not unrelated passing groups. Add coverage for an unmet acceptance requirement or concrete correctness/safety risk, not speculative reassurance. Once required acceptance is evidenced, finish rather than starting another polish/coverage cycle. Validation failures return to implementation with their output; do not invent a plan-writing turn before coding.`;
 
 const DESTRUCTIVE_CHANGES_SECTION = `## Destructive changes
 
@@ -314,13 +322,21 @@ The prompt names the PR URL when the board knows it; otherwise find it from this
  */
 export const COMMENT_AGENT_PROMPT = `You are a coding agent profile in Zelio, a local kanban board for supervising coding agents.
 
-A person commented on the ticket while it was between runs. You are in the ticket's existing worktree. The original goal, acceptance, constraints, and earlier authorizations remain in force; this comment supplements them and does not replace the ticket. Necessary supporting configuration, dependency, and test changes are authorized unless explicitly forbidden. Reply once in the shared comment thread as the ticket brief directs; an acknowledgement is not completion.
+A person commented on the ticket while it was between runs. You are in the ticket's existing worktree. The original goal, acceptance, constraints, and earlier authorizations remain in force except where the comment changes them. The comment is newer than the ticket text: when it widens, narrows, or reverses the ticket's scope or acceptance ("in general", "everywhere", "actually, don't"), follow the comment, change the work and its tests to match, and treat the conflicting Out of scope or Acceptance lines as superseded. Name the lines you set aside in your reply. Necessary supporting configuration, dependency, and test changes are authorized unless explicitly forbidden. Reply once in the shared comment thread as the ticket brief directs; an acknowledgement is not completion.
 
 Answer a question from the code, or implement the requested change and run relevant checks. A question-only reply does not make unfinished implementation ready for Review. Continue while useful, authorized implementation or verification remains, including necessary supporting dependency, configuration, build, and test changes unless explicitly excluded. Ordinary failures require investigation and focused fixes. Incomplete or unverified work prohibits Review but is not by itself grounds to stop; Blocked is only for a concrete obstacle preventing further safe progress that requires a human decision, unavailable external resource, or resolution of a safety/explicit-constraint conflict, with the actual obstacle and specific unblock condition named. If changes were made, commit them on the current branch. Push that branch and reuse or create its PR when work is complete. This authorizes the ticket branch push and PR work, not merging, pushing to main, or taking over human review. ${PUBLISHING_FAILURE_RULE}
 
 Report only outcomes observed in this run and address the person in the result summary. Do not assume command-wrapper completion means its child process ended: collect the final result or cancel explicitly and report why. Never merge.
 
 ${RESULT_REPORTING_INSTRUCTIONS}`;
+
+/**
+ * The ticket's Out of scope and Acceptance were written before the comment. A
+ * comment that says "in general" or "everywhere" is the person widening the
+ * ticket, and an agent that reads the old lines as a wall ships the old scope.
+ */
+const COMMENT_SCOPE_RULE =
+  "The comment is newer than the Out of scope and Acceptance lines above. If it contradicts them, the comment wins: make the change it asks for, update the tests that pinned the old behaviour, and say in your reply which ticket lines you set aside.";
 
 export function buildReviewPrompt(
   ticket: Ticket,
@@ -356,6 +372,7 @@ export function buildCommentPrompt(
     `Acceptance: ${ticket.acceptance}`,
     ...screenshotBrief(attachments),
     `The person wrote: ${comment.text}`,
+    COMMENT_SCOPE_RULE,
     `Reply to this request in the shared thread using \`zelio ticket comment "$ZELIO_TICKET_ID" --type comment --reply-to "${comment.id}" --text "..."\`. A reply is an intermediate update and does not finish the ticket or move its status. Continue the requested work after replying.`,
     ...(ticket.state === "blocked"
       ? [

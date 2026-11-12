@@ -1,10 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ZelioDb } from "../src/db/db.js";
 import type { HarnessDetection } from "../src/run/harnesses.js";
 import { createInkUi } from "../src/setup/ink-ui.js";
 import { runSetup } from "../src/setup/run.js";
@@ -59,6 +60,16 @@ describe("zelio setup mount path", () => {
     dirs.push(dir);
     const file = join(dir, "setup.json");
     const io = fakeIo();
+    // A board whose developer row still pins an older pi model.
+    mkdirSync(join(dir, ".zelio"));
+    const boardPath = join(dir, ".zelio", "zelio.db");
+    const board = new ZelioDb(boardPath);
+    board.updateProfile("developer", {
+      model: "openai/gpt-6-luna",
+      harness: "pi",
+      extraPrompt: "keep this",
+    });
+    board.close();
 
     const done = runSetup({
       root: dir,
@@ -66,7 +77,9 @@ describe("zelio setup mount path", () => {
       force: true,
       isTTY: true,
       file,
-      createUi: () => createInkUi({ stdin: io.stdin as never, stdout: io.stdout as never }),
+      // CI sets `CI`, and Ink then renders only the last frame: force the live UI.
+      createUi: () =>
+        createInkUi({ stdin: io.stdin as never, stdout: io.stdout as never, interactive: true }),
       deps: {
         detect: async () => [codex],
         auth: async () => ({ ok: true, method: "chatgpt" }),
@@ -87,6 +100,14 @@ describe("zelio setup mount path", () => {
     const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
     expect(saved).toMatchObject({ harness: "codex", developerModel: "gpt-6-astra" });
     expect(io.output()).toContain("Developer model gpt-6-astra");
+
+    const after = new ZelioDb(boardPath);
+    expect(after.getProfile("developer")).toMatchObject({
+      model: "",
+      harness: "",
+      extraPrompt: "keep this",
+    });
+    after.close();
   });
 
   it("never claims the terminal when nothing needs to be asked", async () => {

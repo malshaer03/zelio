@@ -106,11 +106,10 @@ export function mergeBlockReason(pr: PullRequestSnapshot): string | null {
     return "Resolve merge conflicts before merging";
   }
   if (pr.mergeable !== "MERGEABLE") return "GitHub is checking whether this pull request can merge";
+  if (pr.mergeStateStatus === "BLOCKED" || pr.mergeStateStatus === "UNSTABLE") return null;
   if (pr.mergeStateStatus !== "CLEAN") {
     const labels: Record<string, string> = {
-      BLOCKED: "Required reviews or checks are still pending",
       BEHIND: "Update this branch before merging",
-      UNSTABLE: "One or more required checks did not pass",
       DRAFT: "Mark this pull request ready for review before merging",
       UNKNOWN: "GitHub is checking merge requirements",
     };

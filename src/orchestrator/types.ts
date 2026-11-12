@@ -35,6 +35,11 @@ export interface DraftCard {
   assumed: string[];
   /** "field: what the person chose" — answers, not guesses. Never mixed with `assumed`. */
   decided: string[];
+  /**
+   * The project repository this card runs in, by name. Absent means the home repository.
+   * A card names at most one repository: work in two is two cards.
+   */
+  board?: string;
 }
 
 /** One choice a planning question offers, with what taking it costs. */
@@ -79,6 +84,8 @@ export interface ResearchQuestion {
   question: string;
   /** Files or directories to start from; a hint, not a fence. */
   paths: string[];
+  /** A linked board whose repository this scout reads instead of this one. */
+  board?: string;
 }
 
 /** What one scout found, or why it found nothing. */
@@ -89,6 +96,8 @@ export interface ResearchFinding {
   /** Why the scout produced nothing (timeout, spawn failure); null on success. */
   error: string | null;
   durationMs: number;
+  /** The linked board whose repository was read; absent for this repository. */
+  board?: string;
 }
 
 /** One answer from the panel: an option the person clicked, or typed words. */
@@ -104,6 +113,20 @@ export interface Plan {
   cards: DraftCard[];
   /** Intake only: what to read before drafting. Absent or empty otherwise. */
   research?: ResearchQuestion[];
+  /**
+   * Project repos by name. From the intake, the repos it suspects the work also
+   * touches; in a stored plan, the repos on this board. The server owns the
+   * stored value, never the model.
+   */
+  boards?: string[];
+}
+
+/** A project repository as the planner is told about it. */
+export interface LinkedBoardBrief {
+  name: string;
+  /** Absolute path of its repository. */
+  root: string;
+  description: string;
 }
 
 /**

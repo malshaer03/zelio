@@ -18,37 +18,10 @@ import {
   type Ticket,
 } from "../lib/api";
 import { cn, formatRunCost } from "../lib/utils";
+import { HarnessIcon } from "./harness-icon";
+import { TicketRepoChip } from "./repo-chip";
 import { RunActivity } from "./run-activity";
 import { Card } from "./ui/card";
-
-const STATE_LABELS: Record<State, string> = {
-  proposed: "Draft",
-  todo: "To do",
-  queued: "Queued",
-  in_progress: "In progress",
-  blocked: "Blocked",
-  review: "In review",
-  done: "Done",
-  cancelled: "Cancelled",
-};
-const RUN_LABELS: Record<RunStatus["phase"], string> = {
-  running: "Run in progress",
-  done: "Run complete",
-  failed: "Run failed",
-  cancelled: "Run cancelled",
-  stalled: "Run stalled",
-};
-
-const STATE_COLORS: Record<State, string> = {
-  proposed: "bg-muted text-ink-soft",
-  todo: "bg-brand-soft text-brand-soft-ink",
-  queued: "bg-brand-soft text-brand-soft-ink",
-  in_progress: "bg-brand-soft text-brand-soft-ink",
-  blocked: "bg-danger-soft text-danger-ink",
-  review: "bg-warning-soft text-warning-ink",
-  done: "bg-success-soft text-success-ink",
-  cancelled: "bg-muted text-ink-soft",
-};
 
 function thinkingColor(level: string): string {
   if (level === "high" || level === "xhigh" || level === "max")
@@ -88,12 +61,13 @@ export function TicketCard({
   const isDraft = ticket.state === "proposed";
   const gaps = isDraft ? checkSpecGaps(ticket) : [];
   const prNumber = ticket.pr_url?.match(/\/pull\/(\d+)(?:[/?#]|$)/)?.[1];
-  const phase = run?.phase ?? (runRecord?.state === "completed" ? "done" : runRecord?.state);
   const reportedCosts = [runCost, run?.tokens?.cost].filter(
     (cost): cost is number => typeof cost === "number" && Number.isFinite(cost) && cost >= 0,
   );
   const cost = reportedCosts.length ? Math.max(...reportedCosts) : null;
   const thinking = ticket.thinking ?? agentProfile?.thinking;
+  const runHarness = runRecord?.harness?.trim() || "";
+  const runModel = runRecord ? runRecord.model?.trim() || "" : "";
   const chip =
     "inline-flex min-w-0 items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-[11.5px] text-ink-soft";
 
@@ -118,15 +92,6 @@ export function TicketCard({
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <p className="text-[12px] font-medium text-ink-faint">{ticket.id}</p>
         <div className="ml-auto flex flex-wrap justify-end gap-1.5">
-          <span
-            className={cn(
-              "rounded-md px-2 py-1 text-[11.5px] font-medium",
-              STATE_COLORS[ticket.state],
-            )}
-            data-ticket-status={ticket.state}
-          >
-            {STATE_LABELS[ticket.state]}
-          </span>
           {thinking && (
             <span
               className={cn(
@@ -150,20 +115,22 @@ export function TicketCard({
       )}
 
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <TicketRepoChip ticket={ticket} />
         {ticket.profile && (
           <span className={chip} data-ticket-assignee={ticket.profile}>
             <Bot className="size-3.5 shrink-0" aria-hidden="true" />
             {ticket.profile}
           </span>
         )}
-        {phase && phase !== "done" && (
-          <span className={chip} data-run-status={phase}>
-            {RUN_LABELS[phase]}
+        {runHarness && (
+          <span className={chip} data-ticket-harness={runHarness} title="Harness of the latest run">
+            <HarnessIcon harness={runHarness} />
+            {runHarness}
           </span>
         )}
-        {agentProfile?.model && (
-          <span className={chip} title="Model">
-            {agentProfile.model}
+        {runModel && (
+          <span className={chip} data-ticket-model={runModel} title="Model of the latest run">
+            {runModel}
           </span>
         )}
         {cost !== null && (
@@ -216,6 +183,11 @@ export function TicketCard({
         <p className="mt-3 line-clamp-2 rounded-md bg-danger-soft px-2.5 py-1.5 text-[12px] leading-snug text-danger-ink">
           {ticket.blocker_kind === "needs_human" ? "Needs you: " : "Question: "}
           {ticket.blocker_reason}
+        </p>
+      )}
+      {ticket.state === "todo" && ticket.quick && (
+        <p className="mt-3 text-[11.5px] leading-snug text-ink-faint">
+          {ticket.prepare_error ? "Needs you" : "Drafting"}
         </p>
       )}
       {isDraft && (

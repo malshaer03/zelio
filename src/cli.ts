@@ -7,24 +7,18 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 import { createBoardPresence } from "./cloud/board.js";
-import {
-  accessTokenFor,
-  fetchMe,
-  loginCommand,
-  logoutCommand,
-  whoamiCommand,
-} from "./cloud/command.js";
-import { resolveConfig } from "./cloud/config.js";
-import { loadCredentials, rememberApiUrl } from "./cloud/credentials.js";
+import { checkStoredLogin, loginCommand, logoutCommand, whoamiCommand } from "./cloud/command.js";
 import { pairCommand } from "./cloud/pair.js";
 import { watchPushNudges } from "./cloud/push-nudge.js";
 import { createBoardRelay } from "./cloud/relay.js";
 import { readHead } from "./repo/index.js";
+import { defaultRegistryFile, registerBoard, unregisterBoard } from "./repo/linked-boards.js";
 import { reviewRunWithManager } from "./run/retro.js";
 import { ZelioDb } from "./db/db.js";
 import { newTaskTurns, summariseTurns } from "./metrics.js";
 import { createApp } from "./server/app.js";
 import { loadOrCreateToken } from "./server/auth.js";
+import { choosePort, PORT_ATTEMPTS } from "./server/port.js";
 import { seedDemoBoard } from "./server/demo.js";
 import { createKeepAwake } from "./run/keep-awake.js";
 import { parseThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "./run/thinking.js";
@@ -37,6 +31,8 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 interface Options {
   root: string;
   port: number;
+  /** --port was given: a taken port is an error, not a reason to move. */
+  portExplicit: boolean;
   open: boolean;
   demo: boolean;
   keepAwake: boolean;
@@ -68,6 +64,7 @@ function parseArgs(argv: string[]): Options {
   const options: Options = {
     root: process.cwd(),
     port: 7400,
+    portExplicit: false,
     open: true,
     demo: false,
     keepAwake: false,
@@ -77,8 +74,10 @@ function parseArgs(argv: string[]): Options {
     if (arg === "--no-open") options.open = false;
     else if (arg === "--demo") options.demo = true;
     else if (arg === "--keep-awake") options.keepAwake = true;
-    else if (arg === "--port") options.port = Number(argv[++i] ?? options.port);
-    else if (arg === "--root") options.root = resolve(argv[++i] ?? options.root);
+    else if (arg === "--port") {
+      options.port = Number(argv[++i] ?? options.port);
+      options.portExplicit = true;
+    } else if (arg === "--root") options.root = resolve(argv[++i] ?? options.root);
     else if (arg === "--harness") options.harness = argv[++i];
     else if (arg === "--planner-thinking") options.plannerThinking = thinkingLevel(arg, argv[++i]);
     else if (arg === "--planner-budget") options.plannerBudget = toolBudget(arg, argv[++i]);
@@ -103,7 +102,7 @@ function usage(): string {
     "       zelio whoami",
     "       zelio logout",
     "",
-    "  --port <n>     port for the local board (default 7400)",
+    "  --port <n>     port for the local board (default 7400, else the next free one)",
     "  --root <dir>   repo the board belongs to (default: cwd)",
     "  --harness <cmd>  agent command to run: pi, codex or claude (default: ZELIO_HARNESS or pi)",
     "  --planner-thinking <level>  planner thinking (default: high)",
@@ -359,48 +358,6 @@ if (argv[0] === "logout") {
   process.exit(process.exitCode);
 }
 
-/**
- * A credentials file is not the same as a working login: the token may be
- * expired, or issued for a different API than the one this run points at.
- * Refresh an expiring token now; when that fails, the caller runs the login
- * flow instead of opening a panel that cannot talk to the cloud.
- */
-async function hasUsableLogin(args: string[]): Promise<boolean> {
-  const stored = loadCredentials();
-  if (!stored) return false;
-
-  // Carry an existing login's API into settings so it outlives `logout`.
-  if (stored.apiUrl) rememberApiUrl(stored.apiUrl);
-
-  const index = args.indexOf("--api-url");
-  const candidate = index >= 0 ? args[index + 1] : undefined;
-  const flagged = candidate && !candidate.startsWith("--") ? candidate : undefined;
-  const wanted = (flagged ?? process.env.ZELIO_API_URL)?.trim();
-
-  // A login belongs to one API. Pointing the board elsewhere is a new login,
-  // not a board that silently mints against the wrong audience.
-  if (stored.apiUrl && wanted && stored.apiUrl.replace(/\/+$/, "") !== wanted.replace(/\/+$/, "")) {
-    return false;
-  }
-
-  try {
-    const config = resolveConfig({
-      issuer: stored.issuer,
-      clientId: stored.clientId,
-      resource: stored.resource,
-      apiUrl: stored.apiUrl,
-    });
-    rememberApiUrl(config.apiUrl);
-    const credentials = await accessTokenFor(config, stored);
-    // A valid token can still belong to another deployment: ask this API. An
-    // unreachable API is not a bad login — the local board stays usable.
-    const result = await fetchMe(config, credentials.accessToken);
-    return result.ok || result.kind === "unreachable";
-  } catch {
-    return false;
-  }
-}
-
 const options = parseArgs(argv);
 
 const zelioDir = join(options.root, ".zelio");
@@ -416,6 +373,7 @@ try {
   process.exit(1);
 }
 const token = loadOrCreateToken(zelioDir);
+const boardRegistry = defaultRegistryFile();
 
 mkdirSync(zelioDir, { recursive: true });
 const agentPath = ensureAgentBin(zelioDir);
@@ -427,6 +385,20 @@ if (options.demo) seedDemoBoard(db);
 // has no reason to keep a laptop out of sleep, and `--keep-awake` is asked for
 // per run, not installed on the machine.
 const keepAwake = options.keepAwake ? createKeepAwake() : null;
+
+// Another folder's board may already hold the default port. Pick before the app
+// is built, because its origin check is bound to the port it serves on.
+const port = await choosePort(options.port, options.portExplicit);
+if (port === null) {
+  console.error(
+    options.portExplicit
+      ? `\n  Port ${options.port} is already in use. Pick another with --port <n>.\n`
+      : `\n  Ports ${options.port}-${options.port + PORT_ATTEMPTS - 1} are all in use. ` +
+          "Close another board or pick a port with --port <n>.\n",
+  );
+  process.exit(1);
+}
+options.port = port;
 
 const webRoot = join(here, "web");
 // The phone compares this with /api/version. A commit is a good build identity
@@ -482,6 +454,8 @@ await new Promise<void>((ready, reject) => {
   );
   server.on("error", reject);
 });
+// Listening, so another board can file a card here from now on.
+registerBoard(boardRegistry, { root: options.root, port: options.port, pid: process.pid });
 
 // The board is the panel; do not open it for someone who is not signed in.
 // A usable login is reused, so only a first run, an expired session, or a
@@ -489,7 +463,12 @@ await new Promise<void>((ready, reject) => {
 // --no-open pass through with the same argv. On success the callback tab is
 // sent to `url`, so the login tab becomes the board instead of a dead end.
 let redirected = false;
-if (!(await hasUsableLogin(argv))) {
+const storedLogin = await checkStoredLogin(argv);
+if (storedLogin.kind === "plan_required") {
+  console.error(`\n  ${storedLogin.message}\n`);
+  process.exit(1);
+}
+if (storedLogin.kind === "login") {
   const code = await loginCommand(argv, { openBrowser, returnTo: url });
   if (code !== 0) process.exit(code);
   redirected = true;
@@ -526,6 +505,7 @@ if (keepAwake) {
 if (options.open && !redirected) openBrowser(url);
 
 const shutdown = () => {
+  unregisterBoard(boardRegistry, { root: options.root, pid: process.pid });
   keepAwake?.stop();
   stopPushNudges();
   presence.stop();

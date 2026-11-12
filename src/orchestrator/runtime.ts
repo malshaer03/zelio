@@ -18,6 +18,7 @@ import type {
   ChatMessage,
   DraftCard,
   Handoff,
+  LinkedBoardBrief,
   Plan,
   PlanningOption,
   PlanningQuestion,
@@ -43,11 +44,18 @@ export { toolLabel } from "./pi-session.js";
 
 export class OrchestratorError extends Error {
   kind: "harness" | "timeout" | "output";
+  /**
+   * What the model wrote, when the failure is in that text. The planner runs on
+   * an ephemeral session, so this is the only copy: without it an unreadable
+   * block can be described but never looked at.
+   */
+  output: string | null;
 
-  constructor(kind: "harness" | "timeout" | "output", message: string) {
+  constructor(kind: "harness" | "timeout" | "output", message: string, output?: string) {
     super(message);
     this.name = "OrchestratorError";
     this.kind = kind;
+    this.output = output ?? null;
   }
 }
 
@@ -131,6 +139,10 @@ export interface RunOptions {
   mode?: PlanMode;
   /** What the intake's scouts found; the draft reads it as already read. */
   research?: ResearchFinding[];
+  /**
+   * Project repos on this board. The intake and the draft are both told each one.
+   */
+  linkedBoards?: LinkedBoardBrief[];
   /** Defaults to ZELIO_HARNESS or `pi`. */
   command?: string;
   /** A harness-neutral planner session; the command is the fallback. */
@@ -180,6 +192,9 @@ export interface SummaryOptions {
   onStats?: (stats: TurnStats) => void;
 }
 
+/** A planning pass the caller did not give a clock to. The board always does. */
+export const PLANNER_TIMEOUT_MS = 240_000;
+
 /** A summary is allowed to take a while, but never as long as a planning turn. */
 export const SUMMARY_TIMEOUT_MS = 30_000;
 
@@ -209,10 +224,24 @@ export const DEFAULT_INTAKE_TOOL_BUDGET = 0;
 export const DEFAULT_NEW_TASK_TOOL_BUDGET = 12;
 
 /**
- * The draft pass when the intake already sent scouts: the findings are the
- * reading, so the draft only opens what it will cite.
+ * The draft pass when every scout answered: the findings are the wide reading,
+ * so the draft only confirms what it cites and traces what they left open. Two
+ * was too few to do either — a draft that found a second cause had to write the
+ * card from a guess — and the whole turn uses well under half its deadline.
  */
-export const DRAFT_WITH_RESEARCH_TOOL_BUDGET = 2;
+export const DRAFT_WITH_RESEARCH_TOOL_BUDGET = 6;
+
+/**
+ * Whether the scouts did the reading the short draft budget assumes. One failed
+ * or timed-out scout leaves a hole the draft has to read for itself, so it gets
+ * the full budget, the same as a draft with no scouts at all.
+ */
+export function researchComplete(findings: readonly ResearchFinding[]): boolean {
+  return (
+    findings.length > 0 &&
+    findings.every((finding) => finding.error === null && finding.answer.trim().length > 0)
+  );
+}
 
 /**
  * The intake pass is a short decision, not the expensive reading. Its thinking
@@ -294,6 +323,41 @@ At ${budget} the turn stops. Write the block from what you have read, and put ev
 export const BUDGET_STEER = `You have used all of this turn's tool calls. Do not call another tool. Write the json block now, from what you have already read, and put every file you did not open in \`assumed\` as "field: what you assumed". If likely_files is a guess, say so there.`;
 
 /**
+ * How much of a pass is left when the planner is told to write the block.
+ * A tail, not a share of the time: a turn that finishes on its own is never
+ * nudged, and only one about to be cut off is asked to wrap up.
+ */
+export const CLOCK_STEER_TAIL_MS = 35_000;
+
+/** When into a pass the warning goes out. A short pass is warned at its midpoint, not at once. */
+export function clockSteerDelay(timeoutMs: number): number {
+  return Math.max(timeoutMs - CLOCK_STEER_TAIL_MS, timeoutMs * 0.5);
+}
+
+/**
+ * The wall clock, said in the prompt as the tool budget is.
+ *
+ * The limit is not lowered by saying it. A turn that cannot see its clock reads
+ * a fourth file, thinks a fifth time, and is cut off with the card unwritten;
+ * one that can see it spends the first minutes on evidence and keeps the last
+ * for the block. A screenshot makes both passes slower, so this is the turn
+ * that most needs to know.
+ */
+export function renderClock(timeoutMs: number): string {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return "";
+  const seconds = Math.max(1, Math.round(timeoutMs / 1000));
+  const tail = Math.round((timeoutMs - clockSteerDelay(timeoutMs)) / 1000);
+  return `<clock seconds="${seconds}">
+You are planning this ticket against a wall clock of ${seconds} seconds, so balance quality and speed. Read what the card has to cite and think as much as it needs, no more: do not rush a card that needs evidence, and do not tour the repo for one that does not. A screenshot makes each model call slower.
+
+If the turn is still going with about ${tail} seconds left you will be asked to write the block. Do it then, from what you have read, and put every file you did not open in \`assumed\`. The turn ends at zero whether or not the block is written, and a card with honest flags beats no card.
+</clock>`;
+}
+
+/** Sent mid-turn when the clock is mostly spent, so the model reads it as the person speaking. */
+export const CLOCK_STEER = `Most of this turn's time is spent. Do not start another read or another round of thinking. Write the json block now, from what you have already read, and put every file you did not open in \`assumed\` as "field: what you assumed".`;
+
+/**
  * The second prompt when a stopped turn still has no block. The process keeps
  * the whole conversation — every tool result it already paid for — so this is
  * one model call, not a second tour of the repo.
@@ -311,6 +375,8 @@ export function buildPrompt(
   workflow: StageWorkflow | null = null,
   attachments: string[] = [],
   research: ResearchFinding[] = [],
+  clockMs = 0,
+  linkedBoards: LinkedBoardBrief[] = [],
 ): string {
   // Notes are records for the panel (a handoff divider), not things either
   // person said. They are stored in the transcript but not replayed as speech.
@@ -338,6 +404,8 @@ export function buildPrompt(
   if (tickets) parts.push(tickets);
   const findings = mode === "new-task" ? renderResearch(research) : "";
   if (findings) parts.push(findings);
+  const linked = renderLinkedBoards(mode, linkedBoards);
+  if (linked) parts.push(linked);
   const workflowBrief = workflow ? renderWorkflowBrief(workflow) : "";
   if (workflowBrief) parts.push(workflowBrief);
   const shots = renderScreenshots(attachments);
@@ -351,6 +419,9 @@ export function buildPrompt(
   if (directive) parts.push(directive);
   const limit = renderBudget(budget);
   if (limit) parts.push(limit);
+  // The intake is one tool-free call; there is nothing to pace.
+  const clock = mode === "intake" ? "" : renderClock(clockMs);
+  if (clock) parts.push(clock);
   return parts.join("\n\n");
 }
 
@@ -376,7 +447,8 @@ export function renderResearch(findings: ResearchFinding[]): string {
     if (answer && error) body = `${answer}\n\n(Partial: ${error})`;
     else if (answer) body = answer;
     else body = `Failed: ${error || "no answer was returned"}`;
-    return `### ${finding.question.trim()}\n${body}`;
+    const where = finding.board ? `[${finding.board}] ` : "";
+    return `### ${where}${finding.question.trim()}\n${body}`;
   });
 
   return `<research>
@@ -384,6 +456,42 @@ While the person answered, read-only scouts read the repository. Their findings 
 
 ${sections.join("\n\n")}
 </research>`;
+}
+
+/**
+ * The project repos on this board, as each pass needs them. The intake gets
+ * every repo with a line about it and names the ones the work may touch, so a
+ * scout reads them before the draft. The draft gets the same repos with their
+ * paths and writes the part that lives in one of them as its own card.
+ */
+export function renderLinkedBoards(mode: PlanMode | undefined, boards: LinkedBoardBrief[]): string {
+  if (boards.length === 0) return "";
+  if (mode === "intake") {
+    const lines = boards.map(
+      (board) => `- ${board.name}${board.description ? ` — ${board.description}` : ""}`,
+    );
+    return `<project-repos>
+This board also covers these repositories:
+${lines.join("\n")}
+
+If the work also needs a change in one of them, list its name in a top-level \`"boards"\` array in the json block so a scout reads it before the draft. Most work stays in the home repository: leave \`"boards"\` out then.
+</project-repos>`;
+  }
+  if (mode !== "new-task") return "";
+  const lines = boards.map(
+    (board) =>
+      `- ${board.name} — ${board.root}${board.description ? ` — ${board.description}` : ""}`,
+  );
+  return `<project-repos>
+This board also covers these repositories. Each is a separate git repository with its own AGENTS.md:
+${lines.join("\n")}
+
+- Write the part that lives in one of them as its own card with \`"board": "<name>"\`. Its \`likely_files\`, \`context\` and \`verify\` are paths and commands relative to that repository's root, and follow its own AGENTS.md.
+- A card without \`board\` runs in the home repository. One card never spans two repositories.
+- Name the other card's change in \`context\` as a dependency. Each card stands alone: stub that change in this card's tests, and say in one card's acceptance who checks the whole flow end to end once both have landed.
+- Findings labelled with a repository's name were read in that repository. Open a file there by its absolute path only when a finding is missing a fact.
+- If that repository turns out not to need a change, write no card for it and say so in \`reply\`.
+</project-repos>`;
 }
 
 export function renderMode(mode?: PlanMode): string {
@@ -786,6 +894,16 @@ export async function runPlannerSession(
     timedOut = true;
     session.abort();
   }, options.timeoutMs);
+  // The warning the prompt promised. It only asks the model to write the block;
+  // the abort above is still the ceiling, and neither moves the other.
+  const warning =
+    options.mode === "intake"
+      ? null
+      : setTimeout(() => {
+          if (hasPlanBlock(text)) return;
+          session.steer(CLOCK_STEER);
+          report("Time is nearly spent — writing the card", null);
+        }, clockSteerDelay(options.timeoutMs));
 
   try {
     for await (const event of session.events) {
@@ -841,6 +959,7 @@ export async function runPlannerSession(
     }
   } finally {
     clearTimeout(timer);
+    if (warning) clearTimeout(warning);
   }
 
   if (timedOut) throw new OrchestratorError("timeout", "the orchestrator timed out");
@@ -915,18 +1034,15 @@ function promptFor(mode: PlanMode | undefined): string {
 
 export async function runOrchestrator(options: RunOptions): Promise<Plan> {
   const research = options.research ?? [];
-  const budget = resolvePlannerBudget(
-    options.mode,
-    options.budget,
-    research.some((finding) => finding.answer.trim().length > 0),
-  );
+  const budget = resolvePlannerBudget(options.mode, options.budget, researchComplete(research));
 
+  const timeoutMs = options.timeoutMs ?? PLANNER_TIMEOUT_MS;
   const text = await runHarness({
     repoRoot: options.repoRoot,
     command: options.command ?? process.env.ZELIO_HARNESS ?? "pi",
     planner: options.planner,
     model: options.model,
-    timeoutMs: options.timeoutMs ?? 240_000,
+    timeoutMs,
     thinking:
       options.thinking ??
       resolveThinkingLevel(process.env.ZELIO_PLANNER_THINKING, "ZELIO_PLANNER_THINKING", "high"),
@@ -945,6 +1061,8 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
       options.workflow ?? null,
       absoluteAttachments(options.repoRoot, options.attachments ?? []),
       research,
+      timeoutMs,
+      options.linkedBoards ?? [],
     ),
     images: options.images,
     budget,
@@ -990,7 +1108,7 @@ export function parsePlan(text: string): Plan {
     if (plan) return plan;
   }
 
-  if (blocks.length > 0) throw new OrchestratorError("output", UNREADABLE_PLAN);
+  if (blocks.length > 0) throw new OrchestratorError("output", UNREADABLE_PLAN, text);
 
   const reply = text.trim();
   if (!reply) throw new OrchestratorError("output", "the orchestrator returned nothing");
@@ -1017,10 +1135,18 @@ function candidates(text: string): string[] {
  * last one wins: when the prompt shows an example, the real answer comes after
  * it. Some models drop the fence or upper-case the language tag, so the body is
  * tried on its merits rather than by its tag.
+ *
+ * A block closes only on a fence that ends its line. A card body that quotes a
+ * command as `"…\n```bash\npnpm test\n```"` carries backticks inside a JSON
+ * string, and closing on those cut the plan off mid-string: the turn failed as
+ * unreadable over a fence the model wrote correctly. Inside a string the next
+ * character is never a real newline, so the fence that ends the line is the
+ * block's own.
  */
 function fencedBlocks(text: string): string[] {
   const blocks: string[] = [];
-  for (const match of text.matchAll(/```[ \t]*([A-Za-z0-9_-]*)[ \t]*\r?\n([\s\S]*?)(?:```|$)/g)) {
+  const fence = /```[ \t]*([A-Za-z0-9_-]*)[ \t]*\r?\n([\s\S]*?)(?:```(?=[ \t]*(?:\r?\n|$))|$)/g;
+  for (const match of text.matchAll(fence)) {
     const body = (match[2] ?? "").trim();
     if (body.startsWith("{")) blocks.push(body);
   }
@@ -1043,6 +1169,13 @@ function readPlanBody(candidate: string): Plan | null {
   const body = asObject(candidate) ?? asObject(stripTrailingCommas(candidate));
   if (!body) return null;
   const research = normaliseResearchQuestions(body.research);
+  const boards = [
+    ...new Set(
+      asStrings(body.boards)
+        .map((name) => name.trim())
+        .filter(Boolean),
+    ),
+  ];
   return {
     reply: typeof body.reply === "string" ? body.reply : "",
     questions: normaliseQuestions(body.questions),
@@ -1050,6 +1183,7 @@ function readPlanBody(candidate: string): Plan | null {
     // Absent when empty, so a plan with no research compares equal to one
     // written before the field existed.
     ...(research.length > 0 ? { research } : {}),
+    ...(boards.length > 0 ? { boards } : {}),
   };
 }
 
@@ -1206,8 +1340,39 @@ export function normaliseQuestions(value: unknown): PlanningQuestion[] {
   return questions;
 }
 
+/**
+ * A command that rewrites files instead of judging them: a formatter or a lint
+ * fixer. It exits 0 on almost any tree, so as a card's check it reports "passed"
+ * without proving anything, and a run that obeys the card runs it mid-turn.
+ * Its `:check` forms (`pnpm fmt:check`, `oxfmt --check`) are checks and stay.
+ */
+export function rewritesFiles(command: string): boolean {
+  return (
+    /\b(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?(?:fmt|format|lint:fix|fix)\b(?!:)/.test(command) ||
+    /(?:^|\s)--(?:fix|write)\b/.test(command) ||
+    /\b(?:oxfmt|biome\s+format)\b(?![^|;&]*--check)/.test(command) ||
+    /\bprettier\b(?![^|;&]*--check)/.test(command)
+  );
+}
+
+/**
+ * A card's verify list as the board will run it: no file rewriters, and none of
+ * the In Progress workflow's own checks, which the board runs after every turn
+ * anyway. A check listed twice is a check reported twice.
+ */
+export function cardVerify(
+  verify: DraftCard["verify"],
+  workflowCommands: readonly string[] = [],
+): DraftCard["verify"] {
+  const workflow = new Set(workflowCommands.map((command) => command.trim()));
+  return (verify ?? []).filter(
+    (check) => !rewritesFiles(check.command) && !workflow.has(check.command.trim()),
+  );
+}
+
 export function normaliseCard(card: Partial<DraftCard>): DraftCard {
   const thinking = parseThinkingLevel(typeof card.thinking === "string" ? card.thinking : null);
+  const board = typeof card.board === "string" ? card.board.trim() : "";
   return {
     // Empty here is normal: the server hands out ids, the model only echoes them.
     id: String(card.id ?? "").trim(),
@@ -1216,7 +1381,7 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
     out_of_scope: String(card.out_of_scope ?? "").trim(),
     acceptance: String(card.acceptance ?? "").trim(),
     likely_files: asStrings(card.likely_files),
-    verify: normaliseVerify(card.verify),
+    verify: cardVerify(normaliseVerify(card.verify)),
     context: asStrings(card.context)
       .map((line) => clipContext(line, MAX_CONTEXT_CHARS))
       .filter(Boolean)
@@ -1225,6 +1390,8 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
     assumed: asStrings(card.assumed),
     decided: asStrings(card.decided),
     ...(thinking ? { thinking } : {}),
+    // Kept as written; the server drops a card whose board the person did not include.
+    ...(board ? { board } : {}),
   };
 }
 

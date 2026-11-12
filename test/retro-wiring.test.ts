@@ -188,3 +188,91 @@ describe("the manager pass after a run", () => {
     expect(db.listWorkflowSuggestions("in_progress")).toHaveLength(0);
   });
 });
+
+const GUARD_REFUSAL =
+  "zelio: `cat` is blocked in the developer bash tool. Use the read tool for a file body.";
+
+/** Reads one file three times with no edit, then a shell reader the guard refuses. */
+function rereadingAndRefused(): AgentRuntime {
+  return {
+    spawn() {
+      return {
+        aborted: false,
+        abort() {},
+        events: (async function* (): AsyncGenerator<AgentEvent> {
+          for (let index = 0; index < 3; index += 1) {
+            yield {
+              type: "tool_start",
+              tool: "read",
+              args: { path: "src/a.ts" },
+              label: "Reading src/a.ts",
+            };
+            yield { type: "tool_end", tool: "read", isError: false };
+          }
+          yield {
+            type: "tool_start",
+            tool: "bash",
+            args: { command: "cat src/a.ts" },
+            label: "Running cat",
+          };
+          yield { type: "tool_output", tool: "bash", text: GUARD_REFUSAL };
+          yield { type: "tool_end", tool: "bash", isError: true };
+          yield { type: "settled" };
+        })(),
+      };
+    },
+  };
+}
+
+describe("the manager comment's actions", () => {
+  it("offers the workflow, a fix prompt and an issue, and posts once for the same notes", async () => {
+    const root = repo();
+    const db = new ZelioDb(":memory:");
+    const retro = vi.fn(async (_input: RetroInput) => ({
+      notes: "Read each file once and use the read tool.",
+      evidence: ["read src/a.ts 3 times"],
+      fixPrompt: "Add to AGENTS.md: read each file once and use the read tool.",
+      issue: { title: "Guard blocks cat", body: "1 shell read blocked by the guard" },
+    }));
+    let publish: (status: RunStatus) => void = () => {};
+    const runs = manager(db, rereadingAndRefused(), root, retro, (status) => publish(status));
+
+    const first = await startable(db, root);
+    const firstDone = finishedStatus();
+    publish = firstDone.publish;
+    runs.start(first.card, first.worktree);
+    await firstDone.promise;
+    await vi.waitFor(() => expect(db.listWorkflowSuggestions("in_progress")).toHaveLength(1), {
+      timeout: 15_000,
+    });
+    await vi.waitFor(
+      () => expect(db.listComments(first.card.id).some((c) => c.author === "manager")).toBe(true),
+      { timeout: 15_000 },
+    );
+
+    const input = retro.mock.calls[0]?.[0];
+    expect(input?.signalCauses).toMatchObject({
+      "read src/a.ts 3 times with no edit in between": "repo-instructions",
+      "1 shell reads blocked by the guard (cat)": "repo-instructions",
+    });
+
+    const comment = db.listComments(first.card.id).find((c) => c.author === "manager");
+    expect(comment?.actions).toEqual({
+      workflows: true,
+      fixPrompt: "Add to AGENTS.md: read each file once and use the read tool.",
+      issue: { title: "Guard blocks cat", body: "1 shell read blocked by the guard" },
+    });
+
+    // The same notes from a second run are the same decision: no row, no comment.
+    const second = await startable(db, root);
+    const secondDone = finishedStatus();
+    publish = secondDone.publish;
+    runs.start(second.card, second.worktree);
+    await secondDone.promise;
+    await vi.waitFor(() => expect(retro).toHaveBeenCalledTimes(2), { timeout: 15_000 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(db.listWorkflowSuggestions("in_progress")).toHaveLength(1);
+    expect(db.listComments(second.card.id).some((c) => c.author === "manager")).toBe(false);
+  });
+});

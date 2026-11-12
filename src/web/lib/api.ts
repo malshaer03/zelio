@@ -1,3 +1,4 @@
+import { PLAN_TURN_CLIENT_WAIT_MS } from "../../limits.js";
 import type { AgentProfile } from "../../run/profiles.js";
 import type { DiffFile, DiffSummary } from "../../run/diff.js";
 import type { Conversation, DraftCard, PlanAnswer, TurnStatus } from "../../orchestrator/types.js";
@@ -100,6 +101,8 @@ export interface Ticket {
   /** Screenshot paths relative to the repo root; the run gets them in its brief. */
   attachments: string[];
   state: State;
+  /** The added repo this card runs in; null or absent is the home repo. */
+  repo?: string | null;
   profile: string | null;
   /** The effort the planner chose for this ticket's run, or null for the profile's own. */
   thinking?: ThinkingLevel | null;
@@ -135,8 +138,16 @@ export interface MergeOptions {
   reason: string | null;
   headSha: string;
   mergeStateStatus: string;
+  checksWarning: string | null;
   methods: MergeMethod[];
   defaultMethod: MergeMethod | null;
+}
+
+/** What a comment offers beyond its text; mirrors the server's CommentActions. */
+export interface CommentActions {
+  workflows?: boolean;
+  fixPrompt?: string;
+  issue?: { title: string; body: string; url?: string };
 }
 
 export interface Comment {
@@ -149,6 +160,7 @@ export interface Comment {
   created_at: string;
   reply_to?: string | null;
   run_id?: string | null;
+  actions?: CommentActions;
 }
 
 /**
@@ -170,6 +182,9 @@ export interface AgentRunRecord {
   output_tokens: number | null;
   /** What the harness priced the run at. Null means it reported no price. */
   cost: number | null;
+  /** Harness and model this run used; absent on records from older servers. */
+  harness?: string | null;
+  model?: string | null;
 }
 
 /** The Insights tile's one real number, plus the run counts it is made of. */
@@ -203,6 +218,19 @@ export interface RepoStatus {
     file_count: number;
     duration_ms: number;
   } | null;
+}
+
+/** A repo added to this board. Its cards run in its own checkout. */
+export interface RepoEntry {
+  name: string;
+  root: string;
+  added_at: string;
+}
+
+/** The home repo (the board's own folder) and the repos added to it. */
+export interface RepoList {
+  home: { name: string; root: string };
+  repos: RepoEntry[];
 }
 
 export type BoardEvent =
@@ -1064,6 +1092,29 @@ export function createApi(token: string) {
       return ((await response.json()) as { comment: Comment }).comment;
     },
 
+    async createIssue(
+      ticketId: string,
+      commentId: string,
+      issue: { title: string; body: string },
+    ): Promise<{ url: string; comment: Comment | null }> {
+      const response = await write(
+        `/api/tickets/${encodeURIComponent(ticketId)}/comments/${encodeURIComponent(commentId)}/issue`,
+        {
+          method: "POST",
+          headers: { ...headers, "content-type": "application/json" },
+          body: JSON.stringify(issue),
+        },
+      );
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not create the issue (${response.status})`,
+          response.status,
+        );
+      }
+      return (await response.json()) as { url: string; comment: Comment | null };
+    },
+
     /**
      * Deletes the ticket with its comments and runs. Its worktree and its
      * branch go with it, locally and on origin, so the answer is the card that
@@ -1199,6 +1250,47 @@ export function createApi(token: string) {
       return (await response.json()) as RepoStatus;
     },
 
+    /** The home repo and the repos added to this board. */
+    async repos(): Promise<RepoList> {
+      const response = await fetch("/api/repos", { headers });
+      if (!response.ok)
+        throw new BoardError(`repos unavailable (${response.status})`, response.status);
+      return (await response.json()) as RepoList;
+    },
+
+    /** Adds a repo folder by absolute path. The server's refusal is the message. */
+    async addRepo(path: string): Promise<RepoEntry> {
+      const response = await write("/api/repos", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not add that repo (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { repo: RepoEntry }).repo;
+    },
+
+    /** Detaches an added repo; its cards are archived. The server's refusal is the message. */
+    async removeRepo(name: string): Promise<{ removed: string; archived: number }> {
+      const response = await write(`/api/repos/${encodeURIComponent(name)}`, {
+        method: "DELETE",
+        headers,
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not remove that repo (${response.status})`,
+          response.status,
+        );
+      }
+      return (await response.json()) as { removed: string; archived: number };
+    },
+
     /** The transcript and the plan under review, as the server has them. */
     async conversation(): Promise<Conversation> {
       const response = await fetch("/api/orchestrator", { headers });
@@ -1264,7 +1356,7 @@ export function createApi(token: string) {
             ...(thinking ? { thinking } : {}),
           }),
         },
-        180_000,
+        PLAN_TURN_CLIENT_WAIT_MS,
       );
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
@@ -1302,7 +1394,7 @@ export function createApi(token: string) {
             ...(thinking ? { thinking } : {}),
           }),
         },
-        180_000,
+        PLAN_TURN_CLIENT_WAIT_MS,
       );
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };

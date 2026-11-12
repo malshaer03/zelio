@@ -75,6 +75,12 @@ export interface AgentSpawnOptions {
 export interface AgentRuntime {
   /** True when the harness creates the session id and reports it later. */
   sessionIdFromHarness?(command?: string): boolean;
+  /**
+   * Repository instruction files the harness reads into the session itself.
+   * The board leaves them out of its own prompt so the run does not read the
+   * same file twice; it still says where they stand against the board rules.
+   */
+  instructionFilesFromHarness?(command?: string): readonly string[];
   spawn(cwd: string, prompt: string, options?: AgentSpawnOptions): AgentRun;
 }
 
@@ -106,6 +112,27 @@ export interface AgentAction {
   endedAt?: number;
   /** The tail of a failed call's output, bounded. Absent for every other state. */
   output?: string;
+}
+
+/**
+ * One completed tool call of a run, as persisted for the whole run. Unlike
+ * AgentAction, which is the bounded board trace, this keeps every call so a
+ * manager pass can see repeats the trace has already dropped.
+ */
+export interface RunToolCall {
+  seq: number;
+  tool: string;
+  /** What the call touched, clipped the same way as the trace row. */
+  detail: string;
+  /** The raw file path for read/edit/write-like tools; null otherwise. */
+  path: string | null;
+  state: "done" | "failed";
+  /** True when the bash guard refused the command before it ran. */
+  blocked: boolean;
+  startedAt: number;
+  endedAt: number;
+  /** Only failed calls keep output: the tail, clipped to MAX_ACTION_OUTPUT. */
+  output: string | null;
 }
 
 /**

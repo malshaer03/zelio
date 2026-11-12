@@ -5,7 +5,19 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import { listCodexModels } from "../src/run/codex-client.js";
-import { CodexRuntime } from "../src/run/codex-runtime.js";
+import {
+  CODEX_INSTRUCTION_FILES,
+  CODEX_READING_RULE,
+  CodexRuntime,
+  codexInstructions,
+  runUsage,
+} from "../src/run/codex-runtime.js";
+import { HarnessRuntime } from "../src/run/harness-runtime.js";
+import {
+  CODING_AGENT_PROMPT,
+  TOOL_READING_RULE,
+  VERIFIED_CODING_AGENT_PROMPT,
+} from "../src/run/prompt.js";
 import type { AgentEvent, AgentRun } from "../src/run/types.js";
 
 const fixture = join(process.cwd(), "test/fixtures/fake-codex-app-server.mjs");
@@ -33,7 +45,8 @@ describe("Codex ticket runtime", () => {
       label: "Running ls 1",
       callId: "item-1",
     });
-    expect(events).toContainEqual({ type: "usage", input: 17, output: 3, cost: null });
+    // Cached and cache-write tokens are parts of inputTokens, not extra to it.
+    expect(events).toContainEqual({ type: "usage", input: 10, output: 3, cost: null });
     expect(events).toContainEqual({ type: "settled" });
     expect(events.at(-1)).toMatchObject({ type: "exit", code: 0 });
   });
@@ -61,13 +74,87 @@ describe("Codex ticket runtime", () => {
         expect(thread?.params.baseInstructions).toBeUndefined();
         expect(thread?.params.developerInstructions).toContain("CUSTOM BOARD RULES");
         expect(thread?.params.developerInstructions).toContain(
-          "tools available in this Codex session",
+          "This session has a shell and apply_patch",
         );
+        // A prompt without the Pi reading rule still learns how Codex reads.
+        expect(thread?.params.developerInstructions).toContain(CODEX_READING_RULE);
       } finally {
         rmSync(capture, { force: true });
       }
     },
   );
+
+  it("tells a developer run to read with sed and rg, never to avoid them", async () => {
+    const capture = join(tmpdir(), `zelio-codex-${randomUUID()}.jsonl`);
+    try {
+      // The board's default developer prompt, the way a ticket run spawns.
+      await collect(
+        runtime().spawn(process.cwd(), "do it", { env: { CODEX_FIXTURE_CAPTURE: capture } }),
+      );
+      const thread = readFileSync(capture, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> })
+        .find((message) => message.method === "thread/start");
+      const sent = String(thread?.params.developerInstructions);
+
+      expect(CODING_AGENT_PROMPT).toContain(TOOL_READING_RULE);
+      expect(sent).not.toContain(TOOL_READING_RULE);
+      expect(sent).not.toMatch(/not cat, sed, or shell-based grep/);
+      expect(sent).toContain("sed -n 'START,ENDp'");
+      expect(sent).toContain("rg -n");
+      expect(sent).toContain("Never read files through python");
+      // Said once, where the Pi rule stood.
+      expect(sent.split(CODEX_READING_RULE)).toHaveLength(2);
+    } finally {
+      rmSync(capture, { force: true });
+    }
+  });
+
+  it("swaps the reading rule in every prompt that carries it", () => {
+    for (const prompt of [CODING_AGENT_PROMPT, VERIFIED_CODING_AGENT_PROMPT]) {
+      expect(prompt).toContain(TOOL_READING_RULE);
+      const sent = codexInstructions(prompt);
+      expect(sent).not.toContain(TOOL_READING_RULE);
+      expect(sent).toContain(CODEX_READING_RULE);
+    }
+  });
+
+  it("counts this run's tokens from the thread total, not only the last request", () => {
+    const ledger = { base: null, summed: { input: 0, output: 0 } };
+    // A resumed thread: earlier runs already spent 1,000 in and 50 out.
+    expect(
+      runUsage(
+        ledger,
+        { inputTokens: 1_200, cachedInputTokens: 900, outputTokens: 60 },
+        { inputTokens: 200, cachedInputTokens: 150, outputTokens: 10 },
+      ),
+    ).toEqual({ input: 200, output: 10 });
+    expect(
+      runUsage(
+        ledger,
+        { inputTokens: 1_500, cachedInputTokens: 1_100, outputTokens: 75 },
+        { inputTokens: 300, cachedInputTokens: 200, outputTokens: 15 },
+      ),
+    ).toEqual({ input: 500, output: 25 });
+
+    // No total from this Codex: each update is one request, summed.
+    const bare = { base: null, summed: { input: 0, output: 0 } };
+    runUsage(bare, undefined, { inputTokens: 100, outputTokens: 4 });
+    expect(runUsage(bare, undefined, { inputTokens: 150, outputTokens: 6 })).toEqual({
+      input: 250,
+      output: 10,
+    });
+    expect(runUsage(bare, undefined, undefined)).toBeNull();
+  });
+
+  it("tells the board that Codex loads AGENTS.md itself, and only Codex", () => {
+    expect(new CodexRuntime().instructionFilesFromHarness()).toEqual(CODEX_INSTRUCTION_FILES);
+    const harness = new HarnessRuntime();
+    expect(harness.instructionFilesFromHarness("/usr/local/bin/codex")).toEqual(["AGENTS.md"]);
+    expect(harness.instructionFilesFromHarness("claude")).toEqual([]);
+    expect(harness.instructionFilesFromHarness("pi")).toEqual([]);
+  });
 
   it("runs writable developer turns in yolo mode", async () => {
     const capture = join(tmpdir(), `zelio-codex-${randomUUID()}.jsonl`);
@@ -127,6 +214,73 @@ describe("Codex ticket runtime", () => {
 
     expect(events).toContainEqual({ type: "session", id: "thr_existing" });
     expect(events.at(-1)).toMatchObject({ type: "exit", code: 0 });
+  });
+
+  it("keeps going on the same thread when the board asks, then stops when it does not", async () => {
+    // A completed turn is often a progress update, not the end of the work.
+    // Ending the run there made every early stop a stall and every retry a
+    // fresh thread that stopped the same way.
+    const capture = join(tmpdir(), `zelio-codex-${randomUUID()}.jsonl`);
+    try {
+      const asked: number[] = [];
+      const run = runtime().spawn(process.cwd(), "do it", {
+        env: { CODEX_FIXTURE_CAPTURE: capture },
+        continuationPrompt: async () => {
+          asked.push(asked.length + 1);
+          return asked.length === 1 ? "Keep going: the worktree has no changes yet." : undefined;
+        },
+      });
+      const events = await collect(run);
+
+      expect(asked).toEqual([1, 2]);
+      const messages = readFileSync(capture, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
+      const turns = messages.filter((message) => message.method === "turn/start");
+      expect(turns).toHaveLength(2);
+      expect(turns[1]!.params).toMatchObject({
+        threadId: "thr_test",
+        input: [{ type: "text", text: "Keep going: the worktree has no changes yet." }],
+      });
+      // One thread, never a second start.
+      expect(messages.filter((message) => message.method === "thread/start")).toHaveLength(1);
+      expect(events.filter((event) => event.type === "settled")).toHaveLength(2);
+      // The board sums usage events, so each turn reports only its own share.
+      const usage = events.filter((event) => event.type === "usage");
+      expect(usage).toEqual([
+        { type: "usage", input: 10, output: 3, cost: null },
+        { type: "usage", input: 10, output: 3, cost: null },
+      ]);
+      expect(events.at(-1)).toMatchObject({ type: "exit", code: 0 });
+    } finally {
+      rmSync(capture, { force: true });
+    }
+  });
+
+  it("never continues a read-only run, and treats a failing hook as no", async () => {
+    let asked = 0;
+    const readOnly = await collect(
+      runtime().spawn(process.cwd(), "look", {
+        readOnly: true,
+        continuationPrompt: () => {
+          asked += 1;
+          return "keep going";
+        },
+      }),
+    );
+    expect(asked).toBe(0);
+    expect(readOnly.filter((event) => event.type === "settled")).toHaveLength(1);
+
+    const thrown = await collect(
+      runtime().spawn(process.cwd(), "do it", {
+        continuationPrompt: () => {
+          throw new Error("gate failed");
+        },
+      }),
+    );
+    expect(thrown.filter((event) => event.type === "settled")).toHaveLength(1);
+    expect(thrown.at(-1)).toMatchObject({ type: "exit", code: 0 });
   });
 
   it("reports a failed turn without pretending it completed", async () => {

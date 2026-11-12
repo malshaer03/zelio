@@ -89,11 +89,13 @@ export function NewTaskDialog({
   busy,
   status,
   indexing,
+  homeRepoName,
   workflow,
   defaultThinking = "high",
   onStart,
   onAnswer,
   onConfirm,
+  onQuick,
   onDiscard,
   onUpload,
   onForget,
@@ -106,6 +108,8 @@ export function NewTaskDialog({
   status: TurnStatus | null;
   /** The repo map is being built: the one slow stretch the harness cannot report. */
   indexing: boolean;
+  /** The home repo's name, named on a card that runs there. */
+  homeRepoName?: string;
   /** The In Progress workflow the confirmed cards will run under. */
   workflow?: StageWorkflow;
   /** The board's saved planner thinking, used as this capture's starting point. */
@@ -119,7 +123,18 @@ export function NewTaskDialog({
     attachments: string[],
     thinking: ThinkingLevel,
   ) => Promise<TaskTurn>;
-  onConfirm: (session: string, cards: DraftCard[], attachments: string[]) => Promise<void>;
+  onConfirm: (
+    session: string,
+    cards: DraftCard[],
+    attachments: string[],
+    options?: { quick?: boolean },
+  ) => Promise<void>;
+  /**
+   * Auto hands the card and the raw screenshots to the board and closes the
+   * dialog without waiting: uploading, creating and confirming happen after,
+   * and a failure is the board's to show, not this dialog's.
+   */
+  onQuick: (card: DraftCard, screenshots: File[]) => void;
   onDiscard: (session: string, cards: DraftCard[]) => Promise<void>;
   /** A screenshot, stored by the board; the answer is the path to send back. */
   onUpload: (file: File) => Promise<string>;
@@ -296,6 +311,27 @@ export function NewTaskDialog({
     } finally {
       setWorking(false);
     }
+  };
+
+  const auto = () => {
+    const said = text.trim();
+    if (!said || stuck) return;
+    const title = said.split("\n")[0]!.slice(0, 120);
+    onQuick(
+      {
+        id: "",
+        title,
+        goal: said,
+        out_of_scope: "",
+        acceptance: "",
+        likely_files: [],
+        rationale: "",
+        assumed: [],
+        decided: [],
+      },
+      shots.map((shot) => shot.file),
+    );
+    onClose();
   };
 
   const confirm = async () => {
@@ -564,6 +600,7 @@ export function NewTaskDialog({
                   card={card}
                   index={index}
                   total={cards.length}
+                  homeRepoName={homeRepoName}
                   onChange={(patch) =>
                     setCards((current) =>
                       current.map((item, i) => (i === index ? { ...item, ...patch } : item)),
@@ -662,6 +699,14 @@ export function NewTaskDialog({
                 <CornerDownLeft className="size-3.5" />
                 Shift+Enter for a new line
               </Hint>
+              <button
+                type="button"
+                disabled={stuck || !text.trim()}
+                onClick={auto}
+                className="ml-auto rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+              >
+                Auto
+              </button>
             </>
           )}
 
@@ -869,11 +914,14 @@ export function CardSheet({
   card,
   index,
   total,
+  homeRepoName,
   onChange,
 }: {
   card: DraftCard;
   index: number;
   total: number;
+  /** Named on a card with no added repo; "this repo" when the name is not known. */
+  homeRepoName?: string;
   onChange: (patch: Partial<DraftCard>) => void;
 }) {
   const gaps = checkSpecGaps(card);
@@ -885,9 +933,20 @@ export function CardSheet({
         gaps.length ? "border-dashed border-warning-line" : "border-line",
       )}
     >
-      {total > 1 && (
-        <p className="pb-1.5 text-[11px] font-medium uppercase tracking-wide text-ink-faint">
-          Card {index + 1} of {total}
+      {(total > 1 || card.board) && (
+        <p className="flex items-center gap-2 pb-1.5 text-[11px] font-medium uppercase tracking-wide text-ink-faint">
+          {total > 1 && (
+            <span>
+              Card {index + 1} of {total}
+            </span>
+          )}
+          {/* Where it runs: a card for a project repository runs in that repository. */}
+          <span
+            data-testid="card-board"
+            className="rounded border border-line px-1.5 py-px normal-case tracking-normal text-ink-soft"
+          >
+            {card.board ?? homeRepoName ?? "this repo"}
+          </span>
         </p>
       )}
       <SpecDocument card={card} onChange={onChange} />

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import {
   Blocks,
   Bot,
@@ -36,11 +36,13 @@ import type {
   AgentProfile,
   BoardSettings,
   ProfilePatch,
+  RepoEntry,
   RepoStatus,
   WorkflowSuggestion,
   createApi,
 } from "../lib/api";
 import { THINKING_LEVELS } from "../../run/thinking.js";
+import { useBoardMode } from "../lib/board-mode";
 import { useTheme, type Theme } from "../lib/theme";
 import { cn, formatRunCost } from "../lib/utils";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "./ui/drawer";
@@ -307,11 +309,22 @@ function PageShell({
 
 export function ProjectsPage({
   repo,
+  home,
+  added,
   onOpenBoard,
+  onAddRepo,
+  onRemoveRepo,
 }: {
   repo: RepoStatus | null;
+  /** The board's own folder. */
+  home: { name: string; root: string };
+  /** Repos added to this board, in the order the server lists them. */
+  added: RepoEntry[];
   onOpenBoard: () => void;
+  onAddRepo: (path: string) => Promise<void>;
+  onRemoveRepo: (name: string) => Promise<void>;
 }) {
+  const { canWrite } = useBoardMode();
   const project = repo?.name ?? "Zelio";
   const index = repo?.index;
   const [query, setQuery] = useState("");
@@ -478,7 +491,7 @@ export function ProjectsPage({
               </span>
               <p className="mt-3 text-[13.5px] font-medium text-ink">New project</p>
               <p className="mt-1 max-w-[220px] text-[12px] leading-relaxed text-ink-faint">
-                Connecting a repository is coming next.
+                Separate projects are coming next. Add a repository to this one below.
               </p>
             </div>
           </div>
@@ -514,8 +527,169 @@ export function ProjectsPage({
             </div>
           </div>
         )}
+
+        <RepositoriesSection
+          home={home}
+          added={added}
+          canWrite={canWrite}
+          onAddRepo={onAddRepo}
+          onRemoveRepo={onRemoveRepo}
+        />
       </div>
     </div>
+  );
+}
+
+/**
+ * The repos this board covers. The home repo is listed but cannot be removed;
+ * an added repo can be detached, which archives its cards and leaves its folder.
+ */
+function RepositoriesSection({
+  home,
+  added,
+  canWrite,
+  onAddRepo,
+  onRemoveRepo,
+}: {
+  home: { name: string; root: string };
+  added: RepoEntry[];
+  canWrite: boolean;
+  onAddRepo: (path: string) => Promise<void>;
+  onRemoveRepo: (name: string) => Promise<void>;
+}) {
+  const [path, setPath] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const value = path.trim();
+    if (!value || adding) return;
+    setAdding(true);
+    setAddError(null);
+    try {
+      await onAddRepo(value);
+      setPath("");
+    } catch (cause: unknown) {
+      setAddError(cause instanceof Error ? cause.message : "Could not add that repo.");
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  const remove = async (name: string) => {
+    const confirmed = window.confirm(
+      `Remove ${name} from this board? Its cards will be archived, not deleted. The folder itself is not touched.`,
+    );
+    if (!confirmed) return;
+    setRemoveError(null);
+    try {
+      await onRemoveRepo(name);
+    } catch (cause: unknown) {
+      setRemoveError(cause instanceof Error ? cause.message : "Could not remove that repo.");
+    }
+  };
+
+  const rowClass = "flex items-center gap-3 px-4 py-3.5";
+
+  return (
+    <section aria-labelledby="repositories-heading" className="mt-12">
+      <h2
+        id="repositories-heading"
+        className="text-[18px] font-semibold tracking-[-0.01em] text-ink"
+      >
+        Repositories
+      </h2>
+      <p className="mt-1 text-[12.5px] text-ink-faint">
+        A card for an added repository runs in its own checkout.
+      </p>
+
+      <ul className="mt-4 divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
+        <li className={rowClass}>
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand-soft-ink">
+            <FolderGit2 className="size-4" strokeWidth={1.8} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13.5px] font-semibold text-ink">{home.name}</span>
+            {home.root && (
+              <span className="mt-0.5 block truncate font-mono text-[11.5px] text-ink-faint">
+                {home.root}
+              </span>
+            )}
+          </span>
+          <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-ink-soft">
+            Home
+          </span>
+        </li>
+        {added.map((item) => (
+          <li key={item.name} className={rowClass}>
+            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-ink-soft">
+              <FolderGit2 className="size-4" strokeWidth={1.8} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13.5px] font-semibold text-ink">
+                {item.name}
+              </span>
+              <span className="mt-0.5 block truncate font-mono text-[11.5px] text-ink-faint">
+                {item.root}
+              </span>
+            </span>
+            {canWrite && (
+              <button
+                type="button"
+                onClick={() => void remove(item.name)}
+                aria-label={`Remove ${item.name}`}
+                className="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium text-ink-soft hover:bg-muted hover:text-danger-ink"
+              >
+                <Trash2 className="size-3.5" strokeWidth={1.8} />
+                Remove
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      {removeError && (
+        <p role="alert" className="mt-2 text-[12.5px] text-danger-ink">
+          {removeError}
+        </p>
+      )}
+
+      {canWrite && (
+        <form
+          onSubmit={submit}
+          aria-label="Add repo"
+          className="mt-4 flex flex-col gap-2 sm:flex-row"
+        >
+          <label className="sr-only" htmlFor="add-repo-path">
+            Folder path
+          </label>
+          <input
+            id="add-repo-path"
+            type="text"
+            value={path}
+            onChange={(event) => setPath(event.target.value)}
+            placeholder="/absolute/path/to/repository"
+            autoComplete="off"
+            spellCheck={false}
+            className="h-10 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 font-mono text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-line-strong"
+          />
+          <button
+            type="submit"
+            disabled={adding || !path.trim()}
+            className="h-10 rounded-lg bg-brand px-4 text-[13px] font-semibold text-white transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {adding ? "Adding…" : "Add repo"}
+          </button>
+        </form>
+      )}
+      {addError && (
+        <p role="alert" className="mt-2 text-[12.5px] text-danger-ink">
+          {addError}
+        </p>
+      )}
+    </section>
   );
 }
 

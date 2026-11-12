@@ -110,6 +110,7 @@ describe("a ready spec in the new-task review stage", () => {
         onStart: async () => ({ id: "s1", plan: plan(cards) }),
         onAnswer: async () => ({ id: "s1", plan: plan(cards) }),
         onConfirm,
+        onQuick: async () => undefined,
         onDiscard: async () => undefined,
         onUpload: async () => ".zelio/attachments/x.png",
         onClose: () => undefined,

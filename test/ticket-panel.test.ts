@@ -115,7 +115,7 @@ function panel({
   changes,
   openWorkflows,
   profiles,
-  effectiveHarness,
+  canCreateIssue = false,
 }: {
   ticketPatch?: Partial<Ticket>;
   comments?: Comment[];
@@ -125,7 +125,7 @@ function panel({
   changes?: DiffSummary | null;
   openWorkflows?: () => void;
   profiles?: AgentProfile[];
-  effectiveHarness?: string;
+  canCreateIssue?: boolean;
 } = {}) {
   return renderToStaticMarkup(
     createElement(TicketPanel, {
@@ -135,10 +135,11 @@ function panel({
       runRecord: storedRun,
       diff: changes,
       profiles,
-      effectiveHarness,
       onClose: () => undefined,
       initialActionsOpen: rail === "settings",
       onOpenWorkflows: openWorkflows,
+      canCreateIssue,
+      onCreateIssue: canCreateIssue ? () => Promise.resolve({ url: "" }) : undefined,
     }),
   );
 }
@@ -175,9 +176,18 @@ describe("the ticket surface", () => {
     expect(html).not.toContain("border-success-line bg-success-soft text-success-ink");
   });
 
-  it("shows the inherited harness and only shows a pull request when one exists", () => {
-    const html = panel({ effectiveHarness: "codex" });
+  it("shows the latest run's harness, not the setup default, and no PR when none exists", () => {
+    const html = panel({ storedRun: runRecord({ harness: "codex", model: "" }) });
     expect(html).toContain('data-ticket-harness="codex"');
+    expect(html).not.toContain("data-ticket-model");
+    const unknown = panel({ storedRun: runRecord({ harness: "mystery", model: "m" }) });
+    expect(unknown).toContain('data-ticket-harness="mystery"');
+    expect(unknown).toContain('data-ticket-model="m"');
+    const none = panel({
+      profiles: [{ ...profile("developer", "high"), model: "gpt-test", harness: "codex" }],
+    });
+    expect(none).not.toContain("data-ticket-harness");
+    expect(none).not.toContain("data-ticket-model");
     expect(html).not.toContain("Open pull request in details");
     expect(html).not.toContain("Open PR #");
   });
@@ -442,10 +452,87 @@ describe("a manager suggestion in the timeline", () => {
   });
 });
 
+describe("manager comment actions in the activity rail", () => {
+  const managerNote = (actions: Comment["actions"], patch: Partial<Comment> = {}) =>
+    comment({
+      id: "m1",
+      type: "system",
+      author: "manager",
+      text: "Review found a flaky retry.",
+      actions,
+      ...patch,
+    });
+  const issue = { title: "Flaky retry", body: "The retry hides a race." };
+
+  it("offers a copy button for the fix prompt", () => {
+    const html = panel({
+      rail: "activity",
+      comments: [managerNote({ fixPrompt: "Fix the retry in src/run/retry.ts." })],
+    });
+
+    expect(html).toContain("Copy fix prompt");
+  });
+
+  it("offers Create GitHub issue only when the session may file issues", () => {
+    const comments = [managerNote({ issue })];
+
+    expect(panel({ rail: "activity", comments })).not.toContain("Create GitHub issue");
+    const html = panel({ rail: "activity", comments, canCreateIssue: true });
+    expect(html).toContain("Create GitHub issue");
+    expect(html).not.toContain("Issue filed");
+  });
+
+  it("replaces the issue button with a link once the comment carries its URL", () => {
+    const html = panel({
+      rail: "activity",
+      canCreateIssue: true,
+      comments: [
+        managerNote({
+          issue: { ...issue, url: "https://github.com/malshaer03/zelio/issues/9" },
+        }),
+      ],
+    });
+
+    expect(html).toContain('href="https://github.com/malshaer03/zelio/issues/9"');
+    expect(html).toContain('target="_blank"');
+    expect(html).toContain('rel="noreferrer noopener"');
+    expect(html).toContain("Issue filed");
+    expect(html).not.toContain("Create GitHub issue");
+  });
+
+  it("keeps View in Workflows for a comment that flags it in actions", () => {
+    const html = panel({
+      rail: "activity",
+      comments: [managerNote({ workflows: true })],
+      openWorkflows: () => undefined,
+    });
+
+    expect(html).toContain("View in Workflows");
+  });
+
+  it("shows no action buttons on a plain system comment", () => {
+    const html = panel({
+      rail: "activity",
+      canCreateIssue: true,
+      openWorkflows: () => undefined,
+      comments: [
+        comment({ id: "g1", type: "system", author: "git", text: "Committed the ticket changes" }),
+      ],
+    });
+
+    expect(html).toContain("Committed the ticket changes");
+    expect(html).not.toContain("View in Workflows");
+    expect(html).not.toContain("Copy fix prompt");
+    expect(html).not.toContain("Create GitHub issue");
+    expect(html).not.toContain("Issue filed");
+  });
+});
+
 describe("the reference ticket layout", () => {
   it("uses compact run rows, usage, and a placeholder approval without removed sections", () => {
     const html = panel({
-      profiles: [{ ...profile("developer", "high"), model: "gpt-test", harness: "codex" }],
+      profiles: [{ ...profile("developer", "high"), model: "other", harness: "pi" }],
+      storedRun: runRecord({ model: "gpt-test", harness: "codex" }),
     });
     expect(html).not.toContain('aria-label="Properties"');
     expect(html).toContain('data-ticket-model="gpt-test"');

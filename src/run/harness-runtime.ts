@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 
 import { ClaudeRuntime } from "./claude-runtime.js";
-import { CodexRuntime } from "./codex-runtime.js";
+import { CODEX_INSTRUCTION_FILES, CodexRuntime } from "./codex-runtime.js";
 import { PiRpcRuntime } from "./pi-rpc.js";
 import type { AgentRun, AgentRuntime, AgentSpawnOptions } from "./types.js";
 
@@ -19,6 +19,10 @@ export class HarnessRuntime implements AgentRuntime {
 
   sessionIdFromHarness(command?: string): boolean {
     return basename(command?.trim() || "") === "codex";
+  }
+
+  instructionFilesFromHarness(command?: string): readonly string[] {
+    return basename(command?.trim() || "") === "codex" ? CODEX_INSTRUCTION_FILES : [];
   }
 
   spawn(cwd: string, prompt: string, options: AgentSpawnOptions = {}): AgentRun {

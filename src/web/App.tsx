@@ -16,6 +16,7 @@ import {
   type BoardSettings,
   type DiffSummary,
   type ProfilePatch,
+  type RepoEntry,
   type RepoStatus,
   type SetupConfig,
   type State,
@@ -26,7 +27,7 @@ import { cardsForColumn } from "./lib/move-motion";
 import { BoardModeProvider } from "./lib/board-mode";
 import { useBoard } from "./lib/use-board";
 import { useNotifications } from "./lib/use-notifications";
-import { usePage } from "./lib/use-page";
+import { usePage, useTicketRoute } from "./lib/use-page";
 import { usePanelOpen } from "./lib/use-panel-open";
 import type { Dictation } from "./lib/voice";
 import { Column } from "./components/column";
@@ -47,6 +48,7 @@ import {
   IntegrationsPage,
   InsightsPage,
   ProfilePage,
+  ProjectsPage,
   SettingsPage,
   WorkflowsPage,
 } from "./components/pages";
@@ -57,6 +59,14 @@ import { Sidebar } from "./components/sidebar";
 import { TicketDrawer } from "./components/ticket-panel";
 import { TokenGate } from "./components/token-gate";
 import { TopBar } from "./components/top-bar";
+import {
+  ALL_REPOS,
+  RepoScopeContext,
+  readRepoFilter,
+  saveRepoFilter,
+  ticketRepoName,
+  type RepoScope,
+} from "./lib/repos";
 import { WorkflowEditor } from "./components/workflow-editor";
 
 /**
@@ -105,6 +115,22 @@ export function App() {
     [loadComments],
   );
 
+  // A `#/ticket/<id>` link opens that ticket once the board knows it. The ref
+  // means the link opens its panel once; closing the panel leaves the hash alone
+  // and must not reopen it on the next tick.
+  const routedTicketId = useTicketRoute();
+  const openedRoute = useRef<string | null>(null);
+  useEffect(() => {
+    if (!routedTicketId) {
+      openedRoute.current = null;
+      return;
+    }
+    if (openedRoute.current === routedTicketId) return;
+    if (![...tickets, ...archived].some((ticket) => ticket.id === routedTicketId)) return;
+    openedRoute.current = routedTicketId;
+    openTicket(routedTicketId);
+  }, [routedTicketId, tickets, archived, openTicket]);
+
   // A tile that is open follows the board's ticks: comments and the latest run
   // are per-ticket reads, so the snapshot only says "ask again".
   useEffect(() => {
@@ -126,6 +152,18 @@ export function App() {
         ? api.mergeTicket(selectedTicketId, method, headSha)
         : Promise.reject(new Error("No ticket is selected")),
     [api, selectedTicketId],
+  );
+  // Filing is local-only, like merge: the server repeats the capability check.
+  const canCreateIssue = !remote && capabilities.includes("issue:create") && !offline;
+  const createSelectedIssue = useCallback(
+    async (commentId: string, issue: { title: string; body: string }) => {
+      if (!selectedTicketId) throw new Error("No ticket is selected");
+      const result = await api.createIssue(selectedTicketId, commentId, issue);
+      // The comment carries the issue URL now; read it back so the rail shows the link.
+      await loadComments(selectedTicketId).catch(() => undefined);
+      return result;
+    },
+    [api, selectedTicketId, loadComments],
   );
   const notifications = useNotifications(openTicket, { canPush: remote, api });
   const dictation = useMemo<Dictation>(
@@ -151,6 +189,7 @@ export function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
+  const [quickError, setQuickError] = useState<string | null>(null);
   /** Standing instructions, keyed by stage. An empty object means board defaults. */
   const [workflows, setWorkflows] = useState<Partial<Record<WorkflowStage, StageWorkflow>>>({});
   /** Manager proposals waiting for a person, newest first. */
@@ -446,7 +485,37 @@ export function App() {
     return { id: conversation.id, plan: conversation.plan };
   };
 
-  /** Confirming is permission to run, exactly as it is in the drafts dialog. */
+  /**
+   * Auto closes its dialog before any of this runs, so a failure has no dialog
+   * to show it in. It lands in the banner under the header instead.
+   */
+  const quickTask = (card: DraftCard, screenshots: File[]) => {
+    setQuickError(null);
+    void (async () => {
+      const attachments: string[] = [];
+      let created = false;
+      try {
+        for (const file of screenshots) {
+          // Sequential on purpose: the order the person attached them in.
+          // oxlint-disable-next-line no-await-in-loop
+          attachments.push((await api.uploadImage(file)).path);
+        }
+        const ticket = await createTicket(card, attachments, { quick: true });
+        created = true;
+        // Confirming is permission to run, exactly as it is in the drafts dialog.
+        await api.confirmTicket(ticket.id, { quick: true });
+      } catch (cause) {
+        if (!created && attachments.length) void api.deleteImages(attachments);
+        const reason = cause instanceof Error ? cause.message : String(cause);
+        setQuickError(
+          created
+            ? `"${card.title}" was created but could not be started: ${reason}`
+            : `Auto could not create "${card.title}": ${reason}`,
+        );
+      }
+    })();
+  };
+
   const confirmTask = async (
     session: string,
     cards: DraftCard[],
@@ -456,7 +525,8 @@ export function App() {
     let created = 0;
     for (const card of cards) {
       // Sequential on purpose: creation order is the order the cards appear,
-      // and each confirm is a separate write to the same database.
+      // and each confirm is a separate write to the same database. A card with
+      // `board` is created here with its project repository set on the server.
       // oxlint-disable-next-line no-await-in-loop
       const ticket = await createTicket(card, attachments, { ...options, conversationId: session });
       // oxlint-disable-next-line no-await-in-loop
@@ -616,15 +686,82 @@ export function App() {
     });
   };
 
+  // The repos this board covers. A failed read means "no added repos": an
+  // older server, or a phone the tunnel does not allow to read them.
+  const [repoList, setRepoList] = useState<{
+    home: { name: string; root: string } | null;
+    added: RepoEntry[];
+  }>({ home: null, added: [] });
+  const refreshRepos = useCallback(async () => {
+    try {
+      const next = (await api.repos()) as Partial<{
+        home: { name: string; root: string };
+        repos: RepoEntry[];
+      }>;
+      setRepoList({
+        home: next.home ?? null,
+        added: Array.isArray(next.repos) ? next.repos : [],
+      });
+    } catch {
+      setRepoList({ home: null, added: [] });
+    }
+  }, [api]);
+  // The board tick moves whenever the revision does, and a repo change bumps it.
+  useEffect(() => {
+    void refreshRepos();
+  }, [refreshRepos, boardTick]);
+  const addRepo = useCallback(
+    async (path: string) => {
+      await api.addRepo(path);
+      await refreshRepos();
+    },
+    [api, refreshRepos],
+  );
+  const removeRepo = useCallback(
+    async (name: string) => {
+      await api.removeRepo(name);
+      await refreshRepos();
+    },
+    [api, refreshRepos],
+  );
+
+  const homeName = repoList.home?.name || repo?.name || "Zelio";
+  const addedNames = useMemo(() => repoList.added.map((item) => item.name), [repoList.added]);
+  const repoScope = useMemo<RepoScope>(() => ({ homeName, addedNames }), [homeName, addedNames]);
+  // A saved filter naming a repo that is gone (or a single-repo board) shows all.
+  const [repoFilterValue, setRepoFilterValue] = useState<string>(readRepoFilter);
+  const activeRepo =
+    addedNames.length > 0 && [homeName, ...addedNames].includes(repoFilterValue)
+      ? repoFilterValue
+      : ALL_REPOS;
+  const chooseRepo = useCallback((value: string) => {
+    setRepoFilterValue(value);
+    saveRepoFilter(value);
+  }, []);
+  const repoTickets = useMemo(
+    () =>
+      activeRepo === ALL_REPOS
+        ? tickets
+        : tickets.filter((ticket) => ticketRepoName(ticket, homeName) === activeRepo),
+    [tickets, activeRepo, homeName],
+  );
+  const repoMoves = useMemo(
+    () =>
+      activeRepo === ALL_REPOS
+        ? moves
+        : moves.filter((motion) => ticketRepoName(motion.ticket, homeName) === activeRepo),
+    [moves, activeRepo, homeName],
+  );
+
   const byColumn = useMemo(
     () =>
       COLUMNS.map((column) => ({
         column,
-        cards: cardsForColumn(column.id, tickets, moves),
-        incoming: moves.filter((motion) => motion.phase === "out" && motion.to === column.id)
+        cards: cardsForColumn(column.id, repoTickets, repoMoves),
+        incoming: repoMoves.filter((motion) => motion.phase === "out" && motion.to === column.id)
           .length,
       })),
-    [tickets, moves],
+    [repoTickets, repoMoves],
   );
 
   // A local tab is a shell: it needs the token. A phone is the Worker origin:
@@ -654,303 +791,340 @@ export function App() {
         remote,
       }}
     >
-      <div className="app-shell flex h-full min-h-0">
-        <Sidebar
-          page={page}
-          onNavigate={navigate}
-          connected={connected}
-          onPairPhone={() => setPairOpen(true)}
-        />
-
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col pb-[calc(78px+env(safe-area-inset-bottom))] md:pb-0">
-          <OfflineBanner
-            offline={Boolean(offline)}
-            liveDown={!liveUpdates && !offline}
-            lastSeen={offline?.lastSeen ?? null}
-            lastUpdated={lastUpdated}
-            versionMismatch={versionMismatch}
+      <RepoScopeContext.Provider value={repoScope}>
+        <div className="app-shell flex h-full min-h-0">
+          <Sidebar
+            page={page}
+            onNavigate={navigate}
+            connected={connected}
+            onPairPhone={() => setPairOpen(true)}
           />
-          {lastUpdated && !offline ? (
-            <p className="border-b border-line/70 px-4 py-1 text-[11px] text-ink-faint">
-              Last updated {new Date(lastUpdated).toLocaleTimeString()}
-            </p>
-          ) : null}
-          {page === "board" && (
-            <>
-              <TopBar
-                connected={connected}
-                repoName={repo?.name ?? "Zelio"}
-                onSearch={() => setSearchOpen(true)}
-                onNewTask={() => setNewTaskOpen(true)}
-                notifications={{
-                  items: notifications.items,
-                  unread: notifications.unread,
-                  permission: notifications.permission,
-                  canPush: remote,
-                  push: notifications.push,
-                  pushUnavailable: notifications.pushUnavailable,
-                  iosInstallRequired: notifications.iosInstallRequired,
-                  onMarkAllRead: notifications.markAllRead,
-                  onClear: notifications.clear,
-                  onEnable: () => void notifications.enableWebNotifications(),
-                  onEnablePush: () => void notifications.enablePush(),
-                  onDisablePush: () => void notifications.disablePush(),
-                  onTestPush: () => void notifications.sendTestPush(),
-                  onSelect: openTicket,
-                }}
-              />
 
-              {(error || moveError) && (
-                <div className="border-b border-danger-line bg-danger-soft px-4 py-2 text-[13px] text-danger-ink">
-                  {error ? `${error} — is the \`zelio\` process still running?` : moveError}
-                </div>
-              )}
-
-              {/*
-               * The orchestrator is a sibling of the board, not an overlay: opening it
-               * narrows the columns and lets them scroll sideways, so nothing is ever
-               * hidden behind the panel while you are reading a ticket.
-               */}
-              <div className="flex min-h-0 flex-1 overflow-hidden">
-                <MobileTickets
-                  tickets={tickets}
-                  profiles={profiles}
-                  runs={runStatuses}
-                  records={runRecords}
-                  costs={runCosts}
-                  onSelect={openTicket}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col pb-[calc(78px+env(safe-area-inset-bottom))] md:pb-0">
+            <OfflineBanner
+              offline={Boolean(offline)}
+              liveDown={!liveUpdates && !offline}
+              lastSeen={offline?.lastSeen ?? null}
+              lastUpdated={lastUpdated}
+              versionMismatch={versionMismatch}
+            />
+            {lastUpdated && !offline ? (
+              <p className="border-b border-line/70 px-4 py-1 text-[11px] text-ink-faint">
+                Last updated {new Date(lastUpdated).toLocaleTimeString()}
+              </p>
+            ) : null}
+            {page === "board" && (
+              <>
+                <TopBar
+                  connected={connected}
+                  repoName={repo?.name ?? "Zelio"}
+                  repoFilter={{
+                    value: activeRepo,
+                    home: homeName,
+                    added: addedNames,
+                    onChange: chooseRepo,
+                  }}
                   onSearch={() => setSearchOpen(true)}
+                  onNewTask={() => setNewTaskOpen(true)}
+                  notifications={{
+                    items: notifications.items,
+                    unread: notifications.unread,
+                    permission: notifications.permission,
+                    canPush: remote,
+                    push: notifications.push,
+                    pushUnavailable: notifications.pushUnavailable,
+                    iosInstallRequired: notifications.iosInstallRequired,
+                    onMarkAllRead: notifications.markAllRead,
+                    onClear: notifications.clear,
+                    onEnable: () => void notifications.enableWebNotifications(),
+                    onEnablePush: () => void notifications.enablePush(),
+                    onDisablePush: () => void notifications.disablePush(),
+                    onTestPush: () => void notifications.sendTestPush(),
+                    onSelect: openTicket,
+                  }}
                 />
-                <main className="board-columns hidden min-h-0 min-w-0 flex-1 items-start gap-5 overflow-auto p-6 md:flex">
-                  {byColumn
-                    .filter(
-                      ({ column, cards, incoming }) =>
-                        column.id !== "blocked" || cards.length > 0 || incoming > 0,
-                    )
-                    .map(({ column, cards, incoming }) => (
-                      <Column
-                        key={column.id}
-                        column={column}
-                        cards={cards}
-                        incoming={incoming}
-                        runStatuses={runStatuses}
-                        runRecords={runRecords}
-                        runCosts={runCosts}
-                        profiles={profiles}
-                        comments={comments}
-                        onSelect={openTicket}
-                        onNewTask={() => setNewTaskOpen(true)}
-                        onMove={move}
-                        workflow={
-                          column.id === "in_progress" ? stageWorkflow("in_progress") : undefined
-                        }
-                        onEditWorkflow={
-                          column.id === "in_progress"
-                            ? () => setWorkflowStage("in_progress")
-                            : undefined
-                        }
-                        onArchive={column.id === "done" ? archiveDone : undefined}
-                        onEditAgent={
-                          column.id === "in_progress" ? () => setAgentOpen(true) : undefined
-                        }
-                      />
-                    ))}
-                </main>
 
-                {SHOW_ORCHESTRATOR &&
-                  (panelOpen ? (
-                    <PlanPanel
-                      messages={messages}
-                      plan={plan}
-                      busy={planning || turnStatus !== null}
-                      error={planError}
-                      repo={repo}
-                      status={turnStatus}
-                      onSend={send}
-                      onConfirm={confirm}
-                      onSavePlan={savePlan}
-                      onReset={reset}
-                      onMinimize={() => setPanelOpen(false)}
-                    />
-                  ) : (
-                    // Folded away, not gone. The rail is the way back, so hiding the
-                    // panel never costs a trip to the top bar.
+                {(error || moveError) && (
+                  <div className="border-b border-danger-line bg-danger-soft px-4 py-2 text-[13px] text-danger-ink">
+                    {error ? `${error} — is the \`zelio\` process still running?` : moveError}
+                  </div>
+                )}
+
+                {quickError && (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-3 border-b border-danger-line bg-danger-soft px-4 py-2 text-[13px] text-danger-ink"
+                  >
+                    <span className="min-w-0 flex-1">{quickError}</span>
                     <button
                       type="button"
-                      onClick={() => setPanelOpen(true)}
-                      className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-picked hover:text-ink"
-                      aria-label="Open orchestrator"
-                      aria-expanded={false}
-                      title="Open orchestrator"
+                      onClick={() => setQuickError(null)}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[12px] hover:bg-picked"
                     >
-                      <ChevronsLeft className="size-4" />
-                      <span className="rotate-180 text-[11.5px] font-medium tracking-wide [writing-mode:vertical-rl]">
-                        Orchestrator
-                      </span>
+                      Dismiss
                     </button>
-                  ))}
-              </div>
-            </>
-          )}
+                  </div>
+                )}
 
-          {page === "home" && (
-            <MobileHome
-              tickets={tickets}
-              onNavigate={navigate}
-              onSearch={() => setSearchOpen(true)}
-            />
-          )}
-          {page === "more" && <MobileMore onNavigate={navigate} />}
-          {page === "inbox" && (
-            <NotificationBell
-              inline
-              connected={connected}
-              items={notifications.items}
-              unread={notifications.unread}
-              permission={notifications.permission}
-              canPush={remote}
-              push={notifications.push}
-              pushUnavailable={notifications.pushUnavailable}
-              iosInstallRequired={notifications.iosInstallRequired}
-              onMarkAllRead={notifications.markAllRead}
-              onClear={notifications.clear}
-              onEnable={() => void notifications.enableWebNotifications()}
-              onEnablePush={() => void notifications.enablePush()}
-              onDisablePush={() => void notifications.disablePush()}
-              onTestPush={() => void notifications.sendTestPush()}
-              onSelect={openTicket}
-            />
-          )}
+                {/*
+                 * The orchestrator is a sibling of the board, not an overlay: opening it
+                 * narrows the columns and lets them scroll sideways, so nothing is ever
+                 * hidden behind the panel while you are reading a ticket.
+                 */}
+                <div className="flex min-h-0 flex-1 overflow-hidden">
+                  <MobileTickets
+                    tickets={repoTickets}
+                    profiles={profiles}
+                    runs={runStatuses}
+                    records={runRecords}
+                    costs={runCosts}
+                    onSelect={openTicket}
+                    onSearch={() => setSearchOpen(true)}
+                  />
+                  <main className="board-columns hidden min-h-0 min-w-0 flex-1 items-start gap-5 overflow-auto p-6 md:flex">
+                    {byColumn
+                      .filter(
+                        ({ column, cards, incoming }) =>
+                          column.id !== "blocked" || cards.length > 0 || incoming > 0,
+                      )
+                      .map(({ column, cards, incoming }) => (
+                        <Column
+                          key={column.id}
+                          column={column}
+                          cards={cards}
+                          incoming={incoming}
+                          runStatuses={runStatuses}
+                          runRecords={runRecords}
+                          runCosts={runCosts}
+                          profiles={profiles}
+                          comments={comments}
+                          onSelect={openTicket}
+                          onNewTask={() => setNewTaskOpen(true)}
+                          onMove={move}
+                          workflow={
+                            column.id === "in_progress" ? stageWorkflow("in_progress") : undefined
+                          }
+                          onEditWorkflow={
+                            column.id === "in_progress"
+                              ? () => setWorkflowStage("in_progress")
+                              : undefined
+                          }
+                          onArchive={column.id === "done" ? archiveDone : undefined}
+                          onEditAgent={
+                            column.id === "in_progress" ? () => setAgentOpen(true) : undefined
+                          }
+                        />
+                      ))}
+                  </main>
 
-          {page === "workflows" && (
-            <WorkflowsPage
-              workflows={workflows}
-              suggestions={suggestions}
-              onApply={applySuggestion}
-              onDismiss={dismissSuggestion}
-              onEdit={(stage) => setWorkflowStage(stage)}
-            />
-          )}
-          {page === "insights" && <InsightsPage api={api} />}
-          {page === "integrations" && <IntegrationsPage />}
-          {page === "providers" && (
-            <ProvidersPage api={api} onLogin={() => setTerminalOpen(true)} />
-          )}
-          {page === "agents" && (
-            <AgentsPage
+                  {SHOW_ORCHESTRATOR &&
+                    (panelOpen ? (
+                      <PlanPanel
+                        messages={messages}
+                        plan={plan}
+                        busy={planning || turnStatus !== null}
+                        error={planError}
+                        repo={repo}
+                        status={turnStatus}
+                        onSend={send}
+                        onConfirm={confirm}
+                        onSavePlan={savePlan}
+                        onReset={reset}
+                        onMinimize={() => setPanelOpen(false)}
+                      />
+                    ) : (
+                      // Folded away, not gone. The rail is the way back, so hiding the
+                      // panel never costs a trip to the top bar.
+                      <button
+                        type="button"
+                        onClick={() => setPanelOpen(true)}
+                        className="flex w-9 shrink-0 flex-col items-center gap-2.5 border-l border-line bg-surface py-3 text-ink-faint hover:bg-picked hover:text-ink"
+                        aria-label="Open orchestrator"
+                        aria-expanded={false}
+                        title="Open orchestrator"
+                      >
+                        <ChevronsLeft className="size-4" />
+                        <span className="rotate-180 text-[11.5px] font-medium tracking-wide [writing-mode:vertical-rl]">
+                          Orchestrator
+                        </span>
+                      </button>
+                    ))}
+                </div>
+              </>
+            )}
+
+            {page === "home" && (
+              <MobileHome
+                tickets={tickets}
+                onNavigate={navigate}
+                onSearch={() => setSearchOpen(true)}
+              />
+            )}
+            {page === "more" && <MobileMore onNavigate={navigate} />}
+            {page === "inbox" && (
+              <NotificationBell
+                inline
+                connected={connected}
+                items={notifications.items}
+                unread={notifications.unread}
+                permission={notifications.permission}
+                canPush={remote}
+                push={notifications.push}
+                pushUnavailable={notifications.pushUnavailable}
+                iosInstallRequired={notifications.iosInstallRequired}
+                onMarkAllRead={notifications.markAllRead}
+                onClear={notifications.clear}
+                onEnable={() => void notifications.enableWebNotifications()}
+                onEnablePush={() => void notifications.enablePush()}
+                onDisablePush={() => void notifications.disablePush()}
+                onTestPush={() => void notifications.sendTestPush()}
+                onSelect={openTicket}
+              />
+            )}
+
+            {page === "workflows" && (
+              <WorkflowsPage
+                workflows={workflows}
+                suggestions={suggestions}
+                onApply={applySuggestion}
+                onDismiss={dismissSuggestion}
+                onEdit={(stage) => setWorkflowStage(stage)}
+              />
+            )}
+            {page === "projects" && (
+              <ProjectsPage
+                repo={repo}
+                home={repoList.home ?? { name: homeName, root: "" }}
+                added={repoList.added}
+                onOpenBoard={() => navigate("board")}
+                onAddRepo={addRepo}
+                onRemoveRepo={removeRepo}
+              />
+            )}
+            {page === "insights" && <InsightsPage api={api} />}
+            {page === "integrations" && <IntegrationsPage />}
+            {page === "providers" && (
+              <ProvidersPage api={api} onLogin={() => setTerminalOpen(true)} />
+            )}
+            {page === "agents" && (
+              <AgentsPage
+                api={api}
+                effectiveHarness={setup?.effectiveHarness ?? setup?.harness ?? "pi"}
+                effectiveModel={setup?.effectiveDeveloperModel ?? setup?.developerModel ?? ""}
+              />
+            )}
+            {page === "profile" && <ProfilePage />}
+            {page === "settings" && (
+              <SettingsPage api={api} settings={settings} onSettings={setSettings} />
+            )}
+
+            {/*
+             * The terminal is a real shell on the Mac. The phone has no route to
+             * one — the tunnel allowlist refuses it and the panel hides itself —
+             * so this is local-only, like the Pair dialog.
+             */}
+            {!remote && capabilities.includes("terminal:write") && (
+              <TerminalPanel open={terminalOpen} onClose={() => setTerminalOpen(false)} api={api} />
+            )}
+          </div>
+
+          <MobileNav page={page} onNavigate={navigate} unread={notifications.unread} />
+
+          {pairOpen && <PairPhoneDialog api={api} onClose={() => setPairOpen(false)} />}
+
+          {setup && !setup.modelChosen && (
+            <FirstRunModelDialog
               api={api}
+              harness={setup.harness || "pi"}
+              onSaved={(saved) => setSetup(saved)}
+            />
+          )}
+
+          {newTaskOpen && (
+            <NewTaskDialog
+              busy={planning || turnStatus !== null}
+              status={turnStatus}
+              indexing={Boolean(repo?.indexing)}
+              homeRepoName={homeName}
+              workflow={stageWorkflow("in_progress")}
+              defaultThinking={settings?.plannerThinking ?? "high"}
+              onStart={startTask}
+              onAnswer={answerTask}
+              onConfirm={confirmTask}
+              onQuick={quickTask}
+              onUpload={async (file) => (await api.uploadImage(file)).path}
+              onForget={(paths) => api.deleteImages(paths)}
+              onDiscard={discardTask}
+              onClose={() => setNewTaskOpen(false)}
+              dictation={dictation}
+            />
+          )}
+
+          {workflowStage && (
+            <WorkflowEditor
+              stage={workflowStage}
+              workflow={stageWorkflow(workflowStage)}
+              saved={hasWorkflow(stageWorkflow(workflowStage))}
+              onSave={(next) => saveWorkflow(workflowStage, next)}
+              onClose={() => setWorkflowStage(null)}
+            />
+          )}
+
+          {agentOpen && developerProfile && (
+            <AgentEditor
+              api={api}
+              profile={developerProfile}
               effectiveHarness={setup?.effectiveHarness ?? setup?.harness ?? "pi"}
               effectiveModel={setup?.effectiveDeveloperModel ?? setup?.developerModel ?? ""}
+              onSave={(patch) => saveProfile(developerProfile.name, patch)}
+              onClose={() => setAgentOpen(false)}
             />
           )}
-          {page === "profile" && <ProfilePage />}
-          {page === "settings" && (
-            <SettingsPage api={api} settings={settings} onSettings={setSettings} />
+
+          {searchOpen && (
+            <SearchPalette
+              tickets={tickets}
+              archived={archived}
+              onOpen={openTicket}
+              onClose={() => setSearchOpen(false)}
+            />
           )}
 
-          {/*
-           * The terminal is a real shell on the Mac. The phone has no route to
-           * one — the tunnel allowlist refuses it and the panel hides itself —
-           * so this is local-only, like the Pair dialog.
-           */}
-          {!remote && capabilities.includes("terminal:write") && (
-            <TerminalPanel open={terminalOpen} onClose={() => setTerminalOpen(false)} api={api} />
+          {selectedTicket && (
+            <TicketDrawer
+              key={selectedTicket.id}
+              ticket={selectedTicket}
+              comments={comments[selectedTicket.id] ?? []}
+              run={runStatuses[selectedTicket.id]}
+              workflow={stageWorkflow("in_progress")}
+              runRecord={runRecords[selectedTicket.id]}
+              diff={ticketDiff}
+              profiles={profiles}
+              onComment={(text) => addComment(selectedTicket.id, text)}
+              canWrite={canWrite && !selectedTicket.archived_at}
+              canDelete={!remote}
+              canMerge={!remote && capabilities.includes("pr:merge") && !offline}
+              onLoadMergeOptions={loadSelectedMergeOptions}
+              onMerge={mergeSelectedTicket}
+              mergeRefreshKey={boardTick}
+              canCreateIssue={canCreateIssue}
+              onCreateIssue={createSelectedIssue}
+              onDelete={async () => {
+                // The delete removes the card from the board too; closing here means
+                // the drawer is gone even when the live connection is down.
+                const id = selectedTicket.id;
+                await api.deleteTicket(id);
+                setSelectedTicketId((current) => (current === id ? null : current));
+              }}
+              onClose={() => setSelectedTicketId(null)}
+              onOpenWorkflows={() => {
+                setSelectedTicketId(null);
+                navigate("workflows");
+              }}
+            />
           )}
         </div>
-
-        <MobileNav page={page} onNavigate={navigate} unread={notifications.unread} />
-
-        {pairOpen && <PairPhoneDialog api={api} onClose={() => setPairOpen(false)} />}
-
-        {setup && !setup.modelChosen && (
-          <FirstRunModelDialog
-            api={api}
-            harness={setup.harness || "pi"}
-            onSaved={(saved) => setSetup(saved)}
-          />
-        )}
-
-        {newTaskOpen && (
-          <NewTaskDialog
-            busy={planning || turnStatus !== null}
-            status={turnStatus}
-            indexing={Boolean(repo?.indexing)}
-            workflow={stageWorkflow("in_progress")}
-            defaultThinking={settings?.plannerThinking ?? "high"}
-            onStart={startTask}
-            onAnswer={answerTask}
-            onConfirm={confirmTask}
-            onUpload={async (file) => (await api.uploadImage(file)).path}
-            onForget={(paths) => api.deleteImages(paths)}
-            onDiscard={discardTask}
-            onClose={() => setNewTaskOpen(false)}
-            dictation={dictation}
-          />
-        )}
-
-        {workflowStage && (
-          <WorkflowEditor
-            stage={workflowStage}
-            workflow={stageWorkflow(workflowStage)}
-            saved={hasWorkflow(stageWorkflow(workflowStage))}
-            onSave={(next) => saveWorkflow(workflowStage, next)}
-            onClose={() => setWorkflowStage(null)}
-          />
-        )}
-
-        {agentOpen && developerProfile && (
-          <AgentEditor
-            api={api}
-            profile={developerProfile}
-            effectiveHarness={setup?.effectiveHarness ?? setup?.harness ?? "pi"}
-            effectiveModel={setup?.effectiveDeveloperModel ?? setup?.developerModel ?? ""}
-            onSave={(patch) => saveProfile(developerProfile.name, patch)}
-            onClose={() => setAgentOpen(false)}
-          />
-        )}
-
-        {searchOpen && (
-          <SearchPalette
-            tickets={tickets}
-            archived={archived}
-            onOpen={openTicket}
-            onClose={() => setSearchOpen(false)}
-          />
-        )}
-
-        {selectedTicket && (
-          <TicketDrawer
-            key={selectedTicket.id}
-            ticket={selectedTicket}
-            comments={comments[selectedTicket.id] ?? []}
-            run={runStatuses[selectedTicket.id]}
-            workflow={stageWorkflow("in_progress")}
-            runRecord={runRecords[selectedTicket.id]}
-            diff={ticketDiff}
-            profiles={profiles}
-            effectiveHarness={setup?.effectiveHarness || setup?.harness || "pi"}
-            onComment={(text) => addComment(selectedTicket.id, text)}
-            canWrite={canWrite && !selectedTicket.archived_at}
-            canDelete={!remote}
-            canMerge={!remote && capabilities.includes("pr:merge") && !offline}
-            onLoadMergeOptions={loadSelectedMergeOptions}
-            onMerge={mergeSelectedTicket}
-            mergeRefreshKey={boardTick}
-            onDelete={async () => {
-              // The delete removes the card from the board too; closing here means
-              // the drawer is gone even when the live connection is down.
-              const id = selectedTicket.id;
-              await api.deleteTicket(id);
-              setSelectedTicketId((current) => (current === id ? null : current));
-            }}
-            onClose={() => setSelectedTicketId(null)}
-            onOpenWorkflows={() => {
-              setSelectedTicketId(null);
-              navigate("workflows");
-            }}
-          />
-        )}
-      </div>
+      </RepoScopeContext.Provider>
     </BoardModeProvider>
   );
 }

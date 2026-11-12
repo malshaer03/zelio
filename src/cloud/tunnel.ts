@@ -1,5 +1,6 @@
 import WebSocket from "ws";
 
+import { PLAN_TURN_CLIENT_WAIT_MS } from "../limits.js";
 import { markTunnelRequest, tunnelAllows, tunnelPathname } from "../server/principal.js";
 import type { PushNudge } from "./push-nudge.js";
 
@@ -23,7 +24,7 @@ export const TUNNEL_MAX_BODY_CHARS = 4 * 1024 * 1024;
 export const TUNNEL_DEFAULT_TIMEOUT_MS = 15_000;
 export const TUNNEL_SNAPSHOT_TIMEOUT_MS = 40_000;
 export const TUNNEL_TICKET_TIMEOUT_MS = 30_000;
-export const TUNNEL_PLAN_TIMEOUT_MS = 180_000;
+export const TUNNEL_PLAN_TIMEOUT_MS = PLAN_TURN_CLIENT_WAIT_MS;
 
 /** The only request headers a phone may influence. Everything else is dropped. */
 const REQUEST_HEADERS = new Set(["content-type", "accept", "if-none-match", "idempotency-key"]);
@@ -476,7 +477,14 @@ export function createTunnelClient(options: TunnelClientOptions): TunnelClient {
     nudge(move) {
       // The old keys stay first and whole: a cloud that predates this frame
       // ignores the new ones and still sends today's notification.
-      send({ t: "nudge", at: now(), title: move.title, from: move.from, to: move.to });
+      send({
+        t: "nudge",
+        at: now(),
+        ticketId: move.ticketId,
+        title: move.title,
+        from: move.from,
+        to: move.to,
+      });
     },
 
     announcePair(code, expiresAt) {

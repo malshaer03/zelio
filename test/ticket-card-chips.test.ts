@@ -97,7 +97,8 @@ describe("the ticket card brief", () => {
       pr_url: "https://github.com/example/repo/pull/42",
     });
     expect(html.indexOf("T-1")).toBeLessThan(html.indexOf("Add a settings rail tab"));
-    expect(html).toContain('data-ticket-status="todo"');
+    expect(html).not.toContain("data-ticket-status");
+    expect(html).not.toContain("In review");
     expect(html).toContain('data-thinking-level="high"');
     expect(html.indexOf('data-thinking-level="high"')).toBeLessThan(
       html.indexOf("Add a settings rail tab"),
@@ -165,10 +166,13 @@ describe("the ticket card brief", () => {
 });
 
 describe("what the card still says", () => {
-  it("retains actionable failed run status", () => {
-    expect(card({ state: "review" }, live({ phase: "failed" }))).toContain(
-      'data-run-status="failed"',
-    );
+  it("omits the run-status chip for live and stored phases", () => {
+    for (const phase of ["running", "failed", "cancelled", "stalled"] as const) {
+      expect(card({}, live({ phase }))).not.toContain("data-run-status");
+    }
+    for (const state of ["failed", "cancelled", "stalled", "completed"] as const) {
+      expect(card({}, undefined, { runRecord: storedRun(state) })).not.toContain("data-run-status");
+    }
   });
 
   it("keeps a blocked ticket's reason line", () => {
@@ -193,6 +197,15 @@ describe("what the card still says", () => {
     const html = card({ state: "proposed" });
 
     expect(html).toContain("Draft · needs confirming");
+  });
+
+  it("keeps failed and stalled in-progress activity and phase", () => {
+    for (const phase of ["failed", "stalled"] as const) {
+      const html = card({ state: "in_progress" }, live({ phase, label: `Run ${phase}` }));
+      expect(html).toContain(`data-run-phase="${phase}"`);
+      expect(html).toContain(`Run ${phase}`);
+      expect(html).not.toContain("data-run-status");
+    }
   });
 
   it("keeps the review and in-progress run lines", () => {

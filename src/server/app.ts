@@ -3,7 +3,7 @@ import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import QRCode from "qrcode";
 
 import {
@@ -24,7 +24,7 @@ import {
   sniffImage,
   type AttachmentImage,
 } from "../attachments.js";
-import { MAX_IMAGE_BYTES, MAX_MESSAGE_CHARS } from "../limits.js";
+import { MAX_IMAGE_BYTES, MAX_MESSAGE_CHARS, PLAN_TURN_DEADLINE_MS } from "../limits.js";
 import { newTaskTurns, summariseTurns } from "../metrics.js";
 import {
   TransitionError,
@@ -41,6 +41,7 @@ import {
   EMPTY_TURN_STATS,
   INTAKE_THINKING_CAP,
   assignIds,
+  cardVerify,
   fallbackHandoff,
   normaliseCard,
   normaliseQuestions,
@@ -59,9 +60,16 @@ import type {
   PlanMode,
   ResearchFinding,
   ResearchQuestion,
+  LinkedBoardBrief,
   TurnStatus,
 } from "../orchestrator/types.js";
-import { runResearch, taskResearchQuestions } from "../orchestrator/research.js";
+import {
+  linkedBoardQuestion,
+  runResearch,
+  taskResearchQuestions,
+} from "../orchestrator/research.js";
+import { describeRepo, type LinkedBoard } from "../repo/linked-boards.js";
+import { ProjectRepoError, validateRepoFolder } from "../repo/project-repos.js";
 import { buildIndex, readHead, readRepoName, renderBrief, type RepoIndex } from "../repo/index.js";
 import {
   RunAlreadyActiveError,
@@ -80,6 +88,7 @@ import {
 } from "../run/pr-merge.js";
 import { parseUnifiedDiff } from "../run/diff.js";
 import { pullRequestUrlIn } from "../run/pull-request.js";
+import { createIssue, prepareIssue } from "../run/issue.js";
 import { hasMentionInstruction, mentionedProfiles } from "../run/mentions.js";
 import { HarnessRuntime } from "../run/harness-runtime.js";
 import { consultLead, type LeadConsultant } from "../run/lead.js";
@@ -186,6 +195,8 @@ export interface AppOptions {
   webRoot?: string;
   /** Repo the orchestrator reads. Defaults to the process cwd. */
   repoRoot?: string;
+  /** Machine-wide board registry, read when an added repo is checked. Defaults to ~/.zelio/boards.json. */
+  repoRegistryFile?: string;
   /** Injected in tests so no subprocess is spawned. */
   plan?: (
     messages: ChatMessage[],
@@ -200,6 +211,8 @@ export interface AppOptions {
     images?: AttachmentImage[],
     thinking?: ThinkingLevel,
     research?: ResearchFinding[],
+    timeoutMs?: number,
+    linkedBoards?: LinkedBoardBrief[],
   ) => Promise<Plan>;
   /** Injected in tests so the handoff summary does not spawn a subprocess. */
   summarize?: (request: SummaryRequest) => Promise<string>;
@@ -344,6 +357,9 @@ function terminalRefusal(c: Context<AuthEnv>, cause: unknown) {
   throw cause;
 }
 
+/** A pass never gets less than this, so a late draft still has room to write one card. */
+const MIN_PASS_MS = 20_000;
+
 const MAX_MESSAGES = 20;
 
 /** One keystroke, a paste, or a paste of a file: bigger than this is not typing. */
@@ -377,6 +393,8 @@ interface ResolvedAnswers {
 }
 
 const EMPTY_ANSWERS: ResolvedAnswers = { decided: [], block: "" };
+/** Repos one intake may send a scout into; more than this is a project, not a card set. */
+const MAX_REPO_SCOUTS = 2;
 
 /** Answers as they arrive from the panel: anything unreadable is simply not an answer. */
 function asAnswers(value: unknown): PlanAnswer[] {
@@ -430,6 +448,11 @@ function resolveAnswers(previous: Plan | null, answers: PlanAnswer[]): ResolvedA
   };
 }
 
+/** What the planner is told about a linked board: no port, no liveness. */
+function briefOf(board: LinkedBoard): LinkedBoardBrief {
+  return { name: board.name, root: board.root, description: board.description };
+}
+
 /** A decision was made about the plan in front of the person, so it lands on its cards. */
 function applyDecided(cards: DraftCard[], decided: string[]): DraftCard[] {
   const out: DraftCard[] = [];
@@ -479,6 +502,7 @@ export function createApp({
   phone,
   terminals: terminalOverride,
   onLiveChange,
+  repoRegistryFile,
 }: AppOptions) {
   const app = new Hono<AuthEnv>();
   const auth = createAuth({ token, port });
@@ -565,6 +589,7 @@ export function createApp({
           runResearch(questions, {
             runtime: agentRuntime,
             cwd: root,
+            cwdFor: (name) => linkedBoards().find((board) => board.name === name)?.root,
             command: effectiveHarness(),
             model: effectiveDeveloperModel() || undefined,
             onFinding,
@@ -612,24 +637,16 @@ export function createApp({
         // The log is diagnostics only.
       }
     };
-    reading.promise = Promise.resolve()
-      .then(() =>
-        researchRunner(questions, (_finding, done, total) => {
-          reading.done = done;
-          reading.total = total;
-          reading.listener?.(done, total);
-        }),
-      )
-      .then(
-        (findings) => {
-          record(true, null);
-          return findings;
-        },
-        (cause: unknown) => {
-          record(false, describeError(cause));
-          return [];
-        },
-      );
+    reading.promise = runReading(reading, questions).then(
+      (findings) => {
+        record(true, null);
+        return findings;
+      },
+      (cause: unknown) => {
+        record(false, describeError(cause));
+        return [];
+      },
+    );
     pendingResearch.set(conversationId, reading);
     void reading.promise.then(() => {
       const timer = setTimeout(() => {
@@ -641,6 +658,56 @@ export function createApp({
     });
     return reading;
   };
+
+  /** One batch of scouts on a reading; `done` counts across every batch it has. */
+  function runReading(
+    reading: PendingResearch,
+    questions: ResearchQuestion[],
+  ): Promise<ResearchFinding[]> {
+    return Promise.resolve().then(() =>
+      researchRunner!(questions, () => {
+        reading.done += 1;
+        reading.listener?.(reading.done, reading.total);
+      }),
+    );
+  }
+
+  /**
+   * Adds scouts to a reading already under way, for the linked boards the
+   * intake named. The answer turn waits for both batches as one reading.
+   */
+  const extendResearch = (conversationId: string, questions: ResearchQuestion[]): void => {
+    if (!researchRunner || questions.length === 0) return;
+    const reading = pendingResearch.get(conversationId);
+    if (!reading) {
+      startResearch(conversationId, questions);
+      return;
+    }
+    reading.total += questions.length;
+    const extra = runReading(reading, questions).catch(() => [] as ResearchFinding[]);
+    reading.promise = Promise.all([reading.promise, extra]).then(([first, second]) => [
+      ...first,
+      ...second,
+    ]);
+  };
+
+  /**
+   * The project repos on this board, as the planner and the scouts see them.
+   * Never throwing: a repo that cannot be read is simply not a candidate.
+   */
+  function linkedBoards(): LinkedBoard[] {
+    try {
+      return db.listRepos().map((repo) => ({
+        name: repo.name,
+        root: repo.root,
+        description: describeRepo(repo.root),
+        port: 0,
+        running: true,
+      }));
+    } catch {
+      return [];
+    }
+  }
 
   /** Shows the reading as it goes, and waits for all of it. */
   const awaitReading = async (reading: PendingResearch): Promise<ResearchFinding[]> => {
@@ -664,6 +731,29 @@ export function createApp({
             model: effectivePlannerModel() || undefined,
           })
       : undefined);
+  /**
+   * The checkout root a ticket's worktree, branch and merge watch live in: its
+   * added repository, or the home repo when it names none. A card whose repo was
+   * removed has nowhere to work, so this throws rather than guessing.
+   */
+  function rootFor(ticket: Ticket): string {
+    if (!ticket.repo) return root;
+    const repo = db.listRepos().find((item) => item.name === ticket.repo);
+    if (!repo) {
+      throw new Error(`The repository ${ticket.repo} was removed from this board.`);
+    }
+    return repo.root;
+  }
+
+  /** For cleanup only: a removed repo's checkout is unreachable, so there is nothing to retire. */
+  function retireRootFor(ticket: Ticket): string | null {
+    try {
+      return rootFor(ticket);
+    } catch {
+      return null;
+    }
+  }
+
   const runs = new RunManager(
     db,
     agentRuntime,
@@ -678,6 +768,7 @@ export function createApp({
     retro,
     () => ({ harness: effectiveHarness(), model: effectiveDeveloperModel() }),
     leadConsultant,
+    rootFor,
   );
 
   /**
@@ -686,7 +777,7 @@ export function createApp({
    * but not on the card is a fact the drawer and the review cannot see.
    */
   async function checkoutFor(ticket: Ticket): Promise<Worktree> {
-    const worktree = await ensureWorktree(root, ticket.id, ticket.title, ticket.branch);
+    const worktree = await ensureWorktree(rootFor(ticket), ticket.id, ticket.title, ticket.branch);
     if (!ticket.branch) db.setBranch(ticket.id, worktree.branch);
     return worktree;
   }
@@ -714,6 +805,7 @@ export function createApp({
   const mergeWatcher = new MergeWatcher({
     db,
     root,
+    rootFor,
     ghCommand,
     intervalMs: mergePollMs,
     onMergeabilityChange: () => {
@@ -760,6 +852,7 @@ export function createApp({
     },
   });
   const mergeInFlight = new Set<string>();
+  const issueInFlight = new Set<string>();
   if (mergePollMs !== 0) mergeWatcher.start();
 
   let scheduling: Promise<void> | null = null;
@@ -1083,6 +1176,8 @@ export function createApp({
       images: AttachmentImage[] = [],
       thinking?: ThinkingLevel,
       findings?: ResearchFinding[],
+      timeoutMs?: number,
+      linked?: LinkedBoardBrief[],
     ) =>
       runOrchestrator({
         repoRoot: root,
@@ -1107,6 +1202,8 @@ export function createApp({
         onStatus,
         onStats,
         research: findings,
+        timeoutMs,
+        linkedBoards: linked,
       }));
 
   // A test that injected the planner explicitly asked for no subprocess. Only
@@ -1253,6 +1350,7 @@ export function createApp({
     if (plannerModel.length > 200 || developerModel.length > 200) {
       return c.json({ error: "model is too long" }, 400);
     }
+    db.clearProfileRuntimeOverrides();
     setupStore.save({
       ...(legacy === undefined ? {} : { model: legacy }),
       plannerModel,
@@ -1767,8 +1865,63 @@ export function createApp({
     await stopRun(id, "cancel");
     const removed = db.deleteTicket(id);
     if (!removed) return c.json({ error: "no such ticket" }, 404);
-    await retireWorktree(root, removed.id, removed.branch);
+    const checkoutRoot = retireRootFor(removed);
+    if (checkoutRoot) await retireWorktree(checkoutRoot, removed.id, removed.branch);
     return c.json({ ticket: removed });
+  });
+
+  /** The home repo and the repos attached to this board. */
+  app.get("/api/repos", (c) =>
+    c.json({ home: { name: basename(root), root }, repos: db.listRepos() }),
+  );
+
+  app.post("/api/repos", async (c) => {
+    if (c.get("principal").kind !== "local") {
+      return c.json({ error: "adding a repository is available from the local board only" }, 403);
+    }
+    const body = await c.req.json<{ path?: unknown }>().catch(() => ({}) as { path?: unknown });
+    try {
+      const folder = await validateRepoFolder(typeof body.path === "string" ? body.path : "", {
+        home: root,
+        existing: db.listRepos(),
+        registryFile: repoRegistryFile,
+      });
+      const repo = db.addRepo({ name: folder.name, root: folder.root });
+      return c.json({ repo }, 201);
+    } catch (error) {
+      if (error instanceof ProjectRepoError) return c.json({ error: error.message }, error.status);
+      throw error;
+    }
+  });
+
+  /**
+   * Detaches an added repo. Its cards are archived, not deleted, so their runs
+   * and comments stay readable. Refused while one of them is in flight, because
+   * its worktree lives in the repo being detached.
+   */
+  app.delete("/api/repos/:name", (c) => {
+    if (c.get("principal").kind !== "local") {
+      return c.json({ error: "removing a repository is available from the local board only" }, 403);
+    }
+    const name = c.req.param("name");
+    if (!db.listRepos().some((repo) => repo.name === name)) {
+      return c.json({ error: "no such repository" }, 404);
+    }
+    const busy = db
+      .listTickets()
+      .filter((ticket) => ticket.repo === name)
+      .filter((ticket) => ticket.state === "in_progress" || runs.isRunning(ticket.id));
+    if (busy.length > 0) {
+      return c.json(
+        {
+          error: `${busy.length} ticket${busy.length === 1 ? " is" : "s are"} in progress in ${name}; stop ${busy.length === 1 ? "it" : "them"} before removing the repository`,
+        },
+        409,
+      );
+    }
+    const archived = db.archiveRepoTickets(name);
+    db.removeRepo(name);
+    return c.json({ removed: name, archived: archived.length });
   });
 
   app.get("/api/tickets/:id/diff", (c) => {
@@ -2036,20 +2189,36 @@ export function createApp({
 
   // Programmatic surface. The board has no creation UI in M1; the orchestrator
   // and the tests are the only callers.
+  /** What the person said in the conversation a card came from, as one line for the run. */
+  const originalIntentOf = (conversationId: unknown): string | undefined => {
+    const conversation =
+      typeof conversationId === "string" ? db.getConversation(conversationId) : null;
+    return conversation?.messages
+      .filter((message) => message.role === "user")
+      .map((message) => message.content.replace(/\s+/g, " ").trim())
+      .filter(Boolean)
+      .join(" | ")
+      .slice(0, 2_000);
+  };
+
   app.post("/api/tickets", async (c) => {
     const body = await c.req.json<Partial<NewTicket>>().catch(() => ({}) as Partial<NewTicket>);
     if (!body.title?.trim()) return c.json({ error: "title is required" }, 400);
     const attachments = attachmentPaths(body.attachments);
     if (!attachments) return c.json({ error: "those screenshots are not the board's" }, 400);
     const draft = body as Partial<NewTicket> & Record<string, unknown>;
-    const conversation =
-      typeof draft.conversationId === "string" ? db.getConversation(draft.conversationId) : null;
-    const originalIntent = conversation?.messages
-      .filter((message) => message.role === "user")
-      .map((message) => message.content.replace(/\s+/g, " ").trim())
-      .filter(Boolean)
-      .join(" | ")
-      .slice(0, 2_000);
+    // A card for a project repo runs in that repo's checkout. A name this board
+    // does not have is refused: the card would have nowhere to run.
+    const named =
+      typeof draft.board === "string" && draft.board.trim()
+        ? draft.board.trim()
+        : typeof body.repo === "string" && body.repo.trim()
+          ? body.repo.trim()
+          : null;
+    if (named && !db.listRepos().some((repo) => repo.name === named)) {
+      return c.json({ error: `${named} is not a repository on this board` }, 400);
+    }
+    const originalIntent = originalIntentOf(draft.conversationId);
 
     const ticket = db.createTicket({
       title: body.title.trim(),
@@ -2080,6 +2249,7 @@ export function createApp({
           ? [`User intent: ${draft.rationale.trim()}`]
           : []),
       ],
+      repo: named,
       quick: body.quick === true,
       thinking: asThinking(body.thinking) ?? null,
     });
@@ -2286,28 +2456,33 @@ export function createApp({
       error?: string;
       questions?: number;
       cards?: number;
+      /** What the model wrote, when the turn failed on that text. */
+      output?: string | null;
     }) => {
       try {
-        db.recordPlannerTurn({
-          conversation_id: session,
-          kind,
-          mode: door,
-          ok: outcome.ok,
-          error: outcome.error ?? null,
-          duration_ms: Date.now() - rowStartedAt,
-          index_ms: indexMs,
-          first_event_ms: stats.firstEventMs,
-          harness_ms: stats.harnessMs,
-          tool_calls: stats.toolCalls,
-          tool_errors: stats.toolErrors,
-          tool_budget: stats.toolBudget,
-          capped: stats.capped,
-          prompt_chars: stats.promptChars,
-          output_chars: stats.outputChars,
-          questions: outcome.questions ?? 0,
-          cards: outcome.cards ?? 0,
-          started_at: new Date(rowStartedAt).toISOString(),
-        });
+        db.recordPlannerTurn(
+          {
+            conversation_id: session,
+            kind,
+            mode: door,
+            ok: outcome.ok,
+            error: outcome.error ?? null,
+            duration_ms: Date.now() - rowStartedAt,
+            index_ms: indexMs,
+            first_event_ms: stats.firstEventMs,
+            harness_ms: stats.harnessMs,
+            tool_calls: stats.toolCalls,
+            tool_errors: stats.toolErrors,
+            tool_budget: stats.toolBudget,
+            capped: stats.capped,
+            prompt_chars: stats.promptChars,
+            output_chars: stats.outputChars,
+            questions: outcome.questions ?? 0,
+            cards: outcome.cards ?? 0,
+            started_at: new Date(rowStartedAt).toISOString(),
+          },
+          outcome.output ?? null,
+        );
       } catch {
         // The log is diagnostics; losing one row must never lose the turn.
       }
@@ -2328,6 +2503,14 @@ export function createApp({
       // answer turn takes its doctrine from the conversation it writes into.
       const mode = options.mode ?? (kind === "task" ? "new-task" : undefined);
       door = mode ?? null;
+
+      // Project repos matter only to the new-task dialog. Every repo on this board
+      // is a candidate for the intake and for the draft: there is nothing to ask.
+      const candidates = kind === "task" ? linkedBoards() : [];
+      const included = candidates.map((repo) => repo.name);
+      const repoBriefs = candidates.map(briefOf);
+      const forDraft = (findings: ResearchFinding[] | undefined) =>
+        findings?.filter((finding) => !finding.board || included.includes(finding.board));
 
       // What the person chose travels in their own turn, so the planner reads it
       // and the cards are written from the same source below.
@@ -2437,6 +2620,10 @@ export function createApp({
           images,
           passThinking,
           findings,
+          // What is left of the request, not a fresh clock per pass: the intake,
+          // the scouts and the draft share one deadline, and the planner is told it.
+          Math.max(MIN_PASS_MS, PLAN_TURN_DEADLINE_MS - (Date.now() - startedAt)),
+          repoBriefs,
         );
       };
 
@@ -2448,12 +2635,35 @@ export function createApp({
         const assigned = assignIds(drafted, draft);
         // Clamped again here on purpose: a fifth question costs the person attention.
         const next = { ...assigned, questions: normaliseQuestions(assigned.questions) };
-        const cards =
-          answered.decided.length > 0 ? applyDecided(next.cards, answered.decided) : next.cards;
+        // A card for a repository that is not on this board has nowhere to run.
+        // It is dropped, and the reply says so.
+        const strays = next.cards.filter((card) => card.board && !included.includes(card.board));
+        // The workflow's checks run after every turn on this board; a card that
+        // repeats them reports each one twice. A linked board has its own workflow.
+        const workflowCommands = (db.getStageWorkflow("in_progress")?.checks ?? []).map(
+          (check) => check.command,
+        );
+        const kept = next.cards
+          .filter((card) => !card.board || included.includes(card.board))
+          .map((card) =>
+            card.board ? card : { ...card, verify: cardVerify(card.verify, workflowCommands) },
+          );
+        const cards = answered.decided.length > 0 ? applyDecided(kept, answered.decided) : kept;
+        const reply =
+          strays.length > 0
+            ? `${next.reply} (Left out ${strays.length === 1 ? "a card" : `${strays.length} cards`} for ${[
+                ...new Set(strays.map((card) => card.board)),
+              ].join(", ")}: that repository is not on this board.)`.trim()
+            : next.reply;
         // The assistant turn is the prose. Questions live in `plan` and are drawn as cards.
-        if (next.reply) db.appendMessage("assistant", next.reply, "message", conversation.id);
+        if (reply) db.appendMessage("assistant", reply, "message", conversation.id);
         const saved = db.setPlan(
-          { reply: next.reply, questions: next.questions, cards },
+          {
+            reply,
+            questions: next.questions,
+            cards,
+            ...(included.length > 0 ? { boards: included } : {}),
+          },
           conversation.id,
         );
         return { saved, questions: next.questions.length, cards: cards.length };
@@ -2465,11 +2675,25 @@ export function createApp({
         const reading = pendingResearch.get(target.id);
         if (reading) {
           pendingResearch.delete(target.id);
-          findings = await awaitReading(reading);
+          findings = forDraft(await awaitReading(reading));
         }
       }
 
       const drafted = await planOnce(mode, findings);
+      if (mode === "intake") {
+        // The intake names the repos the work may touch. A scout starts reading
+        // each one now, so the draft has its findings without asking the person.
+        const onBoard = new Set(candidates.map((repo) => repo.name));
+        // Capped: a request that names more repos than this is a project, and
+        // each scout is a model run the person waits on.
+        const named = [...new Set(drafted.boards ?? [])]
+          .filter((name) => onBoard.has(name))
+          .slice(0, MAX_REPO_SCOUTS);
+        extendResearch(
+          conversation.id,
+          named.map((name) => linkedBoardQuestion(name, text)),
+        );
+      }
       let outcome: ReturnType<typeof store>;
       if (mode !== "intake") {
         outcome = store(drafted);
@@ -2482,7 +2706,7 @@ export function createApp({
           // the draft waits for the reading in this same request.
           measure({ ok: true });
           pendingResearch.delete(conversation.id);
-          const readFirst = intakeReading ? await awaitReading(intakeReading) : undefined;
+          const readFirst = intakeReading ? forDraft(await awaitReading(intakeReading)) : undefined;
           door = "new-task";
           rowStartedAt = Date.now();
           indexMs = 0;
@@ -2495,7 +2719,13 @@ export function createApp({
     } catch (cause) {
       // A failed turn is the most interesting row in the log: it is the only one
       // that says how long the person waited for nothing.
-      measure({ ok: false, error: describeError(cause) });
+      // The planner's session is ephemeral, so the row is the only place an
+      // unreadable block survives to be looked at.
+      measure({
+        ok: false,
+        error: describeError(cause),
+        output: cause instanceof OrchestratorError ? cause.output : null,
+      });
       throw cause;
     } finally {
       planning = false;
@@ -2671,7 +2901,7 @@ export function createApp({
     if (!ticket.pr_url || !ticket.branch) {
       return c.json({ error: "ticket has no linked pull request and branch" }, 409);
     }
-    const checkout = worktreePath(root, ticket.id);
+    const checkout = worktreePath(rootFor(ticket), ticket.id);
     if (!existsSync(join(checkout, ".git")))
       return c.json({ error: "ticket checkout is missing" }, 409);
     try {
@@ -2700,6 +2930,10 @@ export function createApp({
           (options.methods.length === 0 ? "Repository has disabled all merge methods" : null),
         headSha: pr.headRefOid,
         mergeStateStatus: pr.mergeStateStatus,
+        checksWarning:
+          pr.mergeStateStatus === "BLOCKED" || pr.mergeStateStatus === "UNSTABLE"
+            ? "Checks (or required reviews) are not passing"
+            : null,
         methods: options.methods,
         defaultMethod: options.defaultMethod,
       });
@@ -2724,7 +2958,7 @@ export function createApp({
     }
     if (mergeInFlight.has(ticket.id))
       return c.json({ error: "a merge is already in progress" }, 409);
-    const checkout = worktreePath(root, ticket.id);
+    const checkout = worktreePath(rootFor(ticket), ticket.id);
     if (!existsSync(join(checkout, ".git")))
       return c.json({ error: "ticket checkout is missing" }, 409);
     const body = await c.req
@@ -2793,6 +3027,57 @@ export function createApp({
     }
   });
 
+  app.post("/api/tickets/:id/comments/:commentId/issue", async (c) => {
+    if (c.get("principal").kind !== "local") {
+      return c.json({ error: "filing issues is available from the local board only" }, 403);
+    }
+    const ticket = db.getTicket(c.req.param("id"));
+    if (!ticket) return c.json({ error: "no such ticket" }, 404);
+    const commentId = c.req.param("commentId");
+    const comment = db.listComments(ticket.id).find((item) => item.id === commentId);
+    if (!comment) return c.json({ error: "no such comment" }, 404);
+    if (!comment.actions?.issue) {
+      return c.json({ error: "this comment has no issue to file" }, 409);
+    }
+    if (comment.actions.issue.url) {
+      return c.json({ error: "this issue is already filed", url: comment.actions.issue.url }, 409);
+    }
+    const body = await c.req
+      .json<{ title?: unknown; body?: unknown }>()
+      .catch(() => ({}) as { title?: unknown; body?: unknown });
+    if (
+      typeof body.title !== "string" ||
+      !body.title.trim() ||
+      typeof body.body !== "string" ||
+      !body.body.trim()
+    ) {
+      return c.json({ error: "title and body are required" }, 400);
+    }
+    const issue = prepareIssue(body.title, body.body);
+    if (!issue) return c.json({ error: "the issue has no text left to file" }, 400);
+    // No await between the check and the add: a second submit sees the first.
+    if (issueInFlight.has(comment.id)) {
+      return c.json({ error: "this issue is already being filed" }, 409);
+    }
+    issueInFlight.add(comment.id);
+    try {
+      const filed = await createIssue({
+        ghCommand: ghCommand ?? "gh",
+        title: issue.title,
+        body: issue.body,
+      });
+      const updated = db.setCommentIssueUrl(comment.id, filed.url);
+      return c.json({ url: filed.url, comment: updated });
+    } catch (cause) {
+      return c.json(
+        { error: cause instanceof Error ? cause.message : "GitHub could not create the issue" },
+        409,
+      );
+    } finally {
+      issueInFlight.delete(comment.id);
+    }
+  });
+
   app.post("/api/tickets/:id/transition", async (c) => {
     const body = await c.req
       .json<Record<string, unknown>>()
@@ -2837,7 +3122,8 @@ export function createApp({
     else if (to === "review" || to === "blocked") runs.settle(id);
     if (to === "done") {
       await stopRun(id, "settle");
-      await retireWorktree(root, id, moved.branch);
+      const checkoutRoot = retireRootFor(moved);
+      if (checkoutRoot) await retireWorktree(checkoutRoot, id, moved.branch);
     }
     const run = to === "in_progress" && worktree ? runs.start(moved, worktree) : null;
     if (to === "queued") await scheduleTickets();
