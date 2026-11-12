@@ -1,4 +1,8 @@
 import { execFile, execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { copyFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 
 import { commitTicketWork } from "./finish.js";
@@ -28,6 +32,43 @@ async function git(cwd: string, args: string[]): Promise<string> {
     maxBuffer: 10 * 1024 * 1024,
   });
   return stdout;
+}
+
+/**
+ * The tree the worktree's files would make if all of them were committed now,
+ * untracked ones included and ignored ones left out: two equal hashes mean the
+ * files are byte for byte the same. Built in a throwaway index seeded from the
+ * real one, so the real index is never touched and unchanged files are not
+ * hashed again. Null when it cannot be read, which callers must never treat as
+ * unchanged.
+ */
+export function worktreeTree(path: string): string | null {
+  const index = join(tmpdir(), `zelio-index-${randomUUID()}`);
+  const run = (args: string[]) =>
+    execFileSync("git", ["-C", path, ...args], {
+      encoding: "utf8",
+      timeout: GIT_TIMEOUT_MS,
+      env: { ...process.env, GIT_INDEX_FILE: index },
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  try {
+    const real = execFileSync("git", ["-C", path, "rev-parse", "--git-path", "index"], {
+      encoding: "utf8",
+      timeout: GIT_TIMEOUT_MS,
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+    try {
+      copyFileSync(isAbsolute(real) ? real : join(path, real), index);
+    } catch {
+      // No index yet: the throwaway one starts empty and hashes every file.
+    }
+    run(["add", "-A"]);
+    return run(["write-tree"]) || null;
+  } catch {
+    return null;
+  } finally {
+    rmSync(index, { force: true });
+  }
 }
 
 /** The commit the worktree started from, before the agent touches it. */

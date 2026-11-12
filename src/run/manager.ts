@@ -20,6 +20,7 @@ import {
   captureWorktree,
   commitAttempt,
   worktreeHead,
+  worktreeTree,
   type RunFacts,
 } from "./diff.js";
 import {
@@ -84,6 +85,10 @@ export const REVIEW_CHANGES_PROMPT = `The board's checks pass, but the automatic
 export const RED_CHECK_PROMPT =
   "The board's checks pass, but they also pass on the code before your change, with your test changes copied in. So they do not test what the ticket asks for. Add or extend tests that fail without your change and pass with it, one for each acceptance criterion including its failure case, then end your turn. Do not weaken or delete existing assertions. If the ticket is a refactor that must not change behaviour, say so in your reply and end your turn without new tests.";
 
+/** Sent when a run that was asked for a change ends without changing the worktree. */
+export const IDLE_RUN_PROMPT =
+  "Your turn ended without changing anything in the worktree since this run started. The ticket's earlier work is still there, but you were asked for a change: make it now, run the checks it needs, and end your turn when it is done. If what you were asked was only a question that needs no change, say so in your reply and end your turn again.";
+
 /** Said on the ticket when the tests still pass without the change after the one send-back. */
 export const RED_CHECK_STILL_PASSES =
   "The ticket's checks still pass on the code before the change, so they do not prove it. That is expected for a refactor; otherwise, check the tests in review.";
@@ -136,6 +141,13 @@ export interface RunJob {
   /** Observations from the interrupted session, still subject to worktree validation. */
   resumeEvidence?: CommandEvidence[];
   sourceCommentId?: string;
+  /**
+   * The run was asked for a change: a person's send-back or the lead's
+   * guidance. Only such a run is sent back for ending without editing; a
+   * retry, a resume, or a restart after the lead fixed the ticket may find the
+   * work already done.
+   */
+  expectsChange?: boolean;
 }
 
 type LeadRequest = NonNullable<ActiveRun["leadRequest"]>;
@@ -191,6 +203,14 @@ interface ActiveRun {
    * both ways, and the board cannot tell one from a weak test.
    */
   redSentBack: boolean;
+  /**
+   * The worktree's tree hash just before the harness started, so the gate can
+   * tell a run that changed nothing from one whose ticket already had work.
+   * Null when it cannot be read, which never counts as unchanged.
+   */
+  startTree: string | null;
+  /** Set once the run was sent back for ending without changing anything. */
+  idleSentBack: boolean;
   /** Set when the run ends with the lead to consult instead of a block or an escalation. */
   leadRequest?: { trigger: LeadTrigger; reason: string; failure: string };
   /** True while the board's completion gate is running for this run. */
@@ -737,6 +757,11 @@ export class RunManager {
       ...(snapshot ? { workflow: workflowSummary(stage, workflow) } : {}),
     };
 
+    // Read before the harness starts, so no edit of the run can land in it.
+    const startTree =
+      resolvedJob.profile === "developer" && resolvedJob.expectsChange
+        ? worktreeTree(worktree.path)
+        : null;
     let run: AgentRun;
     try {
       const boardUrl = this.statusBaseUrl.replace(/\/$/, "");
@@ -818,6 +843,8 @@ export class RunManager {
       repeat: { key: "", count: 0 },
       nudged: false,
       redSentBack: false,
+      startTree,
+      idleSentBack: false,
       gating: false,
       gateAbort: new AbortController(),
       worktreePath: worktree.path,
@@ -935,6 +962,31 @@ export class RunManager {
           reason: `the worktree still has no changes for the ticket after ${max} verification rounds`,
           unblock:
             "Implement the ticket so its Verify commands pass, then mention @developer to continue.",
+          detail: "",
+        },
+      });
+    }
+
+    // The ticket has work, but this run may have added none: a run told to make
+    // a change that ends after reading files is not done because an earlier
+    // run's work still passes. It is sent back once; a second time it goes on,
+    // because a question needs no edit. Only a run asked for a change has a
+    // start tree to compare with.
+    const nowTree = active.startTree === null ? null : worktreeTree(cwd);
+    const idle = nowTree !== null && nowTree === active.startTree;
+    if (idle && !active.idleSentBack) {
+      active.idleSentBack = true;
+      const nowPrint = await worktreeFingerprint(cwd);
+      if (!this.isLive(ticketId, active)) return { kind: "skip" };
+      return this.failRound(ticketId, runId, active, final, {
+        prompt: IDLE_RUN_PROMPT,
+        summary: "the run changed nothing",
+        check: "the run changed nothing",
+        fingerprint: nowPrint,
+        blocked: {
+          summary: `The run still changed nothing after ${max} rounds.`,
+          reason: `the run ended without changing the worktree after ${max} verification rounds`,
+          unblock: "Make the requested change, then mention @developer to continue.",
           detail: "",
         },
       });
@@ -2071,6 +2123,8 @@ export class RunManager {
         // comment turn must not have to rediscover why its predecessor ended.
         this.start(ticket, worktree, attempt + 1, {
           ...job,
+          // The earlier attempt may have made the change before it stalled.
+          expectsChange: false,
           prompt: `${job.prompt}\n\n## Recovery handoff\n${notice.comment}\nContinue the original goal, acceptance, constraints, and authorizations above; inspect the previous run's output/trace, identify what remains, and do not repeat completed work without a reason.${notice.comment.includes("interrupted by a server restart") ? " The process was interrupted by a server restart; resume is unavailable or exhausted, so continue in this same worktree without claiming the work was lost." : " This was a normal turn completion without an accepted status report, not a process interruption."}`,
         });
       } else {
@@ -2219,7 +2273,7 @@ export class RunManager {
         text: `Lead guidance:\n\n${decision.guidance}`,
       });
       const ticket = this.db.getTicket(ticketId);
-      if (ticket) this.restartWithLead(ticket, worktree, decision.guidance);
+      if (ticket) this.restartWithLead(ticket, worktree, decision.guidance, true);
       return;
     }
 
@@ -2242,7 +2296,8 @@ export class RunManager {
         author: "lead",
         text: `Lead revised the ticket (${changed}):\n\n${decision.guidance}${verify}${acceptance}`,
       });
-      this.restartWithLead(updated, worktree, decision.guidance);
+      // The ticket was wrong, not the work: the restart may have nothing to change.
+      this.restartWithLead(updated, worktree, decision.guidance, false);
       return;
     }
 
@@ -2279,7 +2334,12 @@ export class RunManager {
   }
 
   /** The developer again, from the start, with the lead's guidance added to the brief. */
-  private restartWithLead(ticket: Ticket, worktree: Worktree, guidance: string): void {
+  private restartWithLead(
+    ticket: Ticket,
+    worktree: Worktree,
+    guidance: string,
+    expectsChange: boolean,
+  ): void {
     try {
       this.start(ticket, worktree, 1, {
         prompt: `${buildTicketPrompt(
@@ -2292,6 +2352,7 @@ export class RunManager {
         label: "Following the lead",
         retry: true,
         source: "ticket",
+        expectsChange,
       });
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
