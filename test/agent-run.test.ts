@@ -1894,6 +1894,43 @@ describe("profile prompts", () => {
     expect(system).toContain("Prefer the existing mailer queue.");
   });
 
+  it("names AGENTS.md without pasting it when the harness loads it itself", async () => {
+    const repoRoot = repo();
+    writeFileSync(join(repoRoot, "AGENTS.md"), "MARKER: run pnpm check before handoff.\n");
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    const { calls, runtime } = capturingRuntime();
+    // Codex's runtime says it reads AGENTS.md into the session on its own.
+    runtime.instructionFilesFromHarness = () => ["AGENTS.md"];
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+    await waitFor(() => calls.length > 0, "the run to spawn");
+
+    const system = calls[0]?.options?.systemPrompt ?? "";
+    expect(system).not.toContain("MARKER: run pnpm check");
+    expect(system).toContain("AGENTS.md is already in this session");
+    expect(system).toContain("the board rules win");
+  });
+
+  it("pastes AGENTS.md for a harness that does not load it", async () => {
+    const repoRoot = repo();
+    writeFileSync(join(repoRoot, "AGENTS.md"), "MARKER: run pnpm check before handoff.\n");
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    const { calls, runtime } = capturingRuntime();
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+    await waitFor(() => calls.length > 0, "the run to spawn");
+
+    const system = calls[0]?.options?.systemPrompt ?? "";
+    expect(system).toContain("MARKER: run pnpm check");
+    expect(system).not.toContain("already in this session");
+  });
+
   it("loads the shell guard for a developer ticket run", async () => {
     const repoRoot = repo();
     const db = new ZelioDb(":memory:");

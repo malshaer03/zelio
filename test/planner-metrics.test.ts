@@ -1,8 +1,9 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import { ZelioDb } from "../src/db/db.js";
+import { MAX_PLANNER_OUTPUT_CHARS, ZelioDb } from "../src/db/db.js";
 import { percentile, summariseTurns } from "../src/metrics.js";
+import { parsePlan } from "../src/orchestrator/runtime.js";
 import type { PlannerTurn } from "../src/db/db.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
@@ -109,6 +110,37 @@ describe("measuring a turn from the process", () => {
     expect(recorded!.ok).toBe(false);
     expect(recorded!.error).toBeTruthy();
     expect(recorded!.cards).toBe(0);
+    // A harness that wrote nothing leaves nothing to keep.
+    expect(db.plannerTurnOutput(recorded!.id)).toBeNull();
+  });
+
+  it("keeps what the planner wrote when its block could not be read", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const written = 'Drafting now.\n```json\n{"reply":"half","cards":[\n```';
+    const app = createApp({ db, token, port: PORT, plan: async () => parsePlan(written) });
+
+    const response = await post(app, token, "/api/orchestrator/messages", { text: "hello" });
+    expect(response.status).toBeGreaterThanOrEqual(400);
+
+    const [recorded] = db.listPlannerTurns(1);
+    expect(recorded!.ok).toBe(false);
+    expect(recorded!.error).toMatch(/could not be read/);
+    expect(db.plannerTurnOutput(recorded!.id)).toBe(written);
+    // The metrics payload reads the same rows and must not carry the text.
+    const metrics = (await (await get(app, token, "/api/metrics")).json()) as {
+      recent: Record<string, unknown>[];
+    };
+    expect(metrics.recent[0]).not.toHaveProperty("output");
+  });
+
+  it("keeps the tail of a long output, where the block is", () => {
+    const db = new ZelioDb(":memory:");
+    const long = `${"x".repeat(MAX_PLANNER_OUTPUT_CHARS)}THE-BLOCK`;
+    const { id } = db.recordPlannerTurn(turn({ ok: false }), long);
+    const kept = db.plannerTurnOutput(id)!;
+    expect(kept).toHaveLength(MAX_PLANNER_OUTPUT_CHARS);
+    expect(kept.endsWith("THE-BLOCK")).toBe(true);
   });
 });
 

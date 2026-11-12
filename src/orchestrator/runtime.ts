@@ -44,11 +44,18 @@ export { toolLabel } from "./pi-session.js";
 
 export class OrchestratorError extends Error {
   kind: "harness" | "timeout" | "output";
+  /**
+   * What the model wrote, when the failure is in that text. The planner runs on
+   * an ephemeral session, so this is the only copy: without it an unreadable
+   * block can be described but never looked at.
+   */
+  output: string | null;
 
-  constructor(kind: "harness" | "timeout" | "output", message: string) {
+  constructor(kind: "harness" | "timeout" | "output", message: string, output?: string) {
     super(message);
     this.name = "OrchestratorError";
     this.kind = kind;
+    this.output = output ?? null;
   }
 }
 
@@ -1101,7 +1108,7 @@ export function parsePlan(text: string): Plan {
     if (plan) return plan;
   }
 
-  if (blocks.length > 0) throw new OrchestratorError("output", UNREADABLE_PLAN);
+  if (blocks.length > 0) throw new OrchestratorError("output", UNREADABLE_PLAN, text);
 
   const reply = text.trim();
   if (!reply) throw new OrchestratorError("output", "the orchestrator returned nothing");
@@ -1128,10 +1135,18 @@ function candidates(text: string): string[] {
  * last one wins: when the prompt shows an example, the real answer comes after
  * it. Some models drop the fence or upper-case the language tag, so the body is
  * tried on its merits rather than by its tag.
+ *
+ * A block closes only on a fence that ends its line. A card body that quotes a
+ * command as `"…\n```bash\npnpm test\n```"` carries backticks inside a JSON
+ * string, and closing on those cut the plan off mid-string: the turn failed as
+ * unreadable over a fence the model wrote correctly. Inside a string the next
+ * character is never a real newline, so the fence that ends the line is the
+ * block's own.
  */
 function fencedBlocks(text: string): string[] {
   const blocks: string[] = [];
-  for (const match of text.matchAll(/```[ \t]*([A-Za-z0-9_-]*)[ \t]*\r?\n([\s\S]*?)(?:```|$)/g)) {
+  const fence = /```[ \t]*([A-Za-z0-9_-]*)[ \t]*\r?\n([\s\S]*?)(?:```(?=[ \t]*(?:\r?\n|$))|$)/g;
+  for (const match of text.matchAll(fence)) {
     const body = (match[2] ?? "").trim();
     if (body.startsWith("{")) blocks.push(body);
   }
@@ -1325,6 +1340,36 @@ export function normaliseQuestions(value: unknown): PlanningQuestion[] {
   return questions;
 }
 
+/**
+ * A command that rewrites files instead of judging them: a formatter or a lint
+ * fixer. It exits 0 on almost any tree, so as a card's check it reports "passed"
+ * without proving anything, and a run that obeys the card runs it mid-turn.
+ * Its `:check` forms (`pnpm fmt:check`, `oxfmt --check`) are checks and stay.
+ */
+export function rewritesFiles(command: string): boolean {
+  return (
+    /\b(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?(?:fmt|format|lint:fix|fix)\b(?!:)/.test(command) ||
+    /(?:^|\s)--(?:fix|write)\b/.test(command) ||
+    /\b(?:oxfmt|biome\s+format)\b(?![^|;&]*--check)/.test(command) ||
+    /\bprettier\b(?![^|;&]*--check)/.test(command)
+  );
+}
+
+/**
+ * A card's verify list as the board will run it: no file rewriters, and none of
+ * the In Progress workflow's own checks, which the board runs after every turn
+ * anyway. A check listed twice is a check reported twice.
+ */
+export function cardVerify(
+  verify: DraftCard["verify"],
+  workflowCommands: readonly string[] = [],
+): DraftCard["verify"] {
+  const workflow = new Set(workflowCommands.map((command) => command.trim()));
+  return (verify ?? []).filter(
+    (check) => !rewritesFiles(check.command) && !workflow.has(check.command.trim()),
+  );
+}
+
 export function normaliseCard(card: Partial<DraftCard>): DraftCard {
   const thinking = parseThinkingLevel(typeof card.thinking === "string" ? card.thinking : null);
   const board = typeof card.board === "string" ? card.board.trim() : "";
@@ -1336,7 +1381,7 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
     out_of_scope: String(card.out_of_scope ?? "").trim(),
     acceptance: String(card.acceptance ?? "").trim(),
     likely_files: asStrings(card.likely_files),
-    verify: normaliseVerify(card.verify),
+    verify: cardVerify(normaliseVerify(card.verify)),
     context: asStrings(card.context)
       .map((line) => clipContext(line, MAX_CONTEXT_CHARS))
       .filter(Boolean)

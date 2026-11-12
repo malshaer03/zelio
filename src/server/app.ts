@@ -41,6 +41,7 @@ import {
   EMPTY_TURN_STATS,
   INTAKE_THINKING_CAP,
   assignIds,
+  cardVerify,
   fallbackHandoff,
   normaliseCard,
   normaliseQuestions,
@@ -2356,28 +2357,33 @@ export function createApp({
       error?: string;
       questions?: number;
       cards?: number;
+      /** What the model wrote, when the turn failed on that text. */
+      output?: string | null;
     }) => {
       try {
-        db.recordPlannerTurn({
-          conversation_id: session,
-          kind,
-          mode: door,
-          ok: outcome.ok,
-          error: outcome.error ?? null,
-          duration_ms: Date.now() - rowStartedAt,
-          index_ms: indexMs,
-          first_event_ms: stats.firstEventMs,
-          harness_ms: stats.harnessMs,
-          tool_calls: stats.toolCalls,
-          tool_errors: stats.toolErrors,
-          tool_budget: stats.toolBudget,
-          capped: stats.capped,
-          prompt_chars: stats.promptChars,
-          output_chars: stats.outputChars,
-          questions: outcome.questions ?? 0,
-          cards: outcome.cards ?? 0,
-          started_at: new Date(rowStartedAt).toISOString(),
-        });
+        db.recordPlannerTurn(
+          {
+            conversation_id: session,
+            kind,
+            mode: door,
+            ok: outcome.ok,
+            error: outcome.error ?? null,
+            duration_ms: Date.now() - rowStartedAt,
+            index_ms: indexMs,
+            first_event_ms: stats.firstEventMs,
+            harness_ms: stats.harnessMs,
+            tool_calls: stats.toolCalls,
+            tool_errors: stats.toolErrors,
+            tool_budget: stats.toolBudget,
+            capped: stats.capped,
+            prompt_chars: stats.promptChars,
+            output_chars: stats.outputChars,
+            questions: outcome.questions ?? 0,
+            cards: outcome.cards ?? 0,
+            started_at: new Date(rowStartedAt).toISOString(),
+          },
+          outcome.output ?? null,
+        );
       } catch {
         // The log is diagnostics; losing one row must never lose the turn.
       }
@@ -2533,7 +2539,16 @@ export function createApp({
         // A card for a repository that is not on this board has nowhere to run.
         // It is dropped, and the reply says so.
         const strays = next.cards.filter((card) => card.board && !included.includes(card.board));
-        const kept = next.cards.filter((card) => !card.board || included.includes(card.board));
+        // The workflow's checks run after every turn on this board; a card that
+        // repeats them reports each one twice. A linked board has its own workflow.
+        const workflowCommands = (db.getStageWorkflow("in_progress")?.checks ?? []).map(
+          (check) => check.command,
+        );
+        const kept = next.cards
+          .filter((card) => !card.board || included.includes(card.board))
+          .map((card) =>
+            card.board ? card : { ...card, verify: cardVerify(card.verify, workflowCommands) },
+          );
         const cards = answered.decided.length > 0 ? applyDecided(kept, answered.decided) : kept;
         const reply =
           strays.length > 0
@@ -2605,7 +2620,13 @@ export function createApp({
     } catch (cause) {
       // A failed turn is the most interesting row in the log: it is the only one
       // that says how long the person waited for nothing.
-      measure({ ok: false, error: describeError(cause) });
+      // The planner's session is ephemeral, so the row is the only place an
+      // unreadable block survives to be looked at.
+      measure({
+        ok: false,
+        error: describeError(cause),
+        output: cause instanceof OrchestratorError ? cause.output : null,
+      });
       throw cause;
     } finally {
       planning = false;

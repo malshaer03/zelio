@@ -23,6 +23,11 @@ export interface RepoInstructions {
   files: string[];
   /** Their text, bounded, with a heading per file. Empty when neither exists. */
   text: string;
+  /**
+   * Files that exist but the harness reads into the session itself, so their
+   * text is left out here. Absent when there are none.
+   */
+  loadedByHarness?: string[];
 }
 
 /**
@@ -36,9 +41,11 @@ export interface RepoInstructions {
 export function readRepoInstructions(
   root: string,
   budget = MAX_INSTRUCTION_CHARS,
+  harnessLoads: readonly string[] = [],
 ): RepoInstructions {
   const parts: string[] = [];
   const files: string[] = [];
+  const loadedByHarness: string[] = [];
 
   for (const name of REPO_INSTRUCTION_FILES) {
     let body: string;
@@ -48,11 +55,16 @@ export function readRepoInstructions(
       continue;
     }
     if (!body.trim()) continue;
+    if (harnessLoads.includes(name)) {
+      loadedByHarness.push(name);
+      continue;
+    }
     files.push(name);
     parts.push(`### ${name}\n\n${body.trim()}`);
   }
 
-  if (parts.length === 0) return { files: [], text: "" };
+  const loaded = loadedByHarness.length > 0 ? { loadedByHarness } : {};
+  if (parts.length === 0) return { files: [], text: "", ...loaded };
 
   let text = parts.join("\n\n");
   if (text.length > budget) {
@@ -60,5 +72,5 @@ export function readRepoInstructions(
     const cut = text.lastIndexOf("\n", budget);
     text = `${text.slice(0, cut > 0 ? cut : budget)}\n\n[truncated here: the file is longer. Read ${files.join(" or ")} in the repository for the rest.]`;
   }
-  return { files, text };
+  return { files, text, ...loaded };
 }

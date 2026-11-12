@@ -648,13 +648,17 @@ export class RunManager {
     // the person's standing word on this repo, and it is read at run time, so a
     // change to it takes effect on the next run without touching the board.
     const instructions = profile.touchesRepo
-      ? readRepoInstructions(this.rootFor ? this.rootFor(ticket) : this.repoRoot)
+      ? readRepoInstructions(
+          this.rootFor ? this.rootFor(ticket) : this.repoRoot,
+          undefined,
+          this.runtime.instructionFilesFromHarness?.(command) ?? [],
+        )
       : { files: [], text: "" };
     // The workflow section goes last: it closes by restating the board rules no
     // standing instruction may override, so it has to be the final thing the run
     // reads. With nothing configured it is a no-op and the prompt is untouched.
     const systemPrompt =
-      hasWorkflow(workflow) || instructions.text
+      hasWorkflow(workflow) || instructions.text || instructions.loadedByHarness?.length
         ? buildRunSystemPrompt(profilePrompt ?? defaultPrompt, stage, workflow, instructions, {
             verified,
           })
