@@ -292,6 +292,80 @@ describe("the board's completion gate", () => {
     expect(system).not.toContain("git push -u origin HEAD");
   }, 30_000);
 
+  it("tells the next developer run how long a Verify command took when the board ran it", async () => {
+    const slowCheck = { label: "Slow state file", command: "sleep 1 && grep -qx ready state.txt" };
+    const { db, ticket, post, spawns } = setup({
+      writes: [{ prompt: 1, path: "state.txt", content: "ready\n" }],
+      verify: [slowCheck],
+    });
+    expect((await post(`/api/tickets/${ticket.id}/transition`, { to: "in_progress" })).status).toBe(
+      200,
+    );
+    await waitFor(() => db.getTicket(ticket.id)?.state === "review");
+    await waitFor(() => db.latestAgentRun(ticket.id)?.state === "completed");
+    // The first run had nothing measured yet, so its prompt carried no timing.
+    expect(spawns[0]?.systemPrompt ?? "").not.toContain("last took");
+
+    const measured = db.commandDurations(null, [slowCheck.command]).get(slowCheck.command) ?? 0;
+    expect(measured).toBeGreaterThanOrEqual(1_000);
+
+    const next = db.createTicket({
+      title: "Another ticket with the same check",
+      goal: "Write the state file again",
+      out_of_scope: "Changes to other tickets",
+      acceptance: "The state file says ready",
+      likely_files: ["state.txt"],
+      verify: [slowCheck],
+    });
+    db.confirmTicket(next.id);
+    db.transition(next.id, "queued", { profile: "developer" });
+    expect((await post(`/api/tickets/${next.id}/transition`, { to: "in_progress" })).status).toBe(
+      200,
+    );
+    await waitFor(() => spawns.length > 1);
+
+    const system = spawns[1]?.systemPrompt ?? "";
+    expect(system).toContain(
+      `- \`${slowCheck.command}\` (last took ~${Math.round(measured / 1000)}s)`,
+    );
+    expect(system).toContain("never start a second copy");
+    expect(system).toContain("-t '<name>'");
+    await waitFor(() => db.getTicket(next.id)?.state === "review");
+  }, 30_000);
+
+  it("leaves a Verify command the board never timed exactly as it was", async () => {
+    const timedCheck = { label: "Timed", command: "pnpm test test/agent-run.test.ts" };
+    const { db, ticket, post, spawns, prompts } = setup({
+      mode: "hold-first",
+      verify: [stateCheck, timedCheck],
+    });
+    db.recordCommandDuration(null, timedCheck.command, 117_000);
+    // A duration measured in another repository is not this one's.
+    db.recordCommandDuration("other", stateCheck.command, 50_000);
+    expect((await post(`/api/tickets/${ticket.id}/transition`, { to: "in_progress" })).status).toBe(
+      200,
+    );
+    await waitFor(() => spawns.length > 0);
+    await waitFor(() => prompts().length > 0);
+
+    const system = spawns[0]?.systemPrompt ?? "";
+    expect(system).toContain(`- \`${timedCheck.command}\` (last took ~117s)`);
+    expect(system).not.toContain(`${stateCheck.command}\` (last took`);
+    expect(prompts()[0]?.message).toContain(`- State file: \`${stateCheck.command}\`\n`);
+  }, 30_000);
+
+  it("adds nothing to the prompt when no check has a recorded duration", async () => {
+    const { ticket, post, spawns } = setup({ mode: "hold-first", verify: [stateCheck] });
+    expect((await post(`/api/tickets/${ticket.id}/transition`, { to: "in_progress" })).status).toBe(
+      200,
+    );
+    await waitFor(() => spawns.length > 0);
+
+    const system = spawns[0]?.systemPrompt ?? "";
+    expect(system).not.toContain("How long the checks take");
+    expect(system).not.toContain("last took");
+  }, 30_000);
+
   it("commits the work but never the untracked .env file", async () => {
     const { db, ticket, post, root } = setup({
       writes: [

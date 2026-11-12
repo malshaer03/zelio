@@ -528,6 +528,19 @@ const MIGRATIONS: readonly string[] = [
     added_at TEXT NOT NULL
   );
   `,
+  `
+  -- How long each Verify or workflow-check command took the last time the board
+  -- ran it, keyed by the exact command string. The developer prompt quotes it,
+  -- so an agent knows a slow command is slow before its shell returns early.
+  -- repo is '' for the home repo and the project_repos name otherwise.
+  CREATE TABLE IF NOT EXISTS command_durations (
+    repo        TEXT NOT NULL DEFAULT '',
+    command     TEXT NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    measured_at TEXT NOT NULL,
+    PRIMARY KEY (repo, command)
+  );
+  `,
 ];
 
 /** A run keeps at most this many tool-call rows; later calls are not recorded. */
@@ -1759,6 +1772,31 @@ export class ZelioDb {
         "UPDATE agent_runs SET input_tokens = ?, output_tokens = ?, cost = ? WHERE id = ? AND state = 'running'",
       )
       .run(tokens.input, tokens.output, cost, id);
+  }
+
+  /** Keep the latest measured duration of one check command; a later run replaces it. */
+  recordCommandDuration(repo: string | null, command: string, durationMs: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO command_durations (repo, command, duration_ms, measured_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(repo, command) DO UPDATE SET
+           duration_ms = excluded.duration_ms, measured_at = excluded.measured_at`,
+      )
+      .run(repo ?? "", command, Math.max(0, Math.round(durationMs)), new Date().toISOString());
+  }
+
+  /** The last measured duration of each command that has one, in milliseconds. */
+  commandDurations(repo: string | null, commands: string[]): Map<string, number> {
+    const found = new Map<string, number>();
+    const read = this.db.prepare(
+      "SELECT duration_ms FROM command_durations WHERE repo = ? AND command = ?",
+    );
+    for (const command of new Set(commands)) {
+      const row = read.get(repo ?? "", command) as { duration_ms?: unknown } | undefined;
+      if (typeof row?.duration_ms === "number") found.set(command, row.duration_ms);
+    }
+    return found;
   }
 
   recordCommandEvidence(id: string, evidence: CommandEvidence[]): void {

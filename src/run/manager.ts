@@ -25,6 +25,7 @@ import {
 import {
   buildTicketPrompt,
   CODING_AGENT_PROMPT,
+  commandTimingsSection,
   RESUME_PROMPT,
   VERIFIED_CODING_AGENT_PROMPT,
   VERIFIED_RESUME_PROMPT,
@@ -641,9 +642,23 @@ export class RunManager {
     // Empty extra prompt must leave the prompt untouched, including "undefined"
     // so the runtime applies its own default exactly as before. A verified run
     // always names its prompt, because the runtime default is the unverified one.
-    const profilePrompt = profile.extraPrompt.trim()
+    const extraPrompt = profile.extraPrompt.trim()
       ? withExtraInstructions(basePrompt, profile.extraPrompt)
       : (resolvedJob.systemPrompt ?? (verified ? VERIFIED_CODING_AGENT_PROMPT : undefined));
+    // A developer in In Progress is told how long each of its checks took the
+    // last time the board ran them, so a slow one is run once and waited out.
+    // A command the board has never timed adds nothing.
+    const timedCommands =
+      resolvedJob.profile === "developer" && stage === "in_progress" && !resolvedJob.outsideStage
+        ? [...(ticket.verify ?? []), ...workflow.checks].map((check) => check.command)
+        : [];
+    const timings = timedCommands.length
+      ? commandTimingsSection(
+          timedCommands,
+          this.db.commandDurations(ticket.repo ?? null, timedCommands),
+        )
+      : "";
+    const profilePrompt = timings ? `${extraPrompt ?? defaultPrompt}\n\n${timings}` : extraPrompt;
     // The repository's own AGENTS.md/CLAUDE.md comes before the workflow: it is
     // the person's standing word on this repo, and it is read at run time, so a
     // change to it takes effect on the next run without touching the board.
@@ -892,6 +907,13 @@ export class RunManager {
       rerunFailed: true,
     });
     if (!this.isLive(ticketId, active)) return { kind: "skip" };
+
+    // A check that exited or hit its timeout ran for a real duration; one that
+    // never started or was aborted did not, and leaves the last one in place.
+    for (const result of results) {
+      if (result.exitCode === null && !result.timedOut) continue;
+      this.db.recordCommandDuration(ticket.repo ?? null, result.command, result.durationMs);
+    }
 
     for (const result of results.filter((item) => item.flaky)) {
       this.db.addComment({
