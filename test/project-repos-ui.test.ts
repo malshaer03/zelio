@@ -171,6 +171,12 @@ describe("added repos, through App", () => {
   const buttonNamed = (label: string) =>
     [...container.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
 
+  /** The dashed grid tile; its text starts with the label and carries a hint, so it is not the form's button. */
+  const tileButton = () =>
+    [...container.querySelectorAll("button")].find((item) =>
+      item.textContent?.includes("Pick a folder to add it to Repositories."),
+    );
+
   const typeInto = (field: HTMLInputElement, value: string) => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     act(() => {
@@ -274,6 +280,42 @@ describe("added repos, through App", () => {
       expect(container.querySelector("ul")?.textContent).not.toContain("/work/web");
     },
   );
+
+  it("opens the picker from the dashed Add repo tile and adds the chosen repo", async () => {
+    fixture.folderPicker = true;
+    fixture.pickedPath = "/work/web";
+    await mount("#/projects");
+    const tile = tileButton();
+    expect(tile).toBeTruthy();
+    await act(async () => tile!.click());
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/repos/pick-folder",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(posts).toEqual([{ path: "/work/web", body: { path: "/work/web" } }]);
+    expect(container.querySelector("ul")?.textContent).toContain("/work/web");
+  });
+
+  it("focuses the path field from the Add repo tile when no picker is available", async () => {
+    await mount("#/projects");
+    await act(async () => tileButton()!.click());
+    expect(document.activeElement).toBe(container.querySelector("#add-repo-path"));
+    expect(posts).toEqual([]);
+  });
+
+  it("shows the picker's refusal from the tile inline and leaves the list unchanged", async () => {
+    fixture.folderPicker = true;
+    fixture.pickedPath = "/work/api";
+    fixture.repos = [addedApi];
+    fixture.addResponse = () => json({ error: "that repo is already on this board" }, 409);
+    await mount("#/projects");
+    const before = container.querySelector("ul")?.textContent;
+    await act(async () => tileButton()!.click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      "already on this board",
+    );
+    expect(container.querySelector("ul")?.textContent).toBe(before);
+  });
 
   it("shows picker failures and allows retry without adding", async () => {
     fixture.folderPicker = true;

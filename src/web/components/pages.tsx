@@ -332,49 +332,50 @@ export function ProjectsPage({
   const [query, setQuery] = useState("");
   const [view, setView] = useState<"grid" | "list">("grid");
   const [starred, setStarred] = useState(false);
+  /** The Add repo tile and the Repositories form share one add flow through these refs. */
+  const addFormRef = useRef<HTMLFormElement>(null);
+  const pathInputRef = useRef<HTMLInputElement>(null);
 
   const matched = project.toLowerCase().includes(query.trim().toLowerCase());
   const indexed = index ? `${index.file_count.toLocaleString()} files indexed` : "Not indexed yet";
+
+  /** With a native picker the form submits straight to it; without one, the tile opens the path field. */
+  const addRepo = () => {
+    if (!canWrite) return;
+    if (onPickRepo) {
+      addFormRef.current?.requestSubmit();
+      return;
+    }
+    pathInputRef.current?.focus();
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div className="mx-auto w-full max-w-6xl px-8 py-10">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <h1 className="text-[32px] font-semibold tracking-[-0.03em] text-ink">Projects</h1>
+          <h1 className="text-[32px] font-semibold tracking-[-0.03em] text-ink">Repos</h1>
 
-          <div className="flex items-center gap-2">
-            <label className="relative block w-[250px]">
-              <Search
-                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-faint"
-                strokeWidth={2}
-              />
-              <input
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search projects..."
-                aria-label="Search projects"
-                className="h-10 w-full rounded-lg border border-line bg-surface pr-3 pl-9 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-line-strong"
-              />
-            </label>
-
-            <button
-              type="button"
-              disabled
-              title="Creating projects is coming soon"
-              className="flex h-10 cursor-not-allowed items-center gap-1.5 rounded-lg bg-brand px-4 text-[13px] font-semibold text-white opacity-50"
-            >
-              <Plus className="size-4" strokeWidth={2} />
-              New
-            </button>
-          </div>
+          <label className="relative block w-[250px]">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-faint"
+              strokeWidth={2}
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search repos..."
+              aria-label="Search repos"
+              className="h-10 w-full rounded-lg border border-line bg-surface pr-3 pl-9 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-line-strong"
+            />
+          </label>
         </div>
 
         <div className="mt-9 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 text-[12.5px] text-ink-faint">
             <LayoutGrid className="size-4" strokeWidth={1.8} />
             <span className="tabular-nums">
-              {matched ? 1 : 0} Project{matched ? "" : "s"}
+              {matched ? 1 : 0} Repo{matched ? "" : "s"}
             </span>
             <span className="h-4 w-px bg-line" />
             <span>Sort By: Recent activity</span>
@@ -411,7 +412,7 @@ export function ProjectsPage({
           <div className="mt-8 flex min-h-[220px] flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-surface/50 p-8 text-center">
             <Search className="size-5 text-ink-faint" strokeWidth={1.8} />
             <p className="mt-3 text-[13.5px] font-medium text-ink">
-              No projects match “{query.trim()}”
+              No repos match “{query.trim()}”
             </p>
             <button
               type="button"
@@ -447,8 +448,8 @@ export function ProjectsPage({
                     setStarred((current) => !current);
                   }}
                   aria-pressed={starred}
-                  aria-label={starred ? "Unstar project" : "Star project"}
-                  title={starred ? "Unstar project" : "Star project"}
+                  aria-label={starred ? "Unstar repo" : "Star repo"}
+                  title={starred ? "Unstar repo" : "Star repo"}
                   className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-ink-faint transition-colors hover:bg-muted hover:text-ink-soft"
                 >
                   <Star
@@ -487,15 +488,20 @@ export function ProjectsPage({
               </div>
             </article>
 
-            <div className="flex min-h-[280px] flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-surface/50 p-6 text-center">
+            <button
+              type="button"
+              onClick={addRepo}
+              disabled={!canWrite}
+              className="flex min-h-[280px] cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-surface/50 p-6 text-center transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-50"
+            >
               <span className="grid size-10 place-items-center rounded-xl bg-surface text-ink-faint shadow-sm">
                 <Plus className="size-5" strokeWidth={1.8} />
               </span>
-              <p className="mt-3 text-[13.5px] font-medium text-ink">New project</p>
-              <p className="mt-1 max-w-[220px] text-[12px] leading-relaxed text-ink-faint">
-                Separate projects are coming next. Add a repository to this one below.
-              </p>
-            </div>
+              <span className="mt-3 text-[13.5px] font-medium text-ink">Add repo</span>
+              <span className="mt-1 max-w-[220px] text-[12px] leading-relaxed text-ink-faint">
+                Pick a folder to add it to Repositories.
+              </span>
+            </button>
           </div>
         ) : (
           <div className="mt-5 overflow-hidden rounded-xl border border-line bg-surface">
@@ -521,12 +527,17 @@ export function ProjectsPage({
                 Local
               </span>
             </button>
-            <div className="flex items-center gap-2 border-t border-line px-4 py-3 text-[12px] text-ink-faint">
+            <button
+              type="button"
+              onClick={addRepo}
+              disabled={!canWrite}
+              className="flex w-full items-center gap-2 border-t border-line px-4 py-3 text-left text-[12px] text-ink-faint transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+            >
               <Plus className="size-4" strokeWidth={1.8} />
-              New project
+              Add repo
               <span className="text-line-strong">·</span>
-              <span>coming soon</span>
-            </div>
+              <span>pick a folder</span>
+            </button>
           </div>
         )}
 
@@ -534,6 +545,8 @@ export function ProjectsPage({
           home={home}
           added={added}
           canWrite={canWrite}
+          formRef={addFormRef}
+          pathInputRef={pathInputRef}
           onAddRepo={onAddRepo}
           onPickRepo={onPickRepo}
           onRemoveRepo={onRemoveRepo}
@@ -551,6 +564,8 @@ function RepositoriesSection({
   home,
   added,
   canWrite,
+  formRef,
+  pathInputRef,
   onAddRepo,
   onPickRepo,
   onRemoveRepo,
@@ -558,6 +573,8 @@ function RepositoriesSection({
   home: { name: string; root: string };
   added: RepoEntry[];
   canWrite: boolean;
+  formRef: RefObject<HTMLFormElement | null>;
+  pathInputRef: RefObject<HTMLInputElement | null>;
   onPickRepo?: () => Promise<string | null>;
   onAddRepo: (path: string) => Promise<void>;
   onRemoveRepo: (name: string) => Promise<void>;
@@ -665,6 +682,7 @@ function RepositoriesSection({
 
       {canWrite && (
         <form
+          ref={formRef}
           onSubmit={submit}
           aria-label="Add repo"
           className="mt-4 flex flex-col gap-2 sm:flex-row"
@@ -675,6 +693,7 @@ function RepositoriesSection({
                 Folder path
               </label>
               <input
+                ref={pathInputRef}
                 id="add-repo-path"
                 type="text"
                 value={path}
