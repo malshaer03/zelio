@@ -18,6 +18,8 @@ const input: LeadInput = {
   goal: "Retry transient failures.",
   outOfScope: "Changing the scheduler.",
   acceptance: "Retries three times.",
+  likelyFiles: ["src/sync.ts"],
+  context: ["src/sync.ts:12 — run() already catches and logs", "User intent: stop nightly gaps"],
   verify: [{ label: "unit", command: "pnpm test test/sync.test.ts" }],
   trigger: "checks_failing",
   reason: "unit failed with exit 1",
@@ -25,6 +27,7 @@ const input: LeadInput = {
   diff: "+ retry(3)",
   actions: ["[FAILED] pnpm test test/sync.test.ts", "[ok] pnpm lint"],
   consult: 1,
+  earlier: [],
   worktreePath: "/tmp/worktree-42",
 };
 
@@ -151,6 +154,35 @@ describe("leadPacket", () => {
 
   it("says no changes for an empty diff", () => {
     expect(leadPacket({ ...input, diff: "" })).toContain("(no changes)");
+  });
+
+  it("carries the planner's likely files and verified facts", () => {
+    const packet = leadPacket(input);
+    expect(packet).toContain("Likely files:\n- src/sync.ts");
+    expect(packet).toContain(
+      "What the planner verified:\n- src/sync.ts:12 — run() already catches and logs\n- User intent: stop nightly gaps",
+    );
+    const bare = leadPacket({ ...input, likelyFiles: [], context: [] });
+    expect(bare).toContain("Likely files:\n(none)");
+    expect(bare).toContain("What the planner verified:\n(none)");
+  });
+
+  it("leaves out earlier answers on a first consult and lists them on a later one", () => {
+    expect(leadPacket(input)).not.toContain("Your earlier answers");
+    const second = leadPacket({
+      ...input,
+      consult: 2,
+      earlier: ["Lead guidance:\n\nRetry inside run()", "x".repeat(5000)],
+    });
+    expect(second).toContain(
+      "Your earlier answers on this ticket (the developer followed them and is stuck again):\n1.\nLead guidance:\n\nRetry inside run()\n2.",
+    );
+    expect(second).toContain(`${"x".repeat(3000)}…`);
+    expect(second).not.toContain("x".repeat(3001));
+  });
+
+  it("tells the lead not to repeat itself", () => {
+    expect(LEAD_PROMPT).toContain("do not repeat them");
   });
 });
 

@@ -1983,6 +1983,8 @@ export class RunManager {
           goal: current.goal,
           outOfScope: current.out_of_scope,
           acceptance: current.acceptance,
+          likelyFiles: [...current.likely_files],
+          context: [...(current.context ?? [])],
           verify: current.verify,
           trigger: request.trigger,
           reason: request.reason,
@@ -1995,6 +1997,10 @@ export class RunManager {
                 `[${action.state === "failed" ? "FAILED" : action.state}] ${action.detail}`,
             ),
           consult,
+          earlier: this.db
+            .listComments(ticketId)
+            .filter((comment) => comment.author === "lead")
+            .map((comment) => comment.text),
           worktreePath: worktree.path,
         };
         decision = await lead(input).catch(() => null);

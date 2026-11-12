@@ -17,6 +17,14 @@ export interface LeadInput {
   goal: string;
   outOfScope: string;
   acceptance: string;
+  /** The files the planner expected the work to touch. */
+  likelyFiles: string[];
+  /**
+   * What the planner verified while writing the card, including the person's
+   * intent and the planner's decisions and assumptions. It is the only channel
+   * the planner's understanding has into a consult.
+   */
+  context: string[];
   verify: VerifyCheck[];
   trigger: LeadTrigger;
   /** Why the lead was called: the failing check, or the developer's blocker reason. */
@@ -29,6 +37,12 @@ export interface LeadInput {
   actions: string[];
   /** 1-based: which consult on this ticket this is. */
   consult: number;
+  /**
+   * The lead's own earlier answers on this ticket, oldest first. Each consult is
+   * a fresh session, so this is what lets the second one build on the first
+   * instead of repeating it.
+   */
+  earlier: string[];
   worktreePath: string;
 }
 
@@ -43,9 +57,12 @@ export const LEAD_TOOLS = ["read", "grep", "find", "ls"] as const;
 
 const LEAD_TIMEOUT_MS = 180_000;
 
+/** Characters kept from each earlier answer; a revise carries its verify list too. */
+const EARLIER_MAX = 3000;
+
 export const LEAD_PROMPT = `You are the lead engineer on a Zelio board. A cheaper developer model works each ticket; you are called only when it is stuck. You are read-only: you can read and search the worktree, and you never edit files, run commands, commit, or move tickets.
 
-You get the ticket (goal, out of scope, acceptance, verify commands), why you were called, the failure output, the diff so far, and the developer's last commands. Read the code you need to be sure, then decide one thing:
+You get the ticket (goal, out of scope, acceptance, likely files, verify commands), what the planner verified while writing it, why you were called, the failure output, the diff so far, and the developer's last commands. The planner's facts and the person's intent there are why the ticket exists: weigh the developer's work against them. If you answered on this ticket before, your earlier answers are included and the developer is stuck again after following them: do not repeat them, say what they missed, or revise the ticket if it is the ticket that is wrong. Read the code you need to be sure, then decide one thing:
 
 - "guide": the ticket is right and the developer can finish it. Write what a capable but literal junior needs to finish: the cause of the failure, the files and functions to change, and the approach. Concrete, under 1200 characters. This is the usual answer.
 - "revise": the ticket itself is wrong. A verify command names a file or script that does not exist or contradicts the acceptance, or the acceptance contradicts itself or the repository. Give the corrected verify list and/or acceptance, plus guidance. Never remove or weaken a check because the code fails it; only fix a check that is itself wrong.
@@ -71,6 +88,11 @@ function fenceFor(text: string): string {
   return "`".repeat(Math.max(3, longest + 1));
 }
 
+/** A bulleted list, or "(none)" so an empty section still reads as checked. */
+function listed(lines: string[]): string[] {
+  return lines.length > 0 ? lines.map((line) => `- ${line}`) : ["(none)"];
+}
+
 export function leadPacket(input: LeadInput): string {
   const verify =
     input.verify.length > 0
@@ -87,11 +109,23 @@ export function leadPacket(input: LeadInput): string {
         return [`${fence}diff`, diffText, fence];
       })()
     : ["(no changes)"];
+  const earlier =
+    input.earlier.length > 0
+      ? [
+          "",
+          "Your earlier answers on this ticket (the developer followed them and is stuck again):",
+          ...input.earlier.flatMap((answer, index) => [
+            `${index + 1}.`,
+            answer.length > EARLIER_MAX ? `${answer.slice(0, EARLIER_MAX)}…` : answer,
+          ]),
+        ]
+      : [];
 
   return [
     `Ticket ${input.ticketId}: ${input.title}`,
     `Why you were called: ${TRIGGER_WORDS[input.trigger]} — ${input.reason}`,
     `This is consult ${input.consult} on this ticket.`,
+    ...earlier,
     "",
     "Goal:",
     input.goal,
@@ -101,6 +135,12 @@ export function leadPacket(input: LeadInput): string {
     "",
     "Acceptance:",
     input.acceptance,
+    "",
+    "Likely files:",
+    ...listed(input.likelyFiles),
+    "",
+    "What the planner verified:",
+    ...listed(input.context),
     "",
     "Verify commands:",
     ...verify,
