@@ -44,6 +44,9 @@ const ticket = (body: Record<string, unknown>) => ({
 const addedApi = { name: "api", root: "/work/api", added_at: "2026-11-01T00:00:00.000Z" };
 
 interface Fixture {
+  folderPicker?: boolean;
+  pickedPath?: string | null;
+  pickerError?: string;
   repos: Array<{ name: string; root: string; added_at: string }>;
   tickets: Array<Record<string, unknown>>;
   /** The answer to POST /api/repos; defaults to adding the repo. */
@@ -72,6 +75,11 @@ describe("added repos, through App", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const path = new URL(String(input), window.location.href).pathname;
+        if (path === "/api/repos/pick-folder" && init?.method === "POST") {
+          return fixture.pickerError
+            ? json({ error: fixture.pickerError }, 500)
+            : json({ path: fixture.pickedPath ?? null });
+        }
         if (path === "/api/repos" && init?.method === "POST") {
           const body = JSON.parse(String(init.body)) as { path: string };
           posts.push({ path: body.path, body });
@@ -85,7 +93,11 @@ describe("added repos, through App", () => {
           case "/api/me":
             return json({ principal: { kind: "local" }, capabilities: [], build: "test" });
           case "/api/repos":
-            return json({ home: { name: "zelio", root: "/work/zelio" }, repos: fixture.repos });
+            return json({
+              home: { name: "zelio", root: "/work/zelio" },
+              repos: fixture.repos,
+              folderPicker: fixture.folderPicker,
+            });
           case "/api/snapshot":
             return json({
               rev: 1,
@@ -213,6 +225,64 @@ describe("added repos, through App", () => {
       { timeout: 15_000 },
     );
     expect(posts).toHaveLength(1);
+  });
+
+  it("picks a macOS repository without typing and retains it after reloading App", async () => {
+    fixture.folderPicker = true;
+    fixture.pickedPath = "/work/web";
+    await mount("#/projects");
+    expect(container.querySelector("#add-repo-path")).toBeNull();
+    await act(async () => buttonNamed("Add repo")!.click());
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/repos/pick-folder",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(posts).toEqual([{ path: "/work/web", body: { path: "/work/web" } }]);
+    expect(container.querySelector("ul")?.textContent).toContain("/work/web");
+    act(() => root.unmount());
+    root = createRoot(container);
+    await mount("#/projects");
+    expect(container.querySelector("ul")?.textContent).toContain("/work/web");
+  });
+
+  it("cancels the picker without an add request or list change", async () => {
+    fixture.folderPicker = true;
+    fixture.repos = [addedApi];
+    await mount("#/projects");
+    const before = container.querySelector("ul")?.textContent;
+    await act(async () => buttonNamed("Add repo")!.click());
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/repos/pick-folder",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(posts).toEqual([]);
+    expect(container.querySelector("ul")?.textContent).toBe(before);
+    expect(buttonNamed("Add repo")?.disabled).toBe(false);
+  });
+
+  it.each(["not a git repository", "already attached to this board", "has a board running"])(
+    "shows picker selection refusal: %s",
+    async (error) => {
+      fixture.folderPicker = true;
+      fixture.pickedPath = "/work/web";
+      fixture.addResponse = () => json({ error }, 409);
+      await mount("#/projects");
+      await act(async () => buttonNamed("Add repo")!.click());
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain(error);
+      expect(posts).toHaveLength(1);
+      expect(fixture.repos).toEqual([]);
+      expect(container.querySelector("ul")?.textContent).not.toContain("/work/web");
+    },
+  );
+
+  it("shows picker failures and allows retry without adding", async () => {
+    fixture.folderPicker = true;
+    fixture.pickerError = "Could not open the folder picker.";
+    await mount("#/projects");
+    await act(async () => buttonNamed("Add repo")!.click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(fixture.pickerError);
+    expect(posts).toEqual([]);
+    expect(buttonNamed("Add repo")?.disabled).toBe(false);
   });
 
   it("marks each card with its repo and filters the board to one repo", async () => {

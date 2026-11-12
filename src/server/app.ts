@@ -71,6 +71,7 @@ import {
 } from "../orchestrator/research.js";
 import { describeRepo, type LinkedBoard } from "../repo/linked-boards.js";
 import { ProjectRepoError, validateRepoFolder } from "../repo/project-repos.js";
+import { pickRepoFolder } from "./repo-picker.js";
 import { buildIndex, readHead, readRepoName, renderBrief, type RepoIndex } from "../repo/index.js";
 import {
   RunAlreadyActiveError,
@@ -195,6 +196,8 @@ export interface AppOptions {
   repoRoot?: string;
   /** Machine-wide board registry, read when an added repo is checked. Defaults to ~/.zelio/boards.json. */
   repoRegistryFile?: string;
+  /** Native picker boundary, injectable without opening a desktop dialog in tests. */
+  repoPicker?: { available: boolean; pick: () => Promise<string | null> };
   /** Injected in tests so no subprocess is spawned. */
   plan?: (
     messages: ChatMessage[],
@@ -522,6 +525,7 @@ export function createApp({
   terminals: terminalOverride,
   onLiveChange,
   repoRegistryFile,
+  repoPicker = { available: process.platform === "darwin", pick: pickRepoFolder },
 }: AppOptions) {
   const app = new Hono<AuthEnv>();
   const auth = createAuth({ token, port });
@@ -1977,8 +1981,25 @@ export function createApp({
 
   /** The home repo and the repos attached to this board. */
   app.get("/api/repos", (c) =>
-    c.json({ home: { name: basename(root), root }, repos: db.listRepos() }),
+    c.json({
+      home: { name: basename(root), root },
+      repos: db.listRepos(),
+      folderPicker: repoPicker.available && c.get("principal").kind === "local",
+    }),
   );
+
+  app.post("/api/repos/pick-folder", async (c) => {
+    if (c.get("principal").kind !== "local") {
+      return c.json({ error: "choosing a repository is available from the local board only" }, 403);
+    }
+    if (!repoPicker.available)
+      return c.json({ error: "Folder picking is available on macOS only." }, 400);
+    try {
+      return c.json({ path: await repoPicker.pick() });
+    } catch {
+      return c.json({ error: "Could not open the folder picker. Please try again." }, 500);
+    }
+  });
 
   app.post("/api/repos", async (c) => {
     if (c.get("principal").kind !== "local") {

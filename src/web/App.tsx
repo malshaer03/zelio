@@ -739,19 +739,22 @@ export function App() {
   const [repoList, setRepoList] = useState<{
     home: { name: string; root: string } | null;
     added: RepoEntry[];
-  }>({ home: null, added: [] });
+    folderPicker: boolean;
+  }>({ home: null, added: [], folderPicker: false });
   const refreshRepos = useCallback(async () => {
     try {
       const next = (await api.repos()) as Partial<{
         home: { name: string; root: string };
         repos: RepoEntry[];
+        folderPicker: boolean;
       }>;
       setRepoList({
         home: next.home ?? null,
         added: Array.isArray(next.repos) ? next.repos : [],
+        folderPicker: next.folderPicker === true,
       });
     } catch {
-      setRepoList({ home: null, added: [] });
+      setRepoList({ home: null, added: [], folderPicker: false });
     }
   }, [api]);
   // The board tick moves whenever the revision does, and a repo change bumps it.
@@ -1046,6 +1049,7 @@ export function App() {
                 added={repoList.added}
                 onOpenBoard={() => navigate("board")}
                 onAddRepo={addRepo}
+                onPickRepo={repoList.folderPicker ? api.pickRepoFolder : undefined}
                 onRemoveRepo={removeRepo}
               />
             )}

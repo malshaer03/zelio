@@ -218,6 +218,7 @@ export interface RepoEntry {
 
 /** The home repo (the board's own folder) and the repos added to it. */
 export interface RepoList {
+  folderPicker?: boolean;
   home: { name: string; root: string };
   repos: RepoEntry[];
 }
@@ -1233,6 +1234,15 @@ export function createApi(token: string) {
       if (!response.ok)
         throw new BoardError(`repos unavailable (${response.status})`, response.status);
       return (await response.json()) as RepoList;
+    },
+
+    /** Adds a repo folder by absolute path. The server's refusal is the message. */
+    async pickRepoFolder(): Promise<string | null> {
+      const response = await write("/api/repos/pick-folder", { method: "POST", headers });
+      const body = (await response.json()) as { path: string | null; error?: string };
+      if (!response.ok)
+        throw new BoardError(body.error ?? "Could not open the folder picker.", response.status);
+      return body.path;
     },
 
     /** Adds a repo folder by absolute path. The server's refusal is the message. */
