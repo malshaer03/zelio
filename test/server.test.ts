@@ -619,11 +619,11 @@ describe("starting a ticket", () => {
     expect(body.ticket.state).toBe("in_progress");
     expect(body.worktree).toEqual({
       path: join(repoRoot, ".zelio", "worktrees", ticket.id),
-      branch: "feat/add-email-digests",
+      branch: `feat/add-email-digests_${ticket.id}`,
       created: true,
     });
-    expect(body.ticket.branch).toBe("feat/add-email-digests");
-    expect(db.getTicket(ticket.id)?.branch).toBe("feat/add-email-digests");
+    expect(body.ticket.branch).toBe(`feat/add-email-digests_${ticket.id}`);
+    expect(db.getTicket(ticket.id)?.branch).toBe(`feat/add-email-digests_${ticket.id}`);
     expect(existsSync(join(body.worktree.path, "README.md"))).toBe(true);
   });
 
@@ -718,8 +718,8 @@ describe("starting a ticket", () => {
     expect(two.status).toBe(200);
     const oneBody = (await one.json()) as { worktree: { path: string; branch: string } };
     const twoBody = (await two.json()) as { worktree: { path: string; branch: string } };
-    expect(oneBody.worktree.branch).toBe("feat/add-title-search-to-the-board");
-    expect(twoBody.worktree.branch).toBe(`feat/add-title-search-to-the-board-${second.id}`);
+    expect(oneBody.worktree.branch).toBe(`feat/add-title-search-to-the-board_${first.id}`);
+    expect(twoBody.worktree.branch).toBe(`feat/add-title-search-to-the-board_${second.id}`);
     expect(gitBranch(oneBody.worktree.path)).toBe(oneBody.worktree.branch);
     expect(gitBranch(twoBody.worktree.path)).toBe(twoBody.worktree.branch);
     expect(

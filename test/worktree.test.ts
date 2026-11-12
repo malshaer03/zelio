@@ -75,12 +75,12 @@ describe("ensureWorktree", () => {
 
     expect(tree).toEqual({
       path: join(root, ".zelio", "worktrees", "T-4f4f27ad"),
-      branch: "feat/add-title-search-to-the-board",
+      branch: "feat/add-title-search-to-the-board_T-4f4f27ad",
       created: true,
     });
     expect(readFileSync(join(tree.path, "README.md"), "utf8")).toBe("a repo\n");
     expect(git(tree.path, "branch", "--show-current").trim()).toBe(
-      "feat/add-title-search-to-the-board",
+      "feat/add-title-search-to-the-board_T-4f4f27ad",
     );
     expect(git(tree.path, "rev-parse", "HEAD")).toBe(git(root, "rev-parse", "HEAD"));
   });
@@ -92,15 +92,15 @@ describe("ensureWorktree", () => {
     const first = await ensureWorktree(root, "T-4f4f27ad", title);
     const second = await ensureWorktree(root, "T-9c9c9c9c", title);
 
-    expect(first.branch).toBe("feat/add-title-search-to-the-board");
-    expect(second.branch).toBe("feat/add-title-search-to-the-board-T-9c9c9c9c");
+    expect(first.branch).toBe("feat/add-title-search-to-the-board_T-4f4f27ad");
+    expect(second.branch).toBe("feat/add-title-search-to-the-board_T-9c9c9c9c");
     expect(git(first.path, "branch", "--show-current").trim()).toBe(first.branch);
     expect(git(second.path, "branch", "--show-current").trim()).toBe(second.branch);
     // The id-derived ref is gone; both tickets have a reviewable title branch.
     expect(git(root, "branch", "--list", "zelio/*")).toBe("");
   });
 
-  it("caps a long title's slug at a whole word under 40 characters", async () => {
+  it("caps a long title's slug at a whole word before appending the id", async () => {
     const root = repo();
     const title =
       "Add an Agents page with stored model, harness, thinking level and extra prompt per profile";
@@ -108,15 +108,15 @@ describe("ensureWorktree", () => {
     const first = await ensureWorktree(root, "T-1d62fb9c", title);
     const second = await ensureWorktree(root, "T-4f4f27ad", title);
 
-    const slug = first.branch.slice("feat/".length);
+    const slug = first.branch.slice("feat/".length).split("_")[0]!;
     expect(first.branch.startsWith("feat/")).toBe(true);
     expect(slug.length).toBeLessThanOrEqual(40);
     expect(slug.endsWith("-")).toBe(false);
     // A whole word, not a truncated one: the last piece survived intact.
-    expect(first.branch).toBe("feat/add-an-agents-page-with-stored-model");
+    expect(first.branch).toBe("feat/add-an-agents-page-with-stored-model_T-1d62fb9c");
     expect(git(first.path, "branch", "--show-current").trim()).toBe(first.branch);
     // The id stays the collision suffix, so the shared title is still two branches.
-    expect(second.branch).toBe(`${first.branch}-T-4f4f27ad`);
+    expect(second.branch).toBe("feat/add-an-agents-page-with-stored-model_T-4f4f27ad");
     expect(git(second.path, "branch", "--show-current").trim()).toBe(second.branch);
   });
 
@@ -127,8 +127,8 @@ describe("ensureWorktree", () => {
     const tree = await ensureWorktree(root, "T-4f4f27ad", word);
 
     // No word boundary to cut at, so the slug is cut at the limit and kept.
-    expect(tree.branch).toBe(`chore/${word.slice(0, 40)}`);
-    expect(tree.branch.slice("chore/".length)).toHaveLength(40);
+    expect(tree.branch).toBe(`chore/${word.slice(0, 40)}_T-4f4f27ad`);
+    expect(tree.branch.slice("chore/".length).split("_")[0]!).toHaveLength(40);
     expect(tree.branch.endsWith("-")).toBe(false);
     expect(git(tree.path, "branch", "--show-current").trim()).toBe(tree.branch);
   });
@@ -140,7 +140,7 @@ describe("ensureWorktree", () => {
     const again = await ensureWorktree(root, "T-4f4f27ad", "Fix a different thing entirely");
 
     expect(again.created).toBe(false);
-    expect(again.branch).toBe("feat/add-title-search-to-the-board");
+    expect(again.branch).toBe("feat/add-title-search-to-the-board_T-4f4f27ad");
     expect(git(again.path, "branch", "--show-current").trim()).toBe(again.branch);
     expect(again.branch).toBe(first.branch);
     expect(git(root, "branch", "--list", "fix/*")).toBe("");
@@ -166,7 +166,7 @@ describe("ensureWorktree", () => {
     const unknown = await ensureWorktree(root, "T-11111111", "Token gate rollout");
     const empty = await ensureWorktree(root, "T-22222222", "→");
 
-    expect(unknown.branch).toBe("chore/token-gate-rollout");
+    expect(unknown.branch).toBe("chore/token-gate-rollout_T-11111111");
     expect(empty.branch).toBe("chore/T-22222222");
     expect(git(unknown.path, "branch", "--show-current").trim()).toBe(unknown.branch);
     expect(git(empty.path, "branch", "--show-current").trim()).toBe(empty.branch);
@@ -209,7 +209,7 @@ describe("ensureWorktree", () => {
     const again = await ensureWorktree(root, "T-4f4f27ad", title);
 
     expect(again.created).toBe(true);
-    expect(again.branch).toBe("feat/add-title-search-to-the-board");
+    expect(again.branch).toBe("feat/add-title-search-to-the-board_T-4f4f27ad");
     expect(existsSync(join(again.path, "README.md"))).toBe(true);
     // Not `-b` again: one branch per ticket, or `git branch` would collect them.
     expect(git(root, "branch", "--list", "feat/*").trim().split("\n")).toHaveLength(1);

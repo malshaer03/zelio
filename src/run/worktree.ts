@@ -134,16 +134,15 @@ function capSlug(slug: string): string {
  */
 export function branchName(title: string, ticketId: string): string {
   const id = safeId(ticketId);
-  const slug = capSlug(
-    title
-      .normalize("NFKD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, ""),
-  );
-  const type = TYPES[slug.split("-")[0] ?? ""] ?? "chore";
-  return `${type}/${slug || id}`;
+  const rawSlug = title
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const type = TYPES[rawSlug.split("-")[0] ?? ""] ?? "chore";
+  const slug = capSlug(rawSlug);
+  return `${type}/${slug ? `${slug}_${id}` : id}`;
 }
 
 async function git(root: string, args: string[]): Promise<string> {
