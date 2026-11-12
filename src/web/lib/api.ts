@@ -1440,8 +1440,14 @@ export function createApi(token: string) {
           ...(options.conversationId ? { conversationId: options.conversationId } : {}),
         }),
       });
-      if (!response.ok)
-        throw new BoardError(`could not create ticket (${response.status})`, response.status);
+      if (!response.ok) {
+        // The server says which field to fix, such as a verify command that cannot run.
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not create ticket (${response.status})`,
+          response.status,
+        );
+      }
       return ((await response.json()) as { ticket: Ticket }).ticket;
     },
 

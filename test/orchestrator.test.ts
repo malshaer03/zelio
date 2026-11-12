@@ -531,6 +531,35 @@ describe("planning over HTTP", () => {
     expect(body.ticket.goal).toBe(CARD.goal);
   });
 
+  it("refuses a card whose verify command cannot run, and says which", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({ db, token, port: PORT });
+    const card = {
+      title: CARD.title,
+      goal: CARD.goal,
+      out_of_scope: CARD.out_of_scope,
+      acceptance: CARD.acceptance,
+      likely_files: CARD.likely_files,
+    };
+
+    const refused = await post(app, "/api/tickets", token, {
+      ...card,
+      verify: [{ label: "unit", command: "ppnm-zelio-missing test test/top-bar.test.ts" }],
+    });
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as { error: string }).error).toContain(
+      '"ppnm-zelio-missing" is not a command on this machine',
+    );
+    expect(db.listTickets()).toHaveLength(0);
+
+    const accepted = await post(app, "/api/tickets", token, {
+      ...card,
+      verify: [{ label: "status", command: "git status" }],
+    });
+    expect(accepted.status).toBe(201);
+  });
+
   it("keeps the planner's intent line when no conversation carries the person's words", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
