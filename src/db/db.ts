@@ -131,9 +131,21 @@ export interface Ticket extends SpecFields {
    * stops returning it.
    */
   archived_at?: string | null;
+  /**
+   * The name of the added repository this card works in, or null for the home
+   * repo. Its worktree, branch, AGENTS.md and merge watching all live there.
+   */
+  repo?: string | null;
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;
+}
+
+/** A local git repository attached to this board besides the home repo. */
+export interface ProjectRepo {
+  name: string;
+  root: string;
+  added_at: string;
 }
 
 /**
@@ -279,7 +291,9 @@ export type BoardEvent =
   /** The card is gone for good. The client drops it rather than patching it. */
   | { type: "ticket_deleted"; ticket: Ticket }
   | { type: "comment_added"; comment: Comment }
-  | { type: "workflow_suggestion"; suggestion: WorkflowSuggestion };
+  | { type: "workflow_suggestion"; suggestion: WorkflowSuggestion }
+  /** An added repository was attached or removed; the board's revision moves with it. */
+  | { type: "repo_changed"; name: string };
 
 const MIGRATIONS: readonly string[] = [
   `
@@ -505,6 +519,15 @@ const MIGRATIONS: readonly string[] = [
     PRIMARY KEY (run_id, seq)
   );
   `,
+  `
+  -- Repositories attached to this board besides the home repo. A card with a
+  -- non-null tickets.repo works in that repository's checkout.
+  CREATE TABLE IF NOT EXISTS project_repos (
+    name     TEXT PRIMARY KEY,
+    root     TEXT NOT NULL UNIQUE,
+    added_at TEXT NOT NULL
+  );
+  `,
 ];
 
 /** A run keeps at most this many tool-call rows; later calls are not recorded. */
@@ -581,6 +604,7 @@ function toTicket(row: Row): Ticket {
     branch: row.branch === null || row.branch === undefined ? null : String(row.branch),
     archived_at:
       row.archived_at === null || row.archived_at === undefined ? null : String(row.archived_at),
+    repo: row.repo === null || row.repo === undefined ? null : String(row.repo),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
     confirmed_at: row.confirmed_at === null ? null : String(row.confirmed_at),
@@ -756,6 +780,8 @@ export interface NewTicket {
   thinking?: ThinkingLevel | null;
   /** A quick ticket may be parked in Todo until its spec is complete. */
   quick?: boolean;
+  /** An added repository's name, or null/absent for the home repo. */
+  repo?: string | null;
 }
 
 /**
@@ -803,6 +829,7 @@ export class ZelioDb {
     this.ensureColumn("tickets", "branch", "TEXT");
     this.ensureColumn("tickets", "archived_at", "TEXT");
     this.ensureColumn("tickets", "verify", "TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("tickets", "repo", "TEXT");
     this.ensureColumn("conversations", "summary", "TEXT");
     this.ensureColumn("conversations", "summary_from", "TEXT");
     this.ensureColumn("conversations", "kind", "TEXT NOT NULL DEFAULT 'panel'");
@@ -1060,6 +1087,8 @@ export class ZelioDb {
       prepare_error: null,
       pr_url: null,
       branch: null,
+      archived_at: null,
+      repo: input.repo?.trim() || null,
       created_at: now,
       updated_at: now,
       confirmed_at: state === "todo" ? now : null,
@@ -1069,8 +1098,8 @@ export class ZelioDb {
       .prepare(
         `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, context, attachments,
            verify, state, profile, thinking, blocker_kind, blocker_reason, blocker_unblock, quick,
-           prepare_error, created_at, updated_at, confirmed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           prepare_error, repo, created_at, updated_at, confirmed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         ticket.id,
@@ -1090,6 +1119,7 @@ export class ZelioDb {
         null,
         ticket.quick ? 1 : 0,
         null,
+        ticket.repo ?? null,
         ticket.created_at,
         ticket.updated_at,
         ticket.confirmed_at,
@@ -1250,6 +1280,66 @@ export class ZelioDb {
 
     this.emit({ type: "ticket_updated", ticket: next });
     return next;
+  }
+
+  /** Attached repositories, oldest first. */
+  listRepos(): ProjectRepo[] {
+    const rows = this.db
+      .prepare("SELECT name, root, added_at FROM project_repos ORDER BY added_at ASC, name ASC")
+      .all() as Row[];
+    return rows.map((row) => ({
+      name: String(row.name),
+      root: String(row.root),
+      added_at: String(row.added_at),
+    }));
+  }
+
+  addRepo(input: { name: string; root: string }): ProjectRepo {
+    const repo: ProjectRepo = {
+      name: input.name,
+      root: input.root,
+      added_at: new Date().toISOString(),
+    };
+    this.db
+      .prepare("INSERT INTO project_repos (name, root, added_at) VALUES (?, ?, ?)")
+      .run(repo.name, repo.root, repo.added_at);
+    this.emit({ type: "repo_changed", name: repo.name });
+    return repo;
+  }
+
+  /** Detaches a repository row. Its tickets are the caller's to archive or refuse first. */
+  removeRepo(name: string): boolean {
+    const result = this.db.prepare("DELETE FROM project_repos WHERE name = ?").run(name);
+    if (Number(result.changes) === 0) return false;
+    this.emit({ type: "repo_changed", name });
+    return true;
+  }
+
+  /**
+   * Takes every card of one added repository off the board, the same way
+   * archiveDone() does: rows, comments and runs stay.
+   */
+  archiveRepoTickets(name: string): Ticket[] {
+    const rows = this.db
+      .prepare("SELECT * FROM tickets WHERE repo = ? AND archived_at IS NULL")
+      .all(name) as Row[];
+    if (rows.length === 0) return [];
+
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        "UPDATE tickets SET archived_at = ?, updated_at = ? WHERE repo = ? AND archived_at IS NULL",
+      )
+      .run(now, now, name);
+
+    const archived = rows.map((row) => {
+      const ticket = toTicket(row);
+      ticket.archived_at = now;
+      ticket.updated_at = now;
+      return ticket;
+    });
+    for (const ticket of archived) this.emit({ type: "ticket_updated", ticket });
+    return archived;
   }
 
   /**

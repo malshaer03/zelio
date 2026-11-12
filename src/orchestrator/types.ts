@@ -36,7 +36,7 @@ export interface DraftCard {
   /** "field: what the person chose" — answers, not guesses. Never mixed with `assumed`. */
   decided: string[];
   /**
-   * The linked board this card is filed on, by name. Absent means this board.
+   * The project repository this card runs in, by name. Absent means the home repository.
    * A card names at most one repository: work in two is two cards.
    */
   board?: string;
@@ -114,14 +114,14 @@ export interface Plan {
   /** Intake only: what to read before drafting. Absent or empty otherwise. */
   research?: ResearchQuestion[];
   /**
-   * Linked boards by name. From the intake, the boards it suspects the work
-   * also touches; in a stored plan, the boards the person agreed to include.
-   * The server owns the stored value, never the model.
+   * Project repos by name. From the intake, the repos it suspects the work also
+   * touches; in a stored plan, the repos on this board. The server owns the
+   * stored value, never the model.
    */
   boards?: string[];
 }
 
-/** A linked board as the planner is told about it. */
+/** A project repository as the planner is told about it. */
 export interface LinkedBoardBrief {
   name: string;
   /** Absolute path of its repository. */

@@ -75,7 +75,7 @@ export function linkedBoardQuestion(board: string, description: string): Researc
   return {
     board,
     paths: [],
-    question: `This repository (${board}) has its own Zelio board. Does this task need a change here? If so: where it enters, which stores and routes it touches, which tests cover them, and what this repository must accept from or send to the other one. If not, say so.\n\nTask: ${description.slice(0, MAX_QUESTION_CHARS - 600)}`,
+    question: `This repository (${board}) is one the home repository works with. Does this task need a change in it? If so: where it enters, which stores and routes it touches, which tests cover them, and what this repository must accept from or send to the other one. If not, say so.\n\nTask: ${description.slice(0, MAX_QUESTION_CHARS - 600)}`,
   };
 }
 

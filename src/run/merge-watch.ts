@@ -193,6 +193,11 @@ export interface MergeWatcherOptions {
   db: ZelioDb;
   /** The repo the worktrees belong to. */
   root: string;
+  /**
+   * The checkout root for one ticket, when cards may live in added repos. A
+   * throw means the card has no reachable repo, and the pass skips it.
+   */
+  rootFor?: (ticket: Ticket) => string;
   ghCommand?: string;
   /** Poll period. Defaults to `MERGE_POLL_MS`. */
   intervalMs?: number;
@@ -220,6 +225,7 @@ export interface MergeWatcherOptions {
 export class MergeWatcher {
   private readonly db: ZelioDb;
   private readonly root: string;
+  private readonly rootFor?: (ticket: Ticket) => string;
   private readonly ghCommand: string;
   private readonly intervalMs: number;
   private readonly isBusy: (ticketId: string) => boolean;
@@ -252,6 +258,7 @@ export class MergeWatcher {
   constructor({
     db,
     root,
+    rootFor,
     ghCommand = "gh",
     intervalMs = MERGE_POLL_MS,
     isBusy = () => false,
@@ -260,11 +267,22 @@ export class MergeWatcher {
   }: MergeWatcherOptions) {
     this.db = db;
     this.root = root;
+    this.rootFor = rootFor;
     this.ghCommand = ghCommand;
     this.intervalMs = intervalMs;
     this.isBusy = isBusy;
     this.resolveConflict = resolveConflict;
     this.onMergeabilityChange = onMergeabilityChange;
+  }
+
+  /** The checkout root a ticket lives in, or null when its repo is unreachable. */
+  private rootOf(ticket: Ticket): string | null {
+    if (!this.rootFor) return this.root;
+    try {
+      return this.rootFor(ticket);
+    } catch {
+      return null;
+    }
   }
 
   /** Starts the background poll. Unref'd, so a board does not pin the process. */
@@ -311,7 +329,9 @@ export class MergeWatcher {
     };
     let path: string;
     try {
-      path = worktreePath(this.root, ticket.id);
+      const repoRoot = this.rootOf(ticket);
+      if (!repoRoot) return;
+      path = worktreePath(repoRoot, ticket.id);
     } catch {
       return; // An id that cannot name a checkout cannot have one either.
     }
@@ -384,7 +404,8 @@ export class MergeWatcher {
     });
 
     // The merge is the review, so there is nothing left to check out or review.
-    await retireWorktree(this.root, ticket.id, closed.branch);
+    const repoRoot = this.rootOf(closed);
+    if (repoRoot) await retireWorktree(repoRoot, ticket.id, closed.branch);
   }
 
   /**
@@ -502,6 +523,7 @@ export class MergeWatcher {
   private async discard(ticket: Ticket): Promise<void> {
     const removed = this.db.deleteTicket(ticket.id);
     if (!removed) return;
-    await retireWorktree(this.root, ticket.id, removed.branch);
+    const repoRoot = this.rootOf(removed);
+    if (repoRoot) await retireWorktree(repoRoot, ticket.id, removed.branch);
   }
 }

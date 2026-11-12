@@ -1,29 +1,15 @@
 /**
- * Other Zelio boards on this machine, and how to file a card on one.
+ * The machine's registry of Zelio boards, and one line about a repository.
  *
- * A task can need a change in two repositories — a client here and the API it
- * talks to there — and each repository runs its own board, with its own agents,
- * worktrees and AGENTS.md. A card never spans both: the planner drafts one card
- * per repository, and the card for the other one is filed on that board through
- * its own API, so its allocator, validation and live updates see it exactly as
- * if the person had typed it there.
- *
- * Boards find each other through a machine-wide registry, `~/.zelio/boards.json`
- * (or `$ZELIO_HOME/boards.json`), that every board writes itself into when it
- * starts listening. Nothing is configured: a repository whose board has run on
- * this machine is a candidate, and the person decides per task whether a card
- * goes there.
+ * Every board writes itself into `~/.zelio/boards.json` (or
+ * `$ZELIO_HOME/boards.json`) when it starts listening, and removes its own row
+ * when it closes. A repository attached to a board as a project repo is refused
+ * while its own board runs there (see project-repos.ts): two boards must never
+ * drive the same checkout.
  */
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 /** What a board writes about itself. */
 export interface BoardEntry {
@@ -44,9 +30,6 @@ export interface LinkedBoard {
   /** True when the process that registered it is still alive. */
   running: boolean;
 }
-
-/** The planner is told about this many boards at most; past it, the list is noise. */
-export const MAX_LINKED_BOARDS = 5;
 
 const MAX_DESCRIPTION_CHARS = 200;
 
@@ -170,142 +153,4 @@ export function describeRepo(root: string): string {
     }
   }
   return "";
-}
-
-/**
- * Every other board the registry knows about whose repository still holds a
- * `.zelio/` folder. Names are folder names; a second repository with the same
- * folder name gets its parent's name in front, so a name always means one root.
- */
-export function listLinkedBoards(options: {
-  file: string;
-  self: string;
-  alive?: (pid: number) => boolean;
-}): LinkedBoard[] {
-  const self = canonical(options.self);
-  const alive = options.alive ?? processAlive;
-  const seen = new Set<string>();
-  const roots: BoardEntry[] = [];
-  for (const entry of readRegistry(options.file)) {
-    const root = canonical(entry.root);
-    if (root === self || seen.has(root)) continue;
-    if (!existsSync(join(root, ".zelio"))) continue;
-    seen.add(root);
-    roots.push({ ...entry, root });
-  }
-
-  const names = new Map<string, number>();
-  for (const entry of roots) {
-    const name = basename(entry.root);
-    names.set(name, (names.get(name) ?? 0) + 1);
-  }
-
-  return roots
-    .map((entry) => {
-      const name = basename(entry.root);
-      return {
-        name: (names.get(name) ?? 0) > 1 ? `${basename(dirname(entry.root))}-${name}` : name,
-        root: entry.root,
-        description: describeRepo(entry.root),
-        port: entry.port,
-        running: alive(entry.pid),
-      };
-    })
-    .toSorted((a, b) => a.name.localeCompare(b.name))
-    .slice(0, MAX_LINKED_BOARDS);
-}
-
-/** A linked board refused or could not be reached; `status` is what this board answers with. */
-export class LinkedBoardError extends Error {
-  constructor(
-    readonly status: 404 | 409 | 502,
-    message: string,
-  ) {
-    super(message);
-    this.name = "LinkedBoardError";
-  }
-}
-
-type Fetch = (input: string, init: RequestInit) => Promise<Response>;
-
-async function errorOf(response: Response): Promise<string> {
-  const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
-  return typeof body?.error === "string" ? body.error : `HTTP ${response.status}`;
-}
-
-/**
- * Creates the card on the other board and confirms it there, the same two
- * requests the dialog makes against its own board. The other board's token is
- * read from its `.zelio/token`, which only this machine's user can read.
- */
-export async function fileOnLinkedBoard(
-  board: LinkedBoard,
-  ticket: Record<string, unknown>,
-  fetchImpl: Fetch = (input, init) => fetch(input, init),
-): Promise<{ id: string; state: string } & Record<string, unknown>> {
-  if (!board.running) {
-    throw new LinkedBoardError(
-      409,
-      `The ${board.name} board is not running. Start zelio in ${board.root} and confirm again.`,
-    );
-  }
-  let token: string;
-  try {
-    token = readFileSync(join(board.root, ".zelio", "token"), "utf8").trim();
-  } catch {
-    throw new LinkedBoardError(409, `The ${board.name} board has no token yet.`);
-  }
-
-  const base = `http://127.0.0.1:${board.port}`;
-  const headers = {
-    host: `127.0.0.1:${board.port}`,
-    "x-zelio-token": token,
-    "content-type": "application/json",
-  };
-  const unreachable = (cause: unknown) =>
-    new LinkedBoardError(
-      502,
-      `Could not reach the ${board.name} board on port ${board.port}: ${
-        cause instanceof Error ? cause.message : String(cause)
-      }`,
-    );
-
-  let created: Response;
-  try {
-    created = await fetchImpl(`${base}/api/tickets`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(ticket),
-    });
-  } catch (cause) {
-    throw unreachable(cause);
-  }
-  if (!created.ok) {
-    throw new LinkedBoardError(
-      502,
-      `The ${board.name} board refused the card: ${await errorOf(created)}`,
-    );
-  }
-  const { ticket: draft } = (await created.json()) as { ticket: { id: string } };
-
-  let confirmed: Response;
-  try {
-    confirmed = await fetchImpl(`${base}/api/tickets/${encodeURIComponent(draft.id)}/confirm`, {
-      method: "POST",
-      headers,
-      body: "{}",
-    });
-  } catch (cause) {
-    throw unreachable(cause);
-  }
-  if (!confirmed.ok) {
-    throw new LinkedBoardError(
-      502,
-      `The ${board.name} board created ${draft.id} but would not start it: ${await errorOf(confirmed)}`,
-    );
-  }
-  const { ticket: started } = (await confirmed.json()) as {
-    ticket: { id: string; state: string } & Record<string, unknown>;
-  };
-  return started;
 }

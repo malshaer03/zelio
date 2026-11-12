@@ -19,6 +19,7 @@ import {
 } from "../lib/api";
 import { cn, formatRunCost } from "../lib/utils";
 import { HarnessIcon } from "./harness-icon";
+import { TicketRepoChip } from "./repo-chip";
 import { RunActivity } from "./run-activity";
 import { Card } from "./ui/card";
 
@@ -114,6 +115,7 @@ export function TicketCard({
       )}
 
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <TicketRepoChip ticket={ticket} />
         {ticket.profile && (
           <span className={chip} data-ticket-assignee={ticket.profile}>
             <Bot className="size-3.5 shrink-0" aria-hidden="true" />

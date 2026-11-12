@@ -73,14 +73,12 @@ describe("a card for another board, through App", () => {
   let container: HTMLDivElement;
   let root: Root;
   let writes: Array<{ path: string; body: Record<string, unknown> }>;
-  let running: boolean;
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     window.sessionStorage.setItem("zelio.token", "test-token");
     window.location.hash = "#/board";
     writes = [];
-    running = true;
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
     vi.stubGlobal(
@@ -105,9 +103,6 @@ describe("a card for another board, through App", () => {
               },
             });
           }
-          if (path === "/api/boards/zelio-cloud/tickets") {
-            return json({ ticket: { id: "C-9", state: "queued" }, board: "zelio-cloud" }, 201);
-          }
           if (path === "/api/tickets") return json({ ticket: ticket(body) }, 201);
           if (path === "/api/tickets/T-1/confirm") {
             return json({ ticket: { ...ticket({}), state: "queued" } });
@@ -118,17 +113,6 @@ describe("a card for another board, through App", () => {
           return json({});
         }
         switch (path) {
-          case "/api/boards":
-            return json({
-              boards: [
-                {
-                  name: "zelio-cloud",
-                  root: "/repos/zelio-cloud",
-                  description: "Cloud API",
-                  running,
-                },
-              ],
-            });
           case "/api/me":
             return json({ principal: { kind: "local" }, capabilities: [], build: "test" });
           case "/api/snapshot":
@@ -217,7 +201,7 @@ describe("a card for another board, through App", () => {
     return vi.waitFor(
       () => {
         const chips = [...document.querySelectorAll('[data-testid="card-board"]')];
-        expect(chips.map((chip) => chip.textContent)).toEqual(["this board", "zelio-cloud board"]);
+        expect(chips.map((chip) => chip.textContent)).toEqual(["zelio", "zelio-cloud"]);
         const confirm = [...document.querySelectorAll("button")].find(
           (button) => button.textContent === "Confirm",
         );
@@ -228,7 +212,7 @@ describe("a card for another board, through App", () => {
     );
   };
 
-  it("shows where each card runs and files the other repository's card on its board", async () => {
+  it("creates every card on this board, the repository's card with its repo set", async () => {
     const confirm = await reachDrafts();
     await act(async () => confirm.click());
 
@@ -236,35 +220,20 @@ describe("a card for another board, through App", () => {
       () =>
         expect(writes.map((write) => write.path)).toEqual([
           "/api/orchestrator/intent",
-          "/api/boards/zelio-cloud/tickets",
+          "/api/tickets",
+          "/api/tickets/T-1/confirm",
           "/api/tickets",
           "/api/tickets/T-1/confirm",
           "/api/orchestrator/confirmed",
         ]),
       { timeout: 15_000 },
     );
-    const filed = writes.find((write) => write.path === "/api/boards/zelio-cloud/tickets")!;
-    expect(filed.body).toMatchObject({ title: cloudCard.title, conversationId: "s1" });
-    expect(filed.body).not.toHaveProperty("board");
-    const local = writes.find((write) => write.path === "/api/tickets")!;
-    expect(local.body.title).toBe(localCard.title);
+    const [local, cloud] = writes.filter((write) => write.path === "/api/tickets");
+    expect(local!.body.title).toBe(localCard.title);
+    expect(local!.body).not.toHaveProperty("board");
+    expect(cloud!.body).toMatchObject({ title: cloudCard.title, board: "zelio-cloud" });
     expect(
       writes.find((write) => write.path === "/api/orchestrator/confirmed")!.body,
     ).toMatchObject({ created: 2 });
-  });
-
-  it("creates nothing anywhere when the other board is not running", async () => {
-    running = false;
-    const confirm = await reachDrafts();
-    await act(async () => confirm.click());
-
-    await vi.waitFor(
-      () =>
-        expect(container.ownerDocument.body.textContent).toContain(
-          "The zelio-cloud board is not running. Start zelio in /repos/zelio-cloud",
-        ),
-      { timeout: 15_000 },
-    );
-    expect(writes.map((write) => write.path)).toEqual(["/api/orchestrator/intent"]);
   });
 });

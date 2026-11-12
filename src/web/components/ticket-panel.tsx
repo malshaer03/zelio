@@ -40,6 +40,7 @@ import type {
 import { cn, formatRunCost } from "../lib/utils";
 import { CommentComposer } from "./comment-composer";
 import { HarnessIcon } from "./harness-icon";
+import { TicketRepoChip } from "./repo-chip";
 import { Markdown } from "./markdown";
 import { columnForState } from "./columns";
 import { RunTrace } from "./run-activity";
@@ -423,6 +424,7 @@ export function TicketPanel({
         <span className="text-[13px] font-medium text-ink-soft">Agent tickets</span>
         <span className="text-ink-faint">/</span>
         <span className="truncate font-mono text-[12px] text-ink-soft">{ticket.id}</span>
+        <TicketRepoChip ticket={ticket} />
         {canShowMerge && onLoadMergeOptions && onMerge && (
           <MergeControl
             key={ticket.id}

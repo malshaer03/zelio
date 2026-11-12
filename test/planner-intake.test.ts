@@ -58,7 +58,7 @@ describe("research questions from the intake", () => {
 
   it("tells the draft not to scope out a found cause or a part in another repository", () => {
     expect(NEW_TASK_PROMPT).toContain("Never exclude a path you found that could cause");
-    expect(NEW_TASK_PROMPT).toContain("lives in another repository");
+    expect(NEW_TASK_PROMPT).toContain("lives in a repository not on this board");
   });
 
   it("keeps valid questions, trims them, and caps the list at three", () => {

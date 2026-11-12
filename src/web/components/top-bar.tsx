@@ -1,10 +1,20 @@
 import { CirclePlus, FolderGit2, Search } from "lucide-react";
 
+import { ALL_REPOS } from "../lib/repos";
 import { NotificationBell, type NotificationBellProps } from "./notification-bell";
+
+/** Which repo the board shows. Rendered only when the board has added repos. */
+export interface RepoFilterProps {
+  value: string;
+  home: string;
+  added: string[];
+  onChange: (value: string) => void;
+}
 
 export function TopBar({
   connected,
   repoName,
+  repoFilter,
   onSearch,
   onNewTask,
   notifications,
@@ -12,6 +22,7 @@ export function TopBar({
   connected: boolean;
   /** The git repo this board was opened from; the phone has no separate title. */
   repoName: string;
+  repoFilter?: RepoFilterProps;
   onSearch: () => void;
   onNewTask: () => void;
   notifications: Omit<NotificationBellProps, "connected">;
@@ -27,6 +38,28 @@ export function TopBar({
           {repoName}
         </span>
       </div>
+
+      {repoFilter && repoFilter.added.length > 0 && (
+        <>
+          <label className="sr-only" htmlFor="repo-filter">
+            Show repository
+          </label>
+          <select
+            id="repo-filter"
+            value={repoFilter.value}
+            onChange={(event) => repoFilter.onChange(event.target.value)}
+            className="h-9 max-w-[150px] shrink-0 rounded-lg border border-line bg-surface px-2.5 text-[13px] text-ink sm:h-10 sm:max-w-[200px]"
+          >
+            <option value={ALL_REPOS}>All repos</option>
+            <option value={repoFilter.home}>{repoFilter.home}</option>
+            {repoFilter.added.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </>
+      )}
 
       <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-3">
         <button

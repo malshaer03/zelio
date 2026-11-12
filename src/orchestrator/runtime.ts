@@ -140,8 +140,7 @@ export interface RunOptions {
   /** What the intake's scouts found; the draft reads it as already read. */
   research?: ResearchFinding[];
   /**
-   * Other boards on this machine. The intake is told every candidate; the draft
-   * is told only the ones the person agreed to include.
+   * Project repos on this board. The intake and the draft are both told each one.
    */
   linkedBoards?: LinkedBoardBrief[];
   /** Defaults to ZELIO_HARNESS or `pi`. */
@@ -460,10 +459,10 @@ ${sections.join("\n\n")}
 }
 
 /**
- * The other boards, as each pass needs them. The intake gets every candidate
- * with a line about it and only names the ones the work touches; the board asks
- * the person. The draft gets only the boards the person agreed to, with the
- * path it can read, and writes one card per repository.
+ * The project repos on this board, as each pass needs them. The intake gets
+ * every repo with a line about it and names the ones the work may touch, so a
+ * scout reads them before the draft. The draft gets the same repos with their
+ * paths and writes the part that lives in one of them as its own card.
  */
 export function renderLinkedBoards(mode: PlanMode | undefined, boards: LinkedBoardBrief[]): string {
   if (boards.length === 0) return "";
@@ -471,28 +470,28 @@ export function renderLinkedBoards(mode: PlanMode | undefined, boards: LinkedBoa
     const lines = boards.map(
       (board) => `- ${board.name}${board.description ? ` — ${board.description}` : ""}`,
     );
-    return `<linked-boards>
-Other repositories on this machine run their own Zelio boards:
+    return `<project-repos>
+This board also covers these repositories:
 ${lines.join("\n")}
 
-If the described work plainly also needs a change in one of them — for example this repository sends a field the other one must store or forward — list its name in a top-level \`"boards"\` array in the json block. The board asks the person whether to include it, so do not ask about it yourself. Most work stays in this repository: leave \`"boards"\` out then.
-</linked-boards>`;
+If the work also needs a change in one of them, list its name in a top-level \`"boards"\` array in the json block so a scout reads it before the draft. Most work stays in the home repository: leave \`"boards"\` out then.
+</project-repos>`;
   }
   if (mode !== "new-task") return "";
   const lines = boards.map(
     (board) =>
       `- ${board.name} — ${board.root}${board.description ? ` — ${board.description}` : ""}`,
   );
-  return `<linked-boards>
-The person agreed this work also touches these repositories. Each runs its own Zelio board, with its own agents, worktrees and AGENTS.md:
+  return `<project-repos>
+This board also covers these repositories. Each is a separate git repository with its own AGENTS.md:
 ${lines.join("\n")}
 
-- Write the part that lives in one of them as its own card with \`"board": "<name>"\`. Its \`likely_files\`, \`context\` and \`verify\` are paths and commands in that repository, relative to its root, and follow its own rules.
-- A card without \`board\` runs in this repository. One card never spans two repositories.
-- Each card stands alone: name the other card's change in \`context\` as a dependency, stub it in that card's tests, and say in one card's acceptance who checks the whole flow end to end once both have landed.
-- Findings labelled with a board's name were read in that repository. Open a file there by its absolute path only when a finding is missing a fact.
+- Write the part that lives in one of them as its own card with \`"board": "<name>"\`. Its \`likely_files\`, \`context\` and \`verify\` are paths and commands relative to that repository's root, and follow its own AGENTS.md.
+- A card without \`board\` runs in the home repository. One card never spans two repositories.
+- Name the other card's change in \`context\` as a dependency. Each card stands alone: stub that change in this card's tests, and say in one card's acceptance who checks the whole flow end to end once both have landed.
+- Findings labelled with a repository's name were read in that repository. Open a file there by its absolute path only when a finding is missing a fact.
 - If that repository turns out not to need a change, write no card for it and say so in \`reply\`.
-</linked-boards>`;
+</project-repos>`;
 }
 
 export function renderMode(mode?: PlanMode): string {
