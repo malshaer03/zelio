@@ -36,7 +36,6 @@ import { cn } from "../lib/utils";
 import type { Dictation } from "../lib/voice";
 import { ModelPicker } from "./model-picker";
 import { SpecDocument } from "./spec-document";
-import { ThinkingSlider } from "./thinking-slider";
 import { ActionList, TurnLine } from "./turn-line";
 import { VoiceButton } from "./voice-button";
 
@@ -679,12 +678,9 @@ export function NewTaskDialog({
                 models={plannerModels}
                 onChange={setModel}
                 disabled={stuck}
-              />
-              <ThinkingSlider
-                value={thinking}
-                defaultValue={defaultThinking}
-                onChange={setThinking}
-                disabled={stuck}
+                effort={thinking}
+                defaultEffort={defaultThinking}
+                onEffortChange={setThinking}
               />
             </>
           )}
@@ -1035,13 +1031,9 @@ export function CardSheet({
             defaultLabel={run.model || undefined}
             direction="down"
             onChange={(model) => onChange({ model: model || undefined })}
-          />
-          <ThinkingSlider
-            subject="Run"
-            value={card.thinking ?? run.thinking}
-            defaultValue={run.thinking}
-            direction="down"
-            onChange={(level) => onChange({ thinking: level })}
+            effort={card.thinking ?? run.thinking}
+            defaultEffort={run.thinking}
+            onEffortChange={(level) => onChange({ thinking: level })}
           />
         </div>
       )}
