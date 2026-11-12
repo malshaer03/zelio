@@ -9,6 +9,26 @@ import { ZelioDb } from "../src/db/db.js";
 import type { AgentEvent, AgentRuntime } from "../src/run/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
+import { pickRepoFolder, REPO_PICKER_SCRIPT } from "../src/server/repo-picker.js";
+import { markTunnelRequest } from "../src/server/principal.js";
+
+const nativePicker = vi.hoisted(() => vi.fn());
+vi.mock("node:child_process", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:child_process")>();
+  const { promisify } = await import("node:util");
+  return {
+    ...original,
+    execFile: Object.assign(
+      (...args: unknown[]) =>
+        args[0] === "/usr/bin/osascript"
+          ? nativePicker(...args)
+          : Reflect.apply(original.execFile, original, args),
+      {
+        [promisify.custom]: promisify(original.execFile),
+      },
+    ),
+  };
+});
 
 const PORT = 7400;
 const HOST = `127.0.0.1:${PORT}`;
@@ -78,7 +98,11 @@ function waitForRun(db: ZelioDb, ticketId: string) {
   );
 }
 
-function setup(home: string, registryFile?: string) {
+function setup(
+  home: string,
+  registryFile?: string,
+  repoPicker?: { available: boolean; pick: () => Promise<string | null> },
+) {
   const db = new ZelioDb(":memory:");
   const token = generateToken();
   const app = createApp({
@@ -87,6 +111,7 @@ function setup(home: string, registryFile?: string) {
     port: PORT,
     repoRoot: home,
     runtime: idleRuntime(),
+    repoPicker,
     ...(registryFile ? { repoRegistryFile: registryFile } : {}),
   });
   return { db, token, app };
@@ -149,7 +174,111 @@ function registryWith(root: string): string {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("repository folder picker", () => {
+  it.each(["/work/My repo's folder/\n", "\n"])(
+    "runs the native folder dialog and decodes %j",
+    async (stdout) => {
+      nativePicker.mockImplementation((_file, _args, _options, callback) => callback(null, stdout));
+      expect(await pickRepoFolder()).toBe(stdout.slice(0, -1) || null);
+      expect(nativePicker).toHaveBeenLastCalledWith(
+        "/usr/bin/osascript",
+        ["-e", REPO_PICKER_SCRIPT],
+        { encoding: "utf8" },
+        expect.any(Function),
+      );
+      expect(REPO_PICKER_SCRIPT).toContain("choose folder");
+      expect(REPO_PICKER_SCRIPT).toContain("on error number -128");
+    },
+  );
+
+  it("reports native execution failures", async () => {
+    nativePicker.mockImplementation((_file, _args, _options, callback) =>
+      callback(new Error("osascript failed"), ""),
+    );
+    await expect(pickRepoFolder()).rejects.toThrow("Could not open");
+  });
+
+  it.each(["darwin", "linux", "win32"] as const)(
+    "advertises picker availability for %s",
+    async (platform) => {
+      vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+      const { app, token } = setup(gitRepo());
+      expect(await (await call(app, "/api/repos", token)).json()).toHaveProperty(
+        "folderPicker",
+        platform === "darwin",
+      );
+      if (platform !== "darwin")
+        expect((await post(app, "/api/repos/pick-folder", token)).status).toBe(400);
+    },
+  );
+
+  it("selects a worktree root and persists it through the existing add endpoint", async () => {
+    const home = gitRepo();
+    const source = gitRepoAt(join(tempDir("zelio-picker-source-"), "source"));
+    const selected = join(tempDir("zelio-picker-worktree-"), "chosen");
+    gitIn(source, "worktree", "add", "-b", "chosen", selected);
+    const dbFile = join(tempDir("zelio-picker-db-"), "board.db");
+    const db = new ZelioDb(dbFile);
+    const token = generateToken();
+    const pick = vi.fn(async () => selected);
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot: home,
+      repoPicker: { available: true, pick },
+    });
+    const response = await post(app, "/api/repos/pick-folder", token);
+    expect(response.status).toBe(200);
+    expect(db.listRepos()).toEqual([]);
+    expect((await post(app, "/api/repos", token, await response.json())).status).toBe(201);
+    expect(pick).toHaveBeenCalledOnce();
+    const stored = db.listRepos();
+    db.close();
+    const reopened = new ZelioDb(dbFile);
+    expect(reopened.listRepos()).toEqual(stored);
+    expect(stored[0]?.name).toBe("chosen");
+    reopened.close();
+  });
+
+  it("cancels without changing storage and reports picker failures", async () => {
+    const pick = vi.fn<() => Promise<string | null>>().mockResolvedValue(null);
+    const { app, token, db } = setup(gitRepo(), undefined, { available: true, pick });
+    expect(await (await post(app, "/api/repos/pick-folder", token)).json()).toEqual({ path: null });
+    expect(db.listRepos()).toEqual([]);
+    pick.mockRejectedValueOnce(new Error("failed"));
+    const failed = await post(app, "/api/repos/pick-folder", token);
+    expect(failed.status).toBe(500);
+    expect(await failed.json()).toHaveProperty(
+      "error",
+      "Could not open the folder picker. Please try again.",
+    );
+    expect(db.listRepos()).toEqual([]);
+  });
+
+  it("never opens a dialog for unauthenticated, cross-origin or tunnel callers", async () => {
+    const pick = vi.fn(async () => null);
+    const { app, token } = setup(gitRepo(), undefined, { available: true, pick });
+    const url = `http://${HOST}/api/repos/pick-folder`;
+    for (const headers of [
+      { host: HOST, origin: ORIGIN },
+      { host: HOST, origin: "https://evil.invalid", "x-zelio-token": token },
+    ] as Record<string, string>[]) {
+      expect((await app.request(url, { method: "POST", headers })).status).toBeGreaterThanOrEqual(
+        400,
+      );
+    }
+    const request = markTunnelRequest(new Request(url, { method: "POST" }), {
+      kind: "tunnel",
+      boardId: "test",
+    });
+    expect((await app.fetch(request)).status).toBe(403);
+    expect(pick).not.toHaveBeenCalled();
+  });
 });
 
 describe("attaching repositories", () => {

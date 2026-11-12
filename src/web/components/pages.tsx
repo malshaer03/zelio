@@ -313,6 +313,7 @@ export function ProjectsPage({
   added,
   onOpenBoard,
   onAddRepo,
+  onPickRepo,
   onRemoveRepo,
 }: {
   repo: RepoStatus | null;
@@ -321,6 +322,7 @@ export function ProjectsPage({
   /** Repos added to this board, in the order the server lists them. */
   added: RepoEntry[];
   onOpenBoard: () => void;
+  onPickRepo?: () => Promise<string | null>;
   onAddRepo: (path: string) => Promise<void>;
   onRemoveRepo: (name: string) => Promise<void>;
 }) {
@@ -533,6 +535,7 @@ export function ProjectsPage({
           added={added}
           canWrite={canWrite}
           onAddRepo={onAddRepo}
+          onPickRepo={onPickRepo}
           onRemoveRepo={onRemoveRepo}
         />
       </div>
@@ -549,11 +552,13 @@ function RepositoriesSection({
   added,
   canWrite,
   onAddRepo,
+  onPickRepo,
   onRemoveRepo,
 }: {
   home: { name: string; root: string };
   added: RepoEntry[];
   canWrite: boolean;
+  onPickRepo?: () => Promise<string | null>;
   onAddRepo: (path: string) => Promise<void>;
   onRemoveRepo: (name: string) => Promise<void>;
 }) {
@@ -565,11 +570,13 @@ function RepositoriesSection({
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const value = path.trim();
-    if (!value || adding) return;
+    if ((!onPickRepo && !value) || adding) return;
     setAdding(true);
     setAddError(null);
     try {
-      await onAddRepo(value);
+      const selected = onPickRepo ? await onPickRepo() : value;
+      if (selected === null) return;
+      await onAddRepo(selected);
       setPath("");
     } catch (cause: unknown) {
       setAddError(cause instanceof Error ? cause.message : "Could not add that repo.");
@@ -662,22 +669,26 @@ function RepositoriesSection({
           aria-label="Add repo"
           className="mt-4 flex flex-col gap-2 sm:flex-row"
         >
-          <label className="sr-only" htmlFor="add-repo-path">
-            Folder path
-          </label>
-          <input
-            id="add-repo-path"
-            type="text"
-            value={path}
-            onChange={(event) => setPath(event.target.value)}
-            placeholder="/absolute/path/to/repository"
-            autoComplete="off"
-            spellCheck={false}
-            className="h-10 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 font-mono text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-line-strong"
-          />
+          {!onPickRepo && (
+            <>
+              <label className="sr-only" htmlFor="add-repo-path">
+                Folder path
+              </label>
+              <input
+                id="add-repo-path"
+                type="text"
+                value={path}
+                onChange={(event) => setPath(event.target.value)}
+                placeholder="/absolute/path/to/repository"
+                autoComplete="off"
+                spellCheck={false}
+                className="h-10 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 font-mono text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-line-strong"
+              />
+            </>
+          )}
           <button
             type="submit"
-            disabled={adding || !path.trim()}
+            disabled={adding || (!onPickRepo && !path.trim())}
             className="h-10 rounded-lg bg-brand px-4 text-[13px] font-semibold text-white transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
             {adding ? "Adding…" : "Add repo"}
