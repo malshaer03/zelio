@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
+import { THINKING_LEVELS, type ThinkingLevel } from "../../run/thinking.js";
 
 import { cn } from "../lib/utils";
 
@@ -29,6 +30,9 @@ export function ModelPicker({
   disabled = false,
   direction = "up",
   className,
+  effort,
+  defaultEffort = "high",
+  onEffortChange,
 }: {
   /** The chosen model id; empty means the harness default. */
   value: string;
@@ -43,6 +47,9 @@ export function ModelPicker({
   /** A footer chip opens upward; a chip inside a scrolling sheet opens down. */
   direction?: "up" | "down";
   className?: string;
+  effort?: ThinkingLevel;
+  defaultEffort?: ThinkingLevel;
+  onEffortChange?: (level: ThinkingLevel) => void;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -86,6 +93,7 @@ export function ModelPicker({
       >
         <span className="text-ink-faint">Model</span>
         <span className="truncate">{modelLabel(value)}</span>
+        {effort && <span className="text-ink-faint">· {effort}</span>}
         <ChevronDown className="size-3.5 shrink-0 text-ink-faint" strokeWidth={2} />
       </button>
 
@@ -123,6 +131,32 @@ export function ModelPicker({
               </button>
             );
           })}
+          {effort && onEffortChange && (
+            <>
+              <div role="separator" className="my-1 border-t border-line" />
+              {THINKING_LEVELS.map((level) => (
+                <button
+                  key={level}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={level === effort}
+                  onClick={() => onEffortChange(level)}
+                  className="flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[12.5px] text-ink-soft hover:bg-muted"
+                >
+                  Effort: {level.charAt(0).toUpperCase() + level.slice(1)}{" "}
+                  {level === effort && <Check className="size-3.5" />}
+                </button>
+              ))}
+              <button
+                type="button"
+                aria-label={`Reset to ${defaultEffort}`}
+                onClick={() => onEffortChange(defaultEffort)}
+                className="px-2 py-1 text-[12px] text-ink-faint"
+              >
+                Reset to {defaultEffort}
+              </button>
+            </>
+          )}
           {models.length === 0 && (
             <p className="px-2 py-1 text-[11.5px] leading-snug text-ink-faint">
               The harness listed no models; set one on the Agents page.

@@ -216,7 +216,7 @@ describe("New Task model and effort through App", () => {
 
     // The planner's choice for the run arrives on the card, editable.
     expect(button('button[aria-label="Run model: codex-big"]')).toBeTruthy();
-    expect(button('button[aria-label="Run effort: High"]')).toBeTruthy();
+    expect(button('button[aria-label="Run model: codex-big"]')?.textContent).toContain("high");
 
     // Back to the developer profile's own model.
     click(button('button[aria-label^="Run model:"]')!);
