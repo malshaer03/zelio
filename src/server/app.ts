@@ -958,8 +958,12 @@ export function createApp({
                   role: "user",
                   content:
                     `(prepare) The ticket below was captured with Quick and is parked in Todo ` +
-                    `until its spec is complete. Fill ${requested}. Keep the person's existing ` +
-                    `wording and add only what is missing: an outcome in the goal, a real ` +
+                    `until its spec is complete. Fill ${requested}. Preserve the person's ` +
+                    `intent and any existing exclusions or checks. Rewrite the goal as ` +
+                    `Today: <current state>. After: <desired change>. Done when: <observable ` +
+                    `result>. Use the original request in ticket context when present, otherwise ` +
+                    `use the existing goal. Do not invent current state or outcomes. Also add ` +
+                    `only what is missing: a real ` +
                     `exclusion in out_of_scope, checkable acceptance (including a failure case), ` +
                     `and likely files read from the repo. Return the complete card, same id.\n\n` +
                     `${ticket.title}\n${ticket.goal}\n${ticket.out_of_scope}\n` +
@@ -2233,10 +2237,11 @@ export function createApp({
       return c.json({ error: `${named} is not a repository on this board` }, 400);
     }
     const originalIntent = originalIntentOf(draft.conversationId);
+    const goal = asText(body.goal);
 
     const ticket = db.createTicket({
       title: body.title.trim(),
-      goal: asText(body.goal),
+      goal,
       out_of_scope: asText(body.out_of_scope),
       acceptance: asText(body.acceptance),
       attachments,
@@ -2248,7 +2253,11 @@ export function createApp({
         ...(Array.isArray(body.context)
           ? body.context.filter((line): line is string => typeof line === "string")
           : []),
-        ...(originalIntent ? [`Original user intent: ${originalIntent}`] : []),
+        ...(originalIntent
+          ? [`Original user intent: ${originalIntent}`]
+          : body.quick === true && goal
+            ? [`Original user intent: ${goal}`]
+            : []),
         ...(["decided", "assumed"] as const).flatMap((field) => {
           const values = draft[field];
           return Array.isArray(values)

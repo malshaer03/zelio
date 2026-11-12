@@ -187,6 +187,62 @@ describe("quick tickets", () => {
     expect(db.getTicket(ticket.id)?.acceptance).toBe("The prepared check passes.");
   });
 
+  it("turns Auto's raw goal into a structured outcome and retains the request", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    let prompt = "";
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      maxRunning: 0,
+      index: async () => null as never,
+      plan: async (messages) => {
+        prompt = messages.at(-1)?.content ?? "";
+        return {
+          reply: "Prepared it.",
+          questions: [],
+          cards: [
+            {
+              id: "c1",
+              title: "Export button",
+              goal: "Today: there is no export action. After: the user can export the view. Done when: selecting Export downloads the visible data.",
+              out_of_scope: "Scheduled exports.",
+              acceptance:
+                "Selecting Export downloads the visible data; an export failure is shown and can be retried.",
+              likely_files: ["README.md"],
+              rationale: "",
+              assumed: [],
+              decided: [],
+            },
+          ],
+        };
+      },
+    });
+
+    const created = await post(app, token, "/api/tickets", {
+      title: "Export button",
+      goal: "Add an export button for the current view",
+      out_of_scope: "",
+      acceptance: "",
+      quick: true,
+    });
+    const ticket = ((await created.json()) as { ticket: Ticket }).ticket;
+    await post(app, token, `/api/tickets/${ticket.id}/confirm`);
+
+    await vi.waitFor(() => expect(db.getTicket(ticket.id)?.state).toBe("queued"), {
+      timeout: 15_000,
+      interval: 10,
+    });
+    const prepared = db.getTicket(ticket.id)!;
+    expect(prompt).toContain("Today: <current state>. After: <desired change>. Done when:");
+    expect(prompt).toContain("Original user intent: Add an export button for the current view");
+    expect(prepared.goal).toMatch(/^Today: .*\. After: .*\. Done when: /);
+    expect(prepared.context).toContain(
+      "Original user intent: Add an export button for the current view",
+    );
+  });
+
   it("keeps a failed prepare on the ticket and retries it next pass", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
