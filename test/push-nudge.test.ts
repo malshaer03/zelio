@@ -44,8 +44,34 @@ describe("watchPushNudges", () => {
     db.transition(ticket, "in_progress");
     db.transition(ticket, "review");
     expect(moves).toHaveLength(2);
-    expect(moves[0]).toEqual({ title: "Move me", from: "queued", to: "in_progress" });
-    expect(moves[1]).toEqual({ title: "Move me", from: "in_progress", to: "review" });
+    expect(moves[0]).toEqual({
+      ticketId: ticket,
+      title: "Move me",
+      from: "queued",
+      to: "in_progress",
+    });
+    expect(moves[1]).toEqual({
+      ticketId: ticket,
+      title: "Move me",
+      from: "in_progress",
+      to: "review",
+    });
+  });
+
+  it("names the moved ticket's id, not the one next to it on the board", () => {
+    const db = new ZelioDb(":memory:");
+    const first = newTicket(db, "First");
+    const second = newTicket(db, "Second");
+    for (const ticket of [first, second]) {
+      db.confirmTicket(ticket);
+      db.transition(ticket, "queued", { profile: "developer" });
+    }
+
+    const moves: PushNudge[] = [];
+    watchPushNudges(db, (move) => moves.push(move));
+
+    db.transition(second, "in_progress");
+    expect(moves.map((move) => move.ticketId)).toEqual([second]);
   });
 
   it("clips a long title to one line and leaves a 60-character one alone", () => {

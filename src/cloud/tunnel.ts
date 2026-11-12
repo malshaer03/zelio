@@ -477,7 +477,14 @@ export function createTunnelClient(options: TunnelClientOptions): TunnelClient {
     nudge(move) {
       // The old keys stay first and whole: a cloud that predates this frame
       // ignores the new ones and still sends today's notification.
-      send({ t: "nudge", at: now(), title: move.title, from: move.from, to: move.to });
+      send({
+        t: "nudge",
+        at: now(),
+        ticketId: move.ticketId,
+        title: move.title,
+        from: move.from,
+        to: move.to,
+      });
     },
 
     announcePair(code, expiresAt) {

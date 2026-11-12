@@ -26,7 +26,7 @@ import { cardsForColumn } from "./lib/move-motion";
 import { BoardModeProvider } from "./lib/board-mode";
 import { useBoard } from "./lib/use-board";
 import { useNotifications } from "./lib/use-notifications";
-import { usePage } from "./lib/use-page";
+import { usePage, useTicketRoute } from "./lib/use-page";
 import { usePanelOpen } from "./lib/use-panel-open";
 import type { Dictation } from "./lib/voice";
 import { Column } from "./components/column";
@@ -103,6 +103,22 @@ export function App() {
     },
     [loadComments],
   );
+
+  // A `#/ticket/<id>` link opens that ticket once the board knows it. The ref
+  // means the link opens its panel once; closing the panel leaves the hash alone
+  // and must not reopen it on the next tick.
+  const routedTicketId = useTicketRoute();
+  const openedRoute = useRef<string | null>(null);
+  useEffect(() => {
+    if (!routedTicketId) {
+      openedRoute.current = null;
+      return;
+    }
+    if (openedRoute.current === routedTicketId) return;
+    if (![...tickets, ...archived].some((ticket) => ticket.id === routedTicketId)) return;
+    openedRoute.current = routedTicketId;
+    openTicket(routedTicketId);
+  }, [routedTicketId, tickets, archived, openTicket]);
 
   // A tile that is open follows the board's ticks: comments and the latest run
   // are per-ticket reads, so the snapshot only says "ask again".

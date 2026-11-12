@@ -134,6 +134,8 @@ self.addEventListener("notificationclick", (event) => {
         (client) => client.url === target || new URL(client.url).origin === self.location.origin,
       );
       if (existing) {
+        // Navigate the open window to the ticket, then bring it forward.
+        await existing.navigate(target);
         await existing.focus();
         return;
       }

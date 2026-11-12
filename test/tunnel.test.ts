@@ -473,19 +473,27 @@ describe("background push nudges", () => {
     client.start();
     sockets[0]?.open();
 
-    client.nudge({ title: "Move me", from: "in_progress", to: "review" });
+    client.nudge({ ticketId: "T-7", title: "Move me", from: "in_progress", to: "review" });
 
     const frame = sockets[0]?.sent.find((item) => item.t === "nudge");
     expect(frame).toEqual({
       t: "nudge",
       at: expect.any(Number),
+      ticketId: "T-7",
       title: "Move me",
       from: "in_progress",
       to: "review",
     });
-    // The old keys survive: a cloud that ignores title/from/to still sends
-    // today's notification.
-    expect(Object.keys(frame ?? {}).toSorted()).toEqual(["at", "from", "t", "title", "to"]);
+    // The old keys survive: a cloud that ignores ticketId, title, from and to
+    // still sends today's notification.
+    expect(Object.keys(frame ?? {}).toSorted()).toEqual([
+      "at",
+      "from",
+      "t",
+      "ticketId",
+      "title",
+      "to",
+    ]);
     client.stop();
   });
 });

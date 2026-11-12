@@ -53,3 +53,56 @@ describe("the push worker", () => {
     expect(worker).toContain('fetch("/api/push"');
   });
 });
+
+/**
+ * Runs sw.js against a fake `self` and returns the notificationclick handler's
+ * promise, so the tap is judged by what the worker does to the window list.
+ */
+describe("tapping a notification", () => {
+  const source = readFileSync(fileURLToPath(new URL("../src/web/public/sw.js", import.meta.url)));
+  const origin = "https://api.zelio.test";
+
+  async function tap(url: string, windows: unknown[]) {
+    const handlers = new Map<string, (event: unknown) => void>();
+    const self = {
+      location: { origin },
+      addEventListener: (type: string, handler: (event: unknown) => void) =>
+        handlers.set(type, handler),
+      clients: {
+        matchAll: vi.fn(async () => windows),
+        openWindow: vi.fn(async () => null),
+      },
+    };
+    new Function("self", "URL", "atob", "btoa", source.toString("utf8"))(self, URL, atob, btoa);
+
+    let pending: Promise<unknown> = Promise.resolve();
+    handlers.get("notificationclick")!({
+      notification: { data: { url }, close: vi.fn() },
+      waitUntil: (work: Promise<unknown>) => (pending = work),
+    });
+    await pending;
+    return self.clients;
+  }
+
+  it("navigates an open window to the ticket, then focuses it", async () => {
+    const window = {
+      url: `${origin}/`,
+      focus: vi.fn(async () => window),
+      navigate: vi.fn(async () => window),
+    };
+    const clients = await tap("/#/ticket/T-7", [window]);
+
+    expect(window.navigate).toHaveBeenCalledWith(`${origin}/#/ticket/T-7`);
+    expect(window.focus).toHaveBeenCalledOnce();
+    expect(window.navigate.mock.invocationCallOrder[0]).toBeLessThan(
+      window.focus.mock.invocationCallOrder[0]!,
+    );
+    expect(clients.openWindow).not.toHaveBeenCalled();
+  });
+
+  it("opens a new window on the ticket when none is open", async () => {
+    const clients = await tap("/#/ticket/T-7", []);
+
+    expect(clients.openWindow).toHaveBeenCalledWith(`${origin}/#/ticket/T-7`);
+  });
+});
