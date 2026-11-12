@@ -53,6 +53,7 @@ function setup(options: {
   verify: Check[];
   decisions?: (LeadDecision | null)[];
   mode?: string;
+  context?: string[];
 }) {
   const root = mkdtempSync(join(tmpdir(), "zelio-run-lead-"));
   made.push(root);
@@ -137,6 +138,7 @@ function setup(options: {
     out_of_scope: "Changes to other tickets",
     acceptance: "The state file says ready",
     likely_files: ["state.txt"],
+    ...(options.context ? { context: options.context } : {}),
     verify: options.verify,
   });
   db.confirmTicket(ticket.id);
@@ -342,6 +344,35 @@ describe("the lead is consulted before a verified ticket is blocked", () => {
     expect(leadCalls[0]?.failure).toBe("Provide the key");
     await waitFor(() => db.getTicket(ticket.id)?.state === "blocked");
     expect(db.getTicket(ticket.id)?.blocker_kind).toBe("needs_human");
+  }, 45_000);
+
+  it("gives the lead the planner's card facts and its own earlier answers", async () => {
+    const { db, ticket, post, leadCalls } = setup({
+      writesFor: (spawn) =>
+        spawn === 0 ? churning : [{ prompt: 1, path: "state.txt", content: "ready\n" }],
+      verify: [stateCheck],
+      context: ["state.txt:1 — the board greps for the exact word ready", "User intent: ship it"],
+      decisions: [{ decision: "guide", guidance: "The file needs the bare word ready" }],
+    });
+    db.addComment({
+      ticket_id: ticket.id,
+      type: "decision",
+      author: "lead",
+      text: "Lead guidance:\n\nWrite state.txt first",
+    });
+    expect((await post(`/api/tickets/${ticket.id}/transition`, { to: "in_progress" })).status).toBe(
+      200,
+    );
+    await waitFor(() => db.getTicket(ticket.id)?.state === "review");
+
+    expect(leadCalls).toHaveLength(1);
+    expect(leadCalls[0]?.consult).toBe(2);
+    expect(leadCalls[0]?.earlier).toEqual(["Lead guidance:\n\nWrite state.txt first"]);
+    expect(leadCalls[0]?.likelyFiles).toEqual(["state.txt"]);
+    expect(leadCalls[0]?.context).toEqual([
+      "state.txt:1 — the board greps for the exact word ready",
+      "User intent: ship it",
+    ]);
   }, 45_000);
 
   it("stops consulting the lead at its limit and says so when it blocks", async () => {
