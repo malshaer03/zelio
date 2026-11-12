@@ -61,24 +61,67 @@ describe("approvedTests", () => {
 });
 
 describe("weakenedTests", () => {
-  it("allows added lines and reports changed, cut or deleted approved tests", async () => {
+  // The approved test from T-db46f00f's kind of ticket: a fixture with a type
+  // the checker could not infer, and a check that raced React's render.
+  const APPROVED = [
+    'import { it, expect } from "vitest";',
+    "const plan = { questions: [] };",
+    'it("opens one menu", async () => {',
+    "  open();",
+    '  expect(row("codex-big")).not.toBeNull();',
+    '  expect(sent.model).toBe("codex-big");',
+    "});",
+    "",
+  ].join("\n");
+
+  function approved() {
     const { root, git } = repo();
-    writeFileSync(join(root, "test", "a.test.ts"), "expect(one).toBe(1);\nexpect(two).toBe(2);\n");
-    writeFileSync(join(root, "test", "b.test.ts"), "expect(three).toBe(3);\n");
+    writeFileSync(join(root, "test", "a.test.ts"), APPROVED);
+    writeFileSync(join(root, "test", "b.sh"), "grep -qx ready state.txt\n");
     git("add", "-A");
     git("commit", "-qm", "approved tests");
-    const sha = git("rev-parse", "HEAD");
-    const files = ["test/a.test.ts", "test/b.test.ts"];
+    return { root, sha: git("rev-parse", "HEAD") };
+  }
 
+  it("lets the developer fix a type, add a wait and add tests around the approved checks", async () => {
+    const { root, sha } = approved();
     writeFileSync(
       join(root, "test", "a.test.ts"),
-      "expect(one).toBe(1);\nexpect(two).toBe(2);\nexpect(four).toBe(4);\n",
+      APPROVED.replace(
+        "const plan = { questions: [] };",
+        "const plan: { questions: Question[] } = { questions: [] };",
+      )
+        .replace("  open();", '  open();\n  await vi.waitFor(() => screen.getByText("codex-big"));')
+        .concat('it("resets effort", () => {\n  expect(reset()).toBe("default");\n});\n'),
     );
-    expect(await weakenedTests(root, sha, files)).toEqual([]);
 
-    writeFileSync(join(root, "test", "a.test.ts"), "expect(one).toBe(1);\n");
-    unlinkSync(join(root, "test", "b.test.ts"));
-    expect((await weakenedTests(root, sha, files)).toSorted()).toEqual(files);
+    expect(await weakenedTests(root, sha, ["test/a.test.ts", "test/b.sh"])).toEqual([]);
+  });
+
+  it("reports a removed or loosened check, a skipped test and a deleted file", async () => {
+    const { root, sha } = approved();
+    writeFileSync(
+      join(root, "test", "a.test.ts"),
+      APPROVED.replace('it("opens one menu"', 'it.skip("opens one menu"').replace(
+        '  expect(sent.model).toBe("codex-big");',
+        "  expect(sent.model).toBeDefined();",
+      ),
+    );
+    unlinkSync(join(root, "test", "b.sh"));
+
+    const weakened = await weakenedTests(root, sha, ["test/a.test.ts", "test/b.sh"]);
+    expect(weakened).toEqual([
+      {
+        file: "test/a.test.ts",
+        lines: [
+          'it("opens one menu", async () => {',
+          'expect(sent.model).toBe("codex-big");',
+          'it.skip("opens one menu", async () => {',
+        ],
+      },
+      // A file with no recognisable check is held line by line.
+      { file: "test/b.sh", lines: ["grep -qx ready state.txt"] },
+    ]);
   });
 });
 

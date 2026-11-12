@@ -230,8 +230,9 @@ describe("tests first: tests are written, checked and reviewed before the code",
     expect((await start()).status).toBe(200);
     await waitFor(() => db.getTicket(ticket.id)?.state === "review", trail);
 
+    // A shell test has no recognisable check line, so it is held line by line.
     expect(prompts()[2]).toContain(
-      "You changed or deleted lines in the approved tests: test/state.sh",
+      "These checks in the approved tests were removed, changed or switched off:\n\ntest/state.sh:\n- `grep -qx ready state.txt`",
     );
     expect(prompts()).toHaveLength(3);
   }, 45_000);
