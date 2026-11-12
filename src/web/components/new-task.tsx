@@ -89,6 +89,7 @@ export function NewTaskDialog({
   busy,
   status,
   indexing,
+  homeRepoName,
   workflow,
   defaultThinking = "high",
   onStart,
@@ -107,6 +108,8 @@ export function NewTaskDialog({
   status: TurnStatus | null;
   /** The repo map is being built: the one slow stretch the harness cannot report. */
   indexing: boolean;
+  /** The home repo's name, named on a card that runs there. */
+  homeRepoName?: string;
   /** The In Progress workflow the confirmed cards will run under. */
   workflow?: StageWorkflow;
   /** The board's saved planner thinking, used as this capture's starting point. */
@@ -597,6 +600,7 @@ export function NewTaskDialog({
                   card={card}
                   index={index}
                   total={cards.length}
+                  homeRepoName={homeRepoName}
                   onChange={(patch) =>
                     setCards((current) =>
                       current.map((item, i) => (i === index ? { ...item, ...patch } : item)),
@@ -910,11 +914,14 @@ export function CardSheet({
   card,
   index,
   total,
+  homeRepoName,
   onChange,
 }: {
   card: DraftCard;
   index: number;
   total: number;
+  /** Named on a card with no added repo; "this repo" when the name is not known. */
+  homeRepoName?: string;
   onChange: (patch: Partial<DraftCard>) => void;
 }) {
   const gaps = checkSpecGaps(card);
@@ -933,12 +940,12 @@ export function CardSheet({
               Card {index + 1} of {total}
             </span>
           )}
-          {/* Where it runs, because a card for another repository is filed on its board. */}
+          {/* Where it runs: a card for a project repository runs in that repository. */}
           <span
             data-testid="card-board"
             className="rounded border border-line px-1.5 py-px normal-case tracking-normal text-ink-soft"
           >
-            {card.board ? `${card.board} board` : "this board"}
+            {card.board ?? homeRepoName ?? "this repo"}
           </span>
         </p>
       )}

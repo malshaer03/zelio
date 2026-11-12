@@ -3,7 +3,7 @@ import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import QRCode from "qrcode";
 
 import {
@@ -37,7 +37,6 @@ import {
 } from "../db/lifecycle.js";
 import {
   MAX_CARDS,
-  MAX_QUESTIONS,
   OrchestratorError,
   EMPTY_TURN_STATS,
   INTAKE_THINKING_CAP,
@@ -58,7 +57,6 @@ import type {
   Plan,
   PlanAnswer,
   PlanMode,
-  PlanningQuestion,
   ResearchFinding,
   ResearchQuestion,
   LinkedBoardBrief,
@@ -69,7 +67,8 @@ import {
   runResearch,
   taskResearchQuestions,
 } from "../orchestrator/research.js";
-import { fileOnLinkedBoard, LinkedBoardError, type LinkedBoard } from "../repo/linked-boards.js";
+import { describeRepo, type LinkedBoard } from "../repo/linked-boards.js";
+import { ProjectRepoError, validateRepoFolder } from "../repo/project-repos.js";
 import { buildIndex, readHead, readRepoName, renderBrief, type RepoIndex } from "../repo/index.js";
 import {
   RunAlreadyActiveError,
@@ -189,6 +188,8 @@ export interface AppOptions {
   webRoot?: string;
   /** Repo the orchestrator reads. Defaults to the process cwd. */
   repoRoot?: string;
+  /** Machine-wide board registry, read when an added repo is checked. Defaults to ~/.zelio/boards.json. */
+  repoRegistryFile?: string;
   /** Injected in tests so no subprocess is spawned. */
   plan?: (
     messages: ChatMessage[],
@@ -284,13 +285,6 @@ export interface AppOptions {
   terminals?: TerminalManager;
   /** Called when only the ephemeral turn/run status moved, not the board. */
   onLiveChange?: () => void;
-  /**
-   * Other boards on this machine, read on every new-task turn. Absent means
-   * none: the CLI reads the machine registry, tests pass their own list.
-   */
-  linkedBoards?: () => LinkedBoard[];
-  /** How a card reaches a linked board's API. Injected in tests. */
-  boardFetch?: (input: string, init: RequestInit) => Promise<Response>;
 }
 
 const BOARD_COLUMNS: readonly State[] = ["todo", "in_progress", "blocked", "review", "done"];
@@ -392,6 +386,8 @@ interface ResolvedAnswers {
 }
 
 const EMPTY_ANSWERS: ResolvedAnswers = { decided: [], block: "" };
+/** Repos one intake may send a scout into; more than this is a project, not a card set. */
+const MAX_REPO_SCOUTS = 2;
 
 /** Answers as they arrive from the panel: anything unreadable is simply not an answer. */
 function asAnswers(value: unknown): PlanAnswer[] {
@@ -445,59 +441,9 @@ function resolveAnswers(previous: Plan | null, answers: PlanAnswer[]): ResolvedA
   };
 }
 
-/** The board's own question about a linked board, so its answer is never a model's paraphrase. */
-const BOARD_QUESTION = "board-";
-/** More than two other repositories in one task is a project, not a card set. */
-const MAX_BOARD_QUESTIONS = 2;
-
-function boardQuestion(board: LinkedBoard): PlanningQuestion {
-  const about = board.description ? ` (${board.description})` : "";
-  return {
-    id: `${BOARD_QUESTION}${board.name}`,
-    text: `This also looks like it needs a change in ${board.name}${about}. Include a card for the ${board.name} board?`,
-    derived: false,
-    options: [
-      {
-        id: "include",
-        label: `Include ${board.name}`,
-        cost: `adds a card that runs on the ${board.name} board, in that repository`,
-        recommended: true,
-      },
-      {
-        id: "skip",
-        label: "This repo only",
-        cost: `the ${board.name} part is named in the reply, not carded`,
-        recommended: false,
-      },
-    ],
-  };
-}
-
 /** What the planner is told about a linked board: no port, no liveness. */
 function briefOf(board: LinkedBoard): LinkedBoardBrief {
   return { name: board.name, root: board.root, description: board.description };
-}
-
-/**
- * The linked boards the person agreed to: the ones already on the draft, plus
- * a "yes" to the board's own question in this turn, minus a "no". A board that
- * left the registry is no longer one the work can be filed on.
- */
-function includedBoards(
-  previous: Plan | null,
-  answers: PlanAnswer[],
-  known: ReadonlySet<string>,
-): string[] {
-  const included = new Set((previous?.boards ?? []).filter((name) => known.has(name)));
-  for (const answer of answers) {
-    if (!answer.questionId.startsWith(BOARD_QUESTION)) continue;
-    if (!previous?.questions.some((question) => question.id === answer.questionId)) continue;
-    const name = answer.questionId.slice(BOARD_QUESTION.length);
-    if (!known.has(name)) continue;
-    if (answer.optionId === "include") included.add(name);
-    else if (answer.optionId === "skip") included.delete(name);
-  }
-  return [...included];
 }
 
 /** A decision was made about the plan in front of the person, so it lands on its cards. */
@@ -549,8 +495,7 @@ export function createApp({
   phone,
   terminals: terminalOverride,
   onLiveChange,
-  linkedBoards: listLinked,
-  boardFetch,
+  repoRegistryFile,
 }: AppOptions) {
   const app = new Hono<AuthEnv>();
   const auth = createAuth({ token, port });
@@ -739,10 +684,19 @@ export function createApp({
     ]);
   };
 
-  /** Other boards, never throwing: a broken registry is no linked boards. */
+  /**
+   * The project repos on this board, as the planner and the scouts see them.
+   * Never throwing: a repo that cannot be read is simply not a candidate.
+   */
   function linkedBoards(): LinkedBoard[] {
     try {
-      return listLinked?.() ?? [];
+      return db.listRepos().map((repo) => ({
+        name: repo.name,
+        root: repo.root,
+        description: describeRepo(repo.root),
+        port: 0,
+        running: true,
+      }));
     } catch {
       return [];
     }
@@ -770,6 +724,29 @@ export function createApp({
             model: effectivePlannerModel() || undefined,
           })
       : undefined);
+  /**
+   * The checkout root a ticket's worktree, branch and merge watch live in: its
+   * added repository, or the home repo when it names none. A card whose repo was
+   * removed has nowhere to work, so this throws rather than guessing.
+   */
+  function rootFor(ticket: Ticket): string {
+    if (!ticket.repo) return root;
+    const repo = db.listRepos().find((item) => item.name === ticket.repo);
+    if (!repo) {
+      throw new Error(`The repository ${ticket.repo} was removed from this board.`);
+    }
+    return repo.root;
+  }
+
+  /** For cleanup only: a removed repo's checkout is unreachable, so there is nothing to retire. */
+  function retireRootFor(ticket: Ticket): string | null {
+    try {
+      return rootFor(ticket);
+    } catch {
+      return null;
+    }
+  }
+
   const runs = new RunManager(
     db,
     agentRuntime,
@@ -784,6 +761,7 @@ export function createApp({
     retro,
     () => ({ harness: effectiveHarness(), model: effectiveDeveloperModel() }),
     leadConsultant,
+    rootFor,
   );
 
   /**
@@ -792,7 +770,7 @@ export function createApp({
    * but not on the card is a fact the drawer and the review cannot see.
    */
   async function checkoutFor(ticket: Ticket): Promise<Worktree> {
-    const worktree = await ensureWorktree(root, ticket.id, ticket.title, ticket.branch);
+    const worktree = await ensureWorktree(rootFor(ticket), ticket.id, ticket.title, ticket.branch);
     if (!ticket.branch) db.setBranch(ticket.id, worktree.branch);
     return worktree;
   }
@@ -820,6 +798,7 @@ export function createApp({
   const mergeWatcher = new MergeWatcher({
     db,
     root,
+    rootFor,
     ghCommand,
     intervalMs: mergePollMs,
     onMergeabilityChange: () => {
@@ -1879,8 +1858,63 @@ export function createApp({
     await stopRun(id, "cancel");
     const removed = db.deleteTicket(id);
     if (!removed) return c.json({ error: "no such ticket" }, 404);
-    await retireWorktree(root, removed.id, removed.branch);
+    const checkoutRoot = retireRootFor(removed);
+    if (checkoutRoot) await retireWorktree(checkoutRoot, removed.id, removed.branch);
     return c.json({ ticket: removed });
+  });
+
+  /** The home repo and the repos attached to this board. */
+  app.get("/api/repos", (c) =>
+    c.json({ home: { name: basename(root), root }, repos: db.listRepos() }),
+  );
+
+  app.post("/api/repos", async (c) => {
+    if (c.get("principal").kind !== "local") {
+      return c.json({ error: "adding a repository is available from the local board only" }, 403);
+    }
+    const body = await c.req.json<{ path?: unknown }>().catch(() => ({}) as { path?: unknown });
+    try {
+      const folder = await validateRepoFolder(typeof body.path === "string" ? body.path : "", {
+        home: root,
+        existing: db.listRepos(),
+        registryFile: repoRegistryFile,
+      });
+      const repo = db.addRepo({ name: folder.name, root: folder.root });
+      return c.json({ repo }, 201);
+    } catch (error) {
+      if (error instanceof ProjectRepoError) return c.json({ error: error.message }, error.status);
+      throw error;
+    }
+  });
+
+  /**
+   * Detaches an added repo. Its cards are archived, not deleted, so their runs
+   * and comments stay readable. Refused while one of them is in flight, because
+   * its worktree lives in the repo being detached.
+   */
+  app.delete("/api/repos/:name", (c) => {
+    if (c.get("principal").kind !== "local") {
+      return c.json({ error: "removing a repository is available from the local board only" }, 403);
+    }
+    const name = c.req.param("name");
+    if (!db.listRepos().some((repo) => repo.name === name)) {
+      return c.json({ error: "no such repository" }, 404);
+    }
+    const busy = db
+      .listTickets()
+      .filter((ticket) => ticket.repo === name)
+      .filter((ticket) => ticket.state === "in_progress" || runs.isRunning(ticket.id));
+    if (busy.length > 0) {
+      return c.json(
+        {
+          error: `${busy.length} ticket${busy.length === 1 ? " is" : "s are"} in progress in ${name}; stop ${busy.length === 1 ? "it" : "them"} before removing the repository`,
+        },
+        409,
+      );
+    }
+    const archived = db.archiveRepoTickets(name);
+    db.removeRepo(name);
+    return c.json({ removed: name, archived: archived.length });
   });
 
   app.get("/api/tickets/:id/diff", (c) => {
@@ -2073,9 +2107,16 @@ export function createApp({
     const attachments = attachmentPaths(body.attachments);
     if (!attachments) return c.json({ error: "those screenshots are not the board's" }, 400);
     const draft = body as Partial<NewTicket> & Record<string, unknown>;
-    // A card drafted for another repository must never run in this one.
-    if (typeof draft.board === "string" && draft.board.trim()) {
-      return c.json({ error: `that card belongs on the ${draft.board.trim()} board` }, 400);
+    // A card for a project repo runs in that repo's checkout. A name this board
+    // does not have is refused: the card would have nowhere to run.
+    const named =
+      typeof draft.board === "string" && draft.board.trim()
+        ? draft.board.trim()
+        : typeof body.repo === "string" && body.repo.trim()
+          ? body.repo.trim()
+          : null;
+    if (named && !db.listRepos().some((repo) => repo.name === named)) {
+      return c.json({ error: `${named} is not a repository on this board` }, 400);
     }
     const originalIntent = originalIntentOf(draft.conversationId);
 
@@ -2108,67 +2149,11 @@ export function createApp({
           ? [`User intent: ${draft.rationale.trim()}`]
           : []),
       ],
+      repo: named,
       quick: body.quick === true,
       thinking: asThinking(body.thinking) ?? null,
     });
     return c.json({ ticket }, 201);
-  });
-
-  /** Other boards on this machine a new-task card can be filed on. */
-  app.get("/api/boards", (c) =>
-    c.json({
-      boards: linkedBoards().map((board) => ({
-        name: board.name,
-        root: board.root,
-        description: board.description,
-        running: board.running,
-      })),
-    }),
-  );
-
-  /**
-   * Files a confirmed card on a linked board: created and confirmed there,
-   * through that board's own API, so it runs in that repository under that
-   * board's allocator and rules. Nothing is written to this board.
-   */
-  app.post("/api/boards/:name/tickets", async (c) => {
-    const name = c.req.param("name");
-    const board = linkedBoards().find((item) => item.name === name);
-    if (!board) return c.json({ error: `there is no linked board named ${name}` }, 404);
-    const body = await c.req
-      .json<Record<string, unknown>>()
-      .catch(() => ({}) as Record<string, unknown>);
-    const card = normaliseCard(body as Partial<DraftCard>);
-    if (!card.title) return c.json({ error: "title is required" }, 400);
-    const intent = originalIntentOf(body.conversationId);
-    const here = await ensureRepoName();
-    try {
-      const ticket = await fileOnLinkedBoard(
-        board,
-        {
-          title: card.title,
-          goal: card.goal,
-          out_of_scope: card.out_of_scope,
-          acceptance: card.acceptance,
-          likely_files: card.likely_files,
-          verify: card.verify ?? [],
-          context: [
-            ...(card.context ?? []),
-            `Drafted on the ${here} board's new-task dialog; companion work there is a separate ticket.`,
-            ...(intent ? [`Original user intent: ${intent}`] : []),
-          ],
-          rationale: card.rationale,
-          assumed: card.assumed,
-          decided: card.decided,
-          ...(card.thinking ? { thinking: card.thinking } : {}),
-        },
-        boardFetch,
-      );
-      return c.json({ ticket, board: board.name }, 201);
-    } catch (cause) {
-      if (cause instanceof LinkedBoardError) return c.json({ error: cause.message }, cause.status);
-      throw cause;
-    }
   });
 
   /**
@@ -2414,18 +2399,11 @@ export function createApp({
       const mode = options.mode ?? (kind === "task" ? "new-task" : undefined);
       door = mode ?? null;
 
-      // Other repositories matter only to the new-task dialog. The intake hears
-      // about every candidate; the draft only about the ones the person said yes to.
+      // Project repos matter only to the new-task dialog. Every repo on this board
+      // is a candidate for the intake and for the draft: there is nothing to ask.
       const candidates = kind === "task" ? linkedBoards() : [];
-      const included = includedBoards(
-        target.plan,
-        options.answers ?? [],
-        new Set(candidates.map((board) => board.name)),
-      );
-      const includedBriefs = candidates
-        .filter((board) => included.includes(board.name))
-        .map(briefOf);
-      // A scout that read a board the person turned down is not reading the draft gets.
+      const included = candidates.map((repo) => repo.name);
+      const repoBriefs = candidates.map(briefOf);
       const forDraft = (findings: ResearchFinding[] | undefined) =>
         findings?.filter((finding) => !finding.board || included.includes(finding.board));
 
@@ -2540,7 +2518,7 @@ export function createApp({
           // What is left of the request, not a fresh clock per pass: the intake,
           // the scouts and the draft share one deadline, and the planner is told it.
           Math.max(MIN_PASS_MS, PLAN_TURN_DEADLINE_MS - (Date.now() - startedAt)),
-          passMode === "intake" ? candidates.map(briefOf) : includedBriefs,
+          repoBriefs,
         );
       };
 
@@ -2552,8 +2530,8 @@ export function createApp({
         const assigned = assignIds(drafted, draft);
         // Clamped again here on purpose: a fifth question costs the person attention.
         const next = { ...assigned, questions: normaliseQuestions(assigned.questions) };
-        // A card for a board the person did not include would run where nobody
-        // agreed to it. It is dropped, and the reply says so.
+        // A card for a repository that is not on this board has nowhere to run.
+        // It is dropped, and the reply says so.
         const strays = next.cards.filter((card) => card.board && !included.includes(card.board));
         const kept = next.cards.filter((card) => !card.board || included.includes(card.board));
         const cards = answered.decided.length > 0 ? applyDecided(kept, answered.decided) : kept;
@@ -2561,7 +2539,7 @@ export function createApp({
           strays.length > 0
             ? `${next.reply} (Left out ${strays.length === 1 ? "a card" : `${strays.length} cards`} for ${[
                 ...new Set(strays.map((card) => card.board)),
-              ].join(", ")}: that board was not included.)`.trim()
+              ].join(", ")}: that repository is not on this board.)`.trim()
             : next.reply;
         // The assistant turn is the prose. Questions live in `plan` and are drawn as cards.
         if (reply) db.appendMessage("assistant", reply, "message", conversation.id);
@@ -2587,29 +2565,20 @@ export function createApp({
         }
       }
 
-      let drafted = await planOnce(mode, findings);
+      const drafted = await planOnce(mode, findings);
       if (mode === "intake") {
-        // The intake names boards; the board asks the person, in its own words,
-        // and a scout starts reading that repository while they decide.
-        const byName = new Map(candidates.map((linked) => [linked.name, linked]));
-        const suspected = [...new Set(drafted.boards ?? [])]
-          .map((name) => byName.get(name))
-          .filter((linked): linked is LinkedBoard => linked !== undefined)
-          .filter((linked) => !included.includes(linked.name))
-          .slice(0, MAX_BOARD_QUESTIONS);
-        if (suspected.length > 0) {
-          extendResearch(
-            conversation.id,
-            suspected.map((linked) => linkedBoardQuestion(linked.name, text)),
-          );
-          drafted = {
-            ...drafted,
-            questions: [
-              ...suspected.map(boardQuestion),
-              ...normaliseQuestions(drafted.questions),
-            ].slice(0, MAX_QUESTIONS),
-          };
-        }
+        // The intake names the repos the work may touch. A scout starts reading
+        // each one now, so the draft has its findings without asking the person.
+        const onBoard = new Set(candidates.map((repo) => repo.name));
+        // Capped: a request that names more repos than this is a project, and
+        // each scout is a model run the person waits on.
+        const named = [...new Set(drafted.boards ?? [])]
+          .filter((name) => onBoard.has(name))
+          .slice(0, MAX_REPO_SCOUTS);
+        extendResearch(
+          conversation.id,
+          named.map((name) => linkedBoardQuestion(name, text)),
+        );
       }
       let outcome: ReturnType<typeof store>;
       if (mode !== "intake") {
@@ -2812,7 +2781,7 @@ export function createApp({
     if (!ticket.pr_url || !ticket.branch) {
       return c.json({ error: "ticket has no linked pull request and branch" }, 409);
     }
-    const checkout = worktreePath(root, ticket.id);
+    const checkout = worktreePath(rootFor(ticket), ticket.id);
     if (!existsSync(join(checkout, ".git")))
       return c.json({ error: "ticket checkout is missing" }, 409);
     try {
@@ -2869,7 +2838,7 @@ export function createApp({
     }
     if (mergeInFlight.has(ticket.id))
       return c.json({ error: "a merge is already in progress" }, 409);
-    const checkout = worktreePath(root, ticket.id);
+    const checkout = worktreePath(rootFor(ticket), ticket.id);
     if (!existsSync(join(checkout, ".git")))
       return c.json({ error: "ticket checkout is missing" }, 409);
     const body = await c.req
@@ -3033,7 +3002,8 @@ export function createApp({
     else if (to === "review" || to === "blocked") runs.settle(id);
     if (to === "done") {
       await stopRun(id, "settle");
-      await retireWorktree(root, id, moved.branch);
+      const checkoutRoot = retireRootFor(moved);
+      if (checkoutRoot) await retireWorktree(checkoutRoot, id, moved.branch);
     }
     const run = to === "in_progress" && worktree ? runs.start(moved, worktree) : null;
     if (to === "queued") await scheduleTickets();

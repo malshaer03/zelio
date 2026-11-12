@@ -88,6 +88,8 @@ export interface Ticket {
   /** Screenshot paths relative to the repo root; the run gets them in its brief. */
   attachments: string[];
   state: State;
+  /** The added repo this card runs in; null or absent is the home repo. */
+  repo?: string | null;
   profile: string | null;
   /** The effort the planner chose for this ticket's run, or null for the profile's own. */
   thinking?: ThinkingLevel | null;
@@ -205,6 +207,19 @@ export interface RepoStatus {
   } | null;
 }
 
+/** A repo added to this board. Its cards run in its own checkout. */
+export interface RepoEntry {
+  name: string;
+  root: string;
+  added_at: string;
+}
+
+/** The home repo (the board's own folder) and the repos added to it. */
+export interface RepoList {
+  home: { name: string; root: string };
+  repos: RepoEntry[];
+}
+
 export type BoardEvent =
   | { type: "ticket_created"; ticket: Ticket }
   | { type: "ticket_updated"; ticket: Ticket }
@@ -217,14 +232,6 @@ const TOKEN_KEY = "zelio.token";
  * The token arrives in the URL once, then is stripped and kept in
  * sessionStorage. It never sits in the address bar or in a referrer.
  */
-/** Another board on this machine, as `GET /api/boards` lists it. */
-export interface LinkedBoardInfo {
-  name: string;
-  root: string;
-  description: string;
-  running: boolean;
-}
-
 export function readToken(): string {
   const url = new URL(window.location.href);
   const fromQuery = url.searchParams.get("t");
@@ -1207,6 +1214,47 @@ export function createApi(token: string) {
       return (await response.json()) as RepoStatus;
     },
 
+    /** The home repo and the repos added to this board. */
+    async repos(): Promise<RepoList> {
+      const response = await fetch("/api/repos", { headers });
+      if (!response.ok)
+        throw new BoardError(`repos unavailable (${response.status})`, response.status);
+      return (await response.json()) as RepoList;
+    },
+
+    /** Adds a repo folder by absolute path. The server's refusal is the message. */
+    async addRepo(path: string): Promise<RepoEntry> {
+      const response = await write("/api/repos", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not add that repo (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { repo: RepoEntry }).repo;
+    },
+
+    /** Detaches an added repo; its cards are archived. The server's refusal is the message. */
+    async removeRepo(name: string): Promise<{ removed: string; archived: number }> {
+      const response = await write(`/api/repos/${encodeURIComponent(name)}`, {
+        method: "DELETE",
+        headers,
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not remove that repo (${response.status})`,
+          response.status,
+        );
+      }
+      return (await response.json()) as { removed: string; archived: number };
+    },
+
     /** The transcript and the plan under review, as the server has them. */
     async conversation(): Promise<Conversation> {
       const response = await fetch("/api/orchestrator", { headers });
@@ -1378,39 +1426,6 @@ export function createApi(token: string) {
       if (!response.ok)
         throw new BoardError(`could not create ticket (${response.status})`, response.status);
       return ((await response.json()) as { ticket: Ticket }).ticket;
-    },
-
-    /** Other boards on this machine a new-task card can be filed on. */
-    async linkedBoards(): Promise<LinkedBoardInfo[]> {
-      const response = await fetch("/api/boards", { headers });
-      if (!response.ok) {
-        throw new BoardError(`could not list linked boards (${response.status})`, response.status);
-      }
-      return ((await response.json()) as { boards: LinkedBoardInfo[] }).boards;
-    },
-
-    /**
-     * Files a drafted card on the linked board it names, created and confirmed
-     * there. The ticket it returns is that board's, not this one's.
-     */
-    async fileOnBoard(
-      board: string,
-      card: SpecCandidate & { title: string },
-      conversationId?: string,
-    ): Promise<{ id: string; state: string }> {
-      const response = await write(`/api/boards/${encodeURIComponent(board)}/tickets`, {
-        method: "POST",
-        headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ ...card, ...(conversationId ? { conversationId } : {}) }),
-      });
-      if (!response.ok) {
-        const body = (await response.json().catch(() => ({}))) as { error?: string };
-        throw new BoardError(
-          body.error ?? `could not file that card on ${board} (${response.status})`,
-          response.status,
-        );
-      }
-      return ((await response.json()) as { ticket: { id: string; state: string } }).ticket;
     },
 
     async confirmTicket(id: string, options: { quick?: boolean } = {}): Promise<Ticket> {

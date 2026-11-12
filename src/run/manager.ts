@@ -353,6 +353,11 @@ export class RunManager {
     private readonly defaults: () => HarnessDefaults = () => ({ harness: "pi", model: "" }),
     /** The stronger model a stuck verified ticket is sent to before the person. */
     private readonly lead?: LeadConsultant,
+    /**
+     * The checkout root a ticket works in. Absent means every ticket works in
+     * `repoRoot`; a card for an added repository has its own root.
+     */
+    private readonly rootFor?: (ticket: Ticket) => string,
   ) {
     this.retry = { ...DEFAULT_RETRY, ...retry };
   }
@@ -601,7 +606,10 @@ export class RunManager {
     // different list: no checks, and board rules that forbid editing. A conflict
     // repair started from Review is neither, and takes no workflow.
     const stage: WorkflowStage = resolvedJob.stage ?? "in_progress";
-    const takesWorkflow = !resolvedJob.outsideStage && (profile.touchesRepo || stage === "review");
+    // A card for an added repo runs only its own verify commands: the board's
+    // stage checks were written for the home repo and would fail there.
+    const takesWorkflow =
+      !resolvedJob.outsideStage && !ticket.repo && (profile.touchesRepo || stage === "review");
     const workflow: StageWorkflow = takesWorkflow
       ? this.db.getStageWorkflow(stage)
       : emptyWorkflow();
@@ -640,7 +648,7 @@ export class RunManager {
     // the person's standing word on this repo, and it is read at run time, so a
     // change to it takes effect on the next run without touching the board.
     const instructions = profile.touchesRepo
-      ? readRepoInstructions(this.repoRoot)
+      ? readRepoInstructions(this.rootFor ? this.rootFor(ticket) : this.repoRoot)
       : { files: [], text: "" };
     // The workflow section goes last: it closes by restating the board rules no
     // standing instruction may override, so it has to be the final thing the run

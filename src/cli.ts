@@ -12,12 +12,7 @@ import { pairCommand } from "./cloud/pair.js";
 import { watchPushNudges } from "./cloud/push-nudge.js";
 import { createBoardRelay } from "./cloud/relay.js";
 import { readHead } from "./repo/index.js";
-import {
-  defaultRegistryFile,
-  listLinkedBoards,
-  registerBoard,
-  unregisterBoard,
-} from "./repo/linked-boards.js";
+import { defaultRegistryFile, registerBoard, unregisterBoard } from "./repo/linked-boards.js";
 import { reviewRunWithManager } from "./run/retro.js";
 import { ZelioDb } from "./db/db.js";
 import { newTaskTurns, summariseTurns } from "./metrics.js";
@@ -441,9 +436,6 @@ const app = createApp({
             : Promise.resolve(null),
   phone: { pair: () => relay?.pair() ?? null },
   onLiveChange: () => relay?.notifyChange(db.revision()),
-  // Other boards on this machine, so a new-task card can be filed where its
-  // work lives. Read per turn: a board started later is a candidate at once.
-  linkedBoards: () => listLinkedBoards({ file: boardRegistry, self: options.root }),
   onRunsChange: keepAwake
     ? (running) => (running > 0 ? keepAwake.hold() : keepAwake.release())
     : undefined,

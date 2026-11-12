@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
@@ -14,17 +14,16 @@ import type {
   ResearchQuestion,
 } from "../src/orchestrator/types.js";
 import {
-  listLinkedBoards,
+  describeRepo,
+  readRegistry,
   registerBoard,
   unregisterBoard,
-  type LinkedBoard,
 } from "../src/repo/linked-boards.js";
 import { createApp, type ResearchRunner } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
 
 const PORT = 7435;
 const HOST = `127.0.0.1:${PORT}`;
-const CLOUD_PORT = 7436;
 const made: string[] = [];
 
 afterEach(() => {
@@ -37,11 +36,11 @@ function tempDir(prefix: string): string {
   return path;
 }
 
-/** A repository folder with a board in it: `.zelio/` and, optionally, its token. */
-function boardRepo(parent: string, name: string, token?: string): string {
+/** A project repository folder, with a package.json description when given. */
+function repoDir(parent: string, name: string, description?: string): string {
   const root = join(parent, name);
-  mkdirSync(join(root, ".zelio"), { recursive: true });
-  if (token) writeFileSync(join(root, ".zelio", "token"), `${token}\n`);
+  mkdirSync(root, { recursive: true });
+  if (description) writeFileSync(join(root, "package.json"), JSON.stringify({ description }));
   return root;
 }
 
@@ -59,13 +58,14 @@ const card = (over: Partial<DraftCard> = {}): DraftCard => ({
   ...over,
 });
 
-const cloudCard = (): DraftCard =>
+const cloudCard = (over: Partial<DraftCard> = {}): DraftCard =>
   card({
     title: "Forward ticketId in the push relay",
     goal: "The relay's push payload carries the ticketId the board sent.",
     acceptance: "A nudge posted with ticketId T-1 reaches the push payload with ticketId T-1.",
     likely_files: ["apps/api/src/relay.ts"],
     board: "cloud",
+    ...over,
   });
 
 interface Call {
@@ -121,24 +121,12 @@ async function post(
   });
 }
 
-/** Two boards: this one, with a scripted planner, and a cloud board it can file on. */
-function twoBoards(plans: Plan[], options: { running?: boolean } = {}) {
-  const parent = tempDir("zelio-linked-");
-  const cloudToken = generateToken();
-  const cloudRoot = boardRepo(parent, "cloud", cloudToken);
-  const cloudDb = new ZelioDb(":memory:");
-  // Nothing runs: a confirmed card waits in the queue, which is what filing proves.
-  const cloud = createApp({ db: cloudDb, token: cloudToken, port: CLOUD_PORT, maxRunning: 0 });
-  const forwarded: string[] = [];
-  const board: LinkedBoard = {
-    name: "cloud",
-    root: cloudRoot,
-    description: "The cloud API and push relay",
-    port: CLOUD_PORT,
-    running: options.running ?? true,
-  };
-
+/** This board with one project repo named `cloud`, and a scripted planner. */
+function boardWithRepo(plans: Plan[]) {
+  const parent = tempDir("zelio-repos-");
+  const cloudRoot = repoDir(parent, "cloud", "The cloud API and push relay");
   const db = new ZelioDb(":memory:");
+  db.addRepo({ name: "cloud", root: cloudRoot });
   const token = generateToken();
   const planner = scriptedPlanner(plans);
   const research = fakeResearch();
@@ -149,68 +137,45 @@ function twoBoards(plans: Plan[], options: { running?: boolean } = {}) {
     maxRunning: 0,
     plan: planner.plan,
     research: research.runner,
-    linkedBoards: () => [board],
-    boardFetch: async (input, init) => {
-      forwarded.push(`${init.method} ${new URL(input).pathname}`);
-      return cloud.request(input, init);
-    },
   });
-  return { app, db, token, cloudDb, planner, research, forwarded };
+  return { app, db, token, planner, research, cloudRoot };
 }
 
 describe("the machine's board registry", () => {
-  it("lists the other boards whose repositories still hold a board", () => {
+  it("keeps one row per repository and forgets only the closing process's own row", () => {
     const parent = tempDir("zelio-registry-");
     const file = join(parent, "home", "boards.json");
-    const here = boardRepo(parent, "zelio");
-    const cloud = boardRepo(parent, "zelio-cloud");
-    writeFileSync(
-      join(cloud, "package.json"),
-      JSON.stringify({ description: "Cloud API and relay" }),
-    );
-    const gone = join(parent, "gone");
-    mkdirSync(gone);
+    const api = repoDir(join(parent, "work"), "api");
+    const web = repoDir(join(parent, "side"), "web");
 
-    registerBoard(file, { root: here, port: 7411, pid: 101 });
-    registerBoard(file, { root: cloud, port: 7412, pid: 202 });
-    registerBoard(file, { root: gone, port: 7413, pid: 303 });
-
-    const boards = listLinkedBoards({ file, self: here, alive: (pid) => pid === 202 });
-    expect(boards).toEqual([
-      {
-        name: "zelio-cloud",
-        root: expect.stringMatching(/zelio-cloud$/),
-        description: "Cloud API and relay",
-        port: 7412,
-        running: true,
-      },
+    registerBoard(file, { root: api, port: 7412, pid: 202 });
+    registerBoard(file, { root: web, port: 7414, pid: 404 });
+    registerBoard(file, { root: api, port: 7412, pid: 303 });
+    expect(readRegistry(file).map((entry) => [basename(entry.root), entry.pid])).toEqual([
+      ["web", 404],
+      ["api", 303],
     ]);
+
+    unregisterBoard(file, { root: api, pid: 999 });
+    expect(readRegistry(file)).toHaveLength(2);
+    unregisterBoard(file, { root: api, pid: 303 });
+    expect(readRegistry(file).map((entry) => basename(entry.root))).toEqual(["web"]);
   });
 
-  it("forgets only the closing process's own row, and tells same-named folders apart", () => {
-    const parent = tempDir("zelio-registry-");
-    const file = join(parent, "boards.json");
-    const here = boardRepo(parent, "here");
-    const a = boardRepo(join(parent, "work"), "api");
-    const b = boardRepo(join(parent, "side"), "api");
-    registerBoard(file, { root: a, port: 7412, pid: 202 });
-    registerBoard(file, { root: b, port: 7414, pid: 404 });
+  it("describes a repository from its package.json, else from its README", () => {
+    const parent = tempDir("zelio-describe-");
+    const manifest = repoDir(parent, "cloud", "Cloud API and relay");
+    const docs = repoDir(parent, "docs");
+    writeFileSync(join(docs, "README.md"), "# Docs\n\nThe handbook for the board.\n");
 
-    expect(listLinkedBoards({ file, self: here, alive: () => false }).map((x) => x.name)).toEqual([
-      "side-api",
-      "work-api",
-    ]);
-
-    unregisterBoard(file, { root: a, pid: 999 });
-    expect(listLinkedBoards({ file, self: here })).toHaveLength(2);
-    unregisterBoard(file, { root: a, pid: 202 });
-    expect(listLinkedBoards({ file, self: here }).map((x) => x.name)).toEqual(["api"]);
+    expect(describeRepo(manifest)).toBe("Cloud API and relay");
+    expect(describeRepo(docs)).toBe("The handbook for the board.");
   });
 });
 
-describe("a new-task card for another repository's board", () => {
-  it("asks before including the board, reads it, and files its card there", async () => {
-    const { app, db, token, cloudDb, planner, research, forwarded } = twoBoards([
+describe("a new-task card for a project repository", () => {
+  it("asks nothing, reads the repository the intake names, and drafts its card for it", async () => {
+    const { app, db, token, planner, research, cloudRoot } = boardWithRepo([
       { reply: "This touches the relay too.", questions: [], cards: [], boards: ["cloud"] },
       { reply: "Two cards, one per repository.", questions: [], cards: [card(), cloudCard()] },
     ]);
@@ -219,110 +184,93 @@ describe("a new-task card for another repository's board", () => {
       text: "tapping a push notification opens that ticket",
     });
     expect(intent.status).toBe(200);
-    const first = (await intent.json()) as { conversation: { id: string; plan: Plan } };
-    // The board's own question, not the model's: its answer decides where cards go.
-    const asked = first.conversation.plan.questions[0]!;
-    expect(asked.id).toBe("board-cloud");
-    expect(asked.text).toContain("cloud");
-    expect(asked.options.map((option) => option.id)).toEqual(["include", "skip"]);
-    expect(first.conversation.plan.cards).toEqual([]);
+    const { conversation } = (await intent.json()) as {
+      conversation: { id: string; plan: Plan };
+    };
+    expect(conversation.plan.questions).toEqual([]);
+    expect(planner.calls.map((call) => call.mode)).toEqual(["intake", "new-task"]);
     expect(planner.calls[0]!.linked).toEqual([
-      expect.objectContaining({ name: "cloud", description: "The cloud API and push relay" }),
+      { name: "cloud", root: cloudRoot, description: "The cloud API and push relay" },
     ]);
-    // A scout started reading the other repository while the person decides.
+    // The intake's named repository is read by a scout before the draft.
     expect(research.asked.flat().filter((item) => item.board === "cloud")).toHaveLength(1);
+    expect(planner.calls[1]!.linked?.map((repo) => repo.name)).toEqual(["cloud"]);
+    expect(planner.calls[1]!.research?.some((finding) => finding.board === "cloud")).toBe(true);
+    expect(conversation.plan.boards).toEqual(["cloud"]);
+    expect(conversation.plan.cards.map((item) => item.board ?? null)).toEqual([null, "cloud"]);
 
-    const answer = await post(app, "/api/orchestrator/messages", token, {
-      text: "Include it.",
-      conversationId: first.conversation.id,
-      answers: [{ questionId: "board-cloud", optionId: "include" }],
+    // The card for the repository is created on this board, with its repo set.
+    const created = await post(app, "/api/tickets", token, {
+      ...conversation.plan.cards[1],
+      conversationId: conversation.id,
     });
-    expect(answer.status).toBe(200);
-    const second = (await answer.json()) as { conversation: { plan: Plan } };
-    expect(second.conversation.plan.boards).toEqual(["cloud"]);
-    expect(second.conversation.plan.cards.map((item) => item.board ?? null)).toEqual([
-      null,
-      "cloud",
-    ]);
-    const draft = planner.calls[1]!;
-    expect(draft.mode).toBe("new-task");
-    expect(draft.linked?.map((board) => board.name)).toEqual(["cloud"]);
-    expect(draft.research?.some((finding) => finding.board === "cloud")).toBe(true);
-
-    // A card for the other board can never be created here.
-    const stray = await post(app, "/api/tickets", token, cloudCard());
-    expect(stray.status).toBe(400);
-    expect(db.listTickets()).toEqual([]);
-
-    const filed = await post(app, "/api/boards/cloud/tickets", token, {
-      ...second.conversation.plan.cards[1],
-      conversationId: first.conversation.id,
+    expect(created.status).toBe(201);
+    const local = await post(app, "/api/tickets", token, {
+      ...conversation.plan.cards[0],
+      conversationId: conversation.id,
     });
-    expect(filed.status).toBe(201);
-    expect(forwarded).toEqual([
-      "POST /api/tickets",
-      expect.stringMatching(/^POST \/api\/tickets\/.+\/confirm$/),
-    ]);
-    const [ticket] = cloudDb.listTickets();
-    expect(ticket).toMatchObject({ title: "Forward ticketId in the push relay", state: "queued" });
-    expect((ticket!.context ?? []).join("\n")).toContain(
-      "Original user intent: (new task) tapping a push notification opens that ticket",
+    expect(local.status).toBe(201);
+    const byTitle = (title: string) => db.listTickets().find((item) => item.title === title);
+    expect(byTitle(cloudCard().title)).toMatchObject({ repo: "cloud" });
+    expect(byTitle(card().title)?.repo ?? null).toBeNull();
+  });
+
+  it("refuses a card for a repository this board does not have", async () => {
+    const { app, db, token } = boardWithRepo([]);
+    const unknown = await post(app, "/api/tickets", token, { ...cloudCard(), board: "elsewhere" });
+    expect(unknown.status).toBe(400);
+    expect(((await unknown.json()) as { error: string }).error).toBe(
+      "elsewhere is not a repository on this board",
     );
     expect(db.listTickets()).toEqual([]);
   });
 
-  it("drafts for this repository only when the person turns the board down", async () => {
-    const { app, token, planner } = twoBoards([
-      { reply: "This touches the relay too.", questions: [], cards: [], boards: ["cloud"] },
-      // A planner that writes the card anyway does not get it past the person.
-      { reply: "Drafted.", questions: [], cards: [card(), cloudCard()] },
+  it("drops a card for a repository that is not on this board, and says so", async () => {
+    const { app, token } = boardWithRepo([
+      { reply: "Two repositories.", questions: [], cards: [], boards: ["cloud"] },
+      {
+        reply: "Drafted.",
+        questions: [],
+        cards: [card(), cloudCard({ board: "elsewhere" })],
+      },
     ]);
     const intent = await post(app, "/api/orchestrator/intent", token, { text: "push taps" });
-    const first = (await intent.json()) as { conversation: { id: string } };
+    const { conversation } = (await intent.json()) as { conversation: { plan: Plan } };
 
-    const answer = await post(app, "/api/orchestrator/messages", token, {
-      text: "Just this repo.",
-      conversationId: first.conversation.id,
-      answers: [{ questionId: "board-cloud", optionId: "skip" }],
-    });
-    const second = (await answer.json()) as { conversation: { plan: Plan } };
-
-    expect(planner.calls[1]!.linked).toEqual([]);
-    expect(planner.calls[1]!.research?.some((finding) => finding.board)).toBe(false);
-    expect(second.conversation.plan.cards.map((item) => item.title)).toEqual([card().title]);
-    expect(second.conversation.plan.reply).toContain("Left out a card for cloud");
-    expect(second.conversation.plan).not.toHaveProperty("boards");
+    expect(conversation.plan.cards.map((item) => item.title)).toEqual([card().title]);
+    expect(conversation.plan.reply).toContain("Left out a card for elsewhere");
+    expect(conversation.plan.reply).toContain("not on this board");
+    expect(conversation.plan.boards).toEqual(["cloud"]);
   });
 
-  it("files nothing when the other board is not running", async () => {
-    const { app, token, cloudDb, forwarded } = twoBoards([], { running: false });
-    const response = await post(app, "/api/boards/cloud/tickets", token, cloudCard());
-    expect(response.status).toBe(409);
-    expect(((await response.json()) as { error: string }).error).toContain(
-      "The cloud board is not running",
-    );
-    expect(forwarded).toEqual([]);
-    expect(cloudDb.listTickets()).toEqual([]);
+  it("offers every repository to the draft, and reads only the ones the intake named", async () => {
+    const { app, token, planner, research } = boardWithRepo([
+      { reply: "Only this repository.", questions: [], cards: [] },
+      { reply: "Drafted.", questions: [], cards: [card()] },
+    ]);
+    await post(app, "/api/orchestrator/intent", token, { text: "a copy change" });
 
-    const unknown = await post(app, "/api/boards/elsewhere/tickets", token, cloudCard());
-    expect(unknown.status).toBe(404);
+    expect(planner.calls[1]!.linked?.map((repo) => repo.name)).toEqual(["cloud"]);
+    expect(research.asked.flat().some((item) => item.board)).toBe(false);
   });
 });
 
-describe("linked boards in the planner's prompt", () => {
+describe("project repos in the planner's prompt", () => {
   const messages = [{ role: "user" as const, content: "(new task) push taps" }];
-  const boards: LinkedBoardBrief[] = [
+  const repos: LinkedBoardBrief[] = [
     { name: "cloud", root: "/repos/cloud", description: "The cloud API" },
   ];
   const prompt = (mode: PlanMode | undefined) =>
-    buildPrompt(messages, "", null, [], null, mode, 0, null, [], [], 0, boards);
+    buildPrompt(messages, "", null, [], null, mode, 0, null, [], [], 0, repos);
 
-  it("names candidates to the intake, and paths only to the draft", () => {
+  it("names repositories to the intake, and gives the draft their paths", () => {
+    expect(prompt("intake")).toContain("<project-repos>");
     expect(prompt("intake")).toContain("- cloud — The cloud API");
     expect(prompt("intake")).toContain('"boards"');
     expect(prompt("intake")).not.toContain("/repos/cloud");
+    expect(prompt("new-task")).toContain("<project-repos>");
     expect(prompt("new-task")).toContain("- cloud — /repos/cloud — The cloud API");
     expect(prompt("new-task")).toContain('"board": "<name>"');
-    expect(prompt(undefined)).not.toContain("<linked-boards>");
+    expect(prompt(undefined)).not.toContain("<project-repos>");
   });
 });
