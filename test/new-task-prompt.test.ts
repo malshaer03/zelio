@@ -4,6 +4,7 @@ import { OUTPUT_CONTRACT, PLANNING_METHOD, TICKET_RULES } from "../src/orchestra
 import { NEW_TASK_INTAKE_PROMPT, NEW_TASK_PROMPT } from "../src/orchestrator/new-task-prompt.js";
 import { ORCHESTRATOR_PROMPT } from "../src/orchestrator/prompt.js";
 import { parsePlan } from "../src/orchestrator/runtime.js";
+import { CODING_AGENT_PROMPT, PUBLISHING_FAILURE_RULE } from "../src/run/prompt.js";
 
 /**
  * Two doors, two doctrines, one contract. These tests pin the split: what must
@@ -52,7 +53,6 @@ describe("what both planners share", () => {
   it("makes the non-negotiables part of what makes a card ready", () => {
     // The root cause of a bad PR is usually a card that only describes the
     // happy path. Both doors share these readiness checks, so neither can omit them.
-    expect(TICKET_RULES).toContain("It names the invariant it could break");
     expect(TICKET_RULES).toContain("It has a failure case");
     expect(TICKET_RULES).toContain("The proof matches the claim");
     expect(TICKET_RULES).toContain("developer run does not receive that field");
@@ -70,6 +70,25 @@ describe("what both planners share", () => {
     expect(OUTPUT_CONTRACT).toContain("a failed query keeps the previous list");
   });
 
+  it("asks only cards that touch them for the resource and invariant proofs", () => {
+    // Every card used to restate the board's invariants. A UI tweak cannot
+    // break status truth, and reasoning about it on every card was planner time
+    // the run already covers in its own prompt.
+    expect(TICKET_RULES).toContain("Only when the card's work calls for it");
+    expect(TICKET_RULES).toContain("The board's invariants still win");
+    expect(TICKET_RULES).toContain("`ZELIO_STATUS_URL`");
+    expect(TICKET_RULES).not.toContain("It names the invariant it could break");
+  });
+
+  it("keeps acceptance to what a person observes, not how it is built", () => {
+    expect(TICKET_RULES).toContain("two to four things a person could observe");
+    expect(TICKET_RULES).toContain("one of them is a failure case");
+    expect(TICKET_RULES).toContain(
+      "function names, data shapes and test files belong to the developer",
+    );
+    expect(TICKET_RULES).toContain("never invent one");
+  });
+
   it("handles run handoffs without turning uncertain status into ticket scope", () => {
     for (const prompt of [ORCHESTRATOR_PROMPT, NEW_TASK_PROMPT]) {
       expect(prompt).toContain(
@@ -81,23 +100,13 @@ describe("what both planners share", () => {
       expect(prompt).toContain(
         "add those lifecycle steps to acceptance only when the person explicitly asks",
       );
-      expect(prompt).toContain(
-        "If that committed work is complete and verified and only remote push or PR publishing fails",
-      );
     }
     expect(PLANNING_METHOD).toContain("Do not invent completed work, a credentials failure");
-    expect(TICKET_RULES).toContain(
-      "A person reviews the work and decides whether a pull request should land.",
-    );
-    expect(TICKET_RULES).toContain(
-      "the developer commits the work on the ticket branch, completes implementation and required verification",
-    );
-    expect(TICKET_RULES).toContain(
-      "the developer reports Review with the observed failure, branch, commit, and recovery steps",
-    );
-    expect(TICKET_RULES).toContain(
-      "If implementation is incomplete or required acceptance is unverified, the developer reports Blocked",
-    );
+    // How a run commits, publishes and reports is the developer's rule, carried
+    // by every developer prompt; the planner only keeps it out of acceptance.
+    expect(TICKET_RULES).toContain("way past human review");
+    expect(PUBLISHING_FAILURE_RULE).toContain("only push or PR publishing fails");
+    expect(CODING_AGENT_PROMPT).toContain("A person reviews and merges.");
   });
 
   it("keeps the example, the field rules, and the parser in sync", () => {
