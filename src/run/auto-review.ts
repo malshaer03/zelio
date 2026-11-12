@@ -31,6 +31,16 @@ export interface ReviewInput {
   /** Findings from earlier rounds that sent the work back, oldest first. */
   earlier: string[];
   worktreePath: string;
+  /**
+   * "tests" when the developer has written only the tests and the review asks
+   * whether they check what was asked; the default is the finished change.
+   */
+  focus?: "tests" | "result";
+  /**
+   * The tests were reviewed against the request before the change was built,
+   * so the review of the result looks at what tests cannot show.
+   */
+  testsReviewed?: boolean;
 }
 
 export type ReviewVerdict =
@@ -62,6 +72,26 @@ Answer with exactly one fenced json block and nothing after it, one of:
 {"verdict":"pass","summary":"..."}
 {"verdict":"changes","findings":"..."}`;
 
+/** The review of the tests alone, before any implementation exists. */
+export const TEST_REVIEW_PROMPT = `You are the reviewer on a Zelio board. The developer has written only the tests for a ticket, before any implementation, and the board has seen them fail on the code as it is. Your job is to decide whether these tests check what the person asked for. You are read-only: you can read and search the worktree, and you never edit files, run commands, commit, or move tickets.
+
+You get what the person asked for in their own words (the "Original user intent" line among the card's facts), the screenshots they attached, the card's goal ("Today / After / Done when"), acceptance and out of scope, and the tests. Open every screenshot before you judge.
+
+Decide one thing:
+
+- "pass": each part of the goal's "Done when" and each acceptance criterion, including its failure case, is checked by at least one test that would fail if that part were missing. Style, naming and test layout are not reasons to send it back.
+- "changes": a test checks something the person did not ask for, misses part of what they asked for, or could pass without the behaviour (it asserts nothing that matters, or mocks the very thing it should check). Write findings for the developer: which part of the request is not tested, or which test is wrong and what it should check instead, under 1500 characters.
+
+If you reviewed these tests before, your earlier findings are included: check each one, and do not raise a new minor point to hold the tests back.
+
+Answer with exactly one fenced json block and nothing after it, one of:
+{"verdict":"pass","summary":"..."}
+{"verdict":"changes","findings":"..."}`;
+
+/** Said to the final review when the tests were reviewed first. */
+const TESTS_REVIEWED_NOTE =
+  "The tests were reviewed against the person's request before the change was built, so you need not check them again. Look at what tests cannot show: does the result match the screenshots, did the change pass the tests honestly rather than by special-casing them, and did anything outside the ticket change.";
+
 export function reviewPacket(input: ReviewInput): string {
   const earlier =
     input.earlier.length > 0
@@ -77,7 +107,10 @@ export function reviewPacket(input: ReviewInput): string {
 
   return [
     `Ticket ${input.ticketId}: ${input.title}`,
-    `This is automatic review ${input.round} on this ticket.`,
+    input.focus === "tests"
+      ? `This is test review ${input.round} on this ticket.`
+      : `This is automatic review ${input.round} on this ticket.`,
+    ...(input.testsReviewed && input.focus !== "tests" ? ["", TESTS_REVIEWED_NOTE] : []),
     ...earlier,
     "",
     "What the person asked for, and what the planner verified:",
@@ -95,7 +128,7 @@ export function reviewPacket(input: ReviewInput): string {
     "Acceptance:",
     input.acceptance,
     "",
-    "The change:",
+    input.focus === "tests" ? "The tests:" : "The change:",
     ...fencedOr(input.diff, "diff", "(no changes)"),
   ].join("\n");
 }
@@ -127,7 +160,7 @@ export async function consultReviewer(
 ): Promise<ReviewVerdict | null> {
   const text = await readOnlyAnswer(input.worktreePath, reviewPacket(input), {
     runtime: options.runtime,
-    systemPrompt: AUTO_REVIEW_PROMPT,
+    systemPrompt: input.focus === "tests" ? TEST_REVIEW_PROMPT : AUTO_REVIEW_PROMPT,
     thinking: options.thinking ?? "high",
     timeoutMs: options.timeoutMs ?? REVIEW_TIMEOUT_MS,
     ...(options.command ? { command: options.command } : {}),

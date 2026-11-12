@@ -259,6 +259,11 @@ export interface AppOptions {
   autoReviewEnabled?: boolean;
   /** Passing checks must also fail on the code before the change. Off in tests unless set. */
   redCheckEnabled?: boolean;
+  /**
+   * A verified ticket's developer writes only the tests first; they must fail
+   * and pass a test review before it implements. Off in tests unless set.
+   */
+  testsFirstEnabled?: boolean;
   /** Injected in tests so no scout subprocess is spawned for an intake's research. */
   research?: ResearchRunner;
   /** Run the intake's research scouts with the planner's harness when no `research` is injected. */
@@ -499,6 +504,7 @@ export function createApp({
   autoReview,
   autoReviewEnabled,
   redCheckEnabled,
+  testsFirstEnabled,
   research,
   researchEnabled,
   maxRunning,
@@ -806,6 +812,7 @@ export function createApp({
     rootFor,
     reviewConsultant,
     redCheckEnabled ?? false,
+    testsFirstEnabled ?? false,
   );
 
   /**
