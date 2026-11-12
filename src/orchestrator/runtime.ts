@@ -1245,6 +1245,8 @@ const asText = (value: unknown): string => (typeof value === "string" ? value.tr
  */
 export const MAX_QUESTIONS = 3;
 const MAX_OPTIONS = 4;
+/** The setup route's own limit on a model id; a longer one is not a model. */
+const MAX_MODEL_CHARS = 200;
 
 interface QuestionCandidate {
   id: string;
@@ -1373,6 +1375,7 @@ export function cardVerify(
 export function normaliseCard(card: Partial<DraftCard>): DraftCard {
   const thinking = parseThinkingLevel(typeof card.thinking === "string" ? card.thinking : null);
   const board = typeof card.board === "string" ? card.board.trim() : "";
+  const model = typeof card.model === "string" ? card.model.trim().slice(0, MAX_MODEL_CHARS) : "";
   return {
     // Empty here is normal: the server hands out ids, the model only echoes them.
     id: String(card.id ?? "").trim(),
@@ -1390,6 +1393,7 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
     assumed: asStrings(card.assumed),
     decided: asStrings(card.decided),
     ...(thinking ? { thinking } : {}),
+    ...(model ? { model } : {}),
     // Kept as written; the server drops a card whose board the person did not include.
     ...(board ? { board } : {}),
   };

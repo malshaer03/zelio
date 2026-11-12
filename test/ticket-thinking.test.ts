@@ -43,3 +43,15 @@ describe("the effort stored on a ticket", () => {
     expect(made.thinking).toBe("medium");
   });
 });
+
+describe("the model stored on a ticket", () => {
+  it("keeps the model the card named, and null when it named none", () => {
+    const db = new ZelioDb(":memory:");
+    const chosen = db.createTicket({ title: "Pick a model", model: " codex-big " });
+    const unset = db.createTicket({ title: "Use the profile's", model: "" });
+
+    expect(db.getTicket(chosen.id)?.model).toBe("codex-big");
+    expect(db.getTicket(unset.id)?.model).toBeNull();
+    db.close();
+  });
+});

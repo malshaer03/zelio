@@ -23,6 +23,8 @@ export function ThinkingSlider({
   defaultValue = "high",
   onChange,
   disabled = false,
+  subject = "Planner",
+  direction = "up",
   className,
 }: {
   value: ThinkingLevel;
@@ -30,6 +32,13 @@ export function ThinkingSlider({
   defaultValue?: ThinkingLevel;
   onChange: (level: ThinkingLevel) => void;
   disabled?: boolean;
+  /**
+   * Whose effort this is. The footer chip is the planner's; a card's chip is
+   * the run's, which is the one place this control does reach the developer.
+   */
+  subject?: string;
+  /** A footer chip opens upward; a chip inside a scrolling sheet opens down. */
+  direction?: "up" | "down";
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -67,7 +76,7 @@ export function ThinkingSlider({
         onClick={() => setOpen((current) => !current)}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Planner effort: ${label(value)}`}
+        aria-label={`${subject} effort: ${label(value)}`}
         data-thinking={value}
         className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] font-medium text-ink-soft hover:bg-picked disabled:opacity-30"
       >
@@ -79,10 +88,13 @@ export function ThinkingSlider({
       {open && (
         <div
           role="menu"
-          aria-label="Planner effort"
-          // Opens upward from the chip it belongs to, and scrolls instead of
-          // growing past the dialog's top edge.
-          className="absolute bottom-full left-0 z-30 mb-1.5 max-h-60 w-40 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-[0_12px_30px_-16px_rgb(0_0_0_/_0.35)]"
+          aria-label={`${subject} effort`}
+          // Opens away from the edge it would be clipped by, and scrolls instead
+          // of growing past the dialog.
+          className={cn(
+            "absolute left-0 z-30 max-h-60 w-40 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-[0_12px_30px_-16px_rgb(0_0_0_/_0.35)]",
+            direction === "up" ? "bottom-full mb-1.5" : "top-full mt-1.5",
+          )}
         >
           {THINKING_LEVELS.map((level) => {
             const picked = level === value;

@@ -36,7 +36,7 @@ import { MobileNav } from "./components/mobile-nav";
 import { MobileHome, MobileMore } from "./components/mobile-pages";
 import { NotificationBell } from "./components/notification-bell";
 import { MobileTickets } from "./components/mobile-tickets";
-import { NewTaskDialog, type TaskTurn } from "./components/new-task";
+import { NewTaskDialog, type RunDefaults, type TaskTurn } from "./components/new-task";
 import { OfflineBanner } from "./components/offline-banner";
 import { PairGate } from "./components/pair-gate";
 import { PairPhoneDialog } from "./components/pair-phone";
@@ -468,8 +468,10 @@ export function App() {
     text: string,
     attachments: string[],
     thinking: ThinkingLevel,
+    model: string,
   ): Promise<TaskTurn> => {
-    const conversation = await api.newTask(text, attachments, thinking);
+    await rememberPlannerModel(model);
+    const conversation = await api.newTask(text, attachments, thinking, model);
     return { id: conversation.id, plan: conversation.plan };
   };
 
@@ -479,9 +481,25 @@ export function App() {
     answers: PlanAnswer[],
     attachments: string[],
     thinking: ThinkingLevel,
+    model: string,
   ): Promise<TaskTurn> => {
-    const conversation = await api.send(text, answers, session, attachments, thinking);
+    await rememberPlannerModel(model);
+    const conversation = await api.send(text, answers, session, attachments, thinking, model);
     return { id: conversation.id, plan: conversation.plan };
+  };
+
+  /**
+   * A planner model picked in the dialog is the next capture's starting point
+   * too. It is saved before the turn, so "Default" — which sends no model —
+   * means the harness default rather than whatever was saved last. A failed
+   * save costs the memory, not the turn.
+   */
+  const rememberPlannerModel = async (model: string) => {
+    if (!setup || model === savedPlannerModel) return;
+    await api
+      .savePlannerModel(model)
+      .then(setSetup)
+      .catch(() => undefined);
   };
 
   /**
@@ -616,6 +634,37 @@ export function App() {
   const selectedTicket =
     [...tickets, ...archived].find((ticket) => ticket.id === selectedTicketId) ?? null;
   const developerProfile = profiles.find((profile) => profile.name === "developer") ?? null;
+
+  /*
+   * The two harnesses the dialog names models for: the planner runs on the
+   * board's harness, a card's run on the developer profile's. A saved model
+   * belongs to the harness it was saved under, the same rule the server uses.
+   */
+  const boardHarness = setup?.effectiveHarness ?? setup?.harness ?? "pi";
+  const savedPlannerModel = setup && setup.harness === boardHarness ? setup.plannerModel : "";
+  const runHarness = developerProfile?.harness.trim() || boardHarness;
+  const [modelLists, setModelLists] = useState<Record<string, string[]>>({});
+  // Asked once per harness per page load: `--list-models` spawns a process, and
+  // the list does not change while the dialog is open and closed again.
+  const listed = useRef(new Set<string>());
+  useEffect(() => {
+    if (!newTaskOpen) return;
+    for (const harness of new Set([boardHarness, runHarness])) {
+      if (listed.current.has(harness)) continue;
+      listed.current.add(harness);
+      void api
+        .agentModels(harness)
+        .then((list) => setModelLists((current) => ({ ...current, [harness]: list.models })))
+        .catch(() => undefined);
+    }
+  }, [api, newTaskOpen, boardHarness, runHarness]);
+  const runDefaults: RunDefaults = {
+    model:
+      developerProfile?.model.trim() ||
+      (runHarness === boardHarness ? (setup?.effectiveDeveloperModel ?? "") : ""),
+    thinking: developerProfile?.thinking ?? "low",
+    models: modelLists[runHarness] ?? [],
+  };
 
   /**
    * A move this tab asked for is not news to the person who asked. The event
@@ -1044,6 +1093,9 @@ export function App() {
               homeRepoName={homeName}
               workflow={stageWorkflow("in_progress")}
               defaultThinking={settings?.plannerThinking ?? "high"}
+              plannerModel={savedPlannerModel}
+              plannerModels={modelLists[boardHarness] ?? []}
+              run={runDefaults}
               onStart={startTask}
               onAnswer={answerTask}
               onConfirm={confirmTask}

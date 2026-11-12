@@ -31,6 +31,11 @@ export interface DraftCard {
    * Absent means the developer profile's own level.
    */
   thinking?: ThinkingLevel;
+  /**
+   * The model the developer run should use for this card, as the developer
+   * harness names it. Absent means the developer profile's own model.
+   */
+  model?: string;
   /** "field: what I assumed" — the things this card makes the person decide. */
   assumed: string[];
   /** "field: what the person chose" — answers, not guesses. Never mixed with `assumed`. */

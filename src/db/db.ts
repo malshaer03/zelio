@@ -102,6 +102,11 @@ export interface Ticket extends SpecFields {
    * does not.
    */
   thinking?: ThinkingLevel | null;
+  /**
+   * The model this ticket's developer run uses, as the developer harness names
+   * it, or null for the profile's own. Chosen on the card, like `thinking`.
+   */
+  model?: string | null;
   blocker_kind: "decision" | "needs_human" | null;
   blocker_reason: string | null;
   blocker_unblock: string | null;
@@ -608,6 +613,7 @@ function toTicket(row: Row): Ticket {
     state: String(row.state) as State,
     profile: row.profile === null ? null : String(row.profile),
     thinking: parseThinkingLevel(row.thinking === null ? null : String(row.thinking)) ?? null,
+    model: typeof row.model === "string" && row.model.trim() ? row.model : null,
     blocker_kind: (row.blocker_kind ?? null) as Ticket["blocker_kind"],
     blocker_reason: row.blocker_reason === null ? null : String(row.blocker_reason),
     blocker_unblock: row.blocker_unblock === null ? null : String(row.blocker_unblock),
@@ -791,6 +797,7 @@ export interface NewTicket {
   state?: State;
   profile?: string | null;
   thinking?: ThinkingLevel | null;
+  model?: string | null;
   /** A quick ticket may be parked in Todo until its spec is complete. */
   quick?: boolean;
   /** An added repository's name, or null/absent for the home repo. */
@@ -837,6 +844,7 @@ export class ZelioDb {
     this.ensureColumn("tickets", "context", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("tickets", "quick", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("tickets", "thinking", "TEXT");
+    this.ensureColumn("tickets", "model", "TEXT");
     this.ensureColumn("tickets", "prepare_error", "TEXT");
     this.ensureColumn("tickets", "pr_url", "TEXT");
     this.ensureColumn("tickets", "branch", "TEXT");
@@ -1080,6 +1088,7 @@ export class ZelioDb {
     const now = new Date().toISOString();
     const state = input.state ?? "proposed";
     const thinking = parseThinkingLevel(input.thinking ?? null) ?? null;
+    const model = input.model?.trim() || null;
     const ticket: Ticket = {
       id: `T-${randomUUID().slice(0, 8)}`,
       title: input.title,
@@ -1093,6 +1102,7 @@ export class ZelioDb {
       state,
       profile: input.profile ?? null,
       thinking,
+      model,
       blocker_kind: null,
       blocker_reason: null,
       blocker_unblock: null,
@@ -1110,9 +1120,9 @@ export class ZelioDb {
     this.db
       .prepare(
         `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, context, attachments,
-           verify, state, profile, thinking, blocker_kind, blocker_reason, blocker_unblock, quick,
+           verify, state, profile, thinking, model, blocker_kind, blocker_reason, blocker_unblock, quick,
            prepare_error, repo, created_at, updated_at, confirmed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         ticket.id,
@@ -1127,6 +1137,7 @@ export class ZelioDb {
         ticket.state,
         ticket.profile,
         thinking,
+        model,
         null,
         null,
         null,

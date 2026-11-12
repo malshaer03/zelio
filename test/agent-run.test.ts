@@ -2048,6 +2048,30 @@ describe("per-profile harnesses", () => {
     expect(calls[0]?.options?.thinking).toBe("high");
   });
 
+  it("runs on the model the card chose, over the profile's own", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    db.updateProfile("developer", { model: "profile-model" });
+    const token = generateToken();
+    const { calls, runtime } = capturingRuntime();
+    const ticket = db.createTicket({
+      title: "Reconnect the socket after a drop",
+      goal: "The board comes back without a reload",
+      out_of_scope: "Offline writes",
+      acceptance: "Killing the socket reconnects within a second",
+      likely_files: ["src/web/lib/api.ts"],
+      model: "card-model",
+    });
+    db.confirmTicket(ticket.id);
+    db.transition(ticket.id, "queued", { profile: "developer" });
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+    await waitFor(() => calls.length > 0, "the run to spawn");
+
+    expect(calls[0]?.options?.model).toBe("card-model");
+  });
+
   it("spawns each profile's own harness command", async () => {
     const repoRoot = repo();
     const marker = join(tempDir(), "harnesses.log");

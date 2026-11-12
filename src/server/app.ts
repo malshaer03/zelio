@@ -2162,6 +2162,7 @@ export function createApp({
       repo: named,
       quick: body.quick === true,
       thinking: asThinking(body.thinking) ?? null,
+      model: typeof body.model === "string" ? body.model.trim().slice(0, 200) || null : null,
     });
     return c.json({ ticket }, 201);
   });

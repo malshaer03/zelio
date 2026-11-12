@@ -596,7 +596,15 @@ export class RunManager {
     const profile = this.db.getProfile(resolvedJob.profile) ?? profileFor(resolvedJob.profile);
     const defaults = this.defaults();
     const command = resolvedJob.command?.trim() || profile.harness.trim() || defaults.harness;
-    const model = profile.model.trim() || (command === defaults.harness ? defaults.model : "");
+    // A card's model is named by the developer harness, so it applies only to a
+    // developer run on that harness; a retry on another one keeps its own model.
+    const developerHarness = profile.harness.trim() || defaults.harness;
+    const cardModel =
+      resolvedJob.profile === "developer" && command === developerHarness
+        ? (ticket.model?.trim() ?? "")
+        : "";
+    const model =
+      cardModel || profile.model.trim() || (command === defaults.harness ? defaults.model : "");
     // A pi run can seed its own session id before the process starts. Codex
     // returns a thread id instead, so its row stays open until that arrives.
     const seedId = !this.runtime.sessionIdFromHarness?.(command);

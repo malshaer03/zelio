@@ -34,6 +34,7 @@ import {
 import { isCoarsePointer } from "../lib/pointer";
 import { cn } from "../lib/utils";
 import type { Dictation } from "../lib/voice";
+import { ModelPicker } from "./model-picker";
 import { SpecDocument } from "./spec-document";
 import { ThinkingSlider } from "./thinking-slider";
 import { ActionList, TurnLine } from "./turn-line";
@@ -92,6 +93,9 @@ export function NewTaskDialog({
   homeRepoName,
   workflow,
   defaultThinking = "high",
+  plannerModel = "",
+  plannerModels = [],
+  run,
   onStart,
   onAnswer,
   onConfirm,
@@ -114,14 +118,29 @@ export function NewTaskDialog({
   workflow?: StageWorkflow;
   /** The board's saved planner thinking, used as this capture's starting point. */
   defaultThinking?: ThinkingLevel;
+  /** The saved planner model, used as this capture's starting point; empty is the harness default. */
+  plannerModel?: string;
+  /** What the planner's harness listed. */
+  plannerModels?: readonly string[];
+  /**
+   * What a card's developer run would use unless the card says otherwise, and
+   * the models its harness listed. Absent hides the per-card run controls.
+   */
+  run?: RunDefaults;
   /** One description in; the planner's first turn back, in its own session. */
-  onStart: (text: string, attachments: string[], thinking: ThinkingLevel) => Promise<TaskTurn>;
+  onStart: (
+    text: string,
+    attachments: string[],
+    thinking: ThinkingLevel,
+    model: string,
+  ) => Promise<TaskTurn>;
   onAnswer: (
     session: string,
     text: string,
     answers: PlanAnswer[],
     attachments: string[],
     thinking: ThinkingLevel,
+    model: string,
   ) => Promise<TaskTurn>;
   onConfirm: (
     session: string,
@@ -149,6 +168,9 @@ export function NewTaskDialog({
   // Capture-scoped, not a board default: the person can spend more or less on
   // this one description without changing what the next wizard starts with.
   const [thinking, setThinking] = useState<ThinkingLevel>(defaultThinking);
+  // The planner's model for this capture. Starting it from the saved one means
+  // the chip shows what will actually run, not a blank that also means "saved".
+  const [model, setModel] = useState(plannerModel);
   /**
    * The conversation these turns belong to. It is not the panel's chat: the
    * questions this wizard asks never show up in the orchestrator transcript,
@@ -284,7 +306,7 @@ export function NewTaskDialog({
     setWorking(true);
     setLocal(null);
     try {
-      advance(await onStart(said, await uploadShots(), thinking), 0);
+      advance(await onStart(said, await uploadShots(), thinking, model), 0);
     } catch (cause) {
       setLocal(message(cause, "the planner could not start"));
     } finally {
@@ -303,7 +325,7 @@ export function NewTaskDialog({
     setLocal(null);
     try {
       advance(
-        await onAnswer(session, payload.text, payload.answers, uploaded.current, thinking),
+        await onAnswer(session, payload.text, payload.answers, uploaded.current, thinking, model),
         round + 1,
       );
     } catch (cause) {
@@ -601,6 +623,7 @@ export function NewTaskDialog({
                   index={index}
                   total={cards.length}
                   homeRepoName={homeRepoName}
+                  run={run}
                   onChange={(patch) =>
                     setCards((current) =>
                       current.map((item, i) => (i === index ? { ...item, ...patch } : item)),
@@ -650,12 +673,20 @@ export function NewTaskDialog({
             </span>
           ) : null}
           {(stage === "describe" || stage === "questions") && (
-            <ThinkingSlider
-              value={thinking}
-              defaultValue={defaultThinking}
-              onChange={setThinking}
-              disabled={stuck}
-            />
+            <>
+              <ModelPicker
+                value={model}
+                models={plannerModels}
+                onChange={setModel}
+                disabled={stuck}
+              />
+              <ThinkingSlider
+                value={thinking}
+                defaultValue={defaultThinking}
+                onChange={setThinking}
+                disabled={stuck}
+              />
+            </>
           )}
           {stage === "describe" && (
             <>
@@ -915,6 +946,7 @@ export function CardSheet({
   index,
   total,
   homeRepoName,
+  run,
   onChange,
 }: {
   card: DraftCard;
@@ -922,6 +954,8 @@ export function CardSheet({
   total: number;
   /** Named on a card with no added repo; "this repo" when the name is not known. */
   homeRepoName?: string;
+  /** The developer run's defaults; absent hides the card's model and effort. */
+  run?: RunDefaults;
   onChange: (patch: Partial<DraftCard>) => void;
 }) {
   const gaps = checkSpecGaps(card);
@@ -982,6 +1016,45 @@ export function CardSheet({
           Needs {gaps.join(", ")} before it can run.
         </p>
       )}
+
+      {run && (
+        // The run's model and effort are part of what the person agrees to: a
+        // card the planner judged hard says so here, and either can be changed
+        // before anything starts. Unset is the developer profile's own.
+        <div
+          data-testid="card-run"
+          className="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-2"
+        >
+          <span className="text-[11px] font-medium uppercase tracking-wide text-ink-faint">
+            Run with
+          </span>
+          <ModelPicker
+            subject="Run"
+            value={card.model ?? ""}
+            models={run.models}
+            defaultLabel={run.model || undefined}
+            direction="down"
+            onChange={(model) => onChange({ model: model || undefined })}
+          />
+          <ThinkingSlider
+            subject="Run"
+            value={card.thinking ?? run.thinking}
+            defaultValue={run.thinking}
+            direction="down"
+            onChange={(level) => onChange({ thinking: level })}
+          />
+        </div>
+      )}
     </div>
   );
+}
+
+/** What a card's developer run uses when the card does not choose. */
+export interface RunDefaults {
+  /** The developer profile's model; empty is the harness default. */
+  model: string;
+  /** The developer profile's thinking level. */
+  thinking: ThinkingLevel;
+  /** What the developer harness listed. */
+  models: readonly string[];
 }
