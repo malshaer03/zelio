@@ -954,6 +954,7 @@ export function App() {
             indexing={Boolean(repo?.indexing)}
             workflow={stageWorkflow("in_progress")}
             defaultThinking={settings?.plannerThinking ?? "high"}
+            plannerModel={setup?.effectivePlannerModel ?? setup?.plannerModel ?? ""}
             onStart={startTask}
             onAnswer={answerTask}
             onConfirm={confirmTask}

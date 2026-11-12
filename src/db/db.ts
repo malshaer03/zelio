@@ -102,6 +102,8 @@ export interface Ticket extends SpecFields {
    * does not.
    */
   thinking?: ThinkingLevel | null;
+  developer_model?: string | null;
+  developer_model_warning?: string | null;
   blocker_kind: "decision" | "needs_human" | null;
   blocker_reason: string | null;
   blocker_unblock: string | null;
@@ -564,6 +566,10 @@ function toTicket(row: Row): Ticket {
     state: String(row.state) as State,
     profile: row.profile === null ? null : String(row.profile),
     thinking: parseThinkingLevel(row.thinking === null ? null : String(row.thinking)) ?? null,
+    developer_model:
+      row.developer_model === null || row.developer_model === undefined
+        ? null
+        : String(row.developer_model),
     blocker_kind: (row.blocker_kind ?? null) as Ticket["blocker_kind"],
     blocker_reason: row.blocker_reason === null ? null : String(row.blocker_reason),
     blocker_unblock: row.blocker_unblock === null ? null : String(row.blocker_unblock),
@@ -746,6 +752,7 @@ export interface NewTicket {
   state?: State;
   profile?: string | null;
   thinking?: ThinkingLevel | null;
+  developer_model?: string | null;
   /** A quick ticket may be parked in Todo until its spec is complete. */
   quick?: boolean;
 }
@@ -790,6 +797,7 @@ export class ZelioDb {
     this.ensureColumn("tickets", "context", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("tickets", "quick", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("tickets", "thinking", "TEXT");
+    this.ensureColumn("tickets", "developer_model", "TEXT");
     this.ensureColumn("tickets", "prepare_error", "TEXT");
     this.ensureColumn("tickets", "pr_url", "TEXT");
     this.ensureColumn("tickets", "branch", "TEXT");
@@ -1044,6 +1052,7 @@ export class ZelioDb {
       state,
       profile: input.profile ?? null,
       thinking,
+      developer_model: input.developer_model ?? null,
       blocker_kind: null,
       blocker_reason: null,
       blocker_unblock: null,
@@ -1056,35 +1065,37 @@ export class ZelioDb {
       confirmed_at: state === "todo" ? now : null,
     };
 
+    const values = [
+      ticket.id,
+      ticket.title,
+      ticket.goal,
+      ticket.out_of_scope,
+      ticket.acceptance,
+      JSON.stringify(ticket.likely_files),
+      JSON.stringify(ticket.context),
+      JSON.stringify(ticket.attachments),
+      JSON.stringify(ticket.verify),
+      ticket.state,
+      ticket.profile,
+      thinking,
+      ticket.developer_model ?? null,
+      null,
+      null,
+      null,
+      ticket.quick ? 1 : 0,
+      null,
+      ticket.created_at,
+      ticket.updated_at,
+      ticket.confirmed_at,
+    ];
     this.db
       .prepare(
         `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, context, attachments,
-           verify, state, profile, thinking, blocker_kind, blocker_reason, blocker_unblock, quick,
+           verify, state, profile, thinking, developer_model, blocker_kind, blocker_reason, blocker_unblock, quick,
            prepare_error, created_at, updated_at, confirmed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(
-        ticket.id,
-        ticket.title,
-        ticket.goal,
-        ticket.out_of_scope,
-        ticket.acceptance,
-        JSON.stringify(ticket.likely_files),
-        JSON.stringify(ticket.context),
-        JSON.stringify(ticket.attachments),
-        JSON.stringify(ticket.verify),
-        ticket.state,
-        ticket.profile,
-        thinking,
-        null,
-        null,
-        null,
-        ticket.quick ? 1 : 0,
-        null,
-        ticket.created_at,
-        ticket.updated_at,
-        ticket.confirmed_at,
-      );
+      .run(...values);
 
     this.emit({ type: "ticket_created", ticket });
     return ticket;
@@ -2019,9 +2030,13 @@ export class ZelioDb {
   getBoardSettings(): BoardSettings {
     const maxAgents = this.metaValue("max_agents");
     const plannerThinking = this.metaValue("planner_thinking");
+    const developerModelMode = this.metaValue("developer_model_mode");
+    const developerModel = this.metaValue("developer_model") ?? "";
     return {
       maxAgents: asMaxAgents(maxAgents) ?? DEFAULT_MAX_AGENTS,
       plannerThinking: asPlannerThinking(plannerThinking) ?? DEFAULT_PLANNER_THINKING,
+      developerModelMode: developerModelMode === "fixed" ? "fixed" : "auto",
+      developerModel,
     };
   }
 
@@ -2031,6 +2046,12 @@ export class ZelioDb {
     }
     if (patch.plannerThinking !== undefined) {
       this.writeMeta("planner_thinking", patch.plannerThinking);
+    }
+    if (patch.developerModelMode !== undefined) {
+      this.writeMeta("developer_model_mode", patch.developerModelMode);
+    }
+    if (patch.developerModel !== undefined) {
+      this.writeMeta("developer_model", patch.developerModel);
     }
     return this.getBoardSettings();
   }

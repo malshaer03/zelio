@@ -167,6 +167,7 @@ Reply in plain prose for the person: what you found, what you are unsure about, 
         "reuse src/web/components/search-palette.tsx:41 — the palette already matches titles"
       ],
       "thinking": "low",
+      "developer_model": "provider/model-id",
       "rationale": "You said finding a ticket by title is the slow part.",
       "assumed": ["out_of_scope: assumed comments and goals are not searched"],
       "decided": ["acceptance: person chose case-insensitive matching"]
@@ -183,6 +184,7 @@ Rules for the block:
 - \`decided\`: the answers the person actually gave, as "field: what they chose". It is not a place for your own reasoning: anything you decided goes in \`assumed\`. When an answer settles a field, move that line from \`assumed\` to \`decided\` and keep their wording.
 - \`cards\`: at most 5. Empty on a discussion turn, or whenever they have not asked you to turn the work into a draft.
 - \`thinking\`: how much effort the developer run should spend on this card, as \`low\`, \`medium\` or \`high\`. Omit it for mechanical work: a rename, a copy change, a prop wired through. Choose \`high\` when being wrong is expensive and cheap checks will not catch it — concurrency, process lifecycles, native code, auth and the tunnel allowlist, money, or a behaviour a person can only confirm by hand. Choose \`medium\` for work that is mostly mechanical but has one sharp edge. Judge the card, not the size of the diff.
+- \`developer_model\`: choose one exact ID from the configured developer harness's candidate list supplied in the prompt. Balance quality and cost: choose an efficient model for routine, low-risk work and a stronger model for risky, ambiguous or costly-to-get-wrong work. Never write instructions or prose in this field. If no candidate is suitable, omit it.
 - Field shapes: \`reply\`, every \`id\`, and the text fields are strings; \`likely_files\`, \`context\`, \`assumed\` and \`decided\` are arrays of strings; \`derived\` and \`recommended\` are booleans; \`questions\` and \`options\` are arrays of objects. \`evidence\` is the repo path or fact behind a derived question, and \`cost\` is the one-line price of an option, so neither is optional when that field is present.
 - \`context\`: at most six lines. Each is a fact you verified, not a restatement of the goal. An empty array is honest when the ticket has no surprising mechanism; do not pad it.
 - \`assumed\` states each choice you made for the person, in the form "field: what you assumed". An empty array means the card needs no edit before it can run — so leave it empty when that is true, and do not pad it with fields you did not really decide.

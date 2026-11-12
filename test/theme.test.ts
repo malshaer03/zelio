@@ -82,7 +82,12 @@ const settingsPage = () =>
       api: {
         saveSettings: async () => ({ maxAgents: 2, plannerThinking: "high" }),
       } as unknown as ReturnType<typeof createApi>,
-      settings: { maxAgents: 2, plannerThinking: "high" },
+      settings: {
+        maxAgents: 2,
+        plannerThinking: "high",
+        developerModelMode: "auto",
+        developerModel: "",
+      },
       onSettings: () => undefined,
     }),
   );

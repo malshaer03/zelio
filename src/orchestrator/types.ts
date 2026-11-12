@@ -31,6 +31,10 @@ export interface DraftCard {
    * Absent means the developer profile's own level.
    */
   thinking?: ThinkingLevel;
+  /** Harness-specific developer model selected by the planner. */
+  developer_model?: string;
+  /** Explains when the planner choice was absent or unusable. */
+  developer_model_warning?: string;
   /** "field: what I assumed" — the things this card makes the person decide. */
   assumed: string[];
   /** "field: what the person chose" — answers, not guesses. Never mixed with `assumed`. */
@@ -111,6 +115,8 @@ export interface Plan {
   reply: string;
   questions: PlanningQuestion[];
   cards: DraftCard[];
+  /** Active planner model, attached by the server for the New Task review. */
+  plannerModel?: string;
   /** Intake only: what to read before drafting. Absent or empty otherwise. */
   research?: ResearchQuestion[];
   /**

@@ -34,6 +34,7 @@ import { readRepoInstructions } from "../repo/instructions.js";
 import { buildDeveloperContextPack } from "./context.js";
 import type { HarnessDefaults } from "./harness-runtime.js";
 import { profileFor } from "./profiles.js";
+import { isModelId } from "./models.js";
 import { commentActionsFor, wasteSignalDetails, type RetroReviewer } from "./retro.js";
 import type {
   AgentAction,
@@ -590,7 +591,16 @@ export class RunManager {
     const profile = this.db.getProfile(resolvedJob.profile) ?? profileFor(resolvedJob.profile);
     const defaults = this.defaults();
     const command = resolvedJob.command?.trim() || profile.harness.trim() || defaults.harness;
-    const model = profile.model.trim() || (command === defaults.harness ? defaults.model : "");
+    const settings = this.db.getBoardSettings();
+    const selectedModel = ticket.developer_model?.trim() ?? "";
+    const validModel = isModelId(selectedModel) ? selectedModel : "";
+    const fixedModel = isModelId(settings.developerModel) ? settings.developerModel : "";
+    const model =
+      settings.developerModelMode === "fixed"
+        ? fixedModel || profile.model.trim() || (command === defaults.harness ? defaults.model : "")
+        : validModel ||
+          profile.model.trim() ||
+          (command === defaults.harness ? defaults.model : "");
     // A pi run can seed its own session id before the process starts. Codex
     // returns a thread id instead, so its row stays open until that arrives.
     const seedId = !this.runtime.sessionIdFromHarness?.(command);

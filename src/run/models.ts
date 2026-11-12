@@ -12,6 +12,15 @@ export interface ModelList {
   error: string | null;
 }
 
+/** A model ID is an identifier, never prompt text; slash segments are optional for Codex IDs. */
+export function isModelId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= 200 &&
+    /^[A-Za-z0-9][A-Za-z0-9._:-]*(?:\/[A-Za-z0-9][A-Za-z0-9._:-]*)*$/.test(value)
+  );
+}
+
 /**
  * Pi prints a provider/model table, not a list of bare IDs. Keep both columns
  * so models from the same provider remain distinct and --model selects the

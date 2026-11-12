@@ -20,6 +20,10 @@ export interface BoardSettings {
   maxAgents: number;
   /** The planner's thinking level for the next turn. */
   plannerThinking: ThinkingLevel;
+  /** Auto lets each ticket use its validated planner choice; fixed overrides it. */
+  developerModelMode: "auto" | "fixed";
+  /** Fixed developer model ID, within the configured developer harness. */
+  developerModel: string;
 }
 
 export function asMaxAgents(value: unknown): number | null {

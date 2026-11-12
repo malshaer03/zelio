@@ -91,6 +91,7 @@ export function NewTaskDialog({
   indexing,
   workflow,
   defaultThinking = "high",
+  plannerModel = "",
   onStart,
   onAnswer,
   onConfirm,
@@ -111,6 +112,8 @@ export function NewTaskDialog({
   workflow?: StageWorkflow;
   /** The board's saved planner thinking, used as this capture's starting point. */
   defaultThinking?: ThinkingLevel;
+  /** Model configured for the planner drafting this task. */
+  plannerModel?: string;
   /** One description in; the planner's first turn back, in its own session. */
   onStart: (text: string, attachments: string[], thinking: ThinkingLevel) => Promise<TaskTurn>;
   onAnswer: (
@@ -591,6 +594,9 @@ export function NewTaskDialog({
                 {plan?.reply?.trim() || "Here is what I would run."} Everything below is editable —
                 nothing starts until you confirm.
               </p>
+              <p className="text-[11px] text-ink-faint" data-testid="planner-model-review">
+                Planner · {plan?.plannerModel || plannerModel || "harness default"}
+              </p>
               {cards.map((card, index) => (
                 <CardSheet
                   key={card.id || index}
@@ -652,6 +658,11 @@ export function NewTaskDialog({
               onChange={setThinking}
               disabled={stuck}
             />
+          )}
+          {(stage === "describe" || stage === "questions") && (
+            <span className="text-[10.5px] text-ink-faint" data-testid="planner-model">
+              Planner · {plannerModel || "harness default"}
+            </span>
           )}
           {stage === "describe" && (
             <>
@@ -943,6 +954,14 @@ export function CardSheet({
         </p>
       )}
       <SpecDocument card={card} onChange={onChange} />
+      <p className="mt-2 text-[11px] text-ink-faint" data-testid="developer-model">
+        Developer · {card.developer_model || "configured fallback"}
+      </p>
+      {card.developer_model_warning && (
+        <p role="status" className="mt-1 text-[11px] text-warning-ink">
+          {card.developer_model_warning}
+        </p>
+      )}
 
       {card.assumed.length > 0 && (
         <ul className="mt-2 space-y-0.5 border-t border-line pt-1.5">

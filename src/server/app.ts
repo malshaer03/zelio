@@ -104,7 +104,7 @@ import {
 } from "../run/prompt.js";
 import { listCodexModels } from "../run/codex-client.js";
 import { listHarnessModels } from "../run/harnesses.js";
-import type { ModelList } from "../run/models.js";
+import { isModelId, type ModelList } from "../run/models.js";
 import { profileFor, type ProfilePatch } from "../run/profiles.js";
 import { asMaxAgents, asPlannerThinking, type BoardSettings } from "../run/settings.js";
 import {
@@ -1346,6 +1346,7 @@ export function createApp({
   const setupResponse = () => ({
     ...setupStore.read(),
     effectiveHarness: effectiveHarness(),
+    effectivePlannerModel: effectivePlannerModel(),
     effectiveDeveloperModel: effectiveDeveloperModel(),
   });
   app.get("/api/setup", (c) => c.json({ setup: setupResponse() }));
@@ -1376,8 +1377,21 @@ export function createApp({
 
   app.put("/api/settings", async (c) => {
     const body = await c.req
-      .json<{ maxAgents?: unknown; plannerThinking?: unknown }>()
-      .catch(() => ({}) as { maxAgents?: unknown; plannerThinking?: unknown });
+      .json<{
+        maxAgents?: unknown;
+        plannerThinking?: unknown;
+        developerModelMode?: unknown;
+        developerModel?: unknown;
+      }>()
+      .catch(
+        () =>
+          ({}) as {
+            maxAgents?: unknown;
+            plannerThinking?: unknown;
+            developerModelMode?: unknown;
+            developerModel?: unknown;
+          },
+      );
 
     const patch: Partial<BoardSettings> = {};
     if (body.maxAgents !== undefined) {
@@ -1389,6 +1403,21 @@ export function createApp({
       const chosen = asPlannerThinking(body.plannerThinking);
       if (!chosen) return c.json({ error: "unknown thinking level" }, 400);
       patch.plannerThinking = chosen;
+    }
+    if (body.developerModelMode !== undefined) {
+      if (body.developerModelMode !== "auto" && body.developerModelMode !== "fixed") {
+        return c.json({ error: "developerModelMode must be auto or fixed" }, 400);
+      }
+      patch.developerModelMode = body.developerModelMode;
+    }
+    if (body.developerModel !== undefined) {
+      if (
+        typeof body.developerModel !== "string" ||
+        (body.developerModel.trim() !== "" && !isModelId(body.developerModel.trim()))
+      ) {
+        return c.json({ error: "developerModel must be a model ID or empty" }, 400);
+      }
+      patch.developerModel = body.developerModel.trim();
     }
     if (Object.keys(patch).length === 0) return c.json({ error: "nothing to save" }, 400);
 
@@ -2078,6 +2107,24 @@ export function createApp({
       return c.json({ error: `that card belongs on the ${draft.board.trim()} board` }, 400);
     }
     const originalIntent = originalIntentOf(draft.conversationId);
+    let developerModel = isModelId(draft.developer_model?.trim())
+      ? draft.developer_model.trim()
+      : "";
+    let rejectedModel = false;
+    if (developerModel && db.getBoardSettings().developerModelMode === "auto") {
+      const discovered = await (
+        listModels ?? ((value) => listHarnessModels(value, { listCodex: listCodexModels }))
+      )(effectiveHarness());
+      if (!discovered.models.includes(developerModel)) {
+        developerModel = "";
+        rejectedModel = true;
+      }
+    }
+    const configuredFallback =
+      db.getBoardSettings().developerModel ||
+      db.getProfile("developer")?.model.trim() ||
+      effectiveDeveloperModel();
+    if (!developerModel && configuredFallback) developerModel = configuredFallback;
 
     const ticket = db.createTicket({
       title: body.title.trim(),
@@ -2094,6 +2141,9 @@ export function createApp({
           ? body.context.filter((line): line is string => typeof line === "string")
           : []),
         ...(originalIntent ? [`Original user intent: ${originalIntent}`] : []),
+        ...(rejectedModel
+          ? ["Planner developer model was unavailable; the configured fallback will be used."]
+          : []),
         ...(["decided", "assumed"] as const).flatMap((field) => {
           const values = draft[field];
           return Array.isArray(values)
@@ -2110,6 +2160,7 @@ export function createApp({
       ],
       quick: body.quick === true,
       thinking: asThinking(body.thinking) ?? null,
+      developer_model: developerModel || null,
     });
     return c.json({ ticket }, 201);
   });
@@ -2513,6 +2564,17 @@ export function createApp({
       );
       indexMs = Date.now() - indexStarted;
       const brief = index ? renderBrief(index) : "";
+      let developerModelCandidates: string[] = [];
+      if (kind === "task" && db.getBoardSettings().developerModelMode === "auto") {
+        try {
+          const discovered = await (
+            listModels ?? ((value) => listHarnessModels(value, { listCodex: listCodexModels }))
+          )(effectiveHarness());
+          developerModelCandidates = discovered.models;
+        } catch {
+          developerModelCandidates = [];
+        }
+      }
 
       // One planner run. Its stats are its own, so the row it writes is too.
       const planOnce = (passMode: PlanMode | undefined, findings?: ResearchFinding[]) => {
@@ -2522,9 +2584,13 @@ export function createApp({
         const level = options.thinking ?? plannerThinkingForTurn();
         const passThinking =
           passMode === "intake" ? capThinking(level, INTAKE_THINKING_CAP) : level;
+        const modelGuidance =
+          passMode === "new-task"
+            ? `\n\nDeveloper model candidates for the configured harness: ${developerModelCandidates.join(", ") || "none discovered"}. Choose an exact ID in each card's developer_model field. Balance quality and cost: routine work favors efficient models; risky or costly-to-get-wrong work favors the strongest suitable candidate. Omit the field if none is suitable.`
+            : "";
         return runPlan(
           conversation.messages,
-          brief,
+          brief + modelGuidance,
           draft,
           board,
           publish,
@@ -2551,7 +2617,31 @@ export function createApp({
         // has to line up with the draft a person may already be editing.
         const assigned = assignIds(drafted, draft);
         // Clamped again here on purpose: a fifth question costs the person attention.
-        const next = { ...assigned, questions: normaliseQuestions(assigned.questions) };
+        const settings = db.getBoardSettings();
+        const savedProfileModel = db.getProfile("developer")?.model.trim() ?? "";
+        const fallbackModel =
+          settings.developerModel || savedProfileModel || effectiveDeveloperModel();
+        const allowed = new Set(developerModelCandidates);
+        const cardsWithModels = assigned.cards.map((card) => {
+          if (settings.developerModelMode === "fixed") {
+            return { ...card, developer_model: fallbackModel, developer_model_warning: undefined };
+          }
+          const choice = card.developer_model?.trim() ?? "";
+          if (choice && allowed.has(choice)) return { ...card, developer_model_warning: undefined };
+          return {
+            ...card,
+            developer_model: fallbackModel || undefined,
+            developer_model_warning: choice
+              ? `Planner model unavailable; using configured fallback${fallbackModel ? ` (${fallbackModel})` : ""}.`
+              : `No developer model was selected; using configured fallback${fallbackModel ? ` (${fallbackModel})` : ""}.`,
+          };
+        });
+        const next = {
+          ...assigned,
+          cards: cardsWithModels,
+          plannerModel: effectivePlannerModel() || "",
+          questions: normaliseQuestions(assigned.questions),
+        };
         // A card for a board the person did not include would run where nobody
         // agreed to it. It is dropped, and the reply says so.
         const strays = next.cards.filter((card) => card.board && !included.includes(card.board));

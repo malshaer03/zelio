@@ -118,6 +118,12 @@ describe("what both planners share", () => {
     expect(question.evidence).toBe("src/db/db.ts:88 already has a digests table");
     expect(question.options[0]?.cost).toBe("+40 lines, db.ts, needs a backfill test");
     expect(question.options[0]?.recommended).toBe(true);
+    expect(OUTPUT_CONTRACT).toContain("developer_model");
+    expect(OUTPUT_CONTRACT).toContain("Balance quality and cost");
+    expect(TICKET_RULES).toContain("ZELIO_STATUS_URL");
+    expect(TICKET_RULES).toContain("Worktree boundary");
+    expect(TICKET_RULES).toContain("Human review");
+    expect(TICKET_RULES).toContain("board never infers status from output");
   });
 });
 

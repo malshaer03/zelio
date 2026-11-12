@@ -2011,6 +2011,51 @@ describe("per-profile harnesses", () => {
     expect(calls[0]?.options?.thinking).toBe("high");
   });
 
+  it("spawns the validated ticket model in Auto mode", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const { calls, runtime } = capturingRuntime();
+    const ticket = db.createTicket({
+      title: "Routine change",
+      goal: "The routine change is delivered.",
+      out_of_scope: "Other work.",
+      acceptance: "It works.",
+      likely_files: ["src/routine.ts"],
+      developer_model: "provider/efficient",
+    });
+    db.confirmTicket(ticket.id);
+    db.transition(ticket.id, "queued", { profile: "developer" });
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+    await waitFor(() => calls.length > 0, "the run to spawn");
+    expect(calls[0]?.options?.model).toBe("provider/efficient");
+  });
+
+  it("lets the fixed Settings model override a ticket choice", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    db.setBoardSettings({ developerModelMode: "fixed", developerModel: "provider/fixed" });
+    const token = generateToken();
+    const { calls, runtime } = capturingRuntime();
+    const ticket = db.createTicket({
+      title: "Risky change",
+      goal: "The risky change is safe.",
+      out_of_scope: "Other work.",
+      acceptance: "It is safe.",
+      likely_files: ["src/risky.ts"],
+      developer_model: "provider/planner-choice",
+    });
+    db.confirmTicket(ticket.id);
+    db.transition(ticket.id, "queued", { profile: "developer" });
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+    await waitFor(() => calls.length > 0, "the run to spawn");
+    expect(calls[0]?.options?.model).toBe("provider/fixed");
+  });
+
   it("spawns each profile's own harness command", async () => {
     const repoRoot = repo();
     const marker = join(tempDir(), "harnesses.log");

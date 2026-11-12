@@ -61,6 +61,7 @@ export interface SetupConfig {
   completedAt: string | null;
   /** Runtime-resolved defaults; present on server responses, never persisted. */
   effectiveHarness?: string;
+  effectivePlannerModel?: string;
   effectiveDeveloperModel?: string;
 }
 
@@ -323,6 +324,8 @@ export interface SpecCandidate {
   context?: string[];
   /** Optional: verify is never a gap, so a card without it is still complete. */
   verify?: { label: string; command: string }[];
+  developer_model?: string;
+  developer_model_warning?: string;
 }
 
 export function checkSpecGaps(ticket: SpecCandidate): string[] {

@@ -1,5 +1,6 @@
 import { absoluteAttachments, type AttachmentImage } from "../attachments.js";
 import { normaliseVerify } from "../db/db.js";
+import { isModelId } from "../run/models.js";
 import { actionDetail, finishAction, startAction } from "../run/actions.js";
 import { resolveThinkingLevel, parseThinkingLevel, type ThinkingLevel } from "../run/thinking.js";
 import type { AgentAction } from "../run/types.js";
@@ -1328,6 +1329,9 @@ export function normaliseQuestions(value: unknown): PlanningQuestion[] {
 
 export function normaliseCard(card: Partial<DraftCard>): DraftCard {
   const thinking = parseThinkingLevel(typeof card.thinking === "string" ? card.thinking : null);
+  const developerModel = isModelId(card.developer_model?.trim())
+    ? card.developer_model.trim()
+    : undefined;
   const board = typeof card.board === "string" ? card.board.trim() : "";
   return {
     // Empty here is normal: the server hands out ids, the model only echoes them.
@@ -1346,6 +1350,7 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
     assumed: asStrings(card.assumed),
     decided: asStrings(card.decided),
     ...(thinking ? { thinking } : {}),
+    ...(developerModel ? { developer_model: developerModel } : {}),
     // Kept as written; the server drops a card whose board the person did not include.
     ...(board ? { board } : {}),
   };

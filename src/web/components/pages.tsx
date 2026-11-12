@@ -1521,6 +1521,51 @@ export function SettingsPage({
           </label>
         </section>
 
+        <section
+          className="rounded-2xl border border-line bg-surface p-5"
+          data-settings-developer-model=""
+        >
+          <h2 className="text-[14px] font-semibold text-ink">Developer model</h2>
+          <p className="mt-1 text-[12.5px] text-ink-soft">
+            Auto lets the planner choose a model per ticket. Fixed uses the model ID below for every
+            new run.
+          </p>
+          <label className="mt-4 flex items-center justify-between gap-4">
+            <span className="text-[12.5px] text-ink-soft">Selection</span>
+            <select
+              value={settings?.developerModelMode ?? "auto"}
+              disabled={saving}
+              onChange={(event) =>
+                void save({
+                  developerModelMode: event.currentTarget
+                    .value as BoardSettings["developerModelMode"],
+                })
+              }
+              aria-label="Developer model selection"
+              className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12.5px] font-medium text-ink disabled:opacity-40"
+            >
+              <option value="auto">Auto</option>
+              <option value="fixed">Fixed</option>
+            </select>
+          </label>
+          <label className="mt-3 block text-[12.5px] text-ink-soft">
+            Fixed developer model ID
+            <input
+              key={settings?.developerModel ?? ""}
+              defaultValue={settings?.developerModel ?? ""}
+              maxLength={200}
+              onBlur={(event) => {
+                const value = event.currentTarget.value.trim();
+                if (value !== (settings?.developerModel ?? ""))
+                  void save({ developerModel: value });
+              }}
+              aria-label="Fixed developer model ID"
+              placeholder="provider/model-id"
+              className="mt-1.5 w-full rounded-lg border border-line bg-canvas px-2.5 py-2 text-[12.5px] text-ink"
+            />
+          </label>
+        </section>
+
         <section className="rounded-2xl border border-line bg-surface p-5">
           <h2 className="text-[14px] font-semibold text-ink">Agent runs</h2>
           <p className="mt-1 text-[12.5px] text-ink-soft">
