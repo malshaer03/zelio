@@ -24,6 +24,8 @@ rl.on("line", (line) => {
   const system = at >= 0 ? String(process.argv[at + 1] ?? "") : "";
   const doctrine = system.includes("new-task dialog") ? "NEW_TASK_PROMPT" : "ORCHESTRATOR_PROMPT";
   const door = prompt.includes("<new-task>") ? "new-task-block" : "no-block";
+  // Whether the turn was told which developer run its cards start.
+  const run = prompt.includes("<developer-run>") ? "|developer-run" : "";
 
   // Two tool calls, the second of them a failure: the count and the error count
   // must both come from the process, not from an assumption about it. The
@@ -39,7 +41,7 @@ rl.on("line", (line) => {
     type: "message_update",
     assistantMessageEvent: {
       type: "text_delta",
-      delta: JSON.stringify({ reply: `${doctrine}|${door}`, questions: [], cards: [] }),
+      delta: JSON.stringify({ reply: `${doctrine}|${door}${run}`, questions: [], cards: [] }),
     },
   });
   out({ type: "agent_settled" });

@@ -16,13 +16,14 @@ import { PiPlannerSession } from "./pi-session.js";
 import type { PlannerFactory, PlannerRequest, PlannerSession } from "./session.js";
 import type {
   ChatMessage,
+  DeveloperBrief,
   DraftCard,
   Handoff,
   LinkedBoardBrief,
   Plan,
+  PlanMode,
   PlanningOption,
   PlanningQuestion,
-  PlanMode,
   ResearchFinding,
   TurnStatus,
 } from "./types.js";
@@ -165,6 +166,12 @@ export interface RunOptions {
    * run is configured to skip.
    */
   workflow?: StageWorkflow | null;
+  /**
+   * The developer run the cards will start. The planner chooses each card's
+   * model from its list and its effort against its default; absent, a card
+   * names no model.
+   */
+  developer?: DeveloperBrief | null;
   /**
    * Called as the harness reports what the planner is doing. The panel prints
    * these lines, so they come from tool events and never from a phase name.
@@ -377,6 +384,7 @@ export function buildPrompt(
   research: ResearchFinding[] = [],
   clockMs = 0,
   linkedBoards: LinkedBoardBrief[] = [],
+  developer: DeveloperBrief | null = null,
 ): string {
   // Notes are records for the panel (a handoff divider), not things either
   // person said. They are stored in the transcript but not replayed as speech.
@@ -408,6 +416,8 @@ export function buildPrompt(
   if (linked) parts.push(linked);
   const workflowBrief = workflow ? renderWorkflowBrief(workflow) : "";
   if (workflowBrief) parts.push(workflowBrief);
+  const run = renderDeveloperRun(mode, developer);
+  if (run) parts.push(run);
   const shots = renderScreenshots(attachments);
   if (shots) parts.push(shots);
   if (brief.trim()) {
@@ -464,6 +474,52 @@ ${sections.join("\n\n")}
  * scout reads them before the draft. The draft gets the same repos with their
  * paths and writes the part that lives in one of them as its own card.
  */
+/** A Pi board can list hundreds of models; the planner needs the choice, not the catalogue. */
+export const MAX_BRIEFED_MODELS = 40;
+
+/**
+ * The developer run a card starts, so the planner can size it. The intake is a
+ * short decision and drafts at most a small card, so it is told nothing and its
+ * cards run on the profile's defaults.
+ */
+export function renderDeveloperRun(
+  mode: PlanMode | undefined,
+  developer: DeveloperBrief | null,
+): string {
+  if (!developer || mode === "intake") return "";
+  const shown = developer.models.slice(0, MAX_BRIEFED_MODELS);
+  const more = developer.models.length - shown.length;
+  const models =
+    shown.length > 0
+      ? `Models this harness can run:\n${shown.map((model) => `- ${model}`).join("\n")}${
+          more > 0 ? `\n(${more} more not listed)` : ""
+        }`
+      : "This harness listed no models, so do not set `model` on any card.";
+  return `<developer-run>
+Each card you write is run by a developer agent on the \`${developer.harness}\` harness.
+Default model: ${developer.model || "the harness default"}. Default thinking: ${developer.thinking}.
+${models}
+</developer-run>`;
+}
+
+/**
+ * A card's model is a harness id the board will pass to `--model`. One the
+ * harness did not list is the planner's invention, and a run on it fails at
+ * spawn, so it is dropped and the card runs on the profile's model instead.
+ */
+export function keepListedModels(plan: Plan, developer: DeveloperBrief | null | undefined): Plan {
+  const listed = new Set(developer?.models ?? []);
+  if (plan.cards.every((card) => !card.model || listed.has(card.model))) return plan;
+  return {
+    ...plan,
+    cards: plan.cards.map((card) => {
+      if (!card.model || listed.has(card.model)) return card;
+      const { model: _dropped, ...rest } = card;
+      return rest;
+    }),
+  };
+}
+
 export function renderLinkedBoards(mode: PlanMode | undefined, boards: LinkedBoardBrief[]): string {
   if (boards.length === 0) return "";
   if (mode === "intake") {
@@ -701,6 +757,7 @@ export function renderDraft(plan: Plan): string {
         `  verify: ${(card.verify ?? []).map((check) => `${check.label} → ${check.command}`).join("; ") || "none yet"}`,
         `  context: ${(card.context ?? []).map(oneLine).join("; ") || "none"}`,
         `  thinking: ${card.thinking ?? "default"}`,
+        `  model: ${card.model ?? "default"}`,
         `  assumed: ${card.assumed.map(oneLine).join("; ") || "none"}`,
         `  decided: ${card.decided.map(oneLine).join("; ") || "none"}`,
       ].join("\n"),
@@ -1063,6 +1120,7 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
       research,
       timeoutMs,
       options.linkedBoards ?? [],
+      options.developer ?? null,
     ),
     images: options.images,
     budget,
@@ -1073,7 +1131,7 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
   });
 
   const plan = parsePlan(text);
-  return validatePlan(assignIds(plan, options.plan ?? null));
+  return keepListedModels(validatePlan(assignIds(plan, options.plan ?? null)), options.developer);
 }
 
 /**
@@ -1245,6 +1303,8 @@ const asText = (value: unknown): string => (typeof value === "string" ? value.tr
  */
 export const MAX_QUESTIONS = 3;
 const MAX_OPTIONS = 4;
+/** The setup route's own limit on a model id; a longer one is not a model. */
+const MAX_MODEL_CHARS = 200;
 
 interface QuestionCandidate {
   id: string;
@@ -1373,6 +1433,7 @@ export function cardVerify(
 export function normaliseCard(card: Partial<DraftCard>): DraftCard {
   const thinking = parseThinkingLevel(typeof card.thinking === "string" ? card.thinking : null);
   const board = typeof card.board === "string" ? card.board.trim() : "";
+  const model = typeof card.model === "string" ? card.model.trim().slice(0, MAX_MODEL_CHARS) : "";
   return {
     // Empty here is normal: the server hands out ids, the model only echoes them.
     id: String(card.id ?? "").trim(),
@@ -1390,6 +1451,7 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
     assumed: asStrings(card.assumed),
     decided: asStrings(card.decided),
     ...(thinking ? { thinking } : {}),
+    ...(model ? { model } : {}),
     // Kept as written; the server drops a card whose board the person did not include.
     ...(board ? { board } : {}),
   };

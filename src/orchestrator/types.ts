@@ -31,6 +31,11 @@ export interface DraftCard {
    * Absent means the developer profile's own level.
    */
   thinking?: ThinkingLevel;
+  /**
+   * The model the developer run should use for this card, as the developer
+   * harness names it. Absent means the developer profile's own model.
+   */
+  model?: string;
   /** "field: what I assumed" — the things this card makes the person decide. */
   assumed: string[];
   /** "field: what the person chose" — answers, not guesses. Never mixed with `assumed`. */
@@ -119,6 +124,21 @@ export interface Plan {
    * stored value, never the model.
    */
   boards?: string[];
+}
+
+/**
+ * The developer run a card will start, as the planner is told about it: which
+ * harness it runs on, what that harness can run, and what it runs when a card
+ * chooses nothing. The planner picks a card's `model` from `models` only.
+ */
+export interface DeveloperBrief {
+  harness: string;
+  /** What the harness printed for `--list-models`; empty when it printed nothing. */
+  models: string[];
+  /** The developer profile's model; empty is the harness default. */
+  model: string;
+  /** The developer profile's thinking level. */
+  thinking: ThinkingLevel;
 }
 
 /** A project repository as the planner is told about it. */

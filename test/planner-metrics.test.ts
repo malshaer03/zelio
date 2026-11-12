@@ -87,12 +87,13 @@ describe("measuring a turn from the process", () => {
     // The fixture reports the system prompt it was spawned with, so this is the
     // real path and not the injected planner. `mode` used to be dropped by the
     // wrapper: every real turn got the chat prompt, and only tests saw the
-    // new-task one.
+    // new-task one. Both doors draft cards, so both are told the developer run
+    // those cards start, with the models its harness lists.
     expect(await reply("/api/orchestrator/intent", { text: "digests" })).toBe(
-      "NEW_TASK_PROMPT|new-task-block",
+      "NEW_TASK_PROMPT|new-task-block|developer-run",
     );
     expect(await reply("/api/orchestrator/messages", { text: "what is on the board?" })).toBe(
-      "ORCHESTRATOR_PROMPT|no-block",
+      "ORCHESTRATOR_PROMPT|no-block|developer-run",
     );
   });
 
