@@ -408,7 +408,9 @@ const MIGRATIONS: readonly string[] = [
     output_chars    INTEGER NOT NULL DEFAULT 0,
     questions       INTEGER NOT NULL DEFAULT 0,
     cards           INTEGER NOT NULL DEFAULT 0,
-    started_at      TEXT NOT NULL
+    started_at      TEXT NOT NULL,
+    -- What the model wrote, kept only when the turn failed on that text.
+    output          TEXT
   );
 
   CREATE INDEX IF NOT EXISTS idx_planner_turns_started
@@ -507,6 +509,12 @@ const MIGRATIONS: readonly string[] = [
 
 /** A run keeps at most this many tool-call rows; later calls are not recorded. */
 export const MAX_RUN_TOOL_CALLS = 500;
+
+/**
+ * A failed turn keeps at most this much of what the model wrote. The tail is
+ * kept, because the plan block is the last thing it writes.
+ */
+export const MAX_PLANNER_OUTPUT_CHARS = 100_000;
 
 /** One planner turn, as it is stored. */
 export interface PlannerTurn {
@@ -820,6 +828,7 @@ export class ZelioDb {
     this.ensureColumn("agent_runs", "workflow", "TEXT");
     this.ensureColumn("planner_turns", "tool_budget", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("planner_turns", "capped", "TEXT");
+    this.ensureColumn("planner_turns", "output", "TEXT");
 
     this.seedProfiles();
     // A model written before harnesses were paired to profiles belonged to the
@@ -1950,15 +1959,23 @@ export class ZelioDb {
       .run(index.head, index.indexed_at, index.duration_ms, JSON.stringify(index));
   }
 
-  /** One row per planner turn. Append-only: a turn is a fact that already ended. */
-  recordPlannerTurn(turn: Omit<PlannerTurn, "id">): PlannerTurn {
+  /**
+   * One row per planner turn. Append-only: a turn is a fact that already ended.
+   * `output` is what the model wrote, kept only for a turn that failed on it;
+   * it stays out of `listPlannerTurns`, so the metrics payload does not carry it.
+   */
+  recordPlannerTurn(turn: Omit<PlannerTurn, "id">, output: string | null = null): PlannerTurn {
     const row: PlannerTurn = { ...turn, id: randomUUID() };
+    const kept =
+      output === null || output.length <= MAX_PLANNER_OUTPUT_CHARS
+        ? output
+        : output.slice(-MAX_PLANNER_OUTPUT_CHARS);
     this.db
       .prepare(
         `INSERT INTO planner_turns (id, conversation_id, kind, mode, ok, error, duration_ms,
            index_ms, first_event_ms, harness_ms, tool_calls, tool_errors, tool_budget, capped,
-           prompt_chars, output_chars, questions, cards, started_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           prompt_chars, output_chars, questions, cards, started_at, output)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -1980,8 +1997,17 @@ export class ZelioDb {
         row.questions,
         row.cards,
         row.started_at,
+        kept,
       );
     return row;
+  }
+
+  /** What the model wrote on a failed turn, or null when nothing was kept. */
+  plannerTurnOutput(id: string): string | null {
+    const row = this.db.prepare("SELECT output FROM planner_turns WHERE id = ?").get(id) as
+      | Row
+      | undefined;
+    return typeof row?.output === "string" ? row.output : null;
   }
 
   /** Newest first. The reader only ever wants recent turns. */
