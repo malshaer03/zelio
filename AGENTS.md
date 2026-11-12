@@ -73,7 +73,7 @@ defaults to one second, which a loaded machine cannot promise a real run.
 ### Time
 
 The board is running other agents while you read this, so every wall-clock
-number inflates. Three rules keep a run in minutes:
+number inflates. Four rules keep a run in minutes:
 
 - **Two minutes per command, then stop and say so.** `pnpm check` is seconds, one
   test file is usually under ten, and the full suite is ~97s idle and several
