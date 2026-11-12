@@ -148,6 +148,30 @@ ${DESTRUCTIVE_CHANGES_SECTION}
 
 Use \`report_result\` with outcome "blocked" only when a person must decide something the ticket does not settle, a required external resource is unavailable, or the ticket's own constraints contradict each other. Give the concrete reason and the specific condition that would unblock it. Failing checks, remaining work, size, and difficulty are never blockers: keep working. If the adapter has no \`report_result\` tool, write {"outcome":"blocked","summary":"…","reason":"…","unblock":"…"} to a temporary file and run: \`zelio ticket report "$ZELIO_TICKET_ID" --file /tmp/zelio-result.json\``;
 
+/** A check that took longer than this is one to start once and wait out. */
+export const SLOW_COMMAND_MS = 30_000;
+
+/**
+ * How long the ticket's checks took the last time the board ran them. Only a
+ * command with a measured duration is listed; with none measured the section
+ * is empty and the prompt is unchanged.
+ */
+export function commandTimingsSection(commands: string[], durations: Map<string, number>): string {
+  const timed = [...new Set(commands)].filter((command) => durations.has(command));
+  if (timed.length === 0) return "";
+  return [
+    "## How long the checks take",
+    "",
+    "The board timed these commands the last time it ran them:",
+    ...timed.map(
+      (command) =>
+        `- \`${command}\` (last took ~${Math.max(1, Math.round((durations.get(command) ?? 0) / 1000))}s)`,
+    ),
+    "",
+    `Run a command that took more than ~${SLOW_COMMAND_MS / 1000}s once and wait for it to exit: if your shell returns while it is still running, keep reading that same session, and never start a second copy. While iterating, run only the tests you changed with \`-t '<name>'\`.`,
+  ].join("\n");
+}
+
 /**
  * A profile's extra prompt is appended, never merged: the base doctrine stays
  * byte-for-byte intact and in order, so the rules a person already read still
