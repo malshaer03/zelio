@@ -207,8 +207,10 @@ class EventQueue {
 }
 
 /**
- * Codex over app-server. One process per ticket run, one thread, one turn; the
- * board sees the same normalized events as pi.
+ * Codex over app-server. One process per ticket run and one thread; a turn that
+ * completes is followed by another on the same thread when the board's
+ * continuation prompt asks for one. The board sees the same normalized events
+ * as pi.
  */
 export class CodexRuntime implements AgentRuntime {
   private readonly command: string;
@@ -242,7 +244,18 @@ export class CodexRuntime implements AgentRuntime {
     let finished = false;
     let timedOut = false;
     let usage: { input: number; output: number } | null = null;
+    let reported = { input: 0, output: 0 };
     let killTimer: NodeJS.Timeout | undefined;
+    /** The board's answer to "keep going?"; a throw or blank means no. */
+    const continuation = async (): Promise<string | undefined> => {
+      if (!options.continuationPrompt) return undefined;
+      try {
+        const answer = await options.continuationPrompt();
+        return typeof answer === "string" && answer.trim() !== "" ? answer : undefined;
+      } catch {
+        return undefined;
+      }
+    };
     const textDeltas = new Set<string>();
     const tokens: TokenLedger = { base: null, summed: { input: 0, output: 0 } };
 
@@ -341,16 +354,42 @@ export class CodexRuntime implements AgentRuntime {
             };
             const status = params.turn?.status;
             if (status === "completed") {
+              // `usage` is the run's running total and the board sums what it is
+              // told, so each settled turn reports only what is new since the last.
               if (usage) {
-                queue.push({
-                  type: "usage",
-                  input: usage.input,
-                  output: usage.output,
-                  cost: null,
-                });
+                const input = usage.input - reported.input;
+                const output = usage.output - reported.output;
+                if (input > 0 || output > 0) {
+                  queue.push({ type: "usage", input, output, cost: null });
+                  reported = { ...usage };
+                }
               }
               queue.push({ type: "settled" });
-              stopProcess();
+              // A completed turn is the model choosing to stop talking, which it
+              // also does to narrate a plan it has not carried out. Pi and Claude
+              // are asked whether to keep going in the same session; without
+              // that, one progress update ended the run and the retry started a
+              // fresh thread that read the same files and stopped the same way.
+              const next = options.readOnly ? undefined : await continuation();
+              if (next && !finished && !aborted && !timedOut) {
+                turnId = null;
+                try {
+                  const resumed = (await client.request("turn/start", {
+                    threadId,
+                    input: [{ type: "text", text: next }],
+                    model: options.model?.trim() || undefined,
+                    effort: effort(options.thinking),
+                    sandboxPolicy: { type: "dangerFullAccess" },
+                  })) as { turn?: { id?: string } };
+                  turnId = resumed.turn?.id ?? null;
+                } catch {
+                  // The work so far is already settled; a refused follow-up ends
+                  // the run the way a plain completed turn always has.
+                  stopProcess();
+                }
+              } else {
+                stopProcess();
+              }
             } else if (status === "interrupted") {
               stopProcess();
               finish({ type: "exit", code: null, stderr: "", timedOut: false });
