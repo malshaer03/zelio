@@ -49,11 +49,16 @@ export function testsOnlyPrompt(files: string[]): string {
 export function implementPrompt(sha: string, files: string[]): string {
   return `## Implement against the approved tests
 
-The board ran your tests, they fail on the code as it is, and the review approved them. They are committed at ${sha.slice(0, 7)}: ${files.join(", ")}. Now implement the ticket so they pass. Do not change or delete lines in these test files; add new tests if you need more. End your turn when the Verify commands pass.`;
+The board ran your tests, they fail on the code as it is, and the review approved them. They are committed at ${sha.slice(0, 7)}: ${files.join(", ")}. Now implement the ticket so they pass. Every check in these tests (each expect or assert, each test case) has to stay as approved and keep running. If an approved test itself is broken (a type error, a race, a wrong fixture), fix that around its checks and say so in your reply. Add new tests if you need more. End your turn when the Verify commands pass and the board's other checks are green.`;
 }
 
-export function testsChangedPrompt(files: string[]): string {
-  return `You changed or deleted lines in the approved tests: ${files.join(", ")}. Put those lines back as they were approved; add new tests instead of changing approved ones. Then end your turn.`;
+export function testsChangedPrompt(weakened: WeakenedTest[]): string {
+  const listed = weakened
+    .map(({ file, lines }) =>
+      [`${file}:`, ...lines.slice(0, 8).map((line) => `- \`${line.slice(0, 200)}\``)].join("\n"),
+    )
+    .join("\n");
+  return `These checks in the approved tests were removed, changed or switched off:\n\n${listed}\n\nPut them back as they were approved. You may fix what is around them (a type, a wait, a fixture, an import) and add new tests, but every approved check has to stay and run. Then end your turn.`;
 }
 
 /** The comment that records the approval: the commit and the test files, readable by later runs. */
@@ -74,27 +79,81 @@ export function approvedTests(
   return { sha: match[1], files: match[2].split(", ").filter(Boolean) };
 }
 
+/** An approved check that is no longer in its file, or a test switched off. */
+export interface WeakenedTest {
+  file: string;
+  /** The approved check lines that are gone or changed, and any skip that was added. */
+  lines: string[];
+}
+
 /**
- * The approved test files that lost lines since `sha`: a changed line, a
- * deleted line, or a deleted file. Additions are fine. Never throws; a file it
- * cannot judge is reported, because the approval is what is being protected.
+ * A line that checks something: an assertion, or a test case being declared.
+ * Approved tests may change around these (a type, a wait, a fixture), never
+ * these themselves.
  */
-export async function weakenedTests(cwd: string, sha: string, files: string[]): Promise<string[]> {
-  if (files.length === 0) return [];
-  try {
-    const { stdout } = await execFileAsync(
-      "git",
-      ["-C", cwd, "diff", "--numstat", sha, "--", ...files],
-      { timeout: GIT_TIMEOUT_MS, maxBuffer: 10 * 1024 * 1024 },
-    );
-    return String(stdout)
-      .split("\n")
-      .map((line) => line.split("\t"))
-      .filter(([, removed, path]) => path && (removed === "-" || Number(removed) > 0))
-      .map(([, , path]) => path as string);
-  } catch {
-    return files;
-  }
+const CHECK_LINE =
+  /\b(expect|assert)\b|\b(it|test|describe)(\.(each|concurrent|sequential))?\s*\(|\bt\.(Error|Errorf|Fatal|Fatalf|Fail|FailNow)\(|\bself\.assert\w*\(|\.should\b/;
+
+/** A test switched off or narrowed to one: the checks it holds no longer run. */
+const SKIP_LINE =
+  /\b(it|test|describe)\.(skip|only|todo)\b|\bx(it|describe|test)\s*\(|@pytest\.mark\.skip|\bt\.Skip\(/;
+
+const normalise = (line: string) => line.trim().replace(/\s+/g, " ");
+
+/** Each item with how often it occurs, so a check that was duplicated must stay duplicated. */
+function counts(lines: string[]): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const line of lines) map.set(line, (map.get(line) ?? 0) + 1);
+  return map;
+}
+
+/**
+ * The approved tests that lost a check since `sha`. Every approved check line
+ * must still be in its file, word for word up to spacing; a new skip counts as
+ * a lost check. Anything else may change: an approved test with a type error or
+ * a race is fixed in place, not frozen broken. A file with no recognisable check
+ * line (a shell script, say) is held line by line, because the board cannot
+ * tell its checks from its setup. Never throws; a file it cannot read back is
+ * reported, because the approval is what is being protected.
+ */
+export async function weakenedTests(
+  cwd: string,
+  sha: string,
+  files: string[],
+): Promise<WeakenedTest[]> {
+  const results = await Promise.all(
+    files.map(async (file): Promise<WeakenedTest | null> => {
+      const approved = await execFileAsync("git", ["-C", cwd, "show", `${sha}:${file}`], {
+        timeout: GIT_TIMEOUT_MS,
+        maxBuffer: 10 * 1024 * 1024,
+      }).then(
+        ({ stdout }) => String(stdout),
+        () => null,
+      );
+      if (approved === null) return { file, lines: ["(the approved version could not be read)"] };
+      const current = await readFile(join(cwd, file), "utf8").catch(() => "");
+
+      const before = approved.split("\n").map(normalise).filter(Boolean);
+      const after = current.split("\n").map(normalise).filter(Boolean);
+      const checks = before.filter((line) => CHECK_LINE.test(line));
+      const guarded = checks.length > 0 ? checks : before;
+      const remaining = counts(after);
+      const lost: string[] = [];
+      for (const line of guarded) {
+        const left = remaining.get(line) ?? 0;
+        if (left > 0) remaining.set(line, left - 1);
+        else lost.push(line);
+      }
+      const skipsBefore = counts(before.filter((line) => SKIP_LINE.test(line)));
+      for (const line of after.filter((item) => SKIP_LINE.test(item))) {
+        const left = skipsBefore.get(line) ?? 0;
+        if (left > 0) skipsBefore.set(line, left - 1);
+        else lost.push(line);
+      }
+      return lost.length > 0 ? { file, lines: lost } : null;
+    }),
+  );
+  return results.filter((item): item is WeakenedTest => item !== null);
 }
 
 /**

@@ -1043,7 +1043,8 @@ export class RunManager {
       });
     }
 
-    // Implementing against approved tests: they may grow, never lose a line.
+    // Implementing against approved tests: they may be fixed and may grow, but
+    // no approved check may go.
     if (active.testsPhase === "implement" && active.approved) {
       const weakened = await weakenedTests(cwd, active.approved.sha, active.approved.files);
       if (!this.isLive(ticketId, active)) return { kind: "skip" };
@@ -1052,12 +1053,12 @@ export class RunManager {
         if (!this.isLive(ticketId, active)) return { kind: "skip" };
         return this.failRound(ticketId, runId, active, final, {
           prompt: testsChangedPrompt(weakened),
-          summary: "the approved tests were changed",
+          summary: "an approved check was removed",
           check: "approved tests kept",
           fingerprint,
           blocked: {
             summary: `The approved tests were still changed after ${max} rounds.`,
-            reason: `the approved tests ${weakened.join(", ")} were changed or cut after ${max} verification rounds`,
+            reason: `approved checks in ${weakened.map((item) => item.file).join(", ")} were removed or changed after ${max} verification rounds`,
             unblock:
               "Restore the approved tests, or mention @developer with the change you want to the tests.",
             detail: "",
