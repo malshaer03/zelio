@@ -904,6 +904,17 @@ export function createApi(token: string) {
       return ((await response.json()) as { setup: SetupConfig }).setup;
     },
 
+    async savePlannerModel(plannerModel: string): Promise<SetupConfig> {
+      const response = await write("/api/setup", {
+        method: "PUT",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ plannerModel }),
+      });
+      if (!response.ok)
+        throw new BoardError(`could not save setup (${response.status})`, response.status);
+      return ((await response.json()) as { setup: SetupConfig }).setup;
+    },
+
     /** Board-scoped settings: allocator ceiling and planner default thinking. */
     async settings(): Promise<BoardSettings> {
       const response = await fetch("/api/settings", { headers });
@@ -1308,6 +1319,7 @@ export function createApi(token: string) {
       text: string,
       attachments: string[] = [],
       thinking?: ThinkingLevel,
+      model?: string,
     ): Promise<Conversation> {
       const response = await write(
         "/api/orchestrator/intent",
@@ -1318,6 +1330,7 @@ export function createApi(token: string) {
             text: text.trim(),
             ...(attachments.length > 0 ? { attachments } : {}),
             ...(thinking ? { thinking } : {}),
+            ...(model ? { model } : {}),
           }),
         },
         PLAN_TURN_CLIENT_WAIT_MS,
@@ -1340,6 +1353,7 @@ export function createApi(token: string) {
       conversationId?: string,
       attachments: string[] = [],
       thinking?: ThinkingLevel,
+      model?: string,
     ): Promise<Conversation> {
       const response = await write(
         "/api/orchestrator/messages",
@@ -1356,6 +1370,7 @@ export function createApi(token: string) {
             // time, and the screenshots are still the reference.
             ...(attachments.length > 0 ? { attachments } : {}),
             ...(thinking ? { thinking } : {}),
+            ...(model ? { model } : {}),
           }),
         },
         PLAN_TURN_CLIENT_WAIT_MS,

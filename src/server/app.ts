@@ -1338,6 +1338,11 @@ export function createApp({
     const plannerModel = typeof body.plannerModel === "string" ? body.plannerModel.trim() : legacy;
     const developerModel =
       typeof body.developerModel === "string" ? body.developerModel.trim() : legacy;
+    if (plannerModel !== undefined && developerModel === undefined && legacy === undefined) {
+      if (plannerModel.length > 200) return c.json({ error: "model is too long" }, 400);
+      setupStore.save({ plannerModel, modelChosen: true });
+      return c.json({ setup: setupResponse() });
+    }
     if (plannerModel === undefined || developerModel === undefined) {
       return c.json({ error: "plannerModel and developerModel must be strings" }, 400);
     }
@@ -2647,6 +2652,7 @@ export function createApp({
         conversationId?: unknown;
         attachments?: unknown;
         thinking?: unknown;
+        model?: unknown;
       }>()
       .catch(
         () =>
@@ -2656,6 +2662,7 @@ export function createApp({
             conversationId?: unknown;
             attachments?: unknown;
             thinking?: unknown;
+            model?: unknown;
           },
       );
     const text = typeof body.text === "string" ? body.text.trim() : "";
@@ -2674,6 +2681,7 @@ export function createApp({
           conversationId: asConversationId(body.conversationId),
           attachments,
           thinking: thinking ?? undefined,
+          model: typeof body.model === "string" ? body.model : undefined,
         }),
       });
     } catch (cause) {
@@ -2689,8 +2697,11 @@ export function createApp({
    */
   app.post("/api/orchestrator/intent", async (c) => {
     const body = await c.req
-      .json<{ text?: unknown; attachments?: unknown; thinking?: unknown }>()
-      .catch(() => ({}) as { text?: unknown; attachments?: unknown; thinking?: unknown });
+      .json<{ text?: unknown; attachments?: unknown; thinking?: unknown; model?: unknown }>()
+      .catch(
+        () =>
+          ({}) as { text?: unknown; attachments?: unknown; thinking?: unknown; model?: unknown },
+      );
     const text = typeof body.text === "string" ? body.text.trim() : "";
     const thinking = asThinking(body.thinking);
 
@@ -2714,6 +2725,7 @@ export function createApp({
           conversationId: session.id,
           attachments,
           thinking: thinking ?? undefined,
+          model: typeof body.model === "string" ? body.model : undefined,
         }),
       });
     } catch (cause) {
