@@ -88,6 +88,11 @@ function fenceFor(text: string): string {
   return "`".repeat(Math.max(3, longest + 1));
 }
 
+/** A bulleted list, or "(none)" so an empty section still reads as checked. */
+function listed(lines: string[]): string[] {
+  return lines.length > 0 ? lines.map((line) => `- ${line}`) : ["(none)"];
+}
+
 export function leadPacket(input: LeadInput): string {
   const verify =
     input.verify.length > 0
@@ -104,8 +109,6 @@ export function leadPacket(input: LeadInput): string {
         return [`${fence}diff`, diffText, fence];
       })()
     : ["(no changes)"];
-  const listed = (lines: string[]) =>
-    lines.length > 0 ? lines.map((line) => `- ${line}`) : ["(none)"];
   const earlier =
     input.earlier.length > 0
       ? [
