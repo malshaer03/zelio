@@ -283,6 +283,23 @@ setTimeout(() => process.exit(0), 5000);
   return harness;
 }
 
+describe("the model a run used", () => {
+  it("stores the resolved model on its row and leaves it null when none resolved", () => {
+    const db = new ZelioDb(":memory:");
+    const ticket = db.createTicket({ title: "Record the model" });
+    const modelled = db.startAgentRun(ticket.id, 1, null, {
+      harness: "codex",
+      model: "gpt-6-astra",
+    });
+    const unmodelled = db.startAgentRun(ticket.id, 2, null, { harness: "pi", model: null });
+    const legacy = db.startAgentRun(ticket.id, 3, null, { harness: "pi" });
+
+    expect(db.getAgentRun(modelled.id)?.model).toBe("gpt-6-astra");
+    expect(db.getAgentRun(unmodelled.id)?.model).toBeNull();
+    expect(db.getAgentRun(legacy.id)?.model).toBeNull();
+  });
+});
+
 describe("what a run cost", () => {
   it("sums the input and output tokens the end-of-message records carry", async () => {
     const repoRoot = repo();

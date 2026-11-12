@@ -733,6 +733,7 @@ export class RunManager {
       resumeCount: resolvedJob.resumes ?? 0,
       profile: resolvedJob.profile,
       harness: command,
+      model: model || null,
       source: resolvedJob.source,
       prompt: resolvedJob.originalPrompt ?? resolvedJob.prompt,
       systemPrompt: resolvedJob.systemPrompt ?? null,

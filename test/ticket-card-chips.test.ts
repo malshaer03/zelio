@@ -163,6 +163,20 @@ describe("the ticket card brief", () => {
     expect(html).toContain("$0.08");
     expect(html).toContain("Running pnpm check");
   });
+
+  it("shows the latest run's model in its chip, and no chip when the run has none", () => {
+    const html = card({}, undefined, {
+      runRecord: { ...storedRun(), model: "gpt-6-astra" },
+    });
+    expect(html).toContain('data-ticket-model="gpt-6-astra"');
+    expect(html).toContain("gpt-6-astra</span>");
+
+    for (const model of [null, "", "   "]) {
+      const bare = card({}, undefined, { runRecord: { ...storedRun(), model } });
+      expect(bare).not.toContain("data-ticket-model");
+    }
+    expect(card({}, undefined, { runRecord: storedRun() })).not.toContain("data-ticket-model");
+  });
 });
 
 describe("what the card still says", () => {
