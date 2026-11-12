@@ -31,9 +31,11 @@ export const NUDGE_TITLE_CHARS = 60;
 /**
  * What a nudge says: which ticket moved and where from and to. The title is
  * the only ticket content that leaves the machine, clipped to one line, so the
- * notification can name the card instead of saying "a card moved".
+ * notification can name the card instead of saying "a card moved". The id is
+ * what a tap opens: `#/ticket/<id>` on the board.
  */
 export interface PushNudge {
+  ticketId: string;
   title: string;
   from: State;
   to: State;
@@ -76,7 +78,7 @@ export function watchPushNudges(
     const to = event.ticket.state;
     if (from === undefined || from === to) return;
     if (crossesPanel(from, to)) {
-      nudge({ title: nudgeTitle(event.ticket.title), from, to });
+      nudge({ ticketId: event.ticket.id, title: nudgeTitle(event.ticket.title), from, to });
     }
   });
 }

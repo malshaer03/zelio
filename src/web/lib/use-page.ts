@@ -10,6 +10,33 @@ function pageFromHash(): Page {
   return isPage(raw) ? raw : DEFAULT_PAGE;
 }
 
+/** `#/ticket/<id>` names one ticket; any other hash names none. */
+function ticketFromHash(): string | null {
+  const match = /^#\/ticket\/([^/]+)$/.exec(window.location.hash);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]!);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The ticket a `#/ticket/<id>` link asks for, or null. It follows hashchange
+ * like the page does, so a second link switches the panel without a reload.
+ */
+export function useTicketRoute(): string | null {
+  const [ticketId, setTicketId] = useState<string | null>(ticketFromHash);
+
+  useEffect(() => {
+    const sync = () => setTicketId(ticketFromHash());
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+
+  return ticketId;
+}
+
 /**
  * Hash routing keeps the board linkable without a router dependency: refresh,
  * back, and a pasted URL all land on the same page.
