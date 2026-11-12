@@ -196,6 +196,9 @@ describe("the ticket surface", () => {
     expect(html).not.toContain('aria-label="Ticket sections"');
     expect(html).not.toContain('aria-label="Brief"');
     expect(html).toContain('aria-label="Acceptance criteria"');
+    expect(html).toContain("lucide-check-circle-2 size-5 text-ink-soft");
+    expect(html).not.toContain("🎯");
+    expect(html).toContain("The ticket renders in the right-hand panel.");
     expect(html).not.toContain('aria-label="Properties"');
     expect(html).toContain("PR #42");
     expect(html).toContain("Details");
