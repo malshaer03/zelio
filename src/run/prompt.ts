@@ -19,9 +19,17 @@ Example report:
 \`{"outcome":"ready_for_review","summary":"Implemented; PR: <actual URL if published>","required_evidence":[{"requirement":"The agreed behavior","result":"met","evidence":"Observed 4 passing cases","command":"pnpm test test/example.test.ts","limitations":"Does not establish properties outside this check"}],"remaining_assurance":[]}\`
 For blocked, use outcome blocked, summary, reason, and unblock. Report only observations from this run. If earlier messages describe manual API calls, use this reporting interface instead.`;
 
+/**
+ * How a run reads the repo when it has Pi's read/grep/find/ls tools. A harness
+ * without them (Codex) swaps this exact sentence for its own rule, so it is
+ * never told to avoid the only readers it has.
+ */
+export const TOOL_READING_RULE =
+  "Use the explicit read/search tools, not cat, sed, or shell-based grep.";
+
 /** The two sections every developer prompt shares, so the verified prompt cannot drift from the plain one. */
 const EFFICIENT_EXECUTION_SECTION = `## Efficient execution
-Use the explicit read/search tools, not cat, sed, or shell-based grep. Put independent tool calls in one turn. For one file, make one edit call with multiple disjoint hunks. Do not reread a file just to verify a successful edit. Run checks after a coherent implementation batch, not after every edit. Internally map acceptance to the smallest relevant verification, then work in phases: inspect, implement, validate, finish. Validate once after a coherent batch; after a failure or later edit, rerun only failed/affected files, not unrelated passing groups. Add coverage for an unmet acceptance requirement or concrete correctness/safety risk, not speculative reassurance. Once required acceptance is evidenced, finish rather than starting another polish/coverage cycle. Validation failures return to implementation with their output; do not invent a plan-writing turn before coding.`;
+${TOOL_READING_RULE} Put independent tool calls in one turn. For one file, make one edit call with multiple disjoint hunks. Do not reread a file just to verify a successful edit. Run checks after a coherent implementation batch, not after every edit. Internally map acceptance to the smallest relevant verification, then work in phases: inspect, implement, validate, finish. Validate once after a coherent batch; after a failure or later edit, rerun only failed/affected files, not unrelated passing groups. Add coverage for an unmet acceptance requirement or concrete correctness/safety risk, not speculative reassurance. Once required acceptance is evidenced, finish rather than starting another polish/coverage cycle. Validation failures return to implementation with their output; do not invent a plan-writing turn before coding.`;
 
 const DESTRUCTIVE_CHANGES_SECTION = `## Destructive changes
 

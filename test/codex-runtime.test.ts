@@ -5,7 +5,12 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import { listCodexModels } from "../src/run/codex-client.js";
-import { CodexRuntime } from "../src/run/codex-runtime.js";
+import { CODEX_READING_RULE, CodexRuntime, codexInstructions } from "../src/run/codex-runtime.js";
+import {
+  CODING_AGENT_PROMPT,
+  TOOL_READING_RULE,
+  VERIFIED_CODING_AGENT_PROMPT,
+} from "../src/run/prompt.js";
 import type { AgentEvent, AgentRun } from "../src/run/types.js";
 
 const fixture = join(process.cwd(), "test/fixtures/fake-codex-app-server.mjs");
@@ -61,13 +66,51 @@ describe("Codex ticket runtime", () => {
         expect(thread?.params.baseInstructions).toBeUndefined();
         expect(thread?.params.developerInstructions).toContain("CUSTOM BOARD RULES");
         expect(thread?.params.developerInstructions).toContain(
-          "tools available in this Codex session",
+          "This session has a shell and apply_patch",
         );
+        // A prompt without the Pi reading rule still learns how Codex reads.
+        expect(thread?.params.developerInstructions).toContain(CODEX_READING_RULE);
       } finally {
         rmSync(capture, { force: true });
       }
     },
   );
+
+  it("tells a developer run to read with sed and rg, never to avoid them", async () => {
+    const capture = join(tmpdir(), `zelio-codex-${randomUUID()}.jsonl`);
+    try {
+      // The board's default developer prompt, the way a ticket run spawns.
+      await collect(
+        runtime().spawn(process.cwd(), "do it", { env: { CODEX_FIXTURE_CAPTURE: capture } }),
+      );
+      const thread = readFileSync(capture, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> })
+        .find((message) => message.method === "thread/start");
+      const sent = String(thread?.params.developerInstructions);
+
+      expect(CODING_AGENT_PROMPT).toContain(TOOL_READING_RULE);
+      expect(sent).not.toContain(TOOL_READING_RULE);
+      expect(sent).not.toMatch(/not cat, sed, or shell-based grep/);
+      expect(sent).toContain("sed -n 'START,ENDp'");
+      expect(sent).toContain("rg -n");
+      expect(sent).toContain("Never read files through python");
+      // Said once, where the Pi rule stood.
+      expect(sent.split(CODEX_READING_RULE)).toHaveLength(2);
+    } finally {
+      rmSync(capture, { force: true });
+    }
+  });
+
+  it("swaps the reading rule in every prompt that carries it", () => {
+    for (const prompt of [CODING_AGENT_PROMPT, VERIFIED_CODING_AGENT_PROMPT]) {
+      expect(prompt).toContain(TOOL_READING_RULE);
+      const sent = codexInstructions(prompt);
+      expect(sent).not.toContain(TOOL_READING_RULE);
+      expect(sent).toContain(CODEX_READING_RULE);
+    }
+  });
 
   it("runs writable developer turns in yolo mode", async () => {
     const capture = join(tmpdir(), `zelio-codex-${randomUUID()}.jsonl`);

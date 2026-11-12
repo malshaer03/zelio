@@ -1,13 +1,36 @@
 import { CodexClient, type CodexNotification } from "./codex-client.js";
-import { CODING_AGENT_PROMPT } from "./prompt.js";
+import { CODING_AGENT_PROMPT, TOOL_READING_RULE } from "./prompt.js";
 import type { ThinkingLevel } from "./thinking.js";
 import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "./types.js";
 
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 const KILL_GRACE_MS = 2_000;
 
+/**
+ * Codex has a shell and apply_patch, not Pi's read/grep tools. Told to avoid
+ * `cat`, `sed` and shell grep with nothing in their place, it reads files
+ * through `python3 -c 'Path(...).read_text()'` one-liners instead: slower,
+ * unbounded, and unreadable in the run's trace. This is its reading rule.
+ */
+export const CODEX_READING_RULE =
+  "Read a file with `sed -n 'START,ENDp' <path>` (or `nl -ba <path> | sed -n 'START,ENDp'` for line numbers), in bounded ranges; search with `rg -n <pattern> <paths>`; list files with `rg --files`; edit with apply_patch. Never read files through python, node or a whole-file `cat`.";
+
 const CODEX_TOOLS_NOTE = `## Codex tools
-Use the tools available in this Codex session. When a named read, search, or edit tool is not available, use the shell or Codex's patch tool instead. References to Pi-specific tools or batching apply only when those tools are available; they do not prevent you from inspecting, editing, verifying, and reporting this ticket.`;
+This session has a shell and apply_patch, not separate read, search or edit tools. References to Pi-specific tools or batching apply only when those tools are available; they do not prevent you from inspecting, editing, verifying, and reporting this ticket.`;
+
+/**
+ * The developer instructions Codex receives: the board's prompt with the Pi
+ * reading rule swapped for Codex's, then the Codex tools note. A stored prompt
+ * from an earlier run carries the old sentence too, so the swap happens here,
+ * at spawn. A prompt without that sentence (a scout's, a custom job's) gets the
+ * rule in the note instead, so every Codex run is told how to read.
+ */
+export function codexInstructions(systemPrompt: string): string {
+  if (systemPrompt.includes(TOOL_READING_RULE)) {
+    return `${systemPrompt.replaceAll(TOOL_READING_RULE, CODEX_READING_RULE)}\n\n${CODEX_TOOLS_NOTE}`;
+  }
+  return `${systemPrompt}\n\n${CODEX_TOOLS_NOTE} ${CODEX_READING_RULE}`;
+}
 
 interface CodexRuntimeOptions {
   command?: string;
@@ -200,7 +223,7 @@ export class CodexRuntime implements AgentRuntime {
     const run = async (): Promise<void> => {
       try {
         await client.initialize();
-        const instructions = `${options.systemPrompt ?? CODING_AGENT_PROMPT}\n\n${CODEX_TOOLS_NOTE}`;
+        const instructions = codexInstructions(options.systemPrompt ?? CODING_AGENT_PROMPT);
         const sandbox = options.readOnly ? "read-only" : "danger-full-access";
         const thread = (
           threadId

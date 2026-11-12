@@ -41,6 +41,7 @@ toolchain that build needs, a bare Mac does too.
 `pnpm check` is the loop: format, lint, and types. It does not run tests.
 
 ```bash
+pnpm exec oxfmt <files you changed> # first: check fails on formatting alone
 pnpm check                          # format, lint, types
 pnpm test test/<the-test>.test.ts   # one file, when you touched one
 pnpm test                           # full suite, ~100s, CI's job
