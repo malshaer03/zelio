@@ -530,4 +530,23 @@ describe("planning over HTTP", () => {
     expect(body.ticket.state).toBe("proposed");
     expect(body.ticket.goal).toBe(CARD.goal);
   });
+
+  it("keeps the planner's intent line when no conversation carries the person's words", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({ db, token, port: PORT });
+
+    const response = await post(app, "/api/tickets", token, {
+      title: CARD.title,
+      goal: CARD.goal,
+      out_of_scope: CARD.out_of_scope,
+      acceptance: CARD.acceptance,
+      likely_files: CARD.likely_files,
+      rationale: CARD.rationale,
+    });
+
+    expect(response.status).toBe(201);
+    const body = (await response.json()) as { ticket: { context?: string[] } };
+    expect(body.ticket.context).toEqual([`User intent: ${CARD.rationale}`]);
+  });
 });

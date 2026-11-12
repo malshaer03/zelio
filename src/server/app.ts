@@ -426,6 +426,9 @@ function asThinking(value: unknown): ThinkingLevel | null | undefined {
  * at. The model sees the same lines in their turn, but the cards get the record
  * from here, because a model that forgets is exactly what this avoids.
  */
+/** Starts the block an answer adds to the person's message; a card's intent line stops at it. */
+const ANSWERS_HEADING = "Answers to your questions:";
+
 function resolveAnswers(previous: Plan | null, answers: PlanAnswer[]): ResolvedAnswers {
   const lines: string[] = [];
   const decided: string[] = [];
@@ -443,7 +446,7 @@ function resolveAnswers(previous: Plan | null, answers: PlanAnswer[]): ResolvedA
   if (lines.length === 0) return EMPTY_ANSWERS;
   return {
     decided: [...new Set(decided)],
-    block: `Answers to your questions:\n${lines.join("\n")}`,
+    block: `${ANSWERS_HEADING}\n${lines.join("\n")}`,
   };
 }
 
@@ -2132,13 +2135,19 @@ export function createApp({
 
   // Programmatic surface. The board has no creation UI in M1; the orchestrator
   // and the tests are the only callers.
-  /** What the person said in the conversation a card came from, as one line for the run. */
+  /**
+   * What the person said in the conversation a card came from, as one line for
+   * the run. Their answers to the planner's questions are cut off each message:
+   * the card already carries each one as a "Planner decision" line.
+   */
   const originalIntentOf = (conversationId: unknown): string | undefined => {
     const conversation =
       typeof conversationId === "string" ? db.getConversation(conversationId) : null;
     return conversation?.messages
       .filter((message) => message.role === "user")
-      .map((message) => message.content.replace(/\s+/g, " ").trim())
+      .map((message) =>
+        (message.content.split(ANSWERS_HEADING)[0] ?? "").replace(/\s+/g, " ").trim(),
+      )
       .filter(Boolean)
       .join(" | ")
       .slice(0, 2_000);
@@ -2188,7 +2197,9 @@ export function createApp({
                 )
             : [];
         }),
-        ...(typeof draft.rationale === "string" && draft.rationale.trim()
+        // The planner's one-line paraphrase, only when the person's own words
+        // are not on the card already.
+        ...(!originalIntent && typeof draft.rationale === "string" && draft.rationale.trim()
           ? [`User intent: ${draft.rationale.trim()}`]
           : []),
       ],

@@ -224,9 +224,14 @@ describe("one line into the planner", () => {
           ),
           "Planner decision: person chose Monday morning",
           "Planner assumption: failure: assumed an empty week should send no digest",
-          "User intent: You want weekly delivery without changing opt-in behavior.",
         ]),
       );
+      // The person's words are on the card once: their answers are decisions,
+      // not a second copy inside the intent line, and the planner's paraphrase
+      // is left off when the original is there.
+      const context = saved.ticket.context ?? [];
+      expect(context.join("\n")).not.toContain("Answers to your questions");
+      expect(context.some((line) => line.startsWith("User intent:"))).toBe(false);
 
       const confirmed = await post(app, `/api/tickets/${saved.ticket.id}/confirm`, token, {});
       expect(confirmed.status).toBe(200);
