@@ -1143,6 +1143,8 @@ export function createApp({
       retry: !reviewer,
       source: "comment",
       sourceCommentId: comment.id,
+      // A send-back asks for a change; the reviewer only reads.
+      expectsChange: !reviewer,
     };
 
     let status: RunStatus;
