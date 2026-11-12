@@ -5,7 +5,14 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import { listCodexModels } from "../src/run/codex-client.js";
-import { CODEX_READING_RULE, CodexRuntime, codexInstructions } from "../src/run/codex-runtime.js";
+import {
+  CODEX_INSTRUCTION_FILES,
+  CODEX_READING_RULE,
+  CodexRuntime,
+  codexInstructions,
+  runUsage,
+} from "../src/run/codex-runtime.js";
+import { HarnessRuntime } from "../src/run/harness-runtime.js";
 import {
   CODING_AGENT_PROMPT,
   TOOL_READING_RULE,
@@ -38,7 +45,8 @@ describe("Codex ticket runtime", () => {
       label: "Running ls 1",
       callId: "item-1",
     });
-    expect(events).toContainEqual({ type: "usage", input: 17, output: 3, cost: null });
+    // Cached and cache-write tokens are parts of inputTokens, not extra to it.
+    expect(events).toContainEqual({ type: "usage", input: 10, output: 3, cost: null });
     expect(events).toContainEqual({ type: "settled" });
     expect(events.at(-1)).toMatchObject({ type: "exit", code: 0 });
   });
@@ -110,6 +118,42 @@ describe("Codex ticket runtime", () => {
       expect(sent).not.toContain(TOOL_READING_RULE);
       expect(sent).toContain(CODEX_READING_RULE);
     }
+  });
+
+  it("counts this run's tokens from the thread total, not only the last request", () => {
+    const ledger = { base: null, summed: { input: 0, output: 0 } };
+    // A resumed thread: earlier runs already spent 1,000 in and 50 out.
+    expect(
+      runUsage(
+        ledger,
+        { inputTokens: 1_200, cachedInputTokens: 900, outputTokens: 60 },
+        { inputTokens: 200, cachedInputTokens: 150, outputTokens: 10 },
+      ),
+    ).toEqual({ input: 200, output: 10 });
+    expect(
+      runUsage(
+        ledger,
+        { inputTokens: 1_500, cachedInputTokens: 1_100, outputTokens: 75 },
+        { inputTokens: 300, cachedInputTokens: 200, outputTokens: 15 },
+      ),
+    ).toEqual({ input: 500, output: 25 });
+
+    // No total from this Codex: each update is one request, summed.
+    const bare = { base: null, summed: { input: 0, output: 0 } };
+    runUsage(bare, undefined, { inputTokens: 100, outputTokens: 4 });
+    expect(runUsage(bare, undefined, { inputTokens: 150, outputTokens: 6 })).toEqual({
+      input: 250,
+      output: 10,
+    });
+    expect(runUsage(bare, undefined, undefined)).toBeNull();
+  });
+
+  it("tells the board that Codex loads AGENTS.md itself, and only Codex", () => {
+    expect(new CodexRuntime().instructionFilesFromHarness()).toEqual(CODEX_INSTRUCTION_FILES);
+    const harness = new HarnessRuntime();
+    expect(harness.instructionFilesFromHarness("/usr/local/bin/codex")).toEqual(["AGENTS.md"]);
+    expect(harness.instructionFilesFromHarness("claude")).toEqual([]);
+    expect(harness.instructionFilesFromHarness("pi")).toEqual([]);
   });
 
   it("runs writable developer turns in yolo mode", async () => {

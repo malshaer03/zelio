@@ -32,6 +32,13 @@ export function codexInstructions(systemPrompt: string): string {
   return `${systemPrompt}\n\n${CODEX_TOOLS_NOTE} ${CODEX_READING_RULE}`;
 }
 
+/**
+ * Codex adds the working directory's AGENTS.md to every thread on its own, as a
+ * message of its own. A board that also pastes it into the developer
+ * instructions sends the same file twice on every request.
+ */
+export const CODEX_INSTRUCTION_FILES = ["AGENTS.md"] as const;
+
 interface CodexRuntimeOptions {
   command?: string;
   timeoutMs?: number;
@@ -57,6 +64,52 @@ interface TokenBreakdown {
   cachedInputTokens?: number;
   cacheWriteInputTokens?: number;
   outputTokens?: number;
+}
+
+/** Where this run's token count starts, and a fallback sum when no total is sent. */
+interface TokenLedger {
+  base: { input: number; output: number } | null;
+  summed: { input: number; output: number };
+}
+
+/**
+ * This run's tokens, from Codex's thread usage. `total` is the whole thread's,
+ * so a resumed thread already carries earlier runs: the run's share is the
+ * total now minus the total before its first request. `cachedInputTokens` and
+ * `cacheWriteInputTokens` are parts of `inputTokens` (Codex's `totalTokens` is
+ * input plus output), so they are not added again. Without a total, each
+ * update's `last` is one request and they are summed.
+ */
+export function runUsage(
+  ledger: TokenLedger,
+  total: TokenBreakdown | undefined,
+  last: TokenBreakdown | undefined,
+): { input: number; output: number } | null {
+  const of = (tokens: TokenBreakdown | undefined) => ({
+    input: tokens?.inputTokens ?? 0,
+    output: tokens?.outputTokens ?? 0,
+  });
+  if (total) {
+    const now = of(total);
+    if (!ledger.base) {
+      const first = of(last);
+      ledger.base = {
+        input: Math.max(0, now.input - first.input),
+        output: Math.max(0, now.output - first.output),
+      };
+    }
+    return {
+      input: Math.max(0, now.input - ledger.base.input),
+      output: Math.max(0, now.output - ledger.base.output),
+    };
+  }
+  if (!last) return null;
+  const one = of(last);
+  ledger.summed = {
+    input: ledger.summed.input + one.input,
+    output: ledger.summed.output + one.output,
+  };
+  return { ...ledger.summed };
 }
 
 const clip = (value: string, max: number): string => {
@@ -172,6 +225,10 @@ export class CodexRuntime implements AgentRuntime {
     return true;
   }
 
+  instructionFilesFromHarness(): readonly string[] {
+    return CODEX_INSTRUCTION_FILES;
+  }
+
   spawn(cwd: string, prompt: string, options: AgentSpawnOptions = {}): AgentRun {
     const queue = new EventQueue();
     const client = new CodexClient(
@@ -187,6 +244,7 @@ export class CodexRuntime implements AgentRuntime {
     let usage: { input: number; output: number } | null = null;
     let killTimer: NodeJS.Timeout | undefined;
     const textDeltas = new Set<string>();
+    const tokens: TokenLedger = { base: null, summed: { input: 0, output: 0 } };
 
     const finish = (event: AgentEvent): void => {
       if (finished) return;
@@ -313,6 +371,7 @@ export class CodexRuntime implements AgentRuntime {
             setUsage: (next) => {
               usage = next;
             },
+            tokens,
             finish,
             stopProcess,
           });
@@ -363,6 +422,7 @@ export class CodexRuntime implements AgentRuntime {
       queue: EventQueue;
       textDeltas: Set<string>;
       setUsage: (usage: { input: number; output: number } | null) => void;
+      tokens: TokenLedger;
       finish: (event: AgentEvent) => void;
       stopProcess: () => void;
     },
@@ -438,18 +498,10 @@ export class CodexRuntime implements AgentRuntime {
 
     if (notification.method === "thread/tokenUsage/updated") {
       const params = notification.params as {
-        tokenUsage?: { last?: TokenBreakdown };
+        tokenUsage?: { last?: TokenBreakdown; total?: TokenBreakdown };
       };
-      const last = params.tokenUsage?.last;
-      if (last) {
-        context.setUsage({
-          input:
-            (last.inputTokens ?? 0) +
-            (last.cachedInputTokens ?? 0) +
-            (last.cacheWriteInputTokens ?? 0),
-          output: last.outputTokens ?? 0,
-        });
-      }
+      const usage = runUsage(context.tokens, params.tokenUsage?.total, params.tokenUsage?.last);
+      if (usage) context.setUsage(usage);
       return;
     }
   }

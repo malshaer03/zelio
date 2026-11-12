@@ -44,6 +44,24 @@ describe("the repository's own instructions", () => {
     expect(read.text.indexOf("agents rules")).toBeLessThan(read.text.indexOf("claude rules"));
   });
 
+  it("leaves out a file the harness loads itself, and says it exists", () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "AGENTS.md"), "agents body\n");
+    writeFileSync(join(dir, "CLAUDE.md"), "claude body\n");
+
+    const read = readRepoInstructions(dir, MAX_INSTRUCTION_CHARS, ["AGENTS.md"]);
+    expect(read.files).toEqual(["CLAUDE.md"]);
+    expect(read.text).not.toContain("agents body");
+    expect(read.text).toContain("claude body");
+    expect(read.loadedByHarness).toEqual(["AGENTS.md"]);
+
+    // A file the harness would load but the repo does not have is not named.
+    expect(readRepoInstructions(tempDir(), MAX_INSTRUCTION_CHARS, ["AGENTS.md"])).toEqual({
+      files: [],
+      text: "",
+    });
+  });
+
   it("treats an empty file as absent rather than adding an empty heading", () => {
     const dir = tempDir();
     writeFileSync(join(dir, "AGENTS.md"), "   \n");

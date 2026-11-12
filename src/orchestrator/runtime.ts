@@ -1326,6 +1326,36 @@ export function normaliseQuestions(value: unknown): PlanningQuestion[] {
   return questions;
 }
 
+/**
+ * A command that rewrites files instead of judging them: a formatter or a lint
+ * fixer. It exits 0 on almost any tree, so as a card's check it reports "passed"
+ * without proving anything, and a run that obeys the card runs it mid-turn.
+ * Its `:check` forms (`pnpm fmt:check`, `oxfmt --check`) are checks and stay.
+ */
+export function rewritesFiles(command: string): boolean {
+  return (
+    /\b(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?(?:fmt|format|lint:fix|fix)\b(?!:)/.test(command) ||
+    /(?:^|\s)--(?:fix|write)\b/.test(command) ||
+    /\b(?:oxfmt|biome\s+format)\b(?![^|;&]*--check)/.test(command) ||
+    /\bprettier\b(?![^|;&]*--check)/.test(command)
+  );
+}
+
+/**
+ * A card's verify list as the board will run it: no file rewriters, and none of
+ * the In Progress workflow's own checks, which the board runs after every turn
+ * anyway. A check listed twice is a check reported twice.
+ */
+export function cardVerify(
+  verify: DraftCard["verify"],
+  workflowCommands: readonly string[] = [],
+): DraftCard["verify"] {
+  const workflow = new Set(workflowCommands.map((command) => command.trim()));
+  return (verify ?? []).filter(
+    (check) => !rewritesFiles(check.command) && !workflow.has(check.command.trim()),
+  );
+}
+
 export function normaliseCard(card: Partial<DraftCard>): DraftCard {
   const thinking = parseThinkingLevel(typeof card.thinking === "string" ? card.thinking : null);
   const board = typeof card.board === "string" ? card.board.trim() : "";
@@ -1337,7 +1367,7 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
     out_of_scope: String(card.out_of_scope ?? "").trim(),
     acceptance: String(card.acceptance ?? "").trim(),
     likely_files: asStrings(card.likely_files),
-    verify: normaliseVerify(card.verify),
+    verify: cardVerify(normaliseVerify(card.verify)),
     context: asStrings(card.context)
       .map((line) => clipContext(line, MAX_CONTEXT_CHARS))
       .filter(Boolean)
