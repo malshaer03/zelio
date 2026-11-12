@@ -225,6 +225,23 @@ export interface LinkedBoardInfo {
   running: boolean;
 }
 
+export interface Project {
+  id: string;
+  name: string;
+  repositories: { name: string; root: string }[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProjectBoard {
+  project: Pick<Project, "id" | "name">;
+  repositories: (Project["repositories"][number] & {
+    running: boolean;
+    error: string | null;
+    tickets: Ticket[];
+  })[];
+}
+
 export function readToken(): string {
   const url = new URL(window.location.href);
   const fromQuery = url.searchParams.get("t");
@@ -1387,6 +1404,46 @@ export function createApi(token: string) {
         throw new BoardError(`could not list linked boards (${response.status})`, response.status);
       }
       return ((await response.json()) as { boards: LinkedBoardInfo[] }).boards;
+    },
+
+    async projects(): Promise<Project[]> {
+      const response = await fetch("/api/projects", { headers });
+      if (!response.ok)
+        throw new BoardError(`could not load projects (${response.status})`, response.status);
+      return ((await response.json()) as { projects: Project[] }).projects;
+    },
+
+    async saveProject(input: {
+      id?: string;
+      name: string;
+      repositories: string[];
+    }): Promise<Project> {
+      const response = await write("/api/projects", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      const body = (await response.json().catch(() => ({}))) as {
+        project?: Project;
+        error?: string;
+      };
+      if (!response.ok || !body.project)
+        throw new BoardError(
+          body.error ?? `could not save project (${response.status})`,
+          response.status,
+        );
+      return body.project;
+    },
+
+    async projectBoard(id: string): Promise<ProjectBoard> {
+      const response = await fetch(`/api/projects/${encodeURIComponent(id)}/board`, { headers });
+      const body = (await response.json().catch(() => ({}))) as ProjectBoard & { error?: string };
+      if (!response.ok)
+        throw new BoardError(
+          body.error ?? `could not load project board (${response.status})`,
+          response.status,
+        );
+      return body;
     },
 
     /**

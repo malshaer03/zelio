@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import QRCode from "qrcode";
@@ -70,6 +70,7 @@ import {
   taskResearchQuestions,
 } from "../orchestrator/research.js";
 import { fileOnLinkedBoard, LinkedBoardError, type LinkedBoard } from "../repo/linked-boards.js";
+import { listProjects, saveProject } from "../repo/projects.js";
 import { buildIndex, readHead, readRepoName, renderBrief, type RepoIndex } from "../repo/index.js";
 import {
   RunAlreadyActiveError,
@@ -2112,6 +2113,104 @@ export function createApp({
       thinking: asThinking(body.thinking) ?? null,
     });
     return c.json({ ticket }, 201);
+  });
+
+  /** Other boards on this machine a new-task card can be filed on. */
+  app.get("/api/projects", (c) => {
+    if (c.get("principal").kind === "tunnel") {
+      return c.json({ error: "Projects are available on this computer's board." }, 403);
+    }
+    return c.json({ projects: listProjects() });
+  });
+
+  app.post("/api/projects", async (c) => {
+    if (c.get("principal").kind === "tunnel") {
+      return c.json({ error: "Projects are available on this computer's board." }, 403);
+    }
+    const body = await c.req
+      .json<Record<string, unknown>>()
+      .catch(() => ({}) as Record<string, unknown>);
+    if (typeof body.name !== "string" || !Array.isArray(body.repositories)) {
+      return c.json({ error: "Project name and repository folders are required." }, 400);
+    }
+    try {
+      const project = saveProject({
+        ...(typeof body.id === "string" ? { id: body.id } : {}),
+        name: body.name,
+        repositories: body.repositories as string[],
+      });
+      return c.json({ project }, 201);
+    } catch (cause) {
+      return c.json(
+        { error: cause instanceof Error ? cause.message : "Could not save project." },
+        400,
+      );
+    }
+  });
+
+  app.get("/api/projects/:id/board", async (c) => {
+    if (c.get("principal").kind === "tunnel") {
+      return c.json({ error: "Projects are available on this computer's board." }, 403);
+    }
+    const project = listProjects().find((item) => item.id === c.req.param("id"));
+    if (!project) return c.json({ error: "No such project." }, 404);
+    const currentRoot = realpathSync(root);
+    const available = linkedBoards();
+    const repositories = await Promise.all(
+      project.repositories.map(async (repository) => {
+        let rootPath: string;
+        try {
+          rootPath = realpathSync(repository.root);
+        } catch {
+          return {
+            ...repository,
+            running: false,
+            error: "Repository folder is unavailable.",
+            tickets: [],
+          };
+        }
+        if (rootPath === currentRoot) {
+          return { ...repository, running: true, error: null, tickets: db.listTickets() };
+        }
+        const board = available.find((item) => item.root === rootPath);
+        if (!board) {
+          return {
+            ...repository,
+            running: false,
+            error: "No Zelio board is registered for this repository yet.",
+            tickets: [],
+          };
+        }
+        if (!board.running) {
+          return {
+            ...repository,
+            running: false,
+            error: `The ${board.name} board is not running. Start zelio in ${board.root}.`,
+            tickets: [],
+          };
+        }
+        try {
+          const tokenValue = (await readFile(join(board.root, ".zelio", "token"), "utf8")).trim();
+          const response = await (boardFetch ?? fetch)(
+            `http://127.0.0.1:${board.port}/api/tickets`,
+            {
+              headers: { host: `127.0.0.1:${board.port}`, "x-zelio-token": tokenValue },
+            },
+          );
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const body = (await response.json()) as { tickets: Ticket[] };
+          return { ...repository, running: true, error: null, tickets: body.tickets };
+        } catch (cause) {
+          return {
+            ...repository,
+            running: false,
+            error: `Could not load ${board.name}: ${cause instanceof Error ? cause.message : String(cause)}`,
+            tickets: [],
+          };
+        }
+      }),
+    );
+    return c.json({ project: { id: project.id, name: project.name }, repositories });
   });
 
   /** Other boards on this machine a new-task card can be filed on. */

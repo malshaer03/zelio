@@ -46,6 +46,7 @@ import {
   IntegrationsPage,
   InsightsPage,
   ProfilePage,
+  ProjectsPage,
   SettingsPage,
   WorkflowsPage,
 } from "./components/pages";
@@ -911,6 +912,7 @@ export function App() {
               onEdit={(stage) => setWorkflowStage(stage)}
             />
           )}
+          {page === "projects" && <ProjectsPage api={api} />}
           {page === "insights" && <InsightsPage api={api} />}
           {page === "integrations" && <IntegrationsPage />}
           {page === "agents" && (

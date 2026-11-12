@@ -8,7 +8,6 @@ import {
   FolderGit2,
   GitPullRequest,
   LayoutGrid,
-  List,
   Moon,
   NotebookPen,
   Pencil,
@@ -17,7 +16,6 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
-  Star,
   Sun,
   Terminal,
   Trash2,
@@ -35,8 +33,9 @@ import {
 import type {
   AgentProfile,
   BoardSettings,
+  Project,
+  ProjectBoard,
   ProfilePatch,
-  RepoStatus,
   WorkflowSuggestion,
   createApi,
 } from "../lib/api";
@@ -305,21 +304,45 @@ function PageShell({
   );
 }
 
-export function ProjectsPage({
-  repo,
-  onOpenBoard,
-}: {
-  repo: RepoStatus | null;
-  onOpenBoard: () => void;
-}) {
-  const project = repo?.name ?? "Zelio";
-  const index = repo?.index;
+export function ProjectsPage({ api }: { api: ReturnType<typeof import("../lib/api").createApi> }) {
   const [query, setQuery] = useState("");
-  const [view, setView] = useState<"grid" | "list">("grid");
-  const [starred, setStarred] = useState(false);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState("");
+  const [folders, setFolders] = useState(["", ""]);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [projectBoard, setProjectBoard] = useState<ProjectBoard | null>(null);
+  const [loadingBoard, setLoadingBoard] = useState(false);
+  const reload = () =>
+    api
+      .projects()
+      .then(setProjects)
+      .catch((cause: unknown) =>
+        setError(cause instanceof Error ? cause.message : "Could not load projects."),
+      );
+  useEffect(() => {
+    void reload();
+  }, [api]);
+  const matched = projects.filter((project) =>
+    project.name.toLowerCase().includes(query.trim().toLowerCase()),
+  );
 
-  const matched = project.toLowerCase().includes(query.trim().toLowerCase());
-  const indexed = index ? `${index.file_count.toLocaleString()} files indexed` : "Not indexed yet";
+  const create = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await api.saveProject({ name, repositories: folders.filter((folder) => folder.trim()) });
+      setCreating(false);
+      setName("");
+      setFolders(["", ""]);
+      await reload();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save project.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -345,9 +368,11 @@ export function ProjectsPage({
 
             <button
               type="button"
-              disabled
-              title="Creating projects is coming soon"
-              className="flex h-10 cursor-not-allowed items-center gap-1.5 rounded-lg bg-brand px-4 text-[13px] font-semibold text-white opacity-50"
+              onClick={() => {
+                setError(null);
+                setCreating(true);
+              }}
+              className="flex h-10 items-center gap-1.5 rounded-lg bg-brand px-4 text-[13px] font-semibold text-white"
             >
               <Plus className="size-4" strokeWidth={2} />
               New
@@ -359,162 +384,195 @@ export function ProjectsPage({
           <div className="flex items-center gap-2.5 text-[12.5px] text-ink-faint">
             <LayoutGrid className="size-4" strokeWidth={1.8} />
             <span className="tabular-nums">
-              {matched ? 1 : 0} Project{matched ? "" : "s"}
+              {matched.length} Project{matched.length === 1 ? "" : "s"}
             </span>
             <span className="h-4 w-px bg-line" />
             <span>Sort By: Recent activity</span>
             <ChevronDown className="size-3.5" strokeWidth={1.8} />
           </div>
-
-          <div className="flex items-center gap-0.5 rounded-lg border border-line bg-surface p-0.5">
-            <button
-              type="button"
-              aria-label="Grid view"
-              aria-pressed={view === "grid"}
-              onClick={() => setView("grid")}
-              className={`grid size-8 place-items-center rounded-md transition-colors ${
-                view === "grid" ? "bg-picked text-ink" : "text-ink-faint hover:text-ink"
-              }`}
-            >
-              <LayoutGrid className="size-4" strokeWidth={1.8} />
-            </button>
-            <button
-              type="button"
-              aria-label="List view"
-              aria-pressed={view === "list"}
-              onClick={() => setView("list")}
-              className={`grid size-8 place-items-center rounded-md transition-colors ${
-                view === "list" ? "bg-picked text-ink" : "text-ink-faint hover:text-ink"
-              }`}
-            >
-              <List className="size-4" strokeWidth={1.8} />
-            </button>
-          </div>
         </div>
 
-        {!matched ? (
+        {error && (
+          <p
+            role="alert"
+            className="mt-4 rounded-lg bg-danger-soft px-4 py-3 text-[13px] text-danger-ink"
+          >
+            {error}
+          </p>
+        )}
+        {matched.length === 0 ? (
           <div className="mt-8 flex min-h-[220px] flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-surface/50 p-8 text-center">
             <Search className="size-5 text-ink-faint" strokeWidth={1.8} />
             <p className="mt-3 text-[13.5px] font-medium text-ink">
-              No projects match “{query.trim()}”
+              {query.trim() ? `No projects match “${query.trim()}”` : "No projects yet"}
             </p>
-            <button
-              type="button"
-              onClick={() => setQuery("")}
-              className="mt-2 text-[12.5px] font-medium text-ink-soft underline decoration-line-strong underline-offset-2 hover:text-ink"
-            >
-              Clear search
-            </button>
-          </div>
-        ) : view === "grid" ? (
-          <div className="mt-5 grid gap-4 sm:grid-cols-2">
-            <article
-              role="button"
-              tabIndex={0}
-              aria-label={`Open ${project} board`}
-              onClick={onOpenBoard}
-              onKeyDown={(event) => {
-                if (event.target !== event.currentTarget) return;
-                if (event.key !== "Enter" && event.key !== " ") return;
-                event.preventDefault();
-                onOpenBoard();
-              }}
-              className="group flex cursor-pointer flex-col rounded-xl border border-line bg-surface p-4 transition-shadow hover:shadow-[0_6px_18px_-12px_rgb(0_0_0_/_0.25)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <span className="min-w-0 truncate text-left text-[15px] font-semibold text-ink group-hover:underline">
-                  {project}
-                </span>
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setStarred((current) => !current);
-                  }}
-                  aria-pressed={starred}
-                  aria-label={starred ? "Unstar project" : "Star project"}
-                  title={starred ? "Unstar project" : "Star project"}
-                  className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-ink-faint transition-colors hover:bg-muted hover:text-ink-soft"
-                >
-                  <Star
-                    className={`size-4 ${starred ? "fill-amber-400 text-amber-500" : ""}`}
-                    strokeWidth={1.8}
-                  />
-                </button>
-              </div>
-
-              <div
-                className="mt-4 flex h-[190px] items-center justify-center rounded-lg border border-line bg-sunken"
-                aria-hidden
-                style={{
-                  backgroundImage: "radial-gradient(circle, #dcdcdc 1px, transparent 1.1px)",
-                  backgroundSize: "14px 14px",
-                }}
+            {query.trim() && (
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                className="mt-2 text-[12.5px] font-medium text-ink-soft underline"
               >
-                <span className="grid size-12 place-items-center rounded-xl border border-line bg-surface text-ink shadow-sm">
-                  <FolderGit2 className="size-5" strokeWidth={1.8} />
-                </span>
-              </div>
-
-              <div className="mt-4 flex flex-wrap items-center gap-1.5 text-[11.5px] text-ink-faint">
-                <span className="flex items-center gap-1.5">
-                  <span className="size-1.5 rounded-full bg-emerald-500" />
-                  Local
-                </span>
-                <span>·</span>
-                <span>{indexed}</span>
-                {index?.head && (
-                  <>
-                    <span>·</span>
-                    <span className="font-mono">{index.head.slice(0, 7)}</span>
-                  </>
-                )}
-              </div>
-            </article>
-
-            <div className="flex min-h-[280px] flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-surface/50 p-6 text-center">
-              <span className="grid size-10 place-items-center rounded-xl bg-surface text-ink-faint shadow-sm">
-                <Plus className="size-5" strokeWidth={1.8} />
-              </span>
-              <p className="mt-3 text-[13.5px] font-medium text-ink">New project</p>
-              <p className="mt-1 max-w-[220px] text-[12px] leading-relaxed text-ink-faint">
-                Connecting a repository is coming next.
-              </p>
-            </div>
+                Clear search
+              </button>
+            )}
           </div>
         ) : (
-          <div className="mt-5 overflow-hidden rounded-xl border border-line bg-surface">
-            <button
-              type="button"
-              onClick={onOpenBoard}
-              className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-muted"
-            >
-              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand-soft-ink">
-                <FolderGit2 className="size-4" strokeWidth={1.8} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13.5px] font-semibold text-ink">
-                  {project}
-                </span>
-                <span className="mt-0.5 block truncate text-[11.5px] text-ink-faint">
-                  {indexed}
-                  {index?.head ? ` · ${index.head.slice(0, 7)}` : ""}
-                </span>
-              </span>
-              <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-ink-faint">
-                <span className="size-1.5 rounded-full bg-emerald-500" />
-                Local
-              </span>
-            </button>
-            <div className="flex items-center gap-2 border-t border-line px-4 py-3 text-[12px] text-ink-faint">
-              <Plus className="size-4" strokeWidth={1.8} />
-              New project
-              <span className="text-line-strong">·</span>
-              <span>coming soon</span>
-            </div>
+          <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            {matched.map((project) => (
+              <article key={project.id} className="rounded-xl border border-line bg-surface p-4">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setLoadingBoard(true);
+                    setError(null);
+                    try {
+                      setProjectBoard(await api.projectBoard(project.id));
+                    } catch (cause) {
+                      setError(
+                        cause instanceof Error ? cause.message : "Could not load project board.",
+                      );
+                    } finally {
+                      setLoadingBoard(false);
+                    }
+                  }}
+                  className="text-left text-[15px] font-semibold text-ink hover:underline"
+                >
+                  {project.name}
+                </button>
+                <ul className="mt-3 space-y-2">
+                  {project.repositories.map((repository) => (
+                    <li
+                      key={repository.root}
+                      className="flex items-center gap-2 text-[12px] text-ink-soft"
+                    >
+                      <FolderGit2 className="size-4 shrink-0" />{" "}
+                      <span className="font-medium">{repository.name}</span>
+                      <span className="truncate text-ink-faint">{repository.root}</span>
+                    </li>
+                  ))}
+                </ul>
+              </article>
+            ))}
           </div>
         )}
+        {loadingBoard && (
+          <p role="status" className="mt-5 text-sm text-ink-faint">
+            Loading project board…
+          </p>
+        )}
+        {projectBoard && (
+          <section aria-label={`${projectBoard.project.name} combined board`} className="mt-8">
+            <h2 className="text-xl font-semibold text-ink">{projectBoard.project.name} board</h2>
+            <div className="mt-4 space-y-5">
+              {projectBoard.repositories.map((repository) => (
+                <section
+                  key={repository.root}
+                  aria-label={`${repository.name} repository`}
+                  className="rounded-xl border border-line bg-surface p-4"
+                >
+                  <div className="flex items-center gap-2">
+                    <FolderGit2 className="size-4 text-ink-soft" />
+                    <h3 className="font-semibold text-ink">{repository.name}</h3>
+                    {!repository.running && (
+                      <span className="text-xs text-danger-ink">Unavailable</span>
+                    )}
+                  </div>
+                  {repository.error && (
+                    <p role="alert" className="mt-2 text-sm text-danger-ink">
+                      {repository.error}
+                    </p>
+                  )}
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    {repository.tickets.map((ticket) => (
+                      <article
+                        key={`${repository.root}:${ticket.id}`}
+                        className="rounded-lg border border-line bg-canvas p-3"
+                      >
+                        <p className="text-[11px] font-medium text-ink-faint">
+                          {repository.name} · {ticket.id}
+                        </p>
+                        <p className="mt-1 text-sm font-medium text-ink">{ticket.title}</p>
+                        <p className="mt-1 text-xs capitalize text-ink-soft">
+                          {ticket.state.replaceAll("_", " ")}
+                        </p>
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
+      {creating && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="New project"
+          className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
+        >
+          <div className="w-full max-w-lg rounded-xl border border-line bg-surface p-6 shadow-xl">
+            <h2 className="text-lg font-semibold text-ink">New project</h2>
+            <label className="mt-4 block text-sm text-ink">
+              Project name
+              <input
+                autoFocus
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                className="mt-1 h-10 w-full rounded-lg border border-line bg-surface px-3"
+              />
+            </label>
+            <p className="mt-4 text-sm font-medium text-ink">Repository folders</p>
+            {folders.map((folder, index) => (
+              <label key={index} className="mt-2 block text-xs text-ink-soft">
+                Folder path
+                <input
+                  value={folder}
+                  onChange={(event) =>
+                    setFolders((current) =>
+                      current.map((value, i) => (i === index ? event.target.value : value)),
+                    )
+                  }
+                  placeholder="/path/to/repository"
+                  className="mt-1 h-10 w-full rounded-lg border border-line bg-surface px-3 text-sm"
+                />
+              </label>
+            ))}
+            <button
+              type="button"
+              onClick={() => setFolders((current) => [...current, ""])}
+              className="mt-2 text-sm text-brand"
+            >
+              Add another folder
+            </button>
+            {error && (
+              <p role="alert" className="mt-3 text-sm text-danger-ink">
+                {error}
+              </p>
+            )}
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setCreating(false);
+                  setError(null);
+                }}
+                className="rounded-lg border border-line px-4 py-2 text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void create()}
+                className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                {saving ? "Saving…" : "Create project"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
