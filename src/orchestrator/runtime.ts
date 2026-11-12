@@ -87,16 +87,19 @@ export interface TurnStats {
   outputChars: number;
   /** The ceiling this turn ran under. Zero means it had none. */
   toolBudget: number;
-  /** How the budget ended the turn, or null when it did not have to. */
+  /** How the budget or the clock ended the turn, or null when neither had to. */
   capped: BudgetStop | null;
 }
 
 /**
  * `steer` is the model being told to write the block; `hard` is the process
  * being stopped because it kept calling tools anyway. The first is the budget
- * working; the second is the budget failing safely.
+ * working; the second is the budget failing safely. `clock-steer` and `clock`
+ * are the same two for the wall clock: warned, and stopped to write the card
+ * from what it had read. A card whose turn was stopped is a card written in a
+ * hurry, and these let the board count them.
  */
-export type BudgetStop = "steer" | "hard";
+export type BudgetStop = "steer" | "hard" | "clock-steer" | "clock";
 
 /** Nothing ran: a turn served by an injected planner in a test. */
 export const EMPTY_TURN_STATS: TurnStats = {
@@ -336,6 +339,18 @@ export const BUDGET_STEER = `You have used all of this turn's tool calls. Do not
  */
 export const CLOCK_STEER_TAIL_MS = 35_000;
 
+/**
+ * How much of a pass is left when a turn that still has no block is stopped
+ * and asked, without tools, to write it from what it read. The pass's deadline
+ * is the person's wait, so the wrap-up has to fit inside it, not after it.
+ */
+export const CLOCK_STOP_TAIL_MS = 20_000;
+
+/** When into a pass a turn with no block is stopped. A short pass keeps its last quarter. */
+export function clockStopDelay(timeoutMs: number): number {
+  return Math.max(timeoutMs - CLOCK_STOP_TAIL_MS, timeoutMs * 0.75);
+}
+
 /** When into a pass the warning goes out. A short pass is warned at its midpoint, not at once. */
 export function clockSteerDelay(timeoutMs: number): number {
   return Math.max(timeoutMs - CLOCK_STEER_TAIL_MS, timeoutMs * 0.5);
@@ -357,7 +372,7 @@ export function renderClock(timeoutMs: number): string {
   return `<clock seconds="${seconds}">
 You are planning this ticket against a wall clock of ${seconds} seconds, so balance quality and speed. Read what the card has to cite and think as much as it needs, no more: do not rush a card that needs evidence, and do not tour the repo for one that does not. A screenshot makes each model call slower.
 
-If the turn is still going with about ${tail} seconds left you will be asked to write the block. Do it then, from what you have read, and put every file you did not open in \`assumed\`. The turn ends at zero whether or not the block is written, and a card with honest flags beats no card.
+If the turn is still going with about ${tail} seconds left you will be asked to write the block. Do it then, from what you have read, and put every file you did not open in \`assumed\`. If there is still no block near the end, the turn is stopped and you write it without tools; a card with honest flags beats no card.
 </clock>`;
 }
 
@@ -370,6 +385,9 @@ export const CLOCK_STEER = `Most of this turn's time is spent. Do not start anot
  * one model call, not a second tour of the repo.
  */
 export const BUDGET_WRAPUP = `The turn hit its tool budget and was stopped before it wrote the block. Write the json block now, from the conversation above. Do not call a tool. Every field you did not verify goes in \`assumed\`.`;
+
+/** The same second prompt when it was the clock, not the budget, that stopped the turn. */
+export const CLOCK_WRAPUP = `The turn ran out of time and was stopped before it wrote the block. Write the json block now, from the conversation above, briefly. Do not call a tool and do not think at length. Every field you did not verify goes in \`assumed\`.`;
 
 export function buildPrompt(
   messages: ChatMessage[],
@@ -927,11 +945,22 @@ export async function runPlannerSession(
   let steered = false;
   let stopped = false;
   let wrapped = false;
+  let clockSteered = false;
+  let clockStopped = false;
 
   const spoken = () => {
     if (firstEventMs === null) firstEventMs = Date.now() - startedAt;
   };
-  const capped = (): BudgetStop | null => (stopped ? "hard" : steered ? "steer" : null);
+  const capped = (): BudgetStop | null =>
+    clockStopped
+      ? "clock"
+      : stopped
+        ? "hard"
+        : steered
+          ? "steer"
+          : clockSteered
+            ? "clock-steer"
+            : null;
   const stats = (): TurnStats => ({
     firstEventMs,
     harnessMs: Date.now() - startedAt,
@@ -958,9 +987,19 @@ export async function runPlannerSession(
       ? null
       : setTimeout(() => {
           if (hasPlanBlock(text)) return;
+          clockSteered = true;
           session.steer(CLOCK_STEER);
           report("Time is nearly spent — writing the card", null);
         }, clockSteerDelay(options.timeoutMs));
+  // Near the end a turn that still has no block is stopped the way the budget
+  // stops one, and asked for the block without tools. The time it takes comes
+  // out of the deadline: the person is waiting on the deadline, not after it.
+  const stop = setTimeout(() => {
+    if (hasPlanBlock(text) || stopped || wrapped) return;
+    clockStopped = true;
+    session.interrupt();
+    report("Time is up — writing the card from what was read", null);
+  }, clockStopDelay(options.timeoutMs));
 
   try {
     for await (const event of session.events) {
@@ -1002,10 +1041,10 @@ export async function runPlannerSession(
         actionOutput = "";
         report("Thinking", null);
       } else if (event.type === "settled") {
-        if (stopped && !wrapped && !hasPlanBlock(text)) {
+        if ((stopped || clockStopped) && !wrapped && !hasPlanBlock(text)) {
           wrapped = true;
           report("Writing the card", null);
-          session.prompt(BUDGET_WRAPUP);
+          session.prompt(clockStopped ? CLOCK_WRAPUP : BUDGET_WRAPUP);
         } else {
           session.close();
         }
@@ -1016,10 +1055,15 @@ export async function runPlannerSession(
     }
   } finally {
     clearTimeout(timer);
+    clearTimeout(stop);
     if (warning) clearTimeout(warning);
   }
 
-  if (timedOut) throw new OrchestratorError("timeout", "the orchestrator timed out");
+  // A card written before the deadline is the turn's answer even if the process
+  // was still going when the clock ran out: the timeout is only for no card.
+  if (timedOut && !hasPlanBlock(text)) {
+    throw new OrchestratorError("timeout", "the orchestrator timed out");
+  }
   if (exitCode !== 0 && !text.trim()) {
     const tail = exitStderr.trim().split("\n").slice(-3).join(" ");
     const command = options.command ?? "pi";
