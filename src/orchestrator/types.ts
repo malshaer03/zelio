@@ -126,6 +126,21 @@ export interface Plan {
   boards?: string[];
 }
 
+/**
+ * The developer run a card will start, as the planner is told about it: which
+ * harness it runs on, what that harness can run, and what it runs when a card
+ * chooses nothing. The planner picks a card's `model` from `models` only.
+ */
+export interface DeveloperBrief {
+  harness: string;
+  /** What the harness printed for `--list-models`; empty when it printed nothing. */
+  models: string[];
+  /** The developer profile's model; empty is the harness default. */
+  model: string;
+  /** The developer profile's thinking level. */
+  thinking: ThinkingLevel;
+}
+
 /** A project repository as the planner is told about it. */
 export interface LinkedBoardBrief {
   name: string;

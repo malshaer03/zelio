@@ -60,6 +60,7 @@ import type {
   PlanMode,
   ResearchFinding,
   ResearchQuestion,
+  DeveloperBrief,
   LinkedBoardBrief,
   TurnStatus,
 } from "../orchestrator/types.js";
@@ -180,6 +181,8 @@ interface PendingResearch {
 
 /** How long a settled reading waits for its answer turn before it is dropped. */
 const PENDING_RESEARCH_TTL_MS = 15 * 60_000;
+/** How long a harness's model list is trusted before the planner asks again. */
+const MODEL_LIST_TTL_MS = 5 * 60_000;
 
 export interface AppOptions {
   db: ZelioDb;
@@ -1157,9 +1160,39 @@ export function createApp({
     return scheduling;
   }
 
+  /**
+   * What a card's developer run is: the developer profile's harness, the models
+   * that harness lists, and its own model and effort. Listing spawns the
+   * harness, so a list is kept for a few minutes per harness; a list that
+   * failed is kept too, as empty, so a broken harness is not asked every turn.
+   */
+  const discover =
+    listModels ?? ((value: string) => listHarnessModels(value, { listCodex: listCodexModels }));
+  const listedModels = new Map<string, { at: number; models: Promise<string[]> }>();
+  const harnessModels = (command: string): Promise<string[]> => {
+    const cached = listedModels.get(command);
+    if (cached && Date.now() - cached.at < MODEL_LIST_TTL_MS) return cached.models;
+    const models = discover(command)
+      .then((result) => result.models)
+      .catch(() => []);
+    listedModels.set(command, { at: Date.now(), models });
+    return models;
+  };
+  const developerBrief = async (): Promise<DeveloperBrief> => {
+    const profile = db.getProfile("developer") ?? profileFor("developer");
+    const command = profile.harness.trim() || effectiveHarness();
+    return {
+      harness: command,
+      models: await harnessModels(command),
+      model:
+        profile.model.trim() || (command === effectiveHarness() ? effectiveDeveloperModel() : ""),
+      thinking: profile.thinking,
+    };
+  };
+
   const runPlan =
     plan ??
-    ((
+    (async (
       messages: ChatMessage[],
       brief: string,
       draft: Plan | null,
@@ -1202,6 +1235,8 @@ export function createApp({
         research: findings,
         timeoutMs,
         linkedBoards: linked,
+        // The intake drafts no run, so it does not wait on a model list.
+        developer: mode === "intake" ? null : await developerBrief(),
       }));
 
   // A test that injected the planner explicitly asked for no subprocess. Only
@@ -1717,9 +1752,7 @@ export function createApp({
    */
   app.get("/api/agent-models", async (c) => {
     const command = asText(c.req.query("harness")) || effectiveHarness();
-    const result = await (
-      listModels ?? ((value) => listHarnessModels(value, { listCodex: listCodexModels }))
-    )(command);
+    const result = await discover(command);
     return c.json({ harness: command, models: result.models, error: result.error });
   });
 
