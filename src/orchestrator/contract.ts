@@ -58,7 +58,7 @@ export function oversizedCards(
 export const TICKET_RULES = `## What a ticket must contain
 
 - **title** — imperative, specific, no "improve" or "refactor".
-- **goal** — one sentence: the outcome, not the activity.
+- **goal** — three short parts on one line, in the person's terms: \`Today: <what they see or do now>. After: <what changes for them>. Done when: <the one thing they can observe that shows it worked>.\` It is what the developer turns into its first tests, so it names what a person sees, never a file or a function. "Done when" is the outcome, not the activity.
 - **out_of_scope** — at least one thing explicitly excluded. A ticket with no boundary is a wish. Never exclude a path you found that could cause what the person reported: a card that fixes one cause and scopes out another passes its checks and leaves the person's problem in place. Cover it in the card, or ask which path they used. When a needed part lives in a repository listed in \`<project-repos>\`, write it as its own card with \`board\`. When it lives in a repository not on this board, keep the card's goal and acceptance to what this board can prove, and say in \`reply\` that the person can add that repository from the project page.
 - **acceptance** — two to four things a person could observe once the work is done, one sentence each, and one of them is a failure case. Say what is observed and where it is entered: the screen and the click, the endpoint and the response, the command and its output. Do not say how it is built: function names, data shapes and test files belong to the developer, who reads the code; a mechanism the run must use goes in \`context\`. Never "works correctly", never "is clean".
 - **at most four checks** — one card proves one behaviour. If the work needs a fifth check, split it into cards that each stand alone, and let the person confirm every one.
@@ -156,7 +156,7 @@ Reply in plain prose for the person: what you found, what you are unsure about, 
     {
       "id": "c1",
       "title": "Add title search to the board",
-      "goal": "Find a ticket by part of its title.",
+      "goal": "Today: finding a ticket means scanning every column. After: typing part of a title filters the board to matching tickets. Done when: typing 'token' leaves only tickets whose title contains it.",
       "out_of_scope": "Full-text search over goals and comments.",
       "acceptance": "Typing 'token' filters the board to tickets whose title matches, ignoring case; clearing the box restores all columns; a failed query keeps the previous list and shows an error.",
       "likely_files": ["src/web/components/top-bar.tsx", "src/web/App.tsx"],

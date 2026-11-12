@@ -80,6 +80,18 @@ describe("what both planners share", () => {
     expect(TICKET_RULES).not.toContain("It names the invariant it could break");
   });
 
+  it("asks for a goal the developer can turn into its first tests", () => {
+    // A one-line summary ("make the footer less cramped") left the developer
+    // to guess what done looks like. Today / After / Done when names it.
+    expect(TICKET_RULES).toContain(
+      "`Today: <what they see or do now>. After: <what changes for them>. Done when:",
+    );
+    expect(TICKET_RULES).toContain("what the developer turns into its first tests");
+    expect(TICKET_RULES).toContain("never a file or a function");
+    // The example card models the shape, so the planner copies it.
+    expect(OUTPUT_CONTRACT).toMatch(/"goal": "Today: [^"]+\. After: [^"]+\. Done when: [^"]+"/);
+  });
+
   it("keeps acceptance to what a person observes, not how it is built", () => {
     expect(TICKET_RULES).toContain("two to four things a person could observe");
     expect(TICKET_RULES).toContain("one of them is a failure case");
