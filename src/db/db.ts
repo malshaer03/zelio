@@ -263,6 +263,11 @@ export interface AgentRunRecord {
   /** The profile and harness the run started with, so a resume stays compatible. */
   profile: string | null;
   harness: string | null;
+  /**
+   * The model the run was started with, as resolved for its harness. Null when
+   * the run resolved to none, and for runs recorded before the column existed.
+   */
+  model: string | null;
   job_source: "ticket" | "comment" | "conflict";
   job_prompt: string | null;
   job_system_prompt: string | null;
@@ -702,6 +707,7 @@ function toAgentRun(row: Row): AgentRunRecord {
     resume_count: Number(row.resume_count) || 0,
     profile: row.profile === null || row.profile === undefined ? null : String(row.profile),
     harness: row.harness === null || row.harness === undefined ? null : String(row.harness),
+    model: row.model === null || row.model === undefined ? null : String(row.model),
     job_source:
       row.job_source === "comment" || row.job_source === "conflict" ? row.job_source : "ticket",
     job_prompt:
@@ -868,6 +874,7 @@ export class ZelioDb {
     this.ensureColumn("agent_runs", "resume_count", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("agent_runs", "profile", "TEXT");
     this.ensureColumn("agent_runs", "harness", "TEXT");
+    this.ensureColumn("agent_runs", "model", "TEXT");
     this.ensureColumn("agent_runs", "job_source", "TEXT NOT NULL DEFAULT 'ticket'");
     this.ensureColumn("agent_runs", "job_prompt", "TEXT");
     this.ensureColumn("agent_runs", "job_system_prompt", "TEXT");
@@ -1669,6 +1676,7 @@ export class ZelioDb {
       resumeCount?: number;
       profile?: string | null;
       harness?: string | null;
+      model?: string | null;
       source?: AgentRunRecord["job_source"];
       prompt?: string;
       systemPrompt?: string | null;
@@ -1696,6 +1704,7 @@ export class ZelioDb {
       resume_count: session.resumeCount ?? 0,
       profile: session.profile ?? null,
       harness: session.harness ?? null,
+      model: session.model ?? null,
       job_source: session.source ?? "ticket",
       job_prompt: session.prompt ?? null,
       job_system_prompt: session.systemPrompt ?? null,
@@ -1707,8 +1716,8 @@ export class ZelioDb {
       .prepare(
         `INSERT INTO agent_runs (id, ticket_id, attempt, state, started_at, ended_at, exit_code,
            git_status, git_diff, error, input_tokens, output_tokens, cost, workflow_stage, workflow,
-           session_id, resume_count, profile, harness, job_source, job_prompt, job_system_prompt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           session_id, resume_count, profile, harness, model, job_source, job_prompt, job_system_prompt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         run.id,
@@ -1730,6 +1739,7 @@ export class ZelioDb {
         run.resume_count,
         run.profile,
         run.harness,
+        run.model,
         run.job_source,
         run.job_prompt,
         run.job_system_prompt,
