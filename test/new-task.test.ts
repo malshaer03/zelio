@@ -273,6 +273,41 @@ describe("one line into the planner", () => {
     expect(modes).toEqual(["intake", "new-task", "new-task"]);
   });
 
+  it("hands the planner the model the dialog chose, on every pass", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const models: (string | undefined)[] = [];
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      plan: async (...args) => {
+        models.push(args[14]);
+        return { reply: "Drafted it.", questions: [], cards: [card()] };
+      },
+    });
+
+    const first = await post(app, "/api/orchestrator/intent", token, {
+      text: "digests",
+      model: " gpt-6-astra ",
+    });
+    expect(first.status).toBe(200);
+    const saved = (await first.json()) as { conversation: Turn };
+    // An answer turn carries its own choice; a blank one means "the saved model".
+    await post(app, "/api/orchestrator/messages", token, {
+      text: "reuse it",
+      conversationId: saved.conversation.id,
+      model: "gpt-6-luna",
+    });
+    await post(app, "/api/orchestrator/messages", token, {
+      text: "and the header",
+      conversationId: saved.conversation.id,
+      model: "  ",
+    });
+
+    expect(models).toEqual(["gpt-6-astra", "gpt-6-astra", "gpt-6-luna", undefined]);
+  });
+
   it("refuses a description with nothing in it", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();

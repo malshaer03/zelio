@@ -207,6 +207,8 @@ export interface AppOptions {
     research?: ResearchFinding[],
     timeoutMs?: number,
     linkedBoards?: LinkedBoardBrief[],
+    /** The planner model this turn asked for; absent means the saved one. */
+    model?: string,
   ) => Promise<Plan>;
   /** Injected in tests so the handoff summary does not spawn a subprocess. */
   summarize?: (request: SummaryRequest) => Promise<string>;
@@ -1172,6 +1174,7 @@ export function createApp({
       findings?: ResearchFinding[],
       timeoutMs?: number,
       linked?: LinkedBoardBrief[],
+      turnModel?: string,
     ) =>
       runOrchestrator({
         repoRoot: root,
@@ -1186,8 +1189,9 @@ export function createApp({
         attachments,
         images,
         command: effectiveHarness(),
-        planner: createPlanner(effectiveHarness(), effectivePlannerModel()),
-        model: effectivePlannerModel() || undefined,
+        // The dialog's choice for this turn, else the saved planner model.
+        planner: createPlanner(effectiveHarness(), turnModel || effectivePlannerModel()),
+        model: turnModel || effectivePlannerModel() || undefined,
         thinking: thinking ?? plannerThinkingForTurn(),
         budget: plannerToolBudget,
         // The planner and the run it writes for must agree on what "done" means;
@@ -2335,6 +2339,11 @@ export function createApp({
        * Absent means the board setting, then the CLI/env default.
        */
       thinking?: ThinkingLevel;
+      /**
+       * This turn's planner model, when the dialog sent one. Absent means the
+       * saved planner model for the effective harness.
+       */
+      model?: string;
     } = {},
   ): Promise<Conversation> => {
     // Read before the turn takes the lock: a screenshot that vanished is this
@@ -2530,6 +2539,7 @@ export function createApp({
           // the scouts and the draft share one deadline, and the planner is told it.
           Math.max(MIN_PASS_MS, PLAN_TURN_DEADLINE_MS - (Date.now() - startedAt)),
           repoBriefs,
+          options.model,
         );
       };
 
@@ -2681,7 +2691,7 @@ export function createApp({
           conversationId: asConversationId(body.conversationId),
           attachments,
           thinking: thinking ?? undefined,
-          model: typeof body.model === "string" ? body.model : undefined,
+          model: typeof body.model === "string" ? body.model.trim() || undefined : undefined,
         }),
       });
     } catch (cause) {
@@ -2725,7 +2735,7 @@ export function createApp({
           conversationId: session.id,
           attachments,
           thinking: thinking ?? undefined,
-          model: typeof body.model === "string" ? body.model : undefined,
+          model: typeof body.model === "string" ? body.model.trim() || undefined : undefined,
         }),
       });
     } catch (cause) {
