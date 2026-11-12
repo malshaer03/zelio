@@ -1,0 +1,137 @@
+import { boundedText, fencedOr, lastJsonObject, listed, readOnlyAnswer } from "./consult.js";
+import type { ThinkingLevel } from "./thinking.js";
+import type { AgentRuntime } from "./types.js";
+
+/**
+ * The automatic review: once a verified ticket's checks pass, and before the
+ * board commits and publishes it, a read-only reviewer asks the one question
+ * the checks cannot answer — does this give the person what they asked for?
+ *
+ * Checks prove what they test. A card whose test already passed before the
+ * change, or a developer that met the letter of acceptance and missed the
+ * screenshot, sails through them; the person was the first to notice. The
+ * review moves that judgement ahead of the person, and its findings go back to
+ * the developer the way a failed check does.
+ */
+
+export interface ReviewInput {
+  ticketId: string;
+  title: string;
+  goal: string;
+  outOfScope: string;
+  acceptance: string;
+  /** The card's context: the person's own words, the planner's decisions and facts. */
+  context: string[];
+  /** Absolute paths of the screenshots the person attached. */
+  screenshots: string[];
+  /** The ticket's diff against its base, already truncated by the caller. */
+  diff: string;
+  /** 1-based: which automatic review on this ticket this is. */
+  round: number;
+  /** Findings from earlier rounds that sent the work back, oldest first. */
+  earlier: string[];
+  worktreePath: string;
+}
+
+export type ReviewVerdict =
+  | { verdict: "pass"; summary: string }
+  | { verdict: "changes"; findings: string };
+
+export type ReviewConsultant = (input: ReviewInput) => Promise<ReviewVerdict | null>;
+
+/** Automatic reviews that may send one ticket back before the person decides. */
+export const MAX_AUTO_REVIEWS = 2;
+
+const REVIEW_TIMEOUT_MS = 180_000;
+
+/** Characters kept from each earlier round's findings. */
+const EARLIER_MAX = 2000;
+
+export const AUTO_REVIEW_PROMPT = `You are the reviewer on a Zelio board. The developer says a ticket is done and the board's checks pass. Checks prove only what they test; your job is the question they cannot answer: does this change give the person what they asked for? You are read-only: you can read and search the worktree, and you never edit files, run commands, commit, or move tickets.
+
+You get what the person asked for in their own words (the "Original user intent" line among the card's facts), the screenshots they attached, the card's goal, acceptance and out of scope, and the diff. Open every screenshot before you judge: when the person attached one, it is the clearest statement of what they want. Read the code the diff touches when you need to be sure of a behaviour. A new file appears in the diff only by name, on its "Untracked:" line: open it, because it is usually where the new behaviour lives.
+
+Decide one thing:
+
+- "pass": the change delivers what the person asked for and what the acceptance describes. Style, naming, and things you would have built differently are not reasons to send it back; mention them in the summary at most.
+- "changes": something the person asked for or the acceptance requires is missing or wrong, or the change has a bug they would hit. Write findings for the developer: what is missing or wrong, where (file:line), and what done looks like, most important first, under 1500 characters.
+
+If you reviewed this ticket before, your earlier findings are included: check each one against the new diff, and do not raise a new minor point to keep the ticket back.
+
+Answer with exactly one fenced json block and nothing after it, one of:
+{"verdict":"pass","summary":"..."}
+{"verdict":"changes","findings":"..."}`;
+
+export function reviewPacket(input: ReviewInput): string {
+  const earlier =
+    input.earlier.length > 0
+      ? [
+          "",
+          "Your earlier findings on this ticket (the developer was sent back with them):",
+          ...input.earlier.flatMap((findings, index) => [
+            `${index + 1}.`,
+            findings.length > EARLIER_MAX ? `${findings.slice(0, EARLIER_MAX)}…` : findings,
+          ]),
+        ]
+      : [];
+
+  return [
+    `Ticket ${input.ticketId}: ${input.title}`,
+    `This is automatic review ${input.round} on this ticket.`,
+    ...earlier,
+    "",
+    "What the person asked for, and what the planner verified:",
+    ...listed(input.context),
+    "",
+    "Screenshots the person attached (open each one):",
+    ...listed(input.screenshots),
+    "",
+    "Goal:",
+    input.goal,
+    "",
+    "Out of scope:",
+    input.outOfScope,
+    "",
+    "Acceptance:",
+    input.acceptance,
+    "",
+    "The change:",
+    ...fencedOr(input.diff, "diff", "(no changes)"),
+  ].join("\n");
+}
+
+export function readReviewVerdict(text: string): ReviewVerdict | null {
+  const record = lastJsonObject(text);
+  if (!record) return null;
+  if (record.verdict === "pass") {
+    const summary = boundedText(record.summary, 1, 1500);
+    return summary === null ? null : { verdict: "pass", summary };
+  }
+  if (record.verdict === "changes") {
+    const findings = boundedText(record.findings, 1, 3000);
+    return findings === null ? null : { verdict: "changes", findings };
+  }
+  return null;
+}
+
+/** One read-only review. Never throws; no usable answer is null. */
+export async function consultReviewer(
+  input: ReviewInput,
+  options: {
+    runtime: AgentRuntime;
+    command?: string;
+    model?: string;
+    thinking?: ThinkingLevel;
+    timeoutMs?: number;
+  },
+): Promise<ReviewVerdict | null> {
+  const text = await readOnlyAnswer(input.worktreePath, reviewPacket(input), {
+    runtime: options.runtime,
+    systemPrompt: AUTO_REVIEW_PROMPT,
+    thinking: options.thinking ?? "high",
+    timeoutMs: options.timeoutMs ?? REVIEW_TIMEOUT_MS,
+    ...(options.command ? { command: options.command } : {}),
+    ...(options.model ? { model: options.model } : {}),
+  });
+  return text === null ? null : readReviewVerdict(text);
+}

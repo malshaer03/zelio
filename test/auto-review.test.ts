@@ -1,0 +1,151 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  AUTO_REVIEW_PROMPT,
+  consultReviewer,
+  readReviewVerdict,
+  reviewPacket,
+  type ReviewInput,
+} from "../src/run/auto-review.js";
+import { READ_ONLY_TOOLS } from "../src/run/consult.js";
+import type { AgentEvent, AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
+
+const fenced = (value: unknown) => "```json\n" + JSON.stringify(value) + "\n```";
+
+const input: ReviewInput = {
+  ticketId: "T-7",
+  title: "Combine planner model and effort in one dropdown",
+  goal: "One compact control picks the planner model and effort.",
+  outOfScope: "Drafted-card controls.",
+  acceptance: "One footer control opens a menu with the model, an effort choice and other models.",
+  context: [
+    "Original user intent: (new task) i want them in one dropdown. something like the second img",
+    "Planner decision: person chose the footer controls",
+  ],
+  screenshots: ["/repo/.zelio/attachments/a.png", "/repo/.zelio/attachments/b.png"],
+  diff: '+ <div className="border">',
+  round: 1,
+  earlier: [],
+  worktreePath: "/tmp/worktree-7",
+};
+
+describe("reviewPacket", () => {
+  it("leads with the person's words and screenshots, then the card and the diff", () => {
+    const packet = reviewPacket(input);
+    expect(packet).toContain("Ticket T-7: Combine planner model and effort in one dropdown");
+    expect(packet).toContain("This is automatic review 1 on this ticket.");
+    expect(packet).toContain(
+      "- Original user intent: (new task) i want them in one dropdown. something like the second img",
+    );
+    expect(packet).toContain(
+      "Screenshots the person attached (open each one):\n- /repo/.zelio/attachments/a.png\n- /repo/.zelio/attachments/b.png",
+    );
+    expect(packet).toContain("Acceptance:\nOne footer control opens a menu");
+    expect(packet).toContain('```diff\n+ <div className="border">\n```');
+    expect(packet.indexOf("Original user intent")).toBeLessThan(packet.indexOf("Acceptance:"));
+    expect(packet).not.toContain("Your earlier findings");
+  });
+
+  it("says when there are no screenshots or no changes", () => {
+    const packet = reviewPacket({ ...input, screenshots: [], diff: "" });
+    expect(packet).toContain("Screenshots the person attached (open each one):\n(none)");
+    expect(packet).toContain("The change:\n(no changes)");
+  });
+
+  it("lists earlier findings on a later round, clipped", () => {
+    const packet = reviewPacket({
+      ...input,
+      round: 2,
+      earlier: ["Each picker still opens its own menu.", "y".repeat(2500)],
+    });
+    expect(packet).toContain(
+      "Your earlier findings on this ticket (the developer was sent back with them):\n1.\nEach picker still opens its own menu.\n2.",
+    );
+    expect(packet).toContain(`${"y".repeat(2000)}…`);
+    expect(packet).not.toContain("y".repeat(2001));
+  });
+});
+
+describe("readReviewVerdict", () => {
+  it("reads a pass and a changes verdict", () => {
+    expect(readReviewVerdict(fenced({ verdict: "pass", summary: "One menu, as asked." }))).toEqual({
+      verdict: "pass",
+      summary: "One menu, as asked.",
+    });
+    expect(
+      readReviewVerdict(fenced({ verdict: "changes", findings: "Two menus remain." })),
+    ).toEqual({ verdict: "changes", findings: "Two menus remain." });
+  });
+
+  it("rejects an unknown verdict, an empty field and prose", () => {
+    expect(readReviewVerdict(fenced({ verdict: "approve", summary: "ok" }))).toBeNull();
+    expect(readReviewVerdict(fenced({ verdict: "changes", findings: "  " }))).toBeNull();
+    expect(readReviewVerdict(fenced({ verdict: "pass" }))).toBeNull();
+    expect(readReviewVerdict("Looks good to me.")).toBeNull();
+  });
+
+  it("tells the reviewer to judge the request, open screenshots and not nitpick", () => {
+    expect(AUTO_REVIEW_PROMPT).toContain("does this change give the person what they asked for?");
+    expect(AUTO_REVIEW_PROMPT).toContain("Open every screenshot before you judge");
+    expect(AUTO_REVIEW_PROMPT).toContain("are not reasons to send it back");
+    // The board reviews before it commits, so new files are names in the diff.
+    expect(AUTO_REVIEW_PROMPT).toContain('on its "Untracked:" line: open it');
+  });
+});
+
+function fakeRuntime(mode: "answer" | "hang", text = "") {
+  const spawns: { cwd: string; prompt: string; options: AgentSpawnOptions | undefined }[] = [];
+  const runtime: AgentRuntime = {
+    spawn(cwd, prompt, options) {
+      spawns.push({ cwd, prompt, options });
+      let aborted = false;
+      return {
+        get aborted() {
+          return aborted;
+        },
+        abort() {
+          aborted = true;
+        },
+        events: (async function* (): AsyncGenerator<AgentEvent> {
+          if (mode === "hang") {
+            await new Promise<void>(() => {});
+            return;
+          }
+          yield { type: "text", text };
+          yield { type: "exit", code: 0, stderr: "", timedOut: false };
+        })(),
+      };
+    },
+  };
+  return { runtime, spawns };
+}
+
+describe("consultReviewer", () => {
+  it("spawns a read-only reviewer with the profile's harness, model and effort", async () => {
+    const fake = fakeRuntime("answer", fenced({ verdict: "changes", findings: "Two menus." }));
+    const result = await consultReviewer(input, {
+      runtime: fake.runtime,
+      command: "codex",
+      model: "gpt-x",
+      thinking: "medium",
+    });
+
+    expect(result).toEqual({ verdict: "changes", findings: "Two menus." });
+    const [spawn] = fake.spawns;
+    expect(spawn!.cwd).toBe(input.worktreePath);
+    expect(spawn!.prompt).toBe(reviewPacket(input));
+    expect(spawn!.options).toMatchObject({
+      readOnly: true,
+      tools: READ_ONLY_TOOLS,
+      systemPrompt: AUTO_REVIEW_PROMPT,
+      thinking: "medium",
+      command: "codex",
+      model: "gpt-x",
+    });
+  });
+
+  it("returns null when the reviewer never answers in time", async () => {
+    const fake = fakeRuntime("hang");
+    expect(await consultReviewer(input, { runtime: fake.runtime, timeoutMs: 20 })).toBeNull();
+  });
+});

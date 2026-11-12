@@ -69,8 +69,15 @@ import {
   type VerifyCheck,
 } from "./finish.js";
 import type { LeadConsultant, LeadDecision, LeadInput, LeadTrigger } from "./lead.js";
+import { MAX_AUTO_REVIEWS, type ReviewConsultant } from "./auto-review.js";
 
 const execFileAsync = promisify(execFile);
+
+/** How a review that sent the work back starts its board comment; the count reads it. */
+export const REVIEW_CHANGES_HEADING = "Automatic review: changes needed before Review.";
+
+/** Sent to the developer with the reviewer's findings, the way a failed check's output is. */
+export const REVIEW_CHANGES_PROMPT = `The board's checks pass, but the automatic review found that the work does not yet give the person what they asked for. The checks are the minimum; done means the person gets what they asked for. Read the findings below, open the ticket's screenshots if it has any, make the change, and end your turn when it is done. Do not argue with a finding by restating the acceptance: if a finding is wrong, say why in your reply and change nothing for it.`;
 
 export class RunAlreadyActiveError extends Error {
   constructor(ticketId: string) {
@@ -247,7 +254,7 @@ type GateOutcome =
   | { kind: "skip" }
   | { kind: "completed" }
   | { kind: "escalated" }
-  | { kind: "continue"; prompt: string; summary: string };
+  | { kind: "continue"; prompt: string; summary: string; label?: string };
 
 const CONTINUATION_PROMPT = `Your last turn ended without an accepted ticket status. This is the same run, session, worktree, and branch. Continue the original ticket and its acceptance criteria from the work already done; do not restart inspection or repeat passing checks on unchanged code.
 
@@ -359,6 +366,12 @@ export class RunManager {
      * `repoRoot`; a card for an added repository has its own root.
      */
     private readonly rootFor?: (ticket: Ticket) => string,
+    /**
+     * The read-only reviewer asked, once a verified ticket's checks pass,
+     * whether the work gives the person what they asked for. Absent, the board
+     * publishes on passing checks alone.
+     */
+    private readonly reviewer?: ReviewConsultant,
   ) {
     this.retry = { ...DEFAULT_RETRY, ...retry };
   }
@@ -805,7 +818,7 @@ export class RunManager {
       const current = this.active.get(ticketId);
       if (current?.status.runId === runId) {
         this.update(ticketId, current, {
-          label: `Fixing checks (round ${current.verifyRounds}/${MAX_VERIFY_ROUNDS})`,
+          label: gate.label ?? `Fixing checks (round ${current.verifyRounds}/${MAX_VERIFY_ROUNDS})`,
           tool: null,
         });
       }
@@ -963,6 +976,12 @@ export class RunManager {
       });
     }
 
+    // Checks prove what they test; the review asks whether the person got what
+    // they asked for, before anything is committed or published.
+    const review = await this.autoReview(ticketId, active, ticket);
+    if (review) return review;
+    if (!this.isLive(ticketId, active)) return { kind: "skip" };
+
     const branch = ticket.branch?.trim() || (await currentBranch(cwd));
     if (!this.isLive(ticketId, active)) return { kind: "skip" };
     const commit = await commitTicketWork(cwd, commitMessage(ticket.title, branch));
@@ -1028,6 +1047,87 @@ export class RunManager {
     active.settled = true;
     this.update(ticketId, active, { label: "Finishing", tool: null });
     return { kind: "completed" };
+  }
+
+  /**
+   * The automatic review between passing checks and publishing. Null means go
+   * on and publish: the review passed, gave no usable answer, is not
+   * configured, or has already sent this ticket back as often as it may. A
+   * "changes" verdict returns the findings as the developer's next prompt.
+   */
+  private async autoReview(
+    ticketId: string,
+    active: ActiveRun,
+    ticket: Ticket,
+  ): Promise<GateOutcome | null> {
+    const reviewer = this.reviewer;
+    if (!reviewer) return null;
+    const note = (text: string) =>
+      this.db.addComment({ ticket_id: ticketId, type: "system", author: "zelio", text });
+
+    const earlier = this.db
+      .listComments(ticketId)
+      .filter(
+        (comment) =>
+          comment.author === "reviewer" &&
+          comment.type === "review" &&
+          comment.text.startsWith(REVIEW_CHANGES_HEADING),
+      )
+      .map((comment) => comment.text.slice(REVIEW_CHANGES_HEADING.length).trim());
+    if (earlier.length >= MAX_AUTO_REVIEWS) {
+      note(
+        `The automatic review sent this ticket back ${MAX_AUTO_REVIEWS} times; it goes to Review for you to decide, with the last findings above.`,
+      );
+      return null;
+    }
+
+    const round = earlier.length + 1;
+    this.update(ticketId, active, { label: "Reviewing against the request", tool: null });
+    let verdict: Awaited<ReturnType<ReviewConsultant>> = null;
+    try {
+      verdict = await reviewer({
+        ticketId,
+        title: ticket.title,
+        goal: ticket.goal,
+        outOfScope: ticket.out_of_scope,
+        acceptance: ticket.acceptance,
+        context: [...(ticket.context ?? [])],
+        screenshots: absoluteAttachments(this.repoRoot, ticket.attachments),
+        diff: await ticketDiff(active.worktreePath),
+        round,
+        earlier,
+        worktreePath: active.worktreePath,
+      });
+    } catch {
+      verdict = null;
+    }
+    if (!this.isLive(ticketId, active)) return { kind: "skip" };
+
+    if (!verdict) {
+      note("The automatic review gave no usable answer, so this ticket goes to Review unreviewed.");
+      return null;
+    }
+    if (verdict.verdict === "pass") {
+      this.db.addComment({
+        ticket_id: ticketId,
+        type: "review",
+        author: "reviewer",
+        text: `Automatic review passed: ${verdict.summary}`,
+      });
+      return null;
+    }
+    this.db.addComment({
+      ticket_id: ticketId,
+      type: "review",
+      author: "reviewer",
+      text: `${REVIEW_CHANGES_HEADING}\n\n${verdict.findings}`,
+    });
+    return {
+      kind: "continue",
+      prompt: `${REVIEW_CHANGES_PROMPT}\n\n## Review findings\n\n${verdict.findings}`,
+      summary: "the automatic review asked for changes",
+      label: `Addressing review (round ${round}/${MAX_AUTO_REVIEWS})`,
+    };
   }
 
   /** One failed round: send the run back while rounds remain, otherwise block the ticket. */

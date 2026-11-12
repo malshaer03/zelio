@@ -425,6 +425,9 @@ const app = createApp({
   // A stuck verified ticket gets one read-only consult of a stronger model before
   // the person is asked. Off with ZELIO_LEAD=off.
   leadEnabled: process.env.ZELIO_LEAD !== "off",
+  // A verified ticket whose checks pass is reviewed against the person's request
+  // before it is published. Off with ZELIO_AUTO_REVIEW=off.
+  autoReviewEnabled: process.env.ZELIO_AUTO_REVIEW !== "off",
   // Read-only scouts answer the intake's research questions. Off with ZELIO_RESEARCH=off.
   researchEnabled: process.env.ZELIO_RESEARCH !== "off",
   retro:

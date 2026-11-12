@@ -172,9 +172,11 @@ describe("verify in the developer brief", () => {
 
     expect(prompt).toContain("## Verify");
     expect(prompt).toContain("- title filter test: `pnpm test test/top-bar.test.ts`");
-    expect(prompt).toContain(
-      "The board runs these after your turn ends; they decide whether the ticket is done.",
-    );
+    // The checks are a floor, not the definition of done: a brief that said
+    // they decide it taught the run to stop at green.
+    expect(prompt).toContain("The board runs these after your turn ends. They are the minimum");
+    expect(prompt).toContain("done means the person gets what they asked for");
+    expect(prompt).not.toContain("they decide whether the ticket is done");
   });
 
   it("has no Verify section when there are none", () => {
