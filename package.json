@@ -1,5 +1,5 @@
 {
-  "name": "zelio",
+  "name": "zelio-cli",
   "version": "0.1.0-beta.1",
   "description": "Supervise a crew of coding agents from a kanban board.",
   "keywords": [
