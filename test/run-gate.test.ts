@@ -170,6 +170,13 @@ describe("the board's completion gate", () => {
     const done = db.listComments(ticket.id).find((comment) => comment.type === "done");
     expect(done?.text).toContain("Verified by the board");
     await waitFor(() => db.latestAgentRun(ticket.id)?.state === "completed");
+    const run = db.latestAgentRun(ticket.id);
+    expect(run?.command_evidence).toContainEqual(
+      expect.objectContaining({ command: "pnpm check", outcome: "passed", revision: null }),
+    );
+    expect(db.listToolCalls(run!.id)).toContainEqual(
+      expect.objectContaining({ tool: "bash", detail: "pnpm check", state: "done" }),
+    );
   }, 30_000);
 
   it("sends the failure output back in-session and completes once the agent fixes it", async () => {
@@ -226,6 +233,13 @@ describe("the board's completion gate", () => {
     expect(prompts()[1]?.message).not.toContain("VERIFY");
     expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
     expect(db.getTicket(ticket.id)?.pr_url).toBeFalsy();
+    expect(db.latestAgentRun(ticket.id)?.command_evidence).toContainEqual(
+      expect.objectContaining({
+        command: "pnpm check",
+        outcome: "passed",
+        revision: expect.any(String),
+      }),
+    );
   }, 30_000);
 
   it("rejects a Review report on a verified ticket and keeps the run going", async () => {

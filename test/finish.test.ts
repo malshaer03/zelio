@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -84,16 +84,62 @@ describe("runChecks", () => {
     });
   });
 
+  it("returns a timed out check without retrying it or running later checks", async () => {
+    await inTempRoot(async (root) => {
+      const marker = join(root, "attempts.txt");
+      const [result] = await runChecks(
+        root,
+        [
+          { label: "slow", command: "echo original; echo run >> attempts.txt; sleep 5" },
+          { label: "later", command: "echo ran > later.txt" },
+        ],
+        { timeoutMs: 250, rerunFailed: true },
+      );
+
+      expect(result).toMatchObject({ passed: false, timedOut: true, output: "original\n" });
+      expect(result?.durationMs).toBeGreaterThan(0);
+      expect(readFileSync(marker, "utf8").trim().split("\n")).toEqual(["run"]);
+      expect(existsSync(join(root, "later.txt"))).toBe(false);
+    });
+  });
+
+  it("marks an actual failed command flaky when its retry passes", async () => {
+    await inTempRoot(async (root) => {
+      const marker = join(root, "attempts.txt");
+      const [result] = await runChecks(
+        root,
+        [
+          {
+            label: "flaky",
+            command:
+              "echo run >> attempts.txt; test -f marker || { touch marker; exit 1; }; echo retry-passed",
+          },
+        ],
+        { rerunFailed: true },
+      );
+
+      expect(result).toMatchObject({ passed: true, flaky: true, output: "retry-passed\n" });
+      expect(readFileSync(marker, "utf8").trim().split("\n")).toEqual(["run", "run"]);
+    });
+  });
+
   it("stops a running check when the signal aborts", async () => {
     await inTempRoot(async (root) => {
       const controller = new AbortController();
       setTimeout(() => controller.abort(), 200);
-      const [result] = await runChecks(root, [{ label: "held", command: "sleep 5" }], {
-        signal: controller.signal,
-      });
+      const marker = join(root, "attempts.txt");
+      const [result] = await runChecks(
+        root,
+        [{ label: "held", command: "echo run >> attempts.txt; sleep 5" }],
+        {
+          signal: controller.signal,
+          rerunFailed: true,
+        },
+      );
 
       expect(result).toMatchObject({ passed: false, timedOut: false });
       expect(result?.output).toContain("aborted");
+      expect(readFileSync(marker, "utf8").trim().split("\n")).toEqual(["run"]);
     });
   });
 
@@ -111,9 +157,11 @@ describe("runChecks", () => {
 
   it("reports a command whose directory is missing as failed, without throwing", async () => {
     await inTempRoot(async (root) => {
-      const [result] = await runChecks(join(root, "missing"), [
-        { label: "nowhere", command: "true" },
-      ]);
+      const [result] = await runChecks(
+        join(root, "missing"),
+        [{ label: "nowhere", command: "true" }],
+        { rerunFailed: true },
+      );
 
       expect(result).toMatchObject({ passed: false, timedOut: false });
       expect(result?.output.length).toBeGreaterThan(0);

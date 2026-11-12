@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { listCodexModels } from "../src/run/codex-client.js";
 import {
@@ -49,6 +49,138 @@ describe("Codex ticket runtime", () => {
     expect(events).toContainEqual({ type: "usage", input: 10, output: 3, cost: null });
     expect(events).toContainEqual({ type: "settled" });
     expect(events.at(-1)).toMatchObject({ type: "exit", code: 0 });
+  });
+
+  it.each([
+    ["/bin/zsh -lc 'pnpm check'", "pnpm check", ".", "pnpm check"],
+    [
+      "/bin/bash -c \"grep -qx 'ready' state.txt\"",
+      "grep -qx 'ready' state.txt",
+      ".",
+      "grep -qx 'ready' state.txt",
+    ],
+    ["/bin/zsh -lc 'pnpm check || true'", "pnpm check", ".", "/bin/zsh -lc 'pnpm check || true'"],
+    ["/bin/zsh -lc 'pnpm check'", "pnpm check", "/elsewhere", "/bin/zsh -lc 'pnpm check'"],
+  ])(
+    "records the whole observed command as evidence (%s in %s, %s)",
+    async (command, action, directory, expected) => {
+      const cwd = process.cwd();
+      const item = {
+        command,
+        cwd: directory === "." ? cwd : directory,
+        commandActions: [{ type: "unknown", command: action }],
+      };
+      const events = await collect(
+        runtime().spawn(cwd, "verify", {
+          env: { CODEX_FIXTURE_COMMAND_ITEM: JSON.stringify(item) },
+        }),
+      );
+      expect(events.find((event) => event.type === "tool_start")).toMatchObject({
+        args: { command: expected },
+      });
+    },
+  );
+
+  it("ignores activity and completion from other threads and turns", async () => {
+    const events = await collect(
+      runtime().spawn(process.cwd(), "do it", { env: { CODEX_FIXTURE_MODE: "nested" } }),
+    );
+    expect(events.filter((event) => event.type === "text")).toEqual([
+      { type: "text", text: "working" },
+    ]);
+    expect(events.filter((event) => event.type === "usage")).toEqual([
+      { type: "usage", input: 10, output: 3, cost: null },
+    ]);
+  });
+
+  it("finishes on turn/completed even if the server stays alive", async () => {
+    const events = await collect(
+      runtime().spawn(process.cwd(), "do it", { env: { CODEX_FIXTURE_HANG_ON_CLOSE: "1" } }),
+    );
+    expect(events.at(-1)).toMatchObject({ type: "exit", code: 0 });
+  });
+
+  it.each([
+    ["premature-exit", "Codex app-server exited before the turn completed"],
+    ["interrupted", "Codex turn was interrupted"],
+  ])("fails an unfinished turn (%s)", async (mode, stderr) => {
+    const events = await collect(
+      runtime().spawn(process.cwd(), "do it", { env: { CODEX_FIXTURE_MODE: mode } }),
+    );
+    expect(events.at(-1)).toMatchObject({ type: "exit", code: 1, stderr });
+    expect(events).not.toContainEqual({ type: "settled" });
+  });
+
+  it("keeps working through active turns and times out only after silence from this turn", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const run = new CodexRuntime({ command: fixture, timeoutMs: 1_000 }).spawn(
+      process.cwd(),
+      "do it",
+      {
+        env: { CODEX_FIXTURE_MODE: "clock" },
+      },
+    );
+    try {
+      const events: AgentEvent[] = [];
+      for await (const event of run.events) {
+        events.push(event);
+        if (event.type !== "text" || event.text !== "ready") continue;
+        for (const method of [
+          "error",
+          "item/reasoning/summaryTextDelta",
+          "item/commandExecution/outputDelta",
+          "unrelated",
+        ]) {
+          await vi.advanceTimersByTimeAsync(900);
+          expect(await run.sendMessage?.(method)).toBe(true);
+        }
+        await vi.advanceTimersByTimeAsync(101);
+        expect(run.aborted).toBe(true);
+      }
+      expect(events.at(-1)).toMatchObject({
+        type: "exit",
+        timedOut: true,
+        stderr: "Codex turn timed out after inactivity",
+      });
+    } finally {
+      run.abort();
+      vi.useRealTimers();
+    }
+  });
+
+  it("suspends the inactivity budget during board checks and starts a new turn afterward", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let calls = 0;
+    const run = runtime().spawn(process.cwd(), "do it", {
+      continuationPrompt: async () => {
+        if (++calls > 1) return undefined;
+        await vi.advanceTimersByTimeAsync(60_000);
+        return "continue";
+      },
+    });
+    try {
+      const events = await collect(run);
+      expect(calls).toBe(2);
+      expect(events.filter((event) => event.type === "settled")).toHaveLength(2);
+      expect(events.at(-1)).toMatchObject({ type: "exit", code: 0, timedOut: false });
+    } finally {
+      run.abort();
+      vi.useRealTimers();
+    }
+  });
+
+  it("surfaces a rejected follow-up turn", async () => {
+    const events = await collect(
+      new CodexRuntime({ command: fixture, timeoutMs: 1_000 }).spawn(process.cwd(), "do it", {
+        env: { CODEX_FIXTURE_MODE: "reject-second" },
+        continuationPrompt: async () => "continue",
+      }),
+    );
+    expect(events.at(-1)).toMatchObject({
+      type: "exit",
+      code: 1,
+      stderr: expect.stringContaining("second turn rejected"),
+    });
   });
 
   it.each([undefined, "thr_existing"])(

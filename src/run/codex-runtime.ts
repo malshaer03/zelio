@@ -16,7 +16,7 @@ export const CODEX_READING_RULE =
   "Read a file with `sed -n 'START,ENDp' <path>` (or `nl -ba <path> | sed -n 'START,ENDp'` for line numbers), in bounded ranges; search with `rg -n <pattern> <paths>`; list files with `rg --files`; edit with apply_patch. Never read files through python, node or a whole-file `cat`.";
 
 const CODEX_TOOLS_NOTE = `## Codex tools
-This session has a shell and apply_patch, not separate read, search or edit tools. References to Pi-specific tools or batching apply only when those tools are available; they do not prevent you from inspecting, editing, verifying, and reporting this ticket.`;
+This session has a shell and apply_patch, not separate read, search or edit tools. References to Pi-specific tools or batching apply only when those tools are available; they do not prevent you from inspecting, editing, verifying, and reporting this ticket. Run each verification command you cite in a result report as its own shell call in the ticket worktree.`;
 
 /**
  * The developer instructions Codex receives: the board's prompt with the Pi
@@ -48,6 +48,8 @@ interface Item {
   id?: string;
   type?: string;
   command?: string;
+  commandActions?: { command: string }[];
+  cwd?: string;
   changes?: { path?: string }[];
   query?: string;
   tool?: string;
@@ -121,6 +123,18 @@ function effort(level: ThinkingLevel | undefined): string | undefined {
   if (!level) return undefined;
   if (level === "off" || level === "minimal" || level === "low") return "low";
   return level;
+}
+
+/** Codex displays the shell invocation. The board matches evidence against the command the agent ran. */
+function commandInWorktree(item: Item, cwd: string): string | undefined {
+  const action = item.commandActions?.length === 1 ? item.commandActions[0]?.command : undefined;
+  if (!action || item.cwd !== cwd || !item.command) return item.command;
+  const argument = /^(?:\/[\w./-]*\/)?(?:sh|bash|zsh|dash) -l?c (.+)$/s.exec(item.command)?.[1];
+  // commandActions is a best-effort parse. A single recognized action may be
+  // only part of a pipeline, so require the entire shell argument to match.
+  return argument === action || argument === `'${action}'` || argument === `"${action}"`
+    ? action
+    : item.command;
 }
 
 function labelFor(item: Item): string {
@@ -242,10 +256,9 @@ export class CodexRuntime implements AgentRuntime {
     let turnId: string | null = null;
     let aborted = false;
     let finished = false;
-    let timedOut = false;
     let usage: { input: number; output: number } | null = null;
     let reported = { input: 0, output: 0 };
-    let killTimer: NodeJS.Timeout | undefined;
+    let timer: NodeJS.Timeout | undefined;
     /** The board's answer to "keep going?"; a throw or blank means no. */
     const continuation = async (): Promise<string | undefined> => {
       if (!options.continuationPrompt) return undefined;
@@ -259,41 +272,52 @@ export class CodexRuntime implements AgentRuntime {
     const textDeltas = new Set<string>();
     const tokens: TokenLedger = { base: null, summed: { input: 0, output: 0 } };
 
-    const finish = (event: AgentEvent): void => {
+    const finish = (event: Extract<AgentEvent, { type: "exit" }>): void => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      client.close();
+      setTimeout(() => client.kill(), KILL_GRACE_MS).unref();
       queue.push(event);
       queue.finish();
     };
 
-    const clearKillTimer = (): void => {
-      clearTimeout(killTimer);
-      killTimer = undefined;
-    };
-
-    const stopProcess = (): void => {
-      client.close();
-      killTimer = setTimeout(() => client.kill(), KILL_GRACE_MS);
-    };
-
-    const abortedExit = (): void => {
+    const stop = (timedOut: boolean): void => {
+      if (finished) return;
+      aborted = true;
       if (threadId && turnId) {
         void client.request("turn/interrupt", { threadId, turnId }).catch(() => {});
       }
-      stopProcess();
-      finish({ type: "exit", code: null, stderr: "", timedOut, spawnError: false });
+      const reason = options.readOnly
+        ? "Codex run reached its time limit"
+        : "Codex turn timed out after inactivity";
+      finish({ type: "exit", code: null, stderr: timedOut ? reason : "", timedOut });
     };
 
-    const timer = setTimeout(() => {
-      timedOut = true;
-      aborted = true;
-      abortedExit();
-    }, this.timeoutMs);
+    // Read-only jobs keep their wall-clock budget. A developer can work across
+    // several turns; only silence from its active turn counts toward its limit.
+    if (options.readOnly) timer = setTimeout(() => stop(true), this.timeoutMs);
+    const startTurn = async (text: string): Promise<void> => {
+      const started = (await client.request("turn/start", {
+        threadId,
+        input: [{ type: "text", text }],
+        model: options.model?.trim() || undefined,
+        effort: effort(options.thinking),
+        sandboxPolicy: options.readOnly
+          ? { type: "readOnly", networkAccess: true }
+          : { type: "dangerFullAccess" },
+      })) as { turn?: { id?: string } };
+      if (finished) return;
+      turnId = started.turn?.id ?? null;
+      if (!turnId) throw new Error("Codex did not return a turn id");
+      if (!options.readOnly) timer = setTimeout(() => stop(true), this.timeoutMs);
+    };
 
     const run = async (): Promise<void> => {
+      let running = false;
       try {
         await client.initialize();
+        if (finished) return;
         const instructions = codexInstructions(options.systemPrompt ?? CODING_AGENT_PROMPT);
         const sandbox = options.readOnly ? "read-only" : "danger-full-access";
         const thread = (
@@ -316,113 +340,91 @@ export class CodexRuntime implements AgentRuntime {
               })
         ) as { thread?: { id?: string } };
 
+        if (finished) return;
         threadId = thread.thread?.id ?? threadId;
         if (!threadId) throw new Error("Codex did not return a thread id");
         queue.push({ type: "session", id: threadId });
-
-        const started = (await client.request("turn/start", {
-          threadId,
-          input: [{ type: "text", text: prompt }],
-          model: options.model?.trim() || undefined,
-          effort: effort(options.thinking),
-          sandboxPolicy: options.readOnly
-            ? { type: "readOnly", networkAccess: true }
-            : { type: "dangerFullAccess" },
-        })) as { turn?: { id?: string } };
-        turnId = started.turn?.id ?? null;
+        await startTurn(prompt);
+        running = true;
 
         for await (const notification of client.events) {
+          if (finished) return;
           if (notification.method === "__exit") {
-            clearKillTimer();
-            const exit = notification.params as {
-              code: number | null;
-              stderr: string;
-              spawnError?: boolean;
-            };
+            const exit = notification.params as { code: number | null; stderr: string };
             finish({
               type: "exit",
-              code: exit.code,
-              stderr: exit.stderr,
-              timedOut,
-              spawnError: exit.spawnError,
+              code: exit.code || 1,
+              stderr: exit.stderr || "Codex app-server exited before the turn completed",
+              timedOut: false,
             });
             return;
           }
+          const params = notification.params as {
+            threadId?: string;
+            turnId?: string;
+            turn?: { id?: string; status?: string; error?: { message?: string } | null };
+            willRetry?: boolean;
+            error?: { message?: string };
+          } | null;
+          if (
+            !turnId ||
+            params?.threadId !== threadId ||
+            (params.turnId ?? params.turn?.id) !== turnId
+          )
+            continue;
+          if (!options.readOnly) timer?.refresh();
+
+          if (notification.method === "error" && !params.willRetry) {
+            throw new Error(params.error?.message ?? "Codex reported an error");
+          }
           if (notification.method === "turn/completed") {
-            const params = notification.params as {
-              turn?: { status?: string; error?: { message?: string } | null };
-            };
             const status = params.turn?.status;
-            if (status === "completed") {
-              // `usage` is the run's running total and the board sums what it is
-              // told, so each settled turn reports only what is new since the last.
-              if (usage) {
-                const input = usage.input - reported.input;
-                const output = usage.output - reported.output;
-                if (input > 0 || output > 0) {
-                  queue.push({ type: "usage", input, output, cost: null });
-                  reported = { ...usage };
-                }
-              }
-              queue.push({ type: "settled" });
-              // A completed turn is the model choosing to stop talking, which it
-              // also does to narrate a plan it has not carried out. Pi and Claude
-              // are asked whether to keep going in the same session; without
-              // that, one progress update ended the run and the retry started a
-              // fresh thread that read the same files and stopped the same way.
-              const next = options.readOnly ? undefined : await continuation();
-              if (next && !finished && !aborted && !timedOut) {
-                turnId = null;
-                try {
-                  const resumed = (await client.request("turn/start", {
-                    threadId,
-                    input: [{ type: "text", text: next }],
-                    model: options.model?.trim() || undefined,
-                    effort: effort(options.thinking),
-                    sandboxPolicy: { type: "dangerFullAccess" },
-                  })) as { turn?: { id?: string } };
-                  turnId = resumed.turn?.id ?? null;
-                } catch {
-                  // The work so far is already settled; a refused follow-up ends
-                  // the run the way a plain completed turn always has.
-                  stopProcess();
-                }
-              } else {
-                stopProcess();
-              }
-            } else if (status === "interrupted") {
-              stopProcess();
-              finish({ type: "exit", code: null, stderr: "", timedOut: false });
-            } else {
-              stopProcess();
-              finish({
-                type: "exit",
-                code: 1,
-                stderr: params.turn?.error?.message ?? "Codex turn failed",
-                timedOut: false,
-              });
+            if (status !== "completed") {
+              throw new Error(
+                params.turn?.error?.message ??
+                  (status === "interrupted" ? "Codex turn was interrupted" : "Codex turn failed"),
+              );
             }
+            turnId = null;
+            clearTimeout(timer);
+            textDeltas.clear();
+            // `usage` is the run's running total and the board sums what it is
+            // told, so each settled turn reports only what is new since the last.
+            if (usage) {
+              const input = usage.input - reported.input;
+              const output = usage.output - reported.output;
+              if (input > 0 || output > 0) {
+                queue.push({ type: "usage", input, output, cost: null });
+                reported = { ...usage };
+              }
+            }
+            queue.push({ type: "settled" });
+            const next = options.readOnly ? undefined : await continuation();
+            if (finished) return;
+            if (!next) {
+              finish({ type: "exit", code: 0, stderr: "", timedOut: false });
+              return;
+            }
+            await startTurn(next);
             continue;
           }
           this.handle(notification, {
+            cwd,
             queue,
             textDeltas,
             setUsage: (next) => {
               usage = next;
             },
             tokens,
-            finish,
-            stopProcess,
           });
         }
       } catch (error) {
-        stopProcess();
         finish({
           type: "exit",
-          code: null,
-          stderr: error instanceof Error ? error.message : "Codex failed to start",
-          timedOut,
-          spawnError: true,
+          code: running ? 1 : null,
+          stderr: error instanceof Error ? error.message : "Codex run failed",
+          timedOut: false,
+          spawnError: !running,
         });
       }
     };
@@ -434,11 +436,7 @@ export class CodexRuntime implements AgentRuntime {
       get aborted() {
         return aborted;
       },
-      abort: () => {
-        if (finished || aborted) return;
-        aborted = true;
-        abortedExit();
-      },
+      abort: () => stop(false),
       sendMessage: async (text: string) => {
         if (finished || aborted || !threadId || !turnId || !text.trim()) return false;
         try {
@@ -458,32 +456,19 @@ export class CodexRuntime implements AgentRuntime {
   private handle(
     notification: CodexNotification,
     context: {
+      cwd: string;
       queue: EventQueue;
       textDeltas: Set<string>;
       setUsage: (usage: { input: number; output: number } | null) => void;
       tokens: TokenLedger;
-      finish: (event: AgentEvent) => void;
-      stopProcess: () => void;
     },
   ): void {
-    if (notification.method === "error") {
-      const params = notification.params as { error?: { message?: string }; willRetry?: boolean };
-      if (params.willRetry) return;
-      context.stopProcess();
-      context.finish({
-        type: "exit",
-        code: 1,
-        stderr: params.error?.message ?? "Codex reported an error",
-        timedOut: false,
-      });
-      return;
-    }
-
     if (notification.method === "item/started" || notification.method === "item/completed") {
       const item = (notification.params as { item?: Item }).item;
       if (!item) return;
 
       if (notification.method === "item/started" && isToolItem(item)) {
+        if (item.type === "commandExecution") item.command = commandInWorktree(item, context.cwd);
         context.queue.push({
           type: "tool_start",
           tool: toolName(item),
@@ -497,6 +482,7 @@ export class CodexRuntime implements AgentRuntime {
       if (notification.method === "item/completed" && isToolItem(item)) {
         const failed =
           item.status === "failed" ||
+          item.status === "declined" ||
           (typeof item.exitCode === "number" && item.exitCode !== 0) ||
           Boolean(item.error);
         const output =

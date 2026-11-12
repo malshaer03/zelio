@@ -1612,11 +1612,22 @@ export class RunManager {
             output: call?.output,
           });
           if (call?.command && id) {
+            const currentTicket = this.db.getTicket(ticketId);
+            // Only agent-reported verification consumes a worktree hash. The
+            // current ticket's Verify list can change while the run is active.
+            const canUseAgentEvidence =
+              !active.cancelled &&
+              !active.job.outsideStage &&
+              active.job.stage !== "review" &&
+              currentTicket?.verify.length === 0;
             active.commandEvidence.push({
               id,
               command: call.command,
               outcome: event.isError ? "failed" : "passed",
-              revision: event.isError ? null : await evidenceRevision(worktree.path),
+              revision:
+                event.isError || !canUseAgentEvidence
+                  ? null
+                  : await evidenceRevision(worktree.path),
             });
             active.commandEvidence = active.commandEvidence.slice(-64);
             this.db.recordCommandEvidence(runId, active.commandEvidence);

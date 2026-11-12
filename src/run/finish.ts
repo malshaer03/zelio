@@ -37,7 +37,7 @@ export interface RunChecksOptions {
   maxOutput?: number;
   env?: NodeJS.ProcessEnv;
   signal?: AbortSignal;
-  /** Run a check once more when it fails; a pass on the rerun is a flaky pass. */
+  /** Retry a nonzero exit once. Timeouts and cancellations return immediately. */
   rerunFailed?: boolean;
 }
 
@@ -54,7 +54,13 @@ export async function runChecks(
   const results: CheckResult[] = [];
   for (const check of checks) {
     let result = await runCheck(cwd, check, options);
-    if (!result.passed && options.rerunFailed) {
+    if (
+      !result.passed &&
+      options.rerunFailed &&
+      !result.timedOut &&
+      !options.signal?.aborted &&
+      result.exitCode !== null
+    ) {
       const rerun = await runCheck(cwd, check, options);
       result = { ...rerun, flaky: rerun.passed };
     }

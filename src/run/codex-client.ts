@@ -73,7 +73,9 @@ export class CodexClient {
       });
     });
 
-    this.child.on("exit", (code) => {
+    // The last stdout chunk can arrive after 'exit'. Drain it before queueing
+    // __exit so a turn/completed already written by Codex reaches the runtime.
+    this.child.on("close", (code) => {
       this.finish({
         method: "__exit",
         params: { code, stderr: this.stderr.trim() },

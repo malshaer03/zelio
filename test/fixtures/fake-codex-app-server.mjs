@@ -26,6 +26,32 @@ function turnCompleted(threadId, turnId, status = "completed") {
 }
 
 function emitTurn(threadId, turnId) {
+  if (mode === "clock") {
+    notify("item/agentMessage/delta", { threadId, turnId, itemId: "message-1", delta: "ready" });
+    return;
+  }
+  if (mode === "premature-exit") process.exit(0);
+  if (mode === "interrupted") {
+    turnCompleted(threadId, turnId, "interrupted");
+    return;
+  }
+  if (mode === "nested") {
+    notify("thread/tokenUsage/updated", {
+      threadId: "thr_other",
+      turnId: "turn-other",
+      tokenUsage: {
+        last: { inputTokens: 900, outputTokens: 900 },
+        total: { inputTokens: 900, outputTokens: 900 },
+      },
+    });
+    turnCompleted("thr_other", "turn-other");
+    notify("item/agentMessage/delta", {
+      threadId: "thr_test",
+      turnId: "turn-other",
+      itemId: "other",
+      delta: "wrong turn",
+    });
+  }
   if (mode === "retry-error" || mode === "fatal-error") {
     notify("error", {
       threadId,
@@ -37,13 +63,16 @@ function emitTurn(threadId, turnId) {
   }
   const count = Number(process.env.CODEX_FIXTURE_TOOLS ?? "1");
   for (let index = 1; index <= count; index += 1) {
+    const command = process.env.CODEX_FIXTURE_COMMAND_ITEM
+      ? JSON.parse(process.env.CODEX_FIXTURE_COMMAND_ITEM)
+      : { command: "ls " + index };
     notify("item/started", {
       threadId,
       turnId,
       item: {
         id: "item-" + index,
         type: "commandExecution",
-        command: "ls " + index,
+        ...command,
         status: "in_progress",
       },
     });
@@ -54,7 +83,7 @@ function emitTurn(threadId, turnId) {
       item: {
         id: "item-" + index,
         type: "commandExecution",
-        command: "ls " + index,
+        ...command,
         status: "completed",
         exitCode: 0,
         aggregatedOutput: "README.md",
@@ -155,6 +184,10 @@ rl.on("line", (line) => {
     const threadId = message.params.threadId;
     const turnId = "turn-" + ++nextTurn;
     active = { threadId, turnId, turn: nextTurn };
+    if (mode === "reject-second" && nextTurn > 1) {
+      send({ id: message.id, error: { code: -1, message: "second turn rejected" } });
+      return;
+    }
     send({ id: message.id, result: { turn: { id: turnId, status: "inProgress" } } });
     setTimeout(
       () => emitTurn(threadId, turnId),
@@ -164,6 +197,19 @@ rl.on("line", (line) => {
   }
 
   if (message.method === "turn/steer" || message.method === "turn/interrupt") {
+    if (message.method === "turn/steer" && mode === "clock") {
+      // Emit the requested progress before acknowledging the steer. The test
+      // advances the parent's clock between acknowledgements.
+      const { threadId, turnId } = active;
+      const method = message.params.input[0].text;
+      if (method === "unrelated") {
+        notify("account/rateLimits/updated", {});
+        notify("item/started", { threadId, turnId: "earlier", item: {} });
+        notify("item/started", { threadId: "other", turnId, item: {} });
+      } else {
+        notify(method, { threadId, turnId, delta: "progress", willRetry: true });
+      }
+    }
     if (message.method === "turn/steer" && mode === "steer-reject") {
       send({ id: message.id, error: { code: -1, message: "wrong turn" } });
       return;
@@ -183,8 +229,7 @@ rl.on("line", (line) => {
   if (message.id !== undefined) send({ id: message.id, result: {} });
 });
 
-if (process.env.CODEX_FIXTURE_HANG_ON_CLOSE) {
-  rl.on("close", () => setInterval(() => {}, 1_000));
-}
-
-rl.on("close", () => process.exit(0));
+rl.on("close", () => {
+  if (process.env.CODEX_FIXTURE_HANG_ON_CLOSE) setInterval(() => {}, 1_000);
+  else process.exit(0);
+});
