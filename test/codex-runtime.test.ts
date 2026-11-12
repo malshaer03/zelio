@@ -51,6 +51,32 @@ describe("Codex ticket runtime", () => {
     expect(events.at(-1)).toMatchObject({ type: "exit", code: 0 });
   });
 
+  it("does not count a completed command without an exit code as a pass", async () => {
+    const events = await collect(
+      runtime().spawn(process.cwd(), "verify", {
+        env: { CODEX_FIXTURE_EXIT_CODE: "missing" },
+      }),
+    );
+    expect(events).toContainEqual({
+      type: "tool_end",
+      tool: "bash",
+      isError: true,
+      callId: "item-1",
+    });
+  });
+
+  it("keeps an asynchronous command open until its final polled result", async () => {
+    const events = await collect(
+      runtime().spawn(process.cwd(), "verify", {
+        env: { CODEX_FIXTURE_ASYNC_COMMAND: "1", CODEX_FIXTURE_EXIT_CODE: "0" },
+      }),
+    );
+    expect(events.filter((event) => event.type === "tool_start")).toHaveLength(1);
+    expect(events.filter((event) => event.type === "tool_end")).toEqual([
+      { type: "tool_end", tool: "bash", isError: false, callId: "item-1" },
+    ]);
+  });
+
   it.each([
     ["/bin/zsh -lc 'pnpm check'", "pnpm check", ".", "pnpm check"],
     [

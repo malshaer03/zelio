@@ -108,6 +108,19 @@ export const IDLE_RUN_PROMPT =
 export const RED_CHECK_STILL_PASSES =
   "The ticket's checks still pass on the code before the change, so they do not prove it. That is expected for a refactor; otherwise, check the tests in review.";
 
+/** Whether this run's latest completed command proves a check on the current tree. */
+export function developerCheckPassed(
+  command: string,
+  evidence: readonly CommandEvidence[],
+  inFlightCommands: readonly string[],
+  currentRevision: string | null,
+): boolean {
+  const normalized = stripWorktreeCd(command);
+  if (inFlightCommands.includes(normalized) || !currentRevision) return false;
+  const latest = evidence.findLast((item) => item.command === normalized);
+  return latest?.outcome === "passed" && latest.revision === currentRevision;
+}
+
 export class RunAlreadyActiveError extends Error {
   constructor(ticketId: string) {
     super(`${ticketId} is already running`);
@@ -202,10 +215,14 @@ interface ActiveRun {
     }
   >;
   commandEvidence: CommandEvidence[];
+  /** Commands observed from this developer process, never the board's later checks. */
+  developerCommandEvidence: CommandEvidence[];
   /** The In Progress workflow checks, run by the board after the ticket's own verify commands. */
   checks: VerifyCheck[];
   /** Failed verification rounds so far; the board stops asking after MAX_VERIFY_ROUNDS. */
   verifyRounds: number;
+  /** Developer check handoffs have their own retry budget, separate from board checks. */
+  handoffRounds: number;
   /** The check the last failed round stopped on, and the work it stopped on. */
   lastFailure?: { check: string; fingerprint: string | null };
   /** Whether the ticket is verified, so the repeat nudge applies to this run. */
@@ -884,11 +901,13 @@ export class RunManager {
       actions: [],
       toolCalls: new Map(),
       commandEvidence: [...(resolvedJob.resumeEvidence ?? [])],
+      developerCommandEvidence: [],
       checks:
         stage === "in_progress" && !resolvedJob.outsideStage
           ? workflow.checks.map((check) => ({ label: check.label, command: check.command }))
           : [],
       verifyRounds: 0,
+      handoffRounds: 0,
       verified: ticket.verify.length > 0,
       repeat: { key: "", count: 0 },
       nudged: false,
@@ -1042,6 +1061,39 @@ export class RunManager {
           summary: `The run still changed nothing after ${max} rounds.`,
           reason: `the run ended without changing the worktree after ${max} verification rounds`,
           unblock: "Make the requested change, then mention @developer to continue.",
+          detail: "",
+        },
+      });
+    }
+
+    // Requiring a local pass before this stage makes the handoff meaningful:
+    // otherwise the board would be the first actor to discover a known failure.
+    // Evidence is tied to both a completed bash call and the exact worktree
+    // content at its end; edits after the pass make it stale.
+    const currentRevision = await evidenceRevision(cwd);
+    if (!this.isLive(ticketId, active)) return { kind: "skip" };
+    const inFlightCommands = [...active.toolCalls.values()]
+      .filter((call) => call.tool === "bash" && call.command)
+      .map((call) => call.command!);
+    const missingDeveloperChecks = ticket.verify.filter(
+      (check) =>
+        !developerCheckPassed(
+          check.command,
+          active.developerCommandEvidence,
+          inFlightCommands,
+          currentRevision,
+        ),
+    );
+    if (missingDeveloperChecks.length) {
+      const commands = missingDeveloperChecks.map((check) => `\`${check.command}\``).join(", ");
+      return this.failRound(ticketId, runId, active, final, {
+        handoffOnly: true,
+        prompt: `Before handing this ticket to the board, run and finish these Verify commands yourself, each in its own shell call: ${commands}. The board will wait for your checks before its next verification. A command that is still running, failed, or passed before your latest edits does not count. If the shell returns a session id, keep reading that same session until it exits, then fix any failure and run the command again.`,
+        summary: `the developer did not finish Verify: ${missingDeveloperChecks.map((check) => check.label).join(", ")}`,
+        blocked: {
+          summary: `The developer did not finish the ticket's Verify command after ${MAX_VERIFY_ROUNDS} handoff attempts.`,
+          reason: `the developer did not record completed passing runs of ${commands} against the current worktree after ${MAX_VERIFY_ROUNDS} handoff attempts`,
+          unblock: `Run ${commands} in the ticket worktree, fix any failure, and continue the ticket.`,
           detail: "",
         },
       });
@@ -1535,10 +1587,12 @@ export class RunManager {
       check?: string;
       /** The work when the round failed; null when it cannot be read. */
       fingerprint?: string | null;
+      /** Keep developer handoff reminders independent from board verification rounds. */
+      handoffOnly?: boolean;
       blocked: { summary: string; reason: string; unblock: string; detail: string };
     },
   ): GateOutcome {
-    active.verifyRounds += 1;
+    const rounds = round.handoffOnly ? ++active.handoffRounds : ++active.verifyRounds;
     // The same check failing again on work that did not change is the developer
     // repeating itself: the lead is asked now, not after the rounds run out.
     const previous = active.lastFailure;
@@ -1551,7 +1605,7 @@ export class RunManager {
       round.check === undefined
         ? undefined
         : { check: round.check, fingerprint: round.fingerprint ?? null };
-    const exhausted = active.verifyRounds > MAX_VERIFY_ROUNDS;
+    const exhausted = rounds > MAX_VERIFY_ROUNDS;
     if (exhausted || repeated) {
       const { blocked } = round;
       const current = this.db.getTicket(ticketId);
@@ -2118,9 +2172,9 @@ export class RunManager {
             const canUseAgentEvidence =
               !active.cancelled &&
               !active.job.outsideStage &&
-              active.job.stage !== "review" &&
-              currentTicket?.verify.length === 0;
-            active.commandEvidence.push({
+              active.job.profile === "developer" &&
+              active.job.stage !== "review";
+            const evidence: CommandEvidence = {
               id,
               command: call.command,
               outcome: event.isError ? "failed" : "passed",
@@ -2128,7 +2182,12 @@ export class RunManager {
                 event.isError || !canUseAgentEvidence
                   ? null
                   : await evidenceRevision(worktree.path),
-            });
+            };
+            active.commandEvidence.push(evidence);
+            if (canUseAgentEvidence && currentTicket?.verify.length) {
+              active.developerCommandEvidence.push(evidence);
+              active.developerCommandEvidence = active.developerCommandEvidence.slice(-64);
+            }
             active.commandEvidence = active.commandEvidence.slice(-64);
             this.db.recordCommandEvidence(runId, active.commandEvidence);
           }

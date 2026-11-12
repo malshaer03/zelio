@@ -66,9 +66,21 @@ lines.on("line", (line) => {
     return;
   }
 
-  if (prompts === 1) {
-    emit({ type: "tool_execution_start", toolName: "bash", args: { command: "pnpm check" } });
-    emit({ type: "tool_execution_end", toolName: "bash", isError: false });
+  const command = process.env.PI_GATE_VERIFY_COMMAND ?? "pnpm check";
+  if (process.env.PI_GATE_SELF_VERIFY !== "none") {
+    const commands = [...new Set([command, "pnpm check"])];
+    for (const verificationCommand of commands) {
+      emit({
+        type: "tool_execution_start",
+        toolName: "bash",
+        args: { command: verificationCommand },
+      });
+      emit({
+        type: "tool_execution_end",
+        toolName: "bash",
+        isError: process.env.PI_GATE_SELF_VERIFY === "fail",
+      });
+    }
   }
   emit({
     type: "message_end",

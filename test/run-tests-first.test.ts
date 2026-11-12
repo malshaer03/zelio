@@ -90,6 +90,7 @@ function setup(
           PI_CONTINUATION_MODE: "repeat",
           PI_CONTINUATION_CAPTURE: capture,
           PI_GATE_WRITES: JSON.stringify(writes),
+          PI_GATE_VERIFY_COMMAND: "sh test/state.sh",
         },
       });
       runs.push(run);

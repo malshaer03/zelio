@@ -483,6 +483,7 @@ export class CodexRuntime implements AgentRuntime {
         const failed =
           item.status === "failed" ||
           item.status === "declined" ||
+          (item.type === "commandExecution" && item.exitCode !== 0) ||
           (typeof item.exitCode === "number" && item.exitCode !== 0) ||
           Boolean(item.error);
         const output =

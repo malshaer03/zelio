@@ -76,6 +76,14 @@ function emitTurn(threadId, turnId) {
         status: "in_progress",
       },
     });
+    if (process.env.CODEX_FIXTURE_ASYNC_COMMAND === "1") {
+      notify("item/commandExecution/outputDelta", {
+        threadId,
+        turnId,
+        itemId: "item-" + index,
+        delta: "still running\n",
+      });
+    }
     notify("item/completed", {
       threadId,
       turnId,
@@ -85,7 +93,10 @@ function emitTurn(threadId, turnId) {
         type: "commandExecution",
         ...command,
         status: "completed",
-        exitCode: 0,
+        exitCode:
+          process.env.CODEX_FIXTURE_EXIT_CODE === "missing"
+            ? null
+            : Number(process.env.CODEX_FIXTURE_EXIT_CODE ?? 0),
         aggregatedOutput: "README.md",
       },
     });

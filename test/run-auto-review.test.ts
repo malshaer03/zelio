@@ -85,6 +85,7 @@ function setup(verdicts: (ReviewVerdict | null)[]) {
           PI_CONTINUATION_MODE: "repeat",
           PI_CONTINUATION_CAPTURE: capture,
           PI_GATE_WRITES: JSON.stringify(writes),
+          PI_GATE_VERIFY_COMMAND: exists.command,
         },
       });
       runs.push(run);
@@ -112,6 +113,7 @@ function setup(verdicts: (ReviewVerdict | null)[]) {
     retryPolicy: { maxAttempts: 1 },
     mergePollMs: 0,
     ghCommand: gh,
+    testsFirstEnabled: false,
     autoReview,
   });
   const ticket = db.createTicket({

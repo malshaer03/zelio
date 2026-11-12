@@ -68,6 +68,7 @@ function setup(
           PI_CONTINUATION_MODE: "repeat",
           PI_CONTINUATION_CAPTURE: capture,
           PI_GATE_WRITES: JSON.stringify(writes),
+          PI_GATE_VERIFY_COMMAND: verify[0]?.command ?? "pnpm check",
         },
       });
       runs.push(run);
@@ -86,6 +87,7 @@ function setup(
     retryPolicy: { maxAttempts: 1 },
     mergePollMs: 0,
     ghCommand: gh,
+    testsFirstEnabled: false,
     redCheckEnabled: true,
   });
   const ticket = db.createTicket({

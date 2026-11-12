@@ -70,6 +70,7 @@ function setup(writesFor: (spawn: number) => Write[]) {
           PI_CONTINUATION_MODE: "repeat",
           PI_CONTINUATION_CAPTURE: capture,
           PI_GATE_WRITES: JSON.stringify(writes),
+          PI_GATE_VERIFY_COMMAND: "grep -qx ready state.txt",
         },
       });
       runs.push(run);
@@ -88,6 +89,7 @@ function setup(writesFor: (spawn: number) => Write[]) {
     retryPolicy: { maxAttempts: 1 },
     mergePollMs: 0,
     ghCommand: gh,
+    testsFirstEnabled: false,
   });
   const ticket = db.createTicket({
     title: "Write the state file",

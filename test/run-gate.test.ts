@@ -6,7 +6,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
-import { MAX_TURN_CONTINUATIONS, MAX_VERIFY_ROUNDS, REPEAT_NUDGE } from "../src/run/manager.js";
+import {
+  developerCheckPassed,
+  MAX_TURN_CONTINUATIONS,
+  MAX_VERIFY_ROUNDS,
+  REPEAT_NUDGE,
+} from "../src/run/manager.js";
 import { PiRpcRuntime } from "../src/run/pi-rpc.js";
 import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
 import { createApp } from "../src/server/app.js";
@@ -33,7 +38,12 @@ afterEach(() => {
 });
 
 function setup(
-  options: { mode?: string; writes?: Write[]; verify?: { label: string; command: string }[] } = {},
+  options: {
+    mode?: string;
+    writes?: Write[];
+    verify?: { label: string; command: string }[];
+    selfVerification?: "pass" | "fail" | "none";
+  } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "zelio-run-gate-"));
   made.push(root);
@@ -71,6 +81,8 @@ function setup(
           PI_CONTINUATION_MODE: options.mode ?? "repeat",
           PI_CONTINUATION_CAPTURE: capture,
           PI_GATE_WRITES: JSON.stringify(options.writes ?? []),
+          PI_GATE_VERIFY_COMMAND: options.verify?.[0]?.command ?? "pnpm check",
+          PI_GATE_SELF_VERIFY: options.selfVerification ?? "pass",
         },
       });
       runs.push(run);
@@ -101,6 +113,7 @@ function setup(
     retryPolicy: { maxAttempts: 1 },
     mergePollMs: 0,
     ghCommand: gh,
+    testsFirstEnabled: false,
   });
   const ticket = db.createTicket({
     title: "Complete the assigned ticket",
@@ -138,8 +151,13 @@ function setup(
   };
 }
 
-async function waitFor(check: () => boolean): Promise<void> {
-  await vi.waitFor(() => expect(check()).toBe(true), { timeout: 15_000, interval: 10 });
+async function waitFor(check: () => boolean, label = "condition"): Promise<void> {
+  await vi.waitFor(
+    () => {
+      if (!check()) throw new Error(`${label} never happened`);
+    },
+    { timeout: 15_000, interval: 10 },
+  );
 }
 
 const stateCheck = { label: "State file", command: "grep -qx ready state.txt" };
@@ -172,7 +190,18 @@ describe("the board's completion gate", () => {
     await waitFor(() => db.latestAgentRun(ticket.id)?.state === "completed");
     const run = db.latestAgentRun(ticket.id);
     expect(run?.command_evidence).toContainEqual(
-      expect.objectContaining({ command: "pnpm check", outcome: "passed", revision: null }),
+      expect.objectContaining({
+        command: "pnpm check",
+        outcome: "passed",
+        revision: expect.any(String),
+      }),
+    );
+    expect(run?.command_evidence).toContainEqual(
+      expect.objectContaining({
+        command: stateCheck.command,
+        outcome: "passed",
+        revision: null,
+      }),
     );
     expect(db.listToolCalls(run!.id)).toContainEqual(
       expect.objectContaining({ tool: "bash", detail: "pnpm check", state: "done" }),
@@ -220,6 +249,84 @@ describe("the board's completion gate", () => {
     );
     expect(blocked?.blocker_reason).toContain("grep -qx ready state.txt");
   }, 30_000);
+
+  it("requires the developer to finish its own check before the board runs checks", async () => {
+    const { db, ticket, post, prompts } = setup({
+      writes: [{ prompt: 1, path: "state.txt", content: "ready\n" }],
+      verify: [stateCheck],
+      selfVerification: "none",
+    });
+    expect((await post(`/api/tickets/${ticket.id}/transition`, { to: "in_progress" })).status).toBe(
+      200,
+    );
+    await waitFor(() => prompts().length >= 2);
+
+    expect(prompts()[1]?.message).toContain("Before handing this ticket to the board");
+    expect(prompts()[1]?.message).toContain(stateCheck.command);
+    expect(prompts()[1]?.message).not.toContain(
+      "The board ran this ticket's checks after your turn",
+    );
+    expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+    expect(db.getTicket(ticket.id)?.pr_url).toBeFalsy();
+  }, 30_000);
+
+  it("sends a failed developer check back without treating it as a board check result", async () => {
+    const { db, ticket, post, prompts } = setup({
+      writes: [{ prompt: 1, path: "state.txt", content: "ready\n" }],
+      verify: [stateCheck],
+      selfVerification: "fail",
+    });
+    expect((await post(`/api/tickets/${ticket.id}/transition`, { to: "in_progress" })).status).toBe(
+      200,
+    );
+    await waitFor(() => prompts().length >= 2);
+
+    expect(prompts()[1]?.message).toContain("Before handing this ticket to the board");
+    expect(prompts()[1]?.message).toContain(
+      "still running, failed, or passed before your latest edits",
+    );
+    expect(prompts()[1]?.message).not.toContain(
+      "The board ran this ticket's checks after your turn",
+    );
+    expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
+  }, 30_000);
+
+  it("asks for all missing checks in the same handoff", async () => {
+    const second = { label: "Second check", command: "test -f state.txt" };
+    const { ticket, post, prompts } = setup({
+      writes: [{ prompt: 1, path: "state.txt", content: "ready\n" }],
+      verify: [stateCheck, second],
+      selfVerification: "none",
+    });
+    expect((await post(`/api/tickets/${ticket.id}/transition`, { to: "in_progress" })).status).toBe(
+      200,
+    );
+    await waitFor(() => prompts().length >= 2);
+    expect(prompts()[1]?.message).toContain(stateCheck.command);
+    expect(prompts()[1]?.message).toContain(second.command);
+  }, 30_000);
+
+  it("does not reuse an earlier pass while a newer invocation is still running", () => {
+    const evidence = [
+      { id: "prior", command: stateCheck.command, outcome: "passed" as const, revision: "tree-1" },
+    ];
+    expect(developerCheckPassed(stateCheck.command, evidence, [stateCheck.command], "tree-1")).toBe(
+      false,
+    );
+    expect(developerCheckPassed(stateCheck.command, evidence, [], "tree-1")).toBe(true);
+    expect(developerCheckPassed(stateCheck.command, evidence, [], "tree-2")).toBe(false);
+    expect(
+      developerCheckPassed(
+        stateCheck.command,
+        [
+          ...evidence,
+          { id: "newer", command: stateCheck.command, outcome: "failed", revision: null },
+        ],
+        [],
+        "tree-1",
+      ),
+    ).toBe(false);
+  });
 
   it("leaves a ticket without verify to the continuation path and runs no checks", async () => {
     const { db, ticket, post, prompts } = setup({ mode: "repeat" });
