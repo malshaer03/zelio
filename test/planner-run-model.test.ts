@@ -116,4 +116,15 @@ describe("the planner picks each card's run model and effort", () => {
     expect(OUTPUT_CONTRACT).toContain("Set it on every card.");
     expect(OUTPUT_CONTRACT).toContain("copied exactly from the list in `<developer-run>`");
   });
+
+  it("steers low and medium cards to the cheapest listed model and high to the strongest", () => {
+    expect(OUTPUT_CONTRACT).toContain(
+      "for a `low` or `medium` card, pick the cheapest, fastest model on the list",
+    );
+    expect(OUTPUT_CONTRACT).toContain("`haiku` for Claude, `luna` or `terra` for Codex");
+    expect(OUTPUT_CONTRACT).toContain("for a `high` card, pick the strongest model on the list");
+    expect(OUTPUT_CONTRACT).toContain(
+      "When you cannot tell which listed model is cheaper or stronger, omit it.",
+    );
+  });
 });
