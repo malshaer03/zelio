@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ZelioDb, type Ticket } from "../src/db/db.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
+import { MergeWatcher } from "../src/run/merge-watch.js";
 import type { AgentEvent, AgentRun, AgentRuntime } from "../src/run/types.js";
 import { ensureWorktree, worktreePath } from "../src/run/worktree.js";
 
@@ -121,6 +122,7 @@ async function inReview(db: ZelioDb, root: string): Promise<Ticket> {
   db.transition(ticket.id, "queued", { profile: "developer" });
   await ensureWorktree(root, ticket.id);
   db.transition(ticket.id, "in_progress");
+  db.setPullRequest(ticket.id, "https://github.com/example/repo/pull/12");
   return db.transition(ticket.id, "review");
 }
 
@@ -176,7 +178,7 @@ describe("watching a merge", () => {
       .find((entry) => entry.author === "github" && entry.type === "system");
     expect(comment?.text).toContain("https://github.com/example/repo/pull/12");
     // The watcher asks about the state; it never treats `gh` as a merge tool.
-    expect(gh.calls()[0]).toContain("pr view");
+    expect(gh.calls()[0]).toContain(`pr view ${ticket.pr_url}`);
     expect(gh.calls()[0]).toContain("state");
   });
 
@@ -259,6 +261,84 @@ describe("watching a merge", () => {
     expect(db.getTicket(ticket.id)?.state).toBe("review");
     expect(existsSync(join(path, ".git"))).toBe(true);
     expect((await app.request(`http://${HOST}/api/health`)).status).toBe(200);
+  });
+});
+
+describe("the recorded PR", () => {
+  async function setup(script: string) {
+    const root = repo();
+    const gh = fakeGh(script);
+    const db = new ZelioDb(":memory:");
+    const ticket = await inReview(db, root);
+    const path = worktreePath(root, ticket.id);
+    const branch = git(path, "branch", "--show-current").trim();
+    const watcher = new MergeWatcher({ db, root, ghCommand: gh.command });
+    const expectPreserved = () => {
+      expect(db.getTicket(ticket.id)?.state).toBe("review");
+      expect(existsSync(join(path, ".git"))).toBe(true);
+      expect(git(root, "branch", "--list", "--format=%(refname:short)", branch).trim()).toBe(
+        branch,
+      );
+      expect(db.listComments(ticket.id)).toHaveLength(0);
+    };
+    return { root, gh, db, ticket, path, watcher, expectPreserved };
+  }
+
+  it.each([merged(), closed()])("ignores the checkout's other PR: %s", async (other) => {
+    const ctx = await setup(`if [ "$3" = "https://github.com/example/repo/pull/12" ]; then
+${open()}
+else
+${other}
+fi`);
+    await ctx.watcher.poll();
+    await ctx.watcher.poll();
+    ctx.expectPreserved();
+    expect(ctx.gh.calls()).toHaveLength(2);
+    expect(ctx.gh.calls().every((call) => call.startsWith(`pr view ${ctx.ticket.pr_url} `))).toBe(
+      true,
+    );
+  });
+
+  it.each([null, "", "   ", "main", "--help"])(
+    "skips an unusable recorded URL: %s",
+    async (url) => {
+      const ctx = await setup(merged());
+      ctx.db.setPullRequest(ctx.ticket.id, url);
+      await ctx.watcher.poll();
+      ctx.expectPreserved();
+      expect(ctx.gh.calls()).toHaveLength(0);
+    },
+  );
+
+  it("preserves the checkout when the recorded PR lookup fails", async () => {
+    const ctx = await setup("exit 1");
+    await ctx.watcher.poll();
+    ctx.expectPreserved();
+    expect(ctx.gh.calls()[0]).toContain(`pr view ${ctx.ticket.pr_url}`);
+  });
+
+  it.each([null, "https://github.com/example/repo/pull/99"])(
+    "ignores a result after the URL becomes %s",
+    async (url) => {
+      const ctx = await setup(`while [ ! -f .gh-release ]; do sleep 0.01; done\n${merged()}`);
+      const poll = ctx.watcher.poll();
+      try {
+        await waitFor(() => ctx.gh.calls().length === 1, "the lookup to start");
+        ctx.db.setPullRequest(ctx.ticket.id, url);
+      } finally {
+        writeFileSync(join(ctx.path, ".gh-release"), "ready");
+        await poll;
+      }
+      ctx.expectPreserved();
+    },
+  );
+
+  it("requires close confirmations for the same recorded PR", async () => {
+    const ctx = await setup(closed());
+    await ctx.watcher.poll();
+    ctx.db.setPullRequest(ctx.ticket.id, "https://github.com/example/repo/pull/99");
+    await ctx.watcher.poll();
+    ctx.expectPreserved();
   });
 });
 
