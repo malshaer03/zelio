@@ -138,6 +138,7 @@ export function NewTaskDialog({
   onStart,
   onAnswer,
   onSavePlan,
+  onQuestion,
   onConfirm,
   onQuick,
   onDiscard,
@@ -199,6 +200,7 @@ export function NewTaskDialog({
    * and a failure is the board's to show, not this dialog's.
    */
   onQuick: (card: DraftCard, screenshots: File[]) => void;
+  onQuestion?: (turn: TaskTurn) => void;
   onDiscard: (session: string, cards: DraftCard[]) => Promise<void>;
   /** A screenshot, stored by the board; the answer is the path to send back. */
   onUpload: (file: File) => Promise<string>;
@@ -228,6 +230,14 @@ export function NewTaskDialog({
   const [at, setAt] = useState(0);
   const [picks, setPicks] = useState<Record<string, PlanPick | undefined>>({});
   const [working, setWorking] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const exited = useRef(false);
+  useEffect(() => {
+    exited.current = false;
+    return () => {
+      exited.current = true;
+    };
+  }, []);
   // The comment box on the whole draft, and what is typed in it so far.
   const [commenting, setCommenting] = useState(false);
   const [comment, setComment] = useState("");
@@ -261,14 +271,14 @@ export function NewTaskDialog({
   const { canWrite } = useBoardMode();
   // Offline is treated like a busy planner: the draft stays, the writes do not
   // start. Nothing is queued for later.
-  const stuck = working || busy || !canWrite;
+  const stuck = working || saving || busy || !canWrite;
   /**
    * A turn in flight owns the dialog. There is no abort on the server, so
    * closing here would drop a draft the person is waiting for; the lock lifts
    * on its own when the turn lands or fails. Offline is not a turn: nothing is
    * running, so Escape still closes.
    */
-  const locked = working || busy;
+  const locked = working || saving || busy;
   // The refusal belongs to the lock: once the turn lands the slot goes back to
   // whatever the last turn actually said.
   const refusalLine = locked ? refusal : null;
@@ -276,7 +286,11 @@ export function NewTaskDialog({
   /** Escape, the backdrop and the X share one door, and it can refuse. */
   const attemptClose = () => {
     if (locked) {
-      setRefusal("Still drafting — this closes when the planner is done.");
+      setRefusal(
+        saving
+          ? "Finishing your tickets — please wait."
+          : "Still drafting — choose how to leave planning.",
+      );
       return;
     }
     onClose();
@@ -284,12 +298,17 @@ export function NewTaskDialog({
 
   /** Where the turn landed, whatever door it came through. */
   const advance = (turn: TaskTurn, asked: number) => {
+    if (exited.current) {
+      void onDiscard(turn.id, turn.plan?.cards ?? []).catch(() => undefined);
+      return;
+    }
     setSession(turn.id);
     setPlan(turn.plan);
     setLocal(null);
     setCards(turn.plan?.cards ?? []);
     const landed = nextStage(turn.plan, asked);
     if (landed === "questions") {
+      onQuestion?.(turn);
       setRound(asked);
       setAt(0);
       setPicks({});
@@ -348,6 +367,7 @@ export function NewTaskDialog({
       paths.push(await onUpload(shot.file));
     }
     uploaded.current = paths;
+    if (exited.current) void onForget?.(paths).catch(() => undefined);
     return paths;
   };
 
@@ -357,9 +377,10 @@ export function NewTaskDialog({
     setWorking(true);
     setLocal(null);
     try {
-      advance(await onStart(said, await uploadShots(), thinking, model), 0);
+      const attachments = await uploadShots();
+      if (!exited.current) advance(await onStart(said, attachments, thinking, model), 0);
     } catch (cause) {
-      setLocal(message(cause, "the planner could not start"));
+      if (!exited.current) setLocal(message(cause, "the planner could not start"));
     } finally {
       setWorking(false);
     }
@@ -380,7 +401,7 @@ export function NewTaskDialog({
         round + 1,
       );
     } catch (cause) {
-      setLocal(message(cause, "the planner could not take that answer"));
+      if (!exited.current) setLocal(message(cause, "the planner could not take that answer"));
     } finally {
       setWorking(false);
     }
@@ -398,6 +419,7 @@ export function NewTaskDialog({
     setLocal(null);
     try {
       if (onSavePlan) await onSavePlan(session, cards);
+      if (exited.current) return;
       const before = plan?.cards ?? [];
       const turn = await onAnswer(
         session,
@@ -416,15 +438,16 @@ export function NewTaskDialog({
       setComment("");
       setCommenting(false);
     } catch (cause) {
-      setLocal(message(cause, "the planner could not rework the draft"));
+      if (!exited.current) setLocal(message(cause, "the planner could not rework the draft"));
     } finally {
       setWorking(false);
     }
   };
 
-  const auto = () => {
+  const auto = (leaving = false) => {
     const said = text.trim();
-    if (!said || stuck) return;
+    if (!said || (!leaving && stuck) || exited.current) return;
+    if (leaving) cancelPlanning(false);
     const title = said.split("\n")[0]!.slice(0, 120);
     onQuick(
       {
@@ -443,9 +466,16 @@ export function NewTaskDialog({
     onClose();
   };
 
+  const cancelPlanning = (close = true) => {
+    exited.current = true;
+    if (session) void onDiscard(session, cards).catch(() => undefined);
+    if (uploaded.current.length) void onForget?.(uploaded.current).catch(() => undefined);
+    if (close) onClose();
+  };
+
   const confirm = async () => {
     if (stuck || !session) return;
-    setWorking(true);
+    setSaving(true);
     setLocal(null);
     try {
       await onConfirm(session, cards, uploaded.current);
@@ -453,7 +483,7 @@ export function NewTaskDialog({
     } catch (cause) {
       setLocal(message(cause, "could not create those tickets"));
     } finally {
-      setWorking(false);
+      setSaving(false);
     }
   };
 
@@ -462,7 +492,7 @@ export function NewTaskDialog({
       onClose();
       return;
     }
-    setWorking(true);
+    setSaving(true);
     try {
       await onDiscard(session, cards);
     } catch {
@@ -471,7 +501,7 @@ export function NewTaskDialog({
     } finally {
       // Nothing on the board points at these files, and the person said no.
       if (uploaded.current.length > 0) void onForget?.(uploaded.current).catch(() => undefined);
-      setWorking(false);
+      setSaving(false);
       onClose();
     }
   };
@@ -822,6 +852,16 @@ export function NewTaskDialog({
               {refusalLine ?? local}
             </p>
           )}
+          {refusalLine && !saving && (
+            <div role="group" aria-label="Leave planning" className="flex gap-3 py-2">
+              <button type="button" onClick={() => auto(true)}>
+                Continue in Auto
+              </button>
+              <button type="button" onClick={() => cancelPlanning()}>
+                Cancel planning
+              </button>
+            </div>
+          )}
         </div>
 
         <footer className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:pb-2.5">
@@ -883,7 +923,7 @@ export function NewTaskDialog({
                   <button
                     type="button"
                     disabled={stuck || !text.trim()}
-                    onClick={auto}
+                    onClick={() => auto()}
                     className="ml-auto rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
                   >
                     Auto
@@ -947,7 +987,7 @@ export function NewTaskDialog({
                     onClick={() => void confirm()}
                     className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
                   >
-                    {working ? "Creating…" : "Confirm"}
+                    {saving ? "Creating…" : "Confirm"}
                   </button>
                 </>
               )}

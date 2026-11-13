@@ -3,6 +3,7 @@ import type { State, Ticket } from "./api";
 
 /** One card that moved between columns, kept for the bell and the toast. */
 export interface TicketNotification {
+  kind?: "planner-question";
   id: string;
   ticketId: string;
   /** The ticket title as it was when it moved. */
@@ -96,7 +97,8 @@ export function markAllRead(items: TicketNotification[]): TicketNotification[] {
  * review" is the reason the notification exists; "Moved to Review" is the
  * bookkeeping.
  */
-export function moveHeadline(item: Pick<TicketNotification, "to">): string {
+export function moveHeadline(item: Pick<TicketNotification, "to" | "kind">): string {
+  if (item.kind === "planner-question") return "Planner needs your answer";
   switch (item.to) {
     case "review":
       return "Ready for review";
@@ -112,7 +114,8 @@ export function moveHeadline(item: Pick<TicketNotification, "to">): string {
 }
 
 /** "In Progress → Review", the line that makes a move legible in the panel. */
-export function moveDetail(item: Pick<TicketNotification, "from" | "to">): string {
+export function moveDetail(item: Pick<TicketNotification, "from" | "to" | "kind">): string {
+  if (item.kind === "planner-question") return "Choose an option in the new-task dialog";
   return `${stateLabel(item.from)} → ${stateLabel(item.to)}`;
 }
 

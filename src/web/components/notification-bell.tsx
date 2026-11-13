@@ -90,7 +90,7 @@ export function NotificationBell({
 
   const select = (item: TicketNotification) => {
     onMarkAllRead();
-    onSelect(item.ticketId);
+    if (item.ticketId) onSelect(item.ticketId);
     setOpen(false);
   };
 

@@ -52,6 +52,7 @@ export interface BoardRelay {
   notifyChange(rev: number): void;
   /** A "a card moved" hint for background push: title, from-state and to-state. */
   nudge(move: PushNudge): void;
+  plannerQuestion(conversationId: string): Promise<void>;
 }
 
 const NO_BOARD_RETRY_MS = 2_000;
@@ -175,6 +176,10 @@ export function createBoardRelay(options: BoardRelayOptions): BoardRelay {
 
     nudge(move) {
       client?.nudge(move);
+    },
+    async plannerQuestion(conversationId) {
+      if (!client) throw new Error("Phone alert unavailable: cloud relay is disconnected");
+      await client.plannerQuestion(conversationId);
     },
 
     pair() {

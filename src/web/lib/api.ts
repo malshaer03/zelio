@@ -624,6 +624,19 @@ export function createApi(token: string) {
       };
     },
 
+    /** Resolves only after the cloud confirms push-service acceptance. */
+    async plannerQuestion(conversationId: string): Promise<void> {
+      const response = await write("/api/orchestrator/planner-question", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ conversationId }),
+      });
+      if (!response.ok) {
+        const body = await response.json();
+        throw new Error(body.error ?? "Phone alert unavailable");
+      }
+    },
+
     /** The public VAPID key; 503 means this deployment has alerts turned off. */
     async pushKey(): Promise<string> {
       const response = await fetch("/api/push/key");

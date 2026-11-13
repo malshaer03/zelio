@@ -442,7 +442,13 @@ const app = createApp({
           basename(input.harness) === "pi"
             ? reviewRunWithManager(input, { command: input.harness })
             : Promise.resolve(null),
-  phone: { pair: () => relay?.pair() ?? null },
+  phone: {
+    pair: () => relay?.pair() ?? null,
+    plannerQuestion: async (id) => {
+      if (!relay) throw new Error("Phone alert unavailable: cloud relay is disconnected");
+      await relay.plannerQuestion(id);
+    },
+  },
   onLiveChange: () => relay?.notifyChange(db.revision()),
   onRunsChange: keepAwake
     ? (running) => (running > 0 ? keepAwake.hold() : keepAwake.release())

@@ -1112,6 +1112,12 @@ export function App() {
               onSavePlan={(session, cards) => api.savePlan(cards, session).then(() => undefined)}
               onConfirm={confirmTask}
               onQuick={quickTask}
+              onQuestion={(turn) => {
+                const question = turn.plan?.questions.find(
+                  (question) => question.options.length > 0,
+                );
+                if (question) notifications.notifyPlannerQuestion(turn.id, question.text);
+              }}
               onUpload={async (file) => (await api.uploadImage(file)).path}
               onForget={(paths) => api.deleteImages(paths)}
               onDiscard={discardTask}

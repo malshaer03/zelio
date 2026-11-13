@@ -43,6 +43,7 @@ export interface NotificationCenterState {
   iosInstallRequired: boolean;
   /** Called by the board when a card changes column. */
   notifyMove: (ticket: Ticket, from: State) => void;
+  notifyPlannerQuestion: (session: string, title: string) => void;
   markAllRead: () => void;
   clear: () => void;
   enableWebNotifications: () => Promise<void>;
@@ -166,6 +167,30 @@ export function useNotifications(
     setItems((current) => markAllAsRead(current));
   }, []);
 
+  const notifyPlannerQuestion = (session: string, title: string) => {
+    setItems((current) =>
+      addNotification(current, {
+        id: `planner:${session}:${Date.now()}`,
+        kind: "planner-question",
+        ticketId: "",
+        title,
+        from: "proposed",
+        to: "proposed",
+        note: null,
+        createdAt: new Date().toISOString(),
+        read: false,
+      }),
+    );
+    toast.add({ type: "info", title: "Planner needs your answer", description: title });
+    void options.api?.plannerQuestion(session).catch((cause: unknown) => {
+      toast.add({
+        type: "warning",
+        title: "Phone alert unavailable",
+        description: cause instanceof Error ? cause.message : "Could not forward the alert",
+      });
+    });
+  };
+
   const clear = useCallback(() => setItems([]), []);
 
   const enableWebNotifications = useCallback(async () => {
@@ -285,6 +310,7 @@ export function useNotifications(
     pushUnavailable,
     iosInstallRequired: needsIosInstall(),
     notifyMove,
+    notifyPlannerQuestion,
     markAllRead,
     clear,
     enableWebNotifications,

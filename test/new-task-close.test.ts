@@ -157,7 +157,7 @@ describe("closing the new-task dialog while a planner turn is in flight", () => 
     });
   };
 
-  it("refuses Escape, the backdrop and the X while busy, and keeps the draft", () => {
+  it("offers Auto and cancellation for Escape, the backdrop and the X while busy, and keeps the draft", () => {
     const onClose = vi.fn();
     mount({ busy: true, onClose });
     type("weekly digests on Monday");
@@ -175,6 +175,8 @@ describe("closing the new-task dialog while a planner turn is in flight", () => 
 
     clickX(xButton()!);
     expect(panel()).not.toBeNull();
+    expect(panel()?.textContent).toContain("Continue in Auto");
+    expect(panel()?.textContent).toContain("Cancel planning");
 
     // The text and the screenshot are still the person's, not a discarded turn.
     expect(description()?.value).toBe("weekly digests on Monday");
@@ -266,8 +268,118 @@ describe("closing the new-task dialog while a planner turn is in flight", () => 
     });
 
     expect(refusal()).toBeUndefined();
+    expect(panel()?.textContent).toContain("the planner could not start");
 
     escape();
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["Continue in Auto", "Cancel planning"])(
+    "%s suppresses a pending result and its question alert",
+    async (choice) => {
+      const turn = deferred<TaskTurn>();
+      const onQuick = vi.fn();
+      const onQuestion = vi.fn();
+      const onConfirm = vi.fn();
+      const onClose = vi.fn();
+      const onDiscard = vi.fn(async () => undefined);
+      const onForget = vi.fn(async () => undefined);
+      mount({
+        onStart: () => turn.promise,
+        onQuick,
+        onQuestion,
+        onConfirm,
+        onClose,
+        onDiscard,
+        onForget,
+      });
+      type("original description");
+      attach();
+      await act(async () => {
+        description()!.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+        );
+      });
+      escape();
+      act(() =>
+        [...panel()!.querySelectorAll("button")]
+          .find((button) => button.textContent === choice)!
+          .click(),
+      );
+      expect(onClose).toHaveBeenCalledOnce();
+      if (choice === "Continue in Auto") {
+        expect(onQuick).toHaveBeenCalledWith(
+          expect.objectContaining({ goal: "original description" }),
+          [expect.objectContaining({ name: "shot.png" })],
+        );
+      } else expect(onQuick).not.toHaveBeenCalled();
+      await act(async () =>
+        turn.resolve({
+          id: "late",
+          plan: {
+            reply: "Choose",
+            cards: [],
+            questions: [
+              {
+                id: "q",
+                text: "Which?",
+                derived: false,
+                options: [{ id: "a", label: "A", cost: "", recommended: false }],
+              },
+            ],
+          },
+        }),
+      );
+      expect(onQuestion).not.toHaveBeenCalled();
+      expect(onConfirm).not.toHaveBeenCalled();
+      expect(onDiscard).toHaveBeenCalledWith("late", []);
+      expect(onForget).toHaveBeenCalledWith([".zelio/attachments/x.png"]);
+    },
+  );
+
+  it("keeps confirmation in progress without offering Auto or cancellation on any exit", async () => {
+    const confirmation = deferred<void>();
+    const onConfirm = vi.fn(() => confirmation.promise);
+    const onQuick = vi.fn();
+    const onClose = vi.fn();
+    const card = {
+      id: "c1",
+      title: "Widget",
+      goal: "Ship widget",
+      out_of_scope: "Other work",
+      acceptance: "Widget works",
+      likely_files: ["src/widget.ts"],
+      rationale: "Requested",
+      assumed: [],
+      decided: [],
+    };
+    mount({
+      onStart: async () => ({ id: "s1", plan: { reply: "Ready", cards: [card], questions: [] } }),
+      onConfirm,
+      onQuick,
+      onClose,
+    });
+    type("Ship widget");
+    await act(async () =>
+      description()!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      ),
+    );
+    act(() =>
+      [...panel()!.querySelectorAll("button")]
+        .find((button) => button.textContent === "Confirm")!
+        .click(),
+    );
+    for (const leave of [escape, () => clickBackdrop(backdrop()!), () => clickX(xButton()!)]) {
+      leave();
+      expect(panel()?.textContent).toContain("Finishing your tickets");
+      expect(panel()?.textContent).not.toContain("Continue in Auto");
+      expect(panel()?.textContent).not.toContain("Cancel planning");
+      expect(onClose).not.toHaveBeenCalled();
+    }
+    expect(onQuick).not.toHaveBeenCalled();
+    expect(onConfirm).toHaveBeenCalledOnce();
+    await act(async () => confirmation.resolve());
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });

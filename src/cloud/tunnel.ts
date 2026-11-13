@@ -62,6 +62,7 @@ export interface TunnelClientOptions {
   /** Extra transport headers (today: the owner's bearer). Never includes x-zelio-*. */
   headers?: Record<string, string>;
   heartbeatMs?: number;
+  plannerQuestionTimeoutMs?: number;
   reconnectBaseMs?: number;
   reconnectMaxMs?: number;
   random?: () => number;
@@ -80,6 +81,8 @@ export interface TunnelClient {
    * Lost while offline; never queued.
    */
   nudge(move: PushNudge): void;
+  /** Resolves only after the cloud confirms push-service acceptance. */
+  plannerQuestion(conversationId: string): Promise<void>;
   /** Registers a one-time pairing code with the DO. False means not connected. */
   announcePair(code: string, expiresAt: number): boolean;
   connected(): boolean;
@@ -176,6 +179,12 @@ export function createTunnelClient(options: TunnelClientOptions): TunnelClient {
   let beatTimer: ReturnType<typeof setInterval> | null = null;
   let attempt = 0;
   let warned = false;
+  let nudgeSequence = 0;
+  const pendingNudges = new Map<string, { finish: (error?: string) => void }>();
+  const failNudges = () => {
+    for (const pending of pendingNudges.values())
+      pending.finish("Phone alert unavailable: cloud relay disconnected");
+  };
 
   const send = (frame: unknown) => {
     if (!open || !socket) return;
@@ -359,10 +368,39 @@ export function createTunnelClient(options: TunnelClientOptions): TunnelClient {
   }
 
   function onFrame(text: string): void {
-    let frame: { t?: unknown; id?: unknown; method?: unknown; path?: unknown };
+    let frame: {
+      t?: unknown;
+      id?: unknown;
+      method?: unknown;
+      path?: unknown;
+      accepted?: unknown;
+      failed?: unknown;
+      error?: unknown;
+    };
     try {
       frame = JSON.parse(text) as typeof frame;
     } catch {
+      return;
+    }
+    if (frame.t === "nudge-result" && typeof frame.id === "string") {
+      const pending = pendingNudges.get(frame.id);
+      if (!pending) return;
+      const accepted = frame.accepted;
+      const failed = frame.failed;
+      if (
+        typeof accepted !== "number" ||
+        !Number.isSafeInteger(accepted) ||
+        accepted < 0 ||
+        typeof failed !== "number" ||
+        !Number.isSafeInteger(failed) ||
+        failed < 0
+      ) {
+        pending.finish("Phone alert unavailable: invalid cloud delivery result");
+      } else if (accepted === 0 || failed > 0 || frame.error) {
+        pending.finish(
+          "Phone alert unavailable: no enabled phone accepted the alert, or push delivery failed",
+        );
+      } else pending.finish();
       return;
     }
     if (
@@ -435,6 +473,7 @@ export function createTunnelClient(options: TunnelClientOptions): TunnelClient {
       clearBeat();
       if (socket === next) socket = null;
       open = false;
+      failNudges();
       if (stopped) return;
       schedule();
     };
@@ -454,6 +493,7 @@ export function createTunnelClient(options: TunnelClientOptions): TunnelClient {
     },
 
     stop() {
+      failNudges();
       stopped = true;
       clearBeat();
       if (retryTimer) {
@@ -484,6 +524,31 @@ export function createTunnelClient(options: TunnelClientOptions): TunnelClient {
         title: move.title,
         from: move.from,
         to: move.to,
+      });
+    },
+
+    async plannerQuestion(conversationId) {
+      if (!open) throw new Error("Phone alert unavailable: cloud relay is disconnected");
+      const id = `planner-${++nudgeSequence}`;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pendingNudges
+            .get(id)
+            ?.finish("Phone alert unavailable: cloud did not confirm push delivery");
+        }, options.plannerQuestionTimeoutMs ?? 10_000);
+        pendingNudges.set(id, {
+          finish(error) {
+            clearTimeout(timer);
+            pendingNudges.delete(id);
+            if (error) reject(new Error(error));
+            else resolve();
+          },
+        });
+        try {
+          send({ t: "nudge", id, kind: "planner-question", conversationId, at: now() });
+        } catch {
+          pendingNudges.get(id)?.finish("Phone alert unavailable: cloud relay send failed");
+        }
       });
     },
 
