@@ -11,6 +11,7 @@ type BlockerKind = "decision" | "needs_human";
 const USAGE = `Usage:
   zelio ticket comment <ticket-id> --type <comment|decision|blocker|done|review> --text "..."
   zelio ticket report <ticket-id> --file <result.json>
+  zelio ticket status <ticket-id> --to <review|blocked> [--reason "..."]
 
 Options:
   --blocker-kind <decision|needs_human>  required for blocker comments; defaults to decision
@@ -56,6 +57,7 @@ export async function ticketCommand(
       return 1;
     }
   }
+  if (subcommand === "status" && ticketId) return statusCommand(ticketId, rest, env);
   if (subcommand !== "comment" || !ticketId) {
     console.error(USAGE);
     return 1;
@@ -133,5 +135,48 @@ export async function ticketCommand(
   }
 
   console.log(`Recorded ${type} comment on ${ticketId}.`);
+  return 0;
+}
+
+/**
+ * Moves the agent's own ticket to Review or Blocked. A board run normally ends
+ * its turn instead; this is for the agent a person took the ticket into.
+ */
+async function statusCommand(
+  ticketId: string,
+  rest: string[],
+  env: NodeJS.ProcessEnv,
+): Promise<number> {
+  const to = option(rest, "--to");
+  const reason = option(rest, "--reason")?.trim();
+  if (to !== "review" && to !== "blocked") {
+    console.error("--to must be review or blocked");
+    return 1;
+  }
+  if (to === "blocked" && !reason) {
+    console.error("--reason is required for blocked");
+    return 1;
+  }
+  const token = env.ZELIO_TICKET_TOKEN;
+  const board = boardUrl(env);
+  if (!token || !board) {
+    console.error("not inside a Zelio ticket: ZELIO_TICKET_TOKEN and ZELIO_BOARD_URL are missing");
+    return 1;
+  }
+  if (env.ZELIO_TICKET_ID && env.ZELIO_TICKET_ID !== ticketId) {
+    console.error(`this token belongs to ${env.ZELIO_TICKET_ID}, not ${ticketId}`);
+    return 1;
+  }
+  const response = await fetch(`${board}/api/tickets/${encodeURIComponent(ticketId)}/status`, {
+    method: "POST",
+    headers: { "x-zelio-ticket-token": token, "content-type": "application/json" },
+    body: JSON.stringify({ to, ...(reason ? { reason } : {}) }),
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as { error?: string };
+    console.error(body.error ?? `status failed (${response.status})`);
+    return 1;
+  }
+  console.log(`Moved ${ticketId} to ${to}.`);
   return 0;
 }

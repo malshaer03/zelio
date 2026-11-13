@@ -89,7 +89,17 @@ export type State =
   | "blocked"
   | "review"
   | "done"
-  | "cancelled";
+  | "cancelled"
+  | "handed_off";
+
+/** What the person pastes into a terminal to continue a ticket in their own agent. */
+export interface HandoffResult {
+  ticket: Ticket;
+  harness: "claude" | "codex";
+  session: string | null;
+  worktree: string;
+  command: string;
+}
 
 export interface Ticket {
   id: string;
@@ -130,6 +140,8 @@ export interface Ticket {
    * before one exists. The web prints it verbatim: it never derives a name.
    */
   branch?: string | null;
+  /** Who has the ticket while it is handed off to the person's own agent. */
+  handoff?: { harness: string; session: string | null; at: string } | null;
   /** When Complete took the card off the board, or null while it is still shown. */
   archived_at?: string | null;
   /** Included in board snapshots; absent on ticket detail responses. */
@@ -1202,6 +1214,25 @@ export function createApi(token: string) {
         );
       }
       return ((await response.json()) as { ticket: Ticket }).ticket;
+    },
+
+    /**
+     * Stops the board's agent and hands the ticket to the person's own terminal
+     * agent. The command carries a token shown only in this answer.
+     */
+    async handOff(id: string): Promise<HandoffResult> {
+      const response = await write(`/api/tickets/${encodeURIComponent(id)}/handoff`, {
+        method: "POST",
+        headers,
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not hand off the ticket (${response.status})`,
+          response.status,
+        );
+      }
+      return (await response.json()) as HandoffResult;
     },
 
     /**

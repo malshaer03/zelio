@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 
 import type {
   ChatMessage,
@@ -149,9 +149,21 @@ export interface Ticket extends SpecFields {
    * repo. Its worktree, branch, AGENTS.md and merge watching all live there.
    */
   repo?: string | null;
+  /**
+   * Who has the ticket while it is `handed_off`: the harness the person took it
+   * into and the session they resumed. The token that lets that agent write to
+   * the card is stored hashed and never leaves the database.
+   */
+  handoff?: TicketHandoff | null;
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;
+}
+
+export interface TicketHandoff {
+  harness: string;
+  session: string | null;
+  at: string;
 }
 
 /** A local git repository attached to this board besides the home repo. */
@@ -680,10 +692,22 @@ function toTicket(row: Row): Ticket {
     archived_at:
       row.archived_at === null || row.archived_at === undefined ? null : String(row.archived_at),
     repo: row.repo === null || row.repo === undefined ? null : String(row.repo),
+    handoff:
+      typeof row.handed_off_at === "string" && typeof row.handoff_harness === "string"
+        ? {
+            harness: row.handoff_harness,
+            session: typeof row.handoff_session === "string" ? row.handoff_session : null,
+            at: row.handed_off_at,
+          }
+        : null,
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
     confirmed_at: row.confirmed_at === null ? null : String(row.confirmed_at),
   };
+}
+
+function hashHandoffToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
 }
 
 /** A malformed column reads as "no skills chosen", never as a crash. */
@@ -923,6 +947,10 @@ export class ZelioDb {
     this.ensureColumn("tickets", "archived_at", "TEXT");
     this.ensureColumn("tickets", "verify", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("tickets", "repo", "TEXT");
+    this.ensureColumn("tickets", "handoff_harness", "TEXT");
+    this.ensureColumn("tickets", "handoff_session", "TEXT");
+    this.ensureColumn("tickets", "handed_off_at", "TEXT");
+    this.ensureColumn("tickets", "handoff_token", "TEXT");
     this.ensureColumn("conversations", "summary", "TEXT");
     this.ensureColumn("conversations", "summary_from", "TEXT");
     this.ensureColumn("conversations", "kind", "TEXT NOT NULL DEFAULT 'panel'");
@@ -1385,6 +1413,46 @@ export class ZelioDb {
     return next;
   }
 
+  /**
+   * Moves the ticket to `handed_off` and records who has it, in one statement:
+   * a token that outlived its state, or a state with no token, would be a card
+   * nobody can write to or one an old agent still can.
+   */
+  handOff(id: string, input: { harness: string; session: string | null; token: string }): Ticket {
+    const ticket = this.getTicket(id);
+    if (!ticket) throw new TransitionError("todo", "handed_off", `no ticket ${id}`);
+    if (!canTransition(ticket.state, "handed_off")) {
+      throw new TransitionError(
+        ticket.state,
+        "handed_off",
+        describeRefusal(ticket.state, "handed_off"),
+      );
+    }
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE tickets SET state = 'handed_off', blocker_kind = NULL, blocker_reason = NULL,
+           blocker_unblock = NULL, handoff_harness = ?, handoff_session = ?, handed_off_at = ?,
+           handoff_token = ?, updated_at = ? WHERE id = ?`,
+      )
+      .run(input.harness, input.session, now, hashHandoffToken(input.token), now, id);
+    const next = this.getTicket(id) as Ticket;
+    this.emit({ type: "ticket_updated", ticket: next });
+    return next;
+  }
+
+  /** The handed-off agent's token, valid only while the card is still handed off. */
+  verifyHandoffToken(id: string, token: string): boolean {
+    if (!token) return false;
+    const row = this.db.prepare("SELECT state, handoff_token FROM tickets WHERE id = ?").get(id) as
+      | Row
+      | undefined;
+    if (!row || row.state !== "handed_off" || typeof row.handoff_token !== "string") return false;
+    const expected = Buffer.from(row.handoff_token);
+    const actual = Buffer.from(hashHandoffToken(token));
+    return expected.length === actual.length && timingSafeEqual(expected, actual);
+  }
+
   transition(id: string, to: State, extra: Partial<Ticket> = {}): Ticket {
     const ticket = this.getTicket(id);
     if (!ticket) throw new TransitionError("todo", to, `no ticket ${id}`);
@@ -1416,6 +1484,10 @@ export class ZelioDb {
         next.confirmed_at,
         id,
       );
+    // Leaving `handed_off` ends that agent's access; the record of who had it stays.
+    if (ticket.state === "handed_off" && to !== "handed_off") {
+      this.db.prepare("UPDATE tickets SET handoff_token = NULL WHERE id = ?").run(id);
+    }
 
     this.emit({ type: "ticket_updated", ticket: next });
     return next;
