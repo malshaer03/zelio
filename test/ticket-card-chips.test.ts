@@ -66,6 +66,10 @@ function card(
   );
 }
 
+function edged(patch: Partial<Ticket>, statusEdge?: boolean): string {
+  return renderToStaticMarkup(createElement(TicketCard, { ticket: ticket(patch), statusEdge }));
+}
+
 describe("the ticket card brief", () => {
   it("shows the PR, latest run, profile, recorded branch, and aggregate cost in the reference structure", () => {
     const html = card(
@@ -176,6 +180,47 @@ describe("the ticket card brief", () => {
       expect(bare).not.toContain("data-ticket-model");
     }
     expect(card({}, undefined, { runRecord: storedRun() })).not.toContain("data-ticket-model");
+  });
+});
+
+describe("the mobile status edge", () => {
+  it("takes each column's accent from data-column when the mobile list opts in", () => {
+    const columns: [State, string][] = [
+      ["todo", "todo"],
+      ["in_progress", "in_progress"],
+      ["blocked", "blocked"],
+      ["review", "review"],
+      ["done", "done"],
+    ];
+    for (const [state, column] of columns) {
+      const html = edged({ state }, true);
+      expect(html).toContain("ticket-status-edge");
+      expect(html).toContain(`data-column="${column}"`);
+    }
+  });
+
+  it("keeps a draft dashed and still puts its status edge on the left", () => {
+    const html = edged({ state: "proposed" }, true);
+
+    expect(html).toContain("card-draft");
+    expect(html).toContain("ticket-status-edge");
+    expect(html).toContain('data-column="todo"');
+  });
+
+  it("gives a cancelled ticket the neutral edge without a column, and still renders", () => {
+    const html = edged({ state: "cancelled" }, true);
+
+    expect(html).toContain("ticket-status-edge");
+    expect(html).not.toContain("data-column");
+    expect(html).toContain("Add a settings rail tab");
+  });
+
+  it("adds no edge or column to a card outside the mobile list", () => {
+    for (const state of ["todo", "blocked", "done", "cancelled"] as const) {
+      const html = edged({ state });
+      expect(html).not.toContain("ticket-status-edge");
+      expect(html).not.toContain("data-column");
+    }
   });
 });
 
