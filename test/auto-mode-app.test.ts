@@ -1,9 +1,13 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/web/App.js";
+import { Toaster } from "../src/web/components/ui/toast.js";
+import { createApp } from "../src/server/app.js";
+import { ZelioDb } from "../src/db/db.js";
+import { createTunnelClient, type TunnelSocket } from "../src/cloud/tunnel.js";
 
 class QuietEventSource {
   addEventListener(): void {}
@@ -33,15 +37,40 @@ describe("Auto through App", () => {
   let confirmed: string[];
   let refuse: "create" | "confirm" | null;
   let holdCreate: Promise<void> | null;
+  let planner: Promise<Response>;
+  let alerts: string[];
+  let phoneAvailable: boolean;
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     window.sessionStorage.setItem("zelio.token", "test-token");
     window.location.hash = "#/board";
+    window.sessionStorage.removeItem("zelio.notifications");
     created = [];
     confirmed = [];
     refuse = null;
     holdCreate = null;
+    alerts = [];
+    phoneAvailable = true;
+    planner = Promise.resolve(
+      json({
+        conversation: {
+          id: "s1",
+          plan: {
+            reply: "Choose",
+            cards: [],
+            questions: [
+              {
+                id: "q",
+                text: "Which option?",
+                derived: false,
+                options: [{ id: "a", label: "A" }],
+              },
+            ],
+          },
+        },
+      }),
+    );
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
     vi.stubGlobal(
@@ -85,6 +114,13 @@ describe("Auto through App", () => {
           return json({ ticket: { id: "T-auto", state: "todo" } });
         }
         switch (path) {
+          case "/api/orchestrator/intent":
+            return planner;
+          case "/api/orchestrator/planner-question":
+            alerts.push(JSON.parse(String(init?.body)).conversationId);
+            return phoneAvailable
+              ? json({ status: "accepted" })
+              : json({ error: "Phone push unavailable" }, 503);
           case "/api/me":
             return json({ principal: { kind: "local" }, capabilities: [], build: "test" });
           case "/api/snapshot":
@@ -148,9 +184,9 @@ describe("Auto through App", () => {
     vi.restoreAllMocks();
   });
 
-  const openAndClickAuto = async (text: string) => {
+  const openAndClickAuto = async (text: string, plan = false) => {
     await act(async () => {
-      root.render(createElement(App));
+      root.render(createElement(Fragment, null, createElement(App), createElement(Toaster)));
     });
     await vi.waitFor(() => expect(container.textContent).toContain("To Do"), { timeout: 15_000 });
     act(() => {
@@ -170,8 +206,159 @@ describe("Auto through App", () => {
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     const auto = [...document.querySelectorAll("button")].find((b) => b.textContent === "Auto")!;
-    act(() => auto.click());
+    await act(async () => {
+      if (plan)
+        field.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+        );
+      else auto.click();
+    });
   };
+
+  it.each([true, false])(
+    "alerts through App when planner asks an option (phone available: %s)",
+    async (available) => {
+      phoneAvailable = available;
+      const db = new ZelioDb(":memory:");
+      const session = db.newTaskConversation();
+      const conversation = db.setPlan(
+        {
+          reply: "Choose",
+          cards: [],
+          questions: [
+            {
+              id: "q",
+              text: "Which option?",
+              derived: false,
+              options: [{ id: "a", label: "A", cost: "", recommended: true }],
+            },
+          ],
+        },
+        session.id,
+      );
+      let receive = (_data: string) => {};
+      let open = () => {};
+      const socket: TunnelSocket = {
+        send(data) {
+          const frame = JSON.parse(data);
+          if (frame.t === "nudge")
+            receive(
+              JSON.stringify({
+                t: "nudge-result",
+                id: frame.id,
+                accepted: available ? 1 : 0,
+                failed: 0,
+              }),
+            );
+        },
+        close() {},
+        onOpen(listener) {
+          open = listener;
+        },
+        onMessage(listener) {
+          receive = listener;
+        },
+        onClose() {},
+        onError() {},
+      };
+      const client = createTunnelClient({
+        url: "ws://test",
+        boardId: "b",
+        secret: "secret",
+        build: "test",
+        port: 7400,
+        app: { fetch: () => new Response() },
+        dial: () => socket,
+      });
+      const server = createApp({
+        db,
+        token: "test-token",
+        port: 7400,
+        phone: { pair: () => null, plannerQuestion: (id) => client.plannerQuestion(id) },
+      });
+      const fallbackFetch = globalThis.fetch;
+      const deliveryStatuses: number[] = [];
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), window.location.href).pathname;
+        if (path === "/api/orchestrator/intent") return json({ conversation });
+        if (path === "/api/orchestrator/planner-question") {
+          alerts.push(JSON.parse(String(init?.body)).conversationId);
+          const response = await server.request(`http://127.0.0.1:7400${path}`, {
+            ...init,
+            headers: {
+              host: "127.0.0.1:7400",
+              origin: "http://127.0.0.1:7400",
+              "x-zelio-token": "test-token",
+              "content-type": "application/json",
+            },
+          });
+          deliveryStatuses.push(response.status);
+          return response;
+        }
+        return fallbackFetch(input, init);
+      });
+      client.start();
+      open();
+      try {
+        await openAndClickAuto("Ship the widget", true);
+        await vi.waitFor(() => expect(alerts).toEqual([session.id]), { timeout: 15_000 });
+        await vi.waitFor(() => expect(deliveryStatuses).toEqual([available ? 200 : 503]), {
+          timeout: 15_000,
+        });
+        expect(document.querySelector('[aria-label="Notifications, 1 unread"]')).not.toBeNull();
+        expect(document.body.textContent).toContain("Which option?");
+        if (!available)
+          await vi.waitFor(
+            () => expect(document.body.textContent).toContain("Phone alert unavailable"),
+            { timeout: 15_000 },
+          );
+        expect(created).toEqual([]);
+      } finally {
+        client.stop();
+        db.close();
+      }
+    },
+  );
+
+  it.each(["Continue in Auto", "Cancel planning"])(
+    "leaves a pending planner through App with %s",
+    async (choice) => {
+      let release!: (response: Response) => void;
+      planner = new Promise((resolve) => {
+        release = resolve;
+      });
+      await openAndClickAuto("Ship the widget", true);
+      act(() =>
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+      );
+      act(() =>
+        [...document.querySelectorAll("button")]
+          .find((button) => button.textContent === choice)!
+          .click(),
+      );
+      expect(document.querySelector('[role="dialog"][aria-label="New task"]')).toBeNull();
+      await act(async () =>
+        release(
+          json({
+            conversation: {
+              id: "late",
+              plan: {
+                reply: "Choose",
+                cards: [],
+                questions: [
+                  { id: "q", text: "Which?", derived: false, options: [{ id: "a", label: "A" }] },
+                ],
+              },
+            },
+          }),
+        ),
+      );
+      if (choice === "Continue in Auto")
+        await vi.waitFor(() => expect(confirmed).toHaveLength(1), { timeout: 15_000 });
+      expect(created).toHaveLength(choice === "Continue in Auto" ? 1 : 0);
+      expect(alerts).toEqual([]);
+    },
+  );
 
   it("closes the dialog on the click while the board is still creating the ticket", async () => {
     let release!: () => void;

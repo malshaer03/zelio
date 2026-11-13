@@ -62,6 +62,7 @@ export const TUNNEL_ROUTES: readonly TunnelRoute[] = [
 
   { method: "GET", path: /^\/api\/orchestrator$/ },
   { method: "POST", path: /^\/api\/orchestrator\/intent$/ },
+  { method: "POST", path: /^\/api\/orchestrator\/planner-question$/ },
   { method: "POST", path: /^\/api\/orchestrator\/messages$/ },
   { method: "PUT", path: /^\/api\/orchestrator\/plan$/ },
   { method: "POST", path: /^\/api\/orchestrator\/reset$/ },

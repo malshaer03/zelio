@@ -170,6 +170,7 @@ export interface SummaryRequest {
 /** The live tunnel, as the local Pair phone route sees it. */
 export interface PhonePairing {
   pair(): { url: string; expiresAt: string } | null;
+  plannerQuestion?: (conversationId: string) => Promise<void>;
 }
 
 /** Runs an intake's research questions as read-only scouts; see `startResearch`. */
@@ -2931,6 +2932,29 @@ export function createApp({
    * the dialog and the turn comes back with questions and cards — so it carries
    * one message's cap rather than a title's.
    */
+  app.post("/api/orchestrator/planner-question", async (c) => {
+    const body = await c.req.json<{ conversationId?: unknown }>().catch(() => ({}));
+    const id =
+      "conversationId" in body && typeof body.conversationId === "string"
+        ? body.conversationId
+        : "";
+    const conversation = id ? db.getConversation(id) : null;
+    if (!conversation?.plan?.questions.some((question) => question.options.length > 0)) {
+      return c.json({ error: "No planner option is waiting" }, 409);
+    }
+    try {
+      if (!phone?.plannerQuestion)
+        return c.json({ error: "Phone alert unavailable: cloud relay is disconnected" }, 503);
+      await phone.plannerQuestion(id);
+      return c.json({ status: "accepted" });
+    } catch (cause) {
+      return c.json(
+        { error: cause instanceof Error ? cause.message : "Phone alert unavailable" },
+        503,
+      );
+    }
+  });
+
   app.post("/api/orchestrator/intent", async (c) => {
     const body = await c.req
       .json<{ text?: unknown; attachments?: unknown; thinking?: unknown; model?: unknown }>()

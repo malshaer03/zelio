@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { createApp } from "../src/server/app.js";
+import { createTunnelClient, type TunnelSocket } from "../src/cloud/tunnel.js";
 
 import {
   crossesPanel,
@@ -19,6 +21,121 @@ function newTicket(db: ZelioDb, title = "Move me"): string {
     likely_files: ["src/cloud/push-nudge.ts"],
   }).id;
 }
+
+describe("planner question alerts", () => {
+  it.each([
+    { name: "enabled paired phone", result: { accepted: 1, failed: 0 }, status: 200 },
+    { name: "no enabled phone or missing VAPID", result: { accepted: 0, failed: 0 }, status: 503 },
+    {
+      name: "expired subscription or rejected push",
+      result: { accepted: 0, failed: 1 },
+      status: 503,
+    },
+    { name: "partial delivery failure", result: { accepted: 1, failed: 1 }, status: 503 },
+    { name: "invalid cloud result", result: { accepted: -1, failed: 0 }, status: 503 },
+    {
+      name: "cloud exception",
+      result: { accepted: 0, failed: 0, error: "unavailable" },
+      status: 503,
+    },
+    { name: "cloud acknowledgement timeout", result: null, status: 503 },
+  ])("waits for cloud delivery result: $name", async ({ result, status }) => {
+    const frames: unknown[] = [];
+    let open = () => {};
+    let receive = (_data: string) => {};
+    const socket: TunnelSocket = {
+      send: (data) => {
+        const frame = JSON.parse(data);
+        frames.push(frame);
+        if (frame.t === "nudge" && result)
+          receive(JSON.stringify({ t: "nudge-result", id: frame.id, ...result }));
+      },
+      close() {},
+      onOpen: (listener) => {
+        open = listener;
+      },
+      onClose() {},
+      onMessage(listener) {
+        receive = listener;
+      },
+      onError() {},
+    };
+    const client = createTunnelClient({
+      url: "ws://test",
+      boardId: "b",
+      secret: "secret",
+      build: "test",
+      port: 7400,
+      app: { fetch: () => new Response() },
+      dial: async () => socket,
+      plannerQuestionTimeoutMs: 20,
+    });
+    const db = new ZelioDb(":memory:");
+    const session = db.newTaskConversation();
+    db.setPlan(
+      {
+        reply: "Choose",
+        cards: [],
+        questions: [
+          {
+            id: "q",
+            text: "Which?",
+            derived: false,
+            options: [{ id: "a", label: "A", cost: "", recommended: false }],
+          },
+        ],
+      },
+      session.id,
+    );
+    const app = createApp({
+      db,
+      token: "secret",
+      port: 7400,
+      phone: { pair: () => null, plannerQuestion: (id) => client.plannerQuestion(id) },
+    });
+    const request = () =>
+      app.request("http://127.0.0.1:7400/api/orchestrator/planner-question", {
+        method: "POST",
+        headers: {
+          host: "127.0.0.1:7400",
+          origin: "http://127.0.0.1:7400",
+          "x-zelio-token": "secret",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ conversationId: session.id }),
+      });
+    try {
+      expect((await request()).status).toBe(503);
+      client.start();
+      await Promise.resolve();
+      await Promise.resolve();
+      open();
+      const response = await request();
+      expect(response.status).toBe(status);
+      expect(await response.json()).toEqual(
+        status === 200
+          ? { status: "accepted" }
+          : {
+              error: result
+                ? expect.stringContaining("Phone alert unavailable")
+                : "Phone alert unavailable: cloud did not confirm push delivery",
+            },
+      );
+      expect(frames).toContainEqual(
+        expect.objectContaining({
+          t: "nudge",
+          kind: "planner-question",
+          conversationId: session.id,
+        }),
+      );
+      db.setPlan(null, session.id);
+      expect((await request()).status).toBe(409);
+    } finally {
+      client.stop();
+      db.close();
+    }
+  });
+});
 
 /** Every pair the server can see must agree with the bell's five panels. */
 describe("panel crossings", () => {
