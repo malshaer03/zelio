@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Search } from "lucide-react";
 
 import type { AgentProfile, AgentRunRecord, RunStatus, Ticket } from "../lib/api";
-import { COLUMNS } from "./columns";
+import { COLUMNS, type ColumnConfig } from "./columns";
 import { TicketCard } from "./ticket-card";
 
 /** A touch-friendly list of the same live tickets shown on the desktop board. */
@@ -23,18 +23,29 @@ export function MobileTickets({
   onSelect: (id: string) => void;
   onSearch: () => void;
 }) {
-  const [filter, setFilter] = useState("all");
+  const [filter, setFilter] = useState<ReadonlySet<ColumnConfig["id"]>>(() => new Set());
   const [sort, setSort] = useState("updated");
   const visible = useMemo(() => {
-    const states = COLUMNS.find((column) => column.id === filter)?.states;
+    const states = new Set(
+      COLUMNS.filter((column) => filter.has(column.id)).flatMap((column) => column.states),
+    );
     return tickets
-      .filter((ticket) => !states || states.includes(ticket.state))
+      .filter((ticket) => filter.size === 0 || states.has(ticket.state))
       .toSorted((a, b) =>
         sort === "title"
           ? a.title.localeCompare(b.title)
           : Date.parse(b.updated_at) - Date.parse(a.updated_at),
       );
   }, [tickets, filter, sort]);
+
+  function toggleStatus(id: ColumnConfig["id"]) {
+    setFilter((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-6 md:hidden" aria-label="Tickets">
@@ -50,22 +61,36 @@ export function MobileTickets({
         </button>
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
-        <label className="sr-only" htmlFor="mobile-ticket-filter">
-          Filter tickets
-        </label>
-        <select
-          id="mobile-ticket-filter"
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-          className="rounded-lg border border-line bg-surface px-3 py-2 text-[13px] text-ink"
-        >
-          <option value="all">All tickets</option>
-          {COLUMNS.map((column) => (
-            <option key={column.id} value={column.id}>
-              {column.label}
-            </option>
-          ))}
-        </select>
+        <div role="group" aria-label="Filter tickets" className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            aria-pressed={filter.size === 0}
+            onClick={() => setFilter(new Set())}
+            className={`rounded-lg border px-3 py-2 text-[13px] ${
+              filter.size === 0
+                ? "border-ink bg-ink text-surface"
+                : "border-line bg-surface text-ink"
+            }`}
+          >
+            All tickets
+          </button>
+          {COLUMNS.map((column) => {
+            const selected = filter.has(column.id);
+            return (
+              <button
+                key={column.id}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => toggleStatus(column.id)}
+                className={`rounded-lg border px-3 py-2 text-[13px] ${
+                  selected ? "border-ink bg-ink text-surface" : "border-line bg-surface text-ink"
+                }`}
+              >
+                {column.label}
+              </button>
+            );
+          })}
+        </div>
         <label className="sr-only" htmlFor="mobile-ticket-sort">
           Sort tickets
         </label>
