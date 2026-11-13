@@ -46,6 +46,7 @@ import {
   assignIds,
   cardVerify,
   fallbackHandoff,
+  keepListedModels,
   normaliseCard,
   normaliseQuestions,
   runOrchestrator,
@@ -833,6 +834,7 @@ export function createApp({
     redCheckEnabled ?? false,
     testsFirstForRun,
     skills,
+    (command) => harnessModels(command),
   );
 
   /**
@@ -894,7 +896,7 @@ export function createApp({
 
       let status: RunStatus;
       try {
-        status = runs.start(current, worktree, 1, {
+        status = await runs.begin(current, worktree, 1, {
           prompt: buildConflictPrompt(current, {
             branch: conflict.baseBranch,
             baseRefOid: conflict.baseRefOid,
@@ -1083,7 +1085,8 @@ export function createApp({
         const current = db.getTicket(ticket.id);
         if (!current || current.state !== "queued") continue;
         const started = db.transition(ticket.id, "in_progress");
-        runs.start(started, worktree);
+        // oxlint-disable-next-line no-await-in-loop
+        await runs.begin(started, worktree);
       } catch {
         // A ticket that cannot get a worktree stays queued rather than wearing
         // a false in_progress badge. Try the next one, if there is one.
@@ -1211,7 +1214,7 @@ export function createApp({
 
     let status: RunStatus;
     try {
-      status = runs.start(ticket, worktree, 1, job);
+      status = await runs.begin(ticket, worktree, 1, job);
     } catch (cause) {
       note(
         `@${name} could not start: ${cause instanceof Error ? cause.message : "the run was refused"}`,
@@ -3089,8 +3092,11 @@ export function createApp({
       return c.json({ error: "a card lost its id" }, 409);
     }
 
+    // A model the developer harness does not list is cleared, as a planner turn
+    // clears it, so the card shows the default instead of a model it cannot run.
+    const plan = keepListedModels({ ...conversation.plan, cards }, await developerBrief());
     return c.json({
-      conversation: db.setPlan({ ...conversation.plan, cards }, conversation.id),
+      conversation: db.setPlan(plan, conversation.id),
     });
   });
 
@@ -3286,7 +3292,7 @@ export function createApp({
 
     let status: RunStatus;
     try {
-      status = runs.start(current, worktree, 1, {
+      status = await runs.begin(current, worktree, 1, {
         prompt: buildCheckFixPrompt(current, {
           name: check.name,
           link: check.link,
@@ -3543,7 +3549,7 @@ export function createApp({
       const checkoutRoot = retireRootFor(moved);
       if (checkoutRoot) await retireWorktree(checkoutRoot, id, moved.branch);
     }
-    const run = to === "in_progress" && worktree ? runs.start(moved, worktree) : null;
+    const run = to === "in_progress" && worktree ? await runs.begin(moved, worktree) : null;
     if (to === "queued") await scheduleTickets();
     return c.json({ ticket: db.getTicket(id) ?? moved, worktree, run });
   });

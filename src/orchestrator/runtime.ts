@@ -532,11 +532,6 @@ ${models}${skillList}
 }
 
 /**
- * A card's model is a harness id the board will pass to `--model`. One the
- * harness did not list is the planner's invention, and a run on it fails at
- * spawn, so it is dropped and the card runs on the profile's model instead.
- */
-/**
  * A card's skills are ids the run will look up. One the planner invented, or
  * one not enabled when it drafted, is dropped; the rest take the store's name,
  * which is what the dialog shows.
@@ -557,6 +552,11 @@ export function keepKnownSkills(plan: Plan, developer: DeveloperBrief | null | u
   };
 }
 
+/**
+ * A card's model is a harness id the board will pass to `--model`. One the
+ * harness did not list is the planner's invention, and a run on it fails at
+ * spawn, so it is dropped and the card runs on the profile's model instead.
+ */
 export function keepListedModels(plan: Plan, developer: DeveloperBrief | null | undefined): Plan {
   const listed = new Set(developer?.models ?? []);
   if (plan.cards.every((card) => !card.model || listed.has(card.model))) return plan;
