@@ -447,6 +447,26 @@ describe("ticketDiff", () => {
     });
   });
 
+  it("leaves out commits the base gained after the ticket branched", async () => {
+    await inTempRoot(async (root) => {
+      const repo = makeRepo(root);
+      git(repo, "checkout", "-qb", "ticket");
+      writeFileSync(join(repo, "ticket.txt"), "ticket work\n");
+      git(repo, "add", ".");
+      git(repo, "commit", "-qm", "ticket");
+      git(repo, "checkout", "-q", "main");
+      writeFileSync(join(repo, "landed.txt"), "landed on main later\n");
+      git(repo, "add", ".");
+      git(repo, "commit", "-qm", "later on main");
+      git(repo, "checkout", "-q", "ticket");
+
+      const diff = await ticketDiff(repo);
+      expect(diff).toContain("+ticket work");
+      expect(diff).not.toContain("landed.txt");
+      expect(diff).not.toContain("landed on main later");
+    });
+  });
+
   it("keeps the diff within maxChars and says it was cut", async () => {
     await inTempRoot(async (root) => {
       const repo = makeRepo(root);
