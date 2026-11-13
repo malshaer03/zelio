@@ -40,6 +40,7 @@ import { chosenSkills, readSkills, skillStoreOf, type SkillStore } from "./skill
 import { commentActionsFor, wasteSignalDetails, type RetroReviewer } from "./retro.js";
 import type {
   AgentAction,
+  AgentEvent,
   AgentRun,
   AgentRuntime,
   DeveloperExecutionPhase,
@@ -183,6 +184,8 @@ type LeadRequest = NonNullable<ActiveRun["leadRequest"]>;
 
 interface ActiveRun {
   run: AgentRun;
+  /** The event stream is consumed in order; continuation waits for prior turn events. */
+  events: AsyncIterable<AgentEvent>;
   job: RunJob;
   /** The harness this run actually launched, for the retro gate. */
   command: string;
@@ -267,6 +270,14 @@ interface ActiveRun {
   executionPhase?: DeveloperExecutionPhase;
   /** Set while the current total is waiting to be published. */
   tokenTimer?: NodeJS.Timeout;
+}
+
+function createTurnEventAck(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
 }
 
 const FACTS_POLL_MS = 3_000;
@@ -846,6 +857,8 @@ export class RunManager {
         ? worktreeTree(worktree.path)
         : null;
     let run: AgentRun;
+    let eventAck = createTurnEventAck();
+    let eventStreamEnded = false;
     try {
       const boardUrl = this.statusBaseUrl.replace(/\/$/, "");
       const env: Record<string, string> = {
@@ -878,7 +891,38 @@ export class RunManager {
         ...(resolvedJob.profile === "developer" &&
         stage === "in_progress" &&
         !resolvedJob.outsideStage
-          ? { continuationPrompt: () => this.continuationPrompt(ticket.id, record.id) }
+          ? {
+              continuationPrompt: async () => {
+                const current = this.active.get(ticket.id);
+                if (
+                  !current ||
+                  current.status.runId !== record.id ||
+                  current.cancelled ||
+                  current.settled ||
+                  eventStreamEnded ||
+                  this.db.getTicket(ticket.id)?.state !== "in_progress"
+                )
+                  return undefined;
+                // The runtime calls this while its output handler is still
+                // dispatching the settled event. Wait until the manager has
+                // consumed that turn's earlier tool events and recorded their
+                // verification evidence before deciding whether to continue.
+                await eventAck.promise;
+                const afterEvents = this.active.get(ticket.id);
+                if (
+                  !afterEvents ||
+                  afterEvents.status.runId !== record.id ||
+                  afterEvents.cancelled ||
+                  afterEvents.settled ||
+                  eventStreamEnded ||
+                  this.db.getTicket(ticket.id)?.state !== "in_progress"
+                )
+                  return undefined;
+                const continuation = await this.continuationPrompt(ticket.id, record.id);
+                if (continuation) eventAck = createTurnEventAck();
+                return continuation;
+              },
+            }
           : {}),
         // The session lives beside the board's database, never in the person's
         // home directory: a board is one repo, and its conversations go with it.
@@ -902,6 +946,17 @@ export class RunManager {
 
     const active: ActiveRun = {
       run,
+      events: (async function* () {
+        try {
+          for await (const event of run.events) {
+            if (event.type === "settled") eventAck.resolve();
+            yield event;
+          }
+        } finally {
+          eventStreamEnded = true;
+          eventAck.resolve();
+        }
+      })(),
       job: resolvedJob,
       command,
       status,
@@ -2106,7 +2161,7 @@ export class RunManager {
     }, this.factsPollMs);
 
     try {
-      for await (const event of active.run.events) {
+      for await (const event of active.events) {
         if (event.type === "tool_start") {
           if (active.executionPhase) {
             active.executionPhase = phaseForTool(active.executionPhase, event.tool, event.args);

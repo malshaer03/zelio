@@ -51,7 +51,7 @@ const writes = [
  * process in a real git worktree, and a fake reviewer that answers from
  * `verdicts` in order and records what it was shown.
  */
-function setup(verdicts: (ReviewVerdict | null)[]) {
+function setup(verdicts: (ReviewVerdict | null)[], options: { delayToolEnds?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "zelio-auto-review-"));
   made.push(root);
   const inRoot = (...args: string[]) =>
@@ -89,7 +89,19 @@ function setup(verdicts: (ReviewVerdict | null)[]) {
         },
       });
       runs.push(run);
-      return run;
+      if (!options.delayToolEnds) return run;
+      return {
+        get aborted() {
+          return run.aborted;
+        },
+        abort: () => run.abort(),
+        events: (async function* () {
+          for await (const event of run.events) {
+            if (event.type === "tool_end") await new Promise((resolve) => setTimeout(resolve, 25));
+            yield event;
+          }
+        })(),
+      };
     },
   };
 
@@ -193,8 +205,10 @@ describe("the automatic review stands between passing checks and Review", () => 
     expect(db.getTicket(ticket.id)?.pr_url).toBe("https://github.com/o/r/pull/9");
   }, 45_000);
 
-  it("goes to Review for the person once the review has sent it back its limit", async () => {
-    const { db, ticket, start, prompts, reviews, reviewerComments, notes } = setup([]);
+  it("waits for verification events before continuing after the review limit", async () => {
+    const { db, ticket, start, prompts, reviews, reviewerComments, notes } = setup([], {
+      delayToolEnds: true,
+    });
     expect((await start()).status).toBe(200);
     await waitFor(() => db.getTicket(ticket.id)?.state === "review");
 

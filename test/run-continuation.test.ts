@@ -155,8 +155,9 @@ describe("continuing an idle developer through the board", () => {
       expect(recorded[1]?.cwd).toBe(recorded[0]?.cwd);
       expect(recorded[1]?.argv).toEqual(recorded[0]?.argv);
       expect(recorded[1]?.argv).toContain(db.latestAgentRun(ticket.id)?.session_id);
-      // A completed command from the first turn remains current-run evidence.
-      expect(events.filter((event) => event.type === "tool_start")).toHaveLength(1);
+      // The first turn's verification command and the fixture's default check
+      // both remain current-run evidence after continuation.
+      expect(events.filter((event) => event.type === "tool_start")).toHaveLength(2);
       const ticketToken = spawns[0]?.env?.ZELIO_TICKET_TOKEN ?? "";
       expect(
         (await post(`/api/tickets/${ticket.id}/status`, { to: "review" }, ticketToken)).status,
@@ -244,10 +245,12 @@ describe("continuing an idle developer through the board", () => {
     const cancelled = setup("hold-first");
     await cancelled.post(`/api/tickets/${cancelled.ticket.id}/transition`, { to: "in_progress" });
     await waitFor(() => cancelled.events.some((event) => event.type === "text"));
+    const pendingContinuation = cancelled.spawns[0]?.continuationPrompt?.();
     expect(
       (await cancelled.post(`/api/tickets/${cancelled.ticket.id}/transition`, { to: "cancelled" }))
         .status,
     ).toBe(200);
+    await expect(pendingContinuation).resolves.toBeUndefined();
     expect(await cancelled.spawns[0]?.continuationPrompt?.()).toBeUndefined();
     await waitFor(() => cancelled.db.latestAgentRun(cancelled.ticket.id)?.state === "cancelled");
     expect(cancelled.prompts()).toHaveLength(1);

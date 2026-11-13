@@ -191,6 +191,8 @@ function apiResponse(input: RequestInfo | URL, init?: RequestInit): Response {
         additions: 1,
         deletions: 0,
       });
+    case "/api/tickets/T-122/checks":
+      return json({ checks: [] });
     case "/api/tickets/T-122/comments/c-manager/issue":
       if (init?.method === "POST") {
         issueBody = String(init.body ?? "");
