@@ -960,8 +960,33 @@ export function createApp({
    * pass fills them; a failed pass leaves the ticket in Todo with the reason on
    * it, so the next allocation pass can try again instead of losing the card.
    */
+  /**
+   * A card the planner split out of a parked quick ticket becomes its own quick
+   * ticket in Todo. It carries the person's original request, so each card still
+   * reads as the ask it came from.
+   */
+  function splitTicket(source: Ticket, card: DraftCard): void {
+    const intent = (source.context ?? []).find((line) => line.startsWith("Original user intent: "));
+    const context = [...(card.context ?? [])];
+    const requested = intent ?? (source.goal ? `Original user intent: ${source.goal}` : null);
+    if (requested && !context.includes(requested)) context.push(requested);
+    db.createTicket({
+      title: card.title.trim() || source.title,
+      goal: card.goal,
+      out_of_scope: card.out_of_scope,
+      acceptance: card.acceptance,
+      likely_files: [...card.likely_files],
+      context,
+      verify: normaliseVerify(card.verify),
+      state: "todo",
+      quick: true,
+      repo: source.repo,
+    });
+  }
+
   async function runPrepare(ticket: Ticket): Promise<Ticket> {
     const missing = checkSpec(ticket).missing;
+    const planned: DraftCard[] = [];
     try {
       const filled = prepareOverride
         ? await prepareOverride(ticket, missing)
@@ -1000,6 +1025,7 @@ export function createApp({
               null,
               "new-task",
             );
+            planned.push(...prepared.cards);
             return (
               prepared.cards.find((card) => card.id === ticket.id) ?? prepared.cards[0] ?? null
             );
@@ -1011,6 +1037,11 @@ export function createApp({
       if (!check.ok) {
         throw new Error(`spec is still incomplete: ${check.missing.join(", ")}`);
       }
+      // Only after the original is complete: a failed pass creates nothing, so
+      // the retry on the next allocation pass cannot duplicate these cards.
+      const extra = planned.filter((card) => card !== filled);
+      for (const card of extra) splitTicket(ticket, card);
+      if (extra.length > 0) void scheduleTickets();
       return next;
     } catch (cause) {
       db.setPrepareError(ticket.id, describeError(cause));
