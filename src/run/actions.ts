@@ -265,3 +265,39 @@ export function closeActions(
   });
   return next;
 }
+
+/**
+ * The board's own Verify checks as trace rows, after the agent's calls. A check
+ * the board stopped at its time limit is `timed_out`, not `failed`: the two need
+ * different fixes, and a row that says "failed" for a slow file sends the
+ * developer hunting for a broken test that does not exist.
+ */
+export function checkActions(
+  actions: AgentAction[],
+  results: {
+    label: string;
+    command: string;
+    passed: boolean;
+    timedOut: boolean;
+    output: string;
+    durationMs: number;
+  }[],
+  endedAt = Date.now(),
+): AgentAction[] {
+  const rows = results.map((result): AgentAction => {
+    const state: ActionState = result.passed ? "done" : result.timedOut ? "timed_out" : "failed";
+    const output = result.passed ? "" : result.output.trim().slice(-MAX_ACTION_OUTPUT);
+    return {
+      id: `check-${++sequence}`,
+      tool: "check",
+      name: "Check",
+      detail: result.command,
+      label: result.label,
+      state,
+      startedAt: endedAt - result.durationMs,
+      endedAt,
+      ...(output ? { output } : {}),
+    };
+  });
+  return [...actions, ...rows].slice(-MAX_ACTIONS);
+}

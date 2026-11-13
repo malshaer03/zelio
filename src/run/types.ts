@@ -87,7 +87,7 @@ export interface AgentRuntime {
 export type RunPhase = "running" | "done" | "failed" | "cancelled" | "stalled";
 export type DeveloperExecutionPhase = "inspect" | "implement" | "validate" | "finish";
 
-export type ActionState = "running" | "done" | "failed" | "cancelled";
+export type ActionState = "running" | "done" | "failed" | "timed_out" | "cancelled";
 
 /**
  * One tool call the agent made, as a row the person can fold open. The label is

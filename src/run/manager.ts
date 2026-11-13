@@ -9,6 +9,7 @@ import type { AgentRunRecord, Ticket, ZelioDb } from "../db/db.js";
 import {
   actionDetail,
   actionPath,
+  checkActions,
   closeActions,
   finishAction,
   MAX_ACTION_OUTPUT,
@@ -1177,6 +1178,10 @@ export class RunManager {
     }
     active.commandEvidence = active.commandEvidence.slice(-64);
     this.db.recordCommandEvidence(runId, active.commandEvidence);
+    // The board's checks land in the trace, so a timeout reads as a timeout
+    // there rather than hiding behind the agent's own passing run.
+    active.actions = checkActions(active.actions, results);
+    this.update(ticketId, active, { actions: active.actions });
 
     const failed = results.find((result) => !result.passed);
     if (failed) {
@@ -1185,7 +1190,8 @@ export class RunManager {
       if (!this.isLive(ticketId, active)) return { kind: "skip" };
       return this.failRound(ticketId, runId, active, final, {
         prompt: `${VERIFY_FAILED_PROMPT}\n\n${detail}`,
-        summary: failed.label,
+        summary: failed.timedOut ? `${failed.label} timed out` : failed.label,
+        outcome: failed.timedOut ? "Check timed out" : "Check failed",
         check: failed.label,
         fingerprint,
         blocked: {
@@ -1606,6 +1612,8 @@ export class RunManager {
       fingerprint?: string | null;
       /** Keep developer handoff reminders independent from board verification rounds. */
       handoffOnly?: boolean;
+      /** What the status line says about this round: "Check timed out" or "Check failed". */
+      outcome?: string;
       blocked: { summary: string; reason: string; unblock: string; detail: string };
     },
   ): GateOutcome {
@@ -1657,8 +1665,16 @@ export class RunManager {
       return { kind: "escalated" };
     }
     // After the process has gone there is no session to send the prompt to.
-    if (final) this.update(ticketId, active, { label: "Checks failed", tool: null });
-    return { kind: "continue", prompt: round.prompt, summary: round.summary };
+    if (final)
+      this.update(ticketId, active, { label: round.outcome ?? "Checks failed", tool: null });
+    return {
+      kind: "continue",
+      prompt: round.prompt,
+      summary: round.summary,
+      ...(round.outcome && !round.handoffOnly
+        ? { label: `${round.outcome}, fixing (round ${rounds}/${MAX_VERIFY_ROUNDS})` }
+        : {}),
+    };
   }
 
   /** Counts identical tool calls in a row; the fourth one sends the nudge, once per run. */

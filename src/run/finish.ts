@@ -12,6 +12,8 @@ const GH_TIMEOUT_MS = 30_000;
 const PUSH_TIMEOUT_MS = 60_000;
 const ERROR_TAIL_CHARS = 1_000;
 const KILL_GRACE_MS = 1_000;
+/** How long one Verify check may run before the board stops it and calls it timed out. */
+export const CHECK_TIMEOUT_MS = 240_000;
 const SECRET_EXAMPLES = new Set([".env.example", ".env.sample", ".env.template"]);
 
 export interface VerifyCheck {
@@ -97,7 +99,7 @@ function runCheck(
   check: VerifyCheck,
   options: RunChecksOptions,
 ): Promise<CheckResult> {
-  const timeoutMs = options.timeoutMs ?? 120_000;
+  const timeoutMs = options.timeoutMs ?? CHECK_TIMEOUT_MS;
   const maxOutput = options.maxOutput ?? 4_000;
   const env = options.env ?? process.env;
   const started = Date.now();
@@ -205,13 +207,15 @@ export function failureReport(results: CheckResult[]): string {
   return results
     .filter((result) => !result.passed)
     .map((result) => {
+      // A timeout is not a failing test: the board stopped a check that was
+      // still running, and the report says so instead of calling it failed.
       const how = result.timedOut
         ? `timed out after ${(result.durationMs / 1000).toFixed(1)}s`
         : result.exitCode === null
           ? "did not finish"
-          : `exit code ${result.exitCode}`;
+          : `failed (exit code ${result.exitCode})`;
       const fence = result.output.includes("```") ? "````" : "```";
-      return `Check "${result.label}" failed (${how}): ${result.command}\n\n${fence}text\n${result.output}\n${fence}`;
+      return `Check "${result.label}" ${how}: ${result.command}\n\n${fence}text\n${result.output}\n${fence}`;
     })
     .join("\n\n");
 }

@@ -6,10 +6,12 @@ import {
   FileText,
   Folder,
   Globe,
+  ListChecks,
   Loader2,
   Pencil,
   Search,
   Terminal,
+  TimerOff,
   Wrench,
 } from "lucide-react";
 
@@ -173,11 +175,13 @@ function ActionRow({ action }: { action: AgentAction }) {
       ? "Running"
       : action.state === "failed"
         ? "Failed"
-        : action.state === "cancelled"
-          ? "Cancelled"
-          : action.endedAt
-            ? `${Math.max(1, Math.round((action.endedAt - action.startedAt) / 1000))}s`
-            : null;
+        : action.state === "timed_out"
+          ? "Timed out"
+          : action.state === "cancelled"
+            ? "Cancelled"
+            : action.endedAt
+              ? `${Math.max(1, Math.round((action.endedAt - action.startedAt) / 1000))}s`
+              : null;
 
   const row = (
     <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-snug">
@@ -194,7 +198,11 @@ function ActionRow({ action }: { action: AgentAction }) {
         <span
           className={cn(
             "ml-auto shrink-0 text-[10.5px] tabular-nums",
-            action.state === "failed" ? "text-danger-ink" : "text-ink-faint",
+            action.state === "failed"
+              ? "text-danger-ink"
+              : action.state === "timed_out"
+                ? "text-warning-ink"
+                : "text-ink-faint",
           )}
         >
           {state}
@@ -252,8 +260,9 @@ function ActionRow({ action }: { action: AgentAction }) {
 }
 
 /**
- * One icon per tool, from the tool's name. Failure and cancellation win over
- * the tool, because those are the two states a person scans for. An unknown
+ * One icon per tool, from the tool's name. Failure and a timeout win over the
+ * tool, because those are the states a person scans for, and they look
+ * different because they need different fixes. An unknown
  * tool gets a wrench rather than a guessed picture: the label is the fact, the
  * icon is decoration.
  */
@@ -261,6 +270,8 @@ export function ActionIcon({ action }: { action: AgentAction }) {
   const className = "size-3.5 shrink-0";
   if (action.state === "running") return <Loader2 className={cn(className, "animate-spin")} />;
   if (action.state === "failed") return <CircleX className={cn(className, "text-danger-ink")} />;
+  if (action.state === "timed_out")
+    return <TimerOff className={cn(className, "text-warning-ink")} />;
   return <ToolIcon tool={action.tool} />;
 }
 
@@ -269,6 +280,8 @@ export function ToolIcon({ tool }: { tool: string | null }) {
   switch (tool) {
     case "index":
       return <Folder className={className} />;
+    case "check":
+      return <ListChecks className={className} />;
     case null:
       return <Brain className={className} />;
     case "bash":

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   actionDetail,
   actionName,
+  checkActions,
   closeActions,
   failedTests,
   finishAction,
@@ -142,5 +143,29 @@ describe("the trace a turn accumulates", () => {
 
     const failed = closeActions(running, "failed", 6_000, "the process died");
     expect(failed[0]).toMatchObject({ state: "failed", output: "the process died" });
+  });
+});
+
+describe("checkActions", () => {
+  const result = (over: Partial<Parameters<typeof checkActions>[1][number]> = {}) => ({
+    label: "agent-run",
+    command: "pnpm test test/agent-run.test.ts",
+    passed: false,
+    timedOut: false,
+    output: "boom",
+    durationMs: 1000,
+    ...over,
+  });
+
+  it("marks a check the board stopped as timed out, not failed", () => {
+    const [row] = checkActions([], [result({ timedOut: true, output: "still running" })]);
+    expect(row).toMatchObject({ tool: "check", state: "timed_out", output: "still running" });
+  });
+
+  it("marks a nonzero exit as failed and a pass as done without output", () => {
+    const rows = checkActions([], [result({ passed: true, output: "ok" }), result()]);
+    expect(rows.map((row) => row.state)).toEqual(["done", "failed"]);
+    expect(rows[0]?.output).toBeUndefined();
+    expect(rows[1]?.output).toBe("boom");
   });
 });
