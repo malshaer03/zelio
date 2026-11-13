@@ -89,6 +89,7 @@ export function MobileTickets({
             runCost={costs[ticket.id]}
             agentProfile={profiles.find((profile) => profile.name === ticket.profile)}
             onOpen={() => onSelect(ticket.id)}
+            statusEdge
           />
         ))}
         {visible.length === 0 && (

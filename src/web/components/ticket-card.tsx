@@ -18,6 +18,7 @@ import {
   type Ticket,
 } from "../lib/api";
 import { cn, formatRunCost } from "../lib/utils";
+import { columnForState } from "./columns";
 import { HarnessIcon } from "./harness-icon";
 import { TicketRepoChip } from "./repo-chip";
 import { RunActivity } from "./run-activity";
@@ -49,6 +50,7 @@ export function TicketCard({
   agentProfile,
   onOpen,
   onMove,
+  statusEdge = false,
 }: {
   ticket: Ticket;
   run?: RunStatus;
@@ -57,8 +59,12 @@ export function TicketCard({
   agentProfile?: AgentProfile;
   onOpen?: () => void;
   onMove?: (to: State) => void;
+  /** Draws the status column's accent on the left edge. Opt-in: the desktop board already shows status. */
+  statusEdge?: boolean;
 }) {
   const isDraft = ticket.state === "proposed";
+  // Cancelled has no column, so its card keeps no data-column and gets the neutral edge.
+  const column = statusEdge ? columnForState(ticket.state) : undefined;
   const gaps = isDraft ? checkSpecGaps(ticket) : [];
   const prNumber = ticket.pr_url?.match(/\/pull\/(\d+)(?:[/?#]|$)/)?.[1];
   const reportedCosts = [runCost, run?.tokens?.cost].filter(
@@ -73,8 +79,10 @@ export function TicketCard({
 
   return (
     <Card
+      data-column={column?.id}
       className={cn(
         "group cursor-pointer p-3 transition-shadow focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
+        statusEdge && "ticket-status-edge",
         isDraft && "card-draft",
         !isDraft && "hover:card-surface-hover",
       )}

@@ -255,6 +255,17 @@
 }
 
 /*
+ * The phone list's status edge: the column accent on the left, or a neutral
+ * line for a state with no column. Plain rather than @utility, so it wins over
+ * card-surface's border shorthand and card-draft's border-color on the left.
+ */
+.ticket-status-edge {
+  border-left-width: 3px;
+  border-left-style: solid;
+  border-left-color: var(--accent, var(--color-line-strong));
+}
+
+/*
  * Vaul turns the whole drawer into a drag handle and disables selection on
  * fine pointers as a side effect. This drawer exists to be read, so text
  * selection wins; the root's `handleOnly` takes the swipe gesture away.
