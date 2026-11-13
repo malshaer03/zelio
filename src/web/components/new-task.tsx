@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ImagePlus,
+  MessageSquare,
   NotebookPen,
   Plus,
   Sparkles,
@@ -84,6 +85,46 @@ export function nextStage(plan: Plan | null, answered: number): WizardStage {
 const message = (cause: unknown, fallback: string): string =>
   cause instanceof Error ? cause.message : fallback;
 
+/**
+ * A comment on the whole draft, framed as the request it is. The planner only
+ * writes cards on a turn that asks for a draft, so the words say so; the rule
+ * that the planner changes only what the last message asks for does the rest.
+ */
+export function reworkMessage(comment: string): string {
+  return `Revise the draft in <draft-plan> with this comment on the whole draft. Change only what the comment asks for, and keep every other card and field as it is. Return the full draft, with any new questions.\n\nComment: ${comment}`;
+}
+
+/** The longest comment that still fits in one message once the request is around it. */
+export const COMMENT_CHARS = MAX_MESSAGE_CHARS - reworkMessage("").length;
+
+/**
+ * A field the person typed by hand survives a rework the planner did not move.
+ * If the revision still holds the value the planner wrote before the edit, the
+ * edit is what the person last wrote, so it goes back. A field the planner
+ * changed is the planner's answer to the comment, and it stays.
+ */
+const same = (left: unknown, right: unknown): boolean =>
+  JSON.stringify(left) === JSON.stringify(right);
+
+export function keepEdits(
+  before: DraftCard[],
+  edited: DraftCard[],
+  revised: DraftCard[],
+): DraftCard[] {
+  return revised.map((card) => {
+    const planned = before.find((item) => item.id === card.id);
+    const typed = edited.find((item) => item.id === card.id);
+    if (!planned || !typed) return card;
+    const kept: DraftCard = { ...card };
+    for (const key of Object.keys(typed) as (keyof DraftCard)[]) {
+      if (same(card[key], planned[key]) && !same(typed[key], planned[key])) {
+        Object.assign(kept, { [key]: typed[key] });
+      }
+    }
+    return kept;
+  });
+}
+
 export function NewTaskDialog({
   busy,
   status,
@@ -96,6 +137,7 @@ export function NewTaskDialog({
   run,
   onStart,
   onAnswer,
+  onSavePlan,
   onConfirm,
   onQuick,
   onDiscard,
@@ -140,6 +182,11 @@ export function NewTaskDialog({
     thinking: ThinkingLevel,
     model: string,
   ) => Promise<TaskTurn>;
+  /**
+   * Saves the person's edits to the stored draft. A comment turn runs after it,
+   * because the planner reads the stored draft, not what is on the screen.
+   */
+  onSavePlan?: (session: string, cards: DraftCard[]) => Promise<void>;
   onConfirm: (
     session: string,
     cards: DraftCard[],
@@ -181,6 +228,10 @@ export function NewTaskDialog({
   const [at, setAt] = useState(0);
   const [picks, setPicks] = useState<Record<string, PlanPick | undefined>>({});
   const [working, setWorking] = useState(false);
+  // The comment box on the whole draft, and what is typed in it so far.
+  const [commenting, setCommenting] = useState(false);
+  const [comment, setComment] = useState("");
+  const commentField = useRef<HTMLTextAreaElement>(null);
   const [local, setLocal] = useState<string | null>(null);
   /**
    * The answer to someone who tried to leave while a turn was in flight. It is
@@ -205,6 +256,8 @@ export function NewTaskDialog({
   const question: PlanningQuestion | undefined = questions[at];
   const last = at >= questions.length - 1;
   const pick = question ? picks[question.id] : undefined;
+  // A draft is what the planner has written or asked: cards, or questions about them.
+  const drafted = plan !== null && (cards.length > 0 || plan.questions.length > 0);
   const { canWrite } = useBoardMode();
   // Offline is treated like a busy planner: the draft stays, the writes do not
   // start. Nothing is queued for later.
@@ -333,6 +386,42 @@ export function NewTaskDialog({
     }
   };
 
+  /**
+   * A comment on the whole draft is one planner turn in the dialog's own session.
+   * The edits are saved first, so the turn reads what the person sees. If either
+   * step fails the draft stays as it was and the comment stays in the box.
+   */
+  const rework = async () => {
+    const said = comment.trim();
+    if (!said || stuck || !session) return;
+    setWorking(true);
+    setLocal(null);
+    try {
+      if (onSavePlan) await onSavePlan(session, cards);
+      const before = plan?.cards ?? [];
+      const turn = await onAnswer(
+        session,
+        reworkMessage(said),
+        [],
+        uploaded.current,
+        thinking,
+        model,
+      );
+      advance(
+        turn.plan
+          ? { ...turn, plan: { ...turn.plan, cards: keepEdits(before, cards, turn.plan.cards) } }
+          : turn,
+        0,
+      );
+      setComment("");
+      setCommenting(false);
+    } catch (cause) {
+      setLocal(message(cause, "the planner could not rework the draft"));
+    } finally {
+      setWorking(false);
+    }
+  };
+
   const auto = () => {
     const said = text.trim();
     if (!said || stuck) return;
@@ -394,6 +483,10 @@ export function NewTaskDialog({
   useEffect(() => {
     if (stage === "describe" && !isCoarsePointer()) field.current?.focus();
   }, [stage]);
+
+  useEffect(() => {
+    if (commenting && !isCoarsePointer()) commentField.current?.focus();
+  }, [commenting]);
 
   /**
    * The keyboard is the same three things the footer offers, and nothing else:
@@ -482,14 +575,32 @@ export function NewTaskDialog({
               question {at + 1} of {questions.length}
             </span>
           )}
-          <button
-            type="button"
-            onClick={attemptClose}
-            className="ml-auto grid size-7 place-items-center rounded-md text-ink-faint hover:bg-picked hover:text-ink"
-            aria-label="Close new task"
-          >
-            <X className="size-4" />
-          </button>
+          <div className="ml-auto flex items-center gap-1">
+            {drafted && (
+              <button
+                type="button"
+                onClick={() => setCommenting((open) => !open)}
+                disabled={stuck}
+                aria-label="Add a comment to the draft"
+                aria-expanded={commenting}
+                title="Comment on the whole draft — the planner reworks it"
+                className={cn(
+                  "grid size-7 place-items-center rounded-md hover:bg-picked hover:text-ink disabled:opacity-30",
+                  commenting ? "bg-picked text-ink" : "text-ink-faint",
+                )}
+              >
+                <MessageSquare className="size-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={attemptClose}
+              className="grid size-7 place-items-center rounded-md text-ink-faint hover:bg-picked hover:text-ink"
+              aria-label="Close new task"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
         </header>
 
         <div
@@ -501,6 +612,55 @@ export function NewTaskDialog({
             stage === "describe" && "min-h-[200px]",
           )}
         >
+          {commenting && drafted && (
+            <form
+              aria-label="Comment on the draft"
+              className="mb-3 space-y-2 rounded-lg border border-line bg-canvas px-3 py-2.5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void rework();
+              }}
+            >
+              <textarea
+                ref={commentField}
+                rows={3}
+                value={comment}
+                maxLength={COMMENT_CHARS}
+                disabled={stuck}
+                aria-label="Comment on the draft"
+                placeholder="What should change in the whole draft? The planner revises it and keeps what you edited that the comment does not touch."
+                onChange={(event) => setComment(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    void rework();
+                  }
+                }}
+                className="w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-ink outline-none placeholder:text-ink-faint"
+              />
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={working}
+                  onClick={() => {
+                    setComment("");
+                    setCommenting(false);
+                  }}
+                  className="rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-picked disabled:opacity-30"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={stuck || !comment.trim()}
+                  className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+                >
+                  {working ? "Reworking…" : "Rework the draft"}
+                </button>
+              </div>
+            </form>
+          )}
+
           {stage === "describe" && (
             <form
               onSubmit={(event) => {

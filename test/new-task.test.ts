@@ -11,7 +11,7 @@ import { buildPrompt } from "../src/orchestrator/runtime.js";
 import type { DraftCard, Plan, PlanMode } from "../src/orchestrator/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
-import { nextStage } from "../src/web/components/new-task.js";
+import { COMMENT_CHARS, nextStage, reworkMessage } from "../src/web/components/new-task.js";
 
 const PORT = 7430;
 const HOST = `127.0.0.1:${PORT}`;
@@ -679,6 +679,121 @@ describe("the wizard's own conversation", () => {
 
     expect(response.status).toBe(404);
     expect(db.stats().messages).toBe(0);
+  });
+
+  describe("a comment on the draft", () => {
+    const REVISE = "split the UI from the API";
+
+    /** The planner revises when it reads the comment, and drafts the first card otherwise. */
+    const reviser =
+      (seen: { draft: Plan | null; last: string }[], fail = false) =>
+      async (
+        messages: { content: string }[],
+        _brief: unknown,
+        draft: Plan | null,
+      ): Promise<Plan> => {
+        const last = messages.at(-1)?.content ?? "";
+        seen.push({ draft, last });
+        if (fail && last.includes(REVISE)) throw new Error("the harness fell over");
+        return last.includes(REVISE)
+          ? {
+              reply: "Split it: one card for the API, one for the UI.",
+              questions: [],
+              cards: [
+                // A revision keeps the card it was shown, and changes only its title.
+                { ...(draft?.cards[0] ?? card()), title: "Serve the API alone" },
+                card({ id: "c2", title: "Render the UI against the API", likely_files: [] }),
+              ],
+            }
+          : { reply: "First draft.", questions: [], cards: [card()] };
+      };
+
+    it("is one planner turn that carries the comment and the draft, and replaces the draft", async () => {
+      const db = new ZelioDb(":memory:");
+      const token = generateToken();
+      const seen: { draft: Plan | null; last: string }[] = [];
+      const app = createApp({ db, token, port: PORT, plan: reviser(seen) });
+
+      const session = await startSession(app, token);
+      const before = seen.length;
+      const response = await post(app, "/api/orchestrator/messages", token, {
+        text: reworkMessage(REVISE),
+        conversationId: session,
+      });
+
+      expect(response.status).toBe(200);
+      // One planner pass for the comment, not one per card or per round.
+      expect(seen.length - before).toBe(1);
+      const turn = seen.at(-1)!;
+      expect(turn.last).toContain(REVISE);
+      // The planner was shown the draft it is revising, with its ids.
+      expect(turn.draft?.cards.map((item) => item.id)).toEqual(["c1"]);
+
+      const body = (await response.json()) as { conversation: Turn };
+      expect(body.conversation.plan?.reply).toBe("Split it: one card for the API, one for the UI.");
+      expect(body.conversation.plan?.cards.map((item) => item.title)).toEqual([
+        "Serve the API alone",
+        "Render the UI against the API",
+      ]);
+      expect(db.getConversation(session)?.plan?.cards).toHaveLength(2);
+    });
+
+    it("keeps a card field the person edited that the comment did not touch", async () => {
+      const db = new ZelioDb(":memory:");
+      const token = generateToken();
+      const seen: { draft: Plan | null; last: string }[] = [];
+      const app = createApp({ db, token, port: PORT, plan: reviser(seen) });
+
+      const session = await startSession(app, token);
+      // The dialog saves its edits before the comment turn; the planner reads them.
+      const edited = "300px wide, checked in DevTools.";
+      const saved = await app.request(`http://${HOST}/api/orchestrator/plan`, {
+        method: "PUT",
+        headers: { host: HOST, "x-zelio-token": token, "content-type": "application/json" },
+        body: JSON.stringify({
+          conversationId: session,
+          cards: [card({ acceptance: edited })],
+        }),
+      });
+      expect(saved.status).toBe(200);
+
+      const response = await post(app, "/api/orchestrator/messages", token, {
+        text: reworkMessage(REVISE),
+        conversationId: session,
+      });
+
+      expect(response.status).toBe(200);
+      expect(seen.at(-1)?.draft?.cards[0]?.acceptance).toBe(edited);
+      // The stored card the rework replaced the draft with still carries the edit.
+      expect(db.getConversation(session)?.plan?.cards[0]?.acceptance).toBe(edited);
+    });
+
+    it("leaves the previous draft in place when the planner turn fails", async () => {
+      const db = new ZelioDb(":memory:");
+      const token = generateToken();
+      const seen: { draft: Plan | null; last: string }[] = [];
+      const app = createApp({ db, token, port: PORT, plan: reviser(seen, true) });
+
+      const session = await startSession(app, token);
+      const response = await post(app, "/api/orchestrator/messages", token, {
+        text: reworkMessage(REVISE),
+        conversationId: session,
+      });
+
+      expect(response.status).toBe(500);
+      const stored = db.getConversation(session)?.plan;
+      expect(stored?.reply).toBe("First draft.");
+      expect(stored?.cards.map((item) => item.id)).toEqual(["c1"]);
+    });
+
+    it("says what was asked in one message, and leaves room for a long comment", () => {
+      const framed = reworkMessage(REVISE);
+      expect(framed).toContain("Revise the draft");
+      expect(framed).toContain(`Comment: ${REVISE}`);
+      expect(reworkMessage("x".repeat(COMMENT_CHARS)).length).toBeLessThanOrEqual(
+        MAX_MESSAGE_CHARS,
+      );
+    });
   });
 
   it("leaves no session behind when the first turn never lands", async () => {

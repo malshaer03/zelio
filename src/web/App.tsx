@@ -1118,6 +1118,7 @@ export function App() {
               run={runDefaults}
               onStart={startTask}
               onAnswer={answerTask}
+              onSavePlan={(session, cards) => api.savePlan(cards, session).then(() => undefined)}
               onConfirm={confirmTask}
               onQuick={quickTask}
               onUpload={async (file) => (await api.uploadImage(file)).path}
