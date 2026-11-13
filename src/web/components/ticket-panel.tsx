@@ -763,22 +763,24 @@ function MergeControl({
   const [options, setOptions] = useState<MergeOptions | null>(null);
   const [method, setMethod] = useState<MergeMethod>("squash");
   const [menuOpen, setMenuOpen] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [merging, setMerging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [merged, setMerged] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const refreshing = useRef(false);
   const mergingRef = useRef(false);
+  // Set once any status has landed. A refresh that fails after that keeps the
+  // status on screen; only a first load reports its error.
+  const haveStatus = useRef(false);
 
   useEffect(() => {
     let active = true;
     if (merged) return;
     refreshing.current = true;
-    setLoading(true);
     void loadOptions()
       .then((next) => {
         if (!active) return;
+        haveStatus.current = true;
         setOptions(next);
         setMethod((current) =>
           next.methods.includes(current)
@@ -788,14 +790,12 @@ function MergeControl({
         setError(null);
       })
       .catch((cause: unknown) => {
-        if (active) {
-          setOptions(null);
+        if (active && !haveStatus.current) {
           setError(cause instanceof Error ? cause.message : "Could not read merge status");
         }
       })
       .finally(() => {
         refreshing.current = false;
-        if (active) setLoading(false);
       });
     return () => {
       active = false;
@@ -811,6 +811,7 @@ function MergeControl({
       refreshing.current = true;
       void loadOptions()
         .then((next) => {
+          haveStatus.current = true;
           setOptions(next);
           setMethod((current) =>
             next.methods.includes(current)
@@ -820,8 +821,9 @@ function MergeControl({
           setError(null);
         })
         .catch((cause: unknown) => {
-          setOptions(null);
-          setError(cause instanceof Error ? cause.message : "Could not read merge status");
+          if (!haveStatus.current) {
+            setError(cause instanceof Error ? cause.message : "Could not read merge status");
+          }
         })
         .finally(() => {
           refreshing.current = false;
@@ -840,6 +842,8 @@ function MergeControl({
   }, [menuOpen]);
 
   const allowed = options?.methods ?? [];
+  // Only the first status for this ticket is "loading"; later refreshes swap in place.
+  const loading = !options && !error;
   const disabled =
     loading ||
     merging ||
