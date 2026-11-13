@@ -96,6 +96,28 @@ export async function readPushState(): Promise<PushState | null> {
   return Notification.permission === "granted" ? "granted" : null;
 }
 
+const ALERT_PROMPT_KEY = "zelio.alertPrompt";
+
+/**
+ * The phone asks about alerts once. A dismissal, a decline or a failed enable
+ * settles it, so a reload does not ask again; the bell still offers Enable.
+ */
+export function alertPromptSettled(): boolean {
+  try {
+    return window.localStorage.getItem(ALERT_PROMPT_KEY) === "settled";
+  } catch {
+    return false;
+  }
+}
+
+export function settleAlertPrompt(): void {
+  try {
+    window.localStorage.setItem(ALERT_PROMPT_KEY, "settled");
+  } catch {
+    // Storage is refused (private mode): the prompt may come back on reload.
+  }
+}
+
 export function urlBase64ToUint8Array(value: string): Uint8Array<ArrayBuffer> {
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
   const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);

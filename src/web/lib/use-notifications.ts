@@ -17,12 +17,14 @@ import {
   type TicketNotification,
 } from "./notifications";
 import {
+  alertPromptSettled,
   needsIosInstall,
   pushSubscriptionBody,
   readNotificationPermission,
   readPushState,
   requestNotificationPermission,
   resyncPushSubscription,
+  settleAlertPrompt,
   showWebNotification,
   subscribeToPush,
   unsubscribeFromPush,
@@ -41,6 +43,9 @@ export interface NotificationCenterState {
   /** The Worker has no VAPID keys, so the panel says so instead of failing. */
   pushUnavailable: boolean;
   iosInstallRequired: boolean;
+  /** On the paired phone, while alerts are undecided: the board asks at once. */
+  promptVisible: boolean;
+  dismissPushPrompt: () => void;
   /** Called by the board when a card changes column. */
   notifyMove: (ticket: Ticket, from: State) => void;
   notifyPlannerQuestion: (session: string, title: string) => void;
@@ -67,8 +72,13 @@ export function useNotifications(
   );
   const [push, setPush] = useState<PushState | null>(null);
   const [pushUnavailable, setPushUnavailable] = useState(false);
+  const [promptSettled, setPromptSettled] = useState(alertPromptSettled);
+  /** The VAPID key, fetched before the tap so Enable can ask the browser at once. */
+  const pushKey = useRef<string | null>(null);
+  const [pushKeyReady, setPushKeyReady] = useState(false);
   /** The endpoint the server already knows, so focus does not rewrite it. */
   const syncedEndpoint = useRef<string | null>(null);
+  const iosInstallRequired = needsIosInstall();
 
   // The toast and the native notification are created from a snapshot callback;
   // it must always call the latest opener, without resubscribing.
@@ -106,11 +116,26 @@ export function useNotifications(
     }
     let cancelled = false;
     const api = options.api;
+    const probeKey = async (client: Api) => {
+      if (pushKey.current) return;
+      try {
+        pushKey.current = await client.pushKey();
+        if (!cancelled) setPushKeyReady(true);
+      } catch (cause) {
+        // A board without VAPID keys never shows the prompt, as the bell says.
+        if (!cancelled && cause instanceof BoardError && cause.status === 503) {
+          setPushUnavailable(true);
+        }
+      }
+    };
     const sync = () => {
       void (async () => {
         const next = await readPushState();
         if (cancelled) return;
         setPush(next);
+        if ((next === null || next === "granted") && api && !alertPromptSettled()) {
+          void probeKey(api);
+        }
         if (next !== "subscribed" || !api) return;
         try {
           const endpoint = await resyncPushSubscription(
@@ -193,6 +218,11 @@ export function useNotifications(
 
   const clear = useCallback(() => setItems([]), []);
 
+  const settlePrompt = useCallback(() => {
+    settleAlertPrompt();
+    setPromptSettled(true);
+  }, []);
+
   const enableWebNotifications = useCallback(async () => {
     const next = await requestNotificationPermission();
     setPermission(next);
@@ -216,12 +246,14 @@ export function useNotifications(
     if (!options.canPush || !options.api) return;
 
     try {
-      const key = await options.api.pushKey();
+      // A cached key keeps the tap and the browser's permission prompt together.
+      const key = pushKey.current ?? (await options.api.pushKey());
       const result = await subscribeToPush(key);
       setPush(result.state);
       setPermission(readNotificationPermission());
 
       if (result.state === "denied") {
+        settlePrompt();
         toast.add({
           type: "warning",
           title: "Alerts blocked",
@@ -230,6 +262,7 @@ export function useNotifications(
         return;
       }
       if (result.state !== "subscribed" || !result.subscription) {
+        settlePrompt();
         toast.add({
           type: "warning",
           title: "Alerts are unavailable",
@@ -245,6 +278,9 @@ export function useNotifications(
         description: "You'll hear about a card move even when this app is closed.",
       });
     } catch (cause) {
+      // The browser may hold a subscription the board never saved: not "on".
+      settlePrompt();
+      setPush("granted");
       if (cause instanceof BoardError && cause.status === 503) {
         setPushUnavailable(true);
         toast.add({
@@ -254,14 +290,13 @@ export function useNotifications(
         });
         return;
       }
-      setPush("granted");
       toast.add({
         type: "warning",
         title: "Alerts could not be enabled",
         description: "Nothing was saved. Try again from this screen.",
       });
     }
-  }, [options.api, options.canPush]);
+  }, [options.api, options.canPush, settlePrompt]);
 
   const disablePush = useCallback(async () => {
     try {
@@ -279,10 +314,12 @@ export function useNotifications(
         description: "The browser subscription may still be active.",
       });
     } finally {
+      // A deliberate turn-off is a decision: the phone does not ask again.
+      settlePrompt();
       setPush(null);
       setPermission(readNotificationPermission());
     }
-  }, [options.api]);
+  }, [options.api, settlePrompt]);
 
   const sendTestPush = useCallback(async () => {
     if (!options.canPush || !options.api) return;
@@ -308,7 +345,15 @@ export function useNotifications(
     permission,
     push,
     pushUnavailable,
-    iosInstallRequired: needsIosInstall(),
+    iosInstallRequired,
+    promptVisible:
+      Boolean(options.canPush) &&
+      pushKeyReady &&
+      !promptSettled &&
+      !pushUnavailable &&
+      !iosInstallRequired &&
+      (push === null || push === "granted"),
+    dismissPushPrompt: settlePrompt,
     notifyMove,
     notifyPlannerQuestion,
     markAllRead,
