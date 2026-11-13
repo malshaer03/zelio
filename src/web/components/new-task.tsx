@@ -871,13 +871,15 @@ export function NewTaskDialog({
                       event.target.value = "";
                     }}
                   />
-                  <VoiceButton
-                    dictation={dictation}
-                    disabled={stuck}
-                    value={text}
-                    onChange={setText}
-                    onNote={setLocal}
-                  />
+                  <span className="hidden md:inline-flex">
+                    <VoiceButton
+                      dictation={dictation}
+                      disabled={stuck}
+                      value={text}
+                      onChange={setText}
+                      onNote={setLocal}
+                    />
+                  </span>
                   <button
                     type="button"
                     disabled={stuck || !text.trim()}
