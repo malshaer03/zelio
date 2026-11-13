@@ -639,6 +639,27 @@ describe("the checks on a Review pull request", () => {
     expect(container.textContent).toContain("gh is not logged in");
     expect(container.querySelectorAll("button[aria-label^='Fix ']")).toHaveLength(0);
   });
+
+  it("waits for a run live on the Review card instead of reporting a GitHub failure", async () => {
+    let reads = 0;
+    const onLoadChecks = async () => {
+      reads += 1;
+      return [{ name: "unit", state: "failing", link: null }] satisfies PullRequestCheck[];
+    };
+    // A conflict repair or a reviewer run keeps the card in Review while it works.
+    await render({ run: run({ label: "Resolving a merge conflict" }), onLoadChecks });
+
+    expect(reads).toBe(0);
+    expect(container.querySelector("[data-checks-waiting]")).not.toBeNull();
+    expect(container.textContent).not.toContain("GitHub checks could not be read");
+    expect(container.querySelectorAll("button[aria-label^='Fix ']")).toHaveLength(0);
+
+    await render({ run: run({ phase: "done" }), onLoadChecks, onFixCheck: async () => {} });
+
+    expect(reads).toBe(1);
+    expect(container.querySelector("[data-checks-waiting]")).toBeNull();
+    expect(container.querySelectorAll("button[aria-label^='Fix ']")).toHaveLength(1);
+  });
 });
 
 describe("the effort a run will spend", () => {
