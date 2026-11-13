@@ -1711,12 +1711,99 @@ describe("per-profile harnesses", () => {
     });
     db.confirmTicket(ticket.id);
     db.transition(ticket.id, "queued", { profile: "developer" });
-    const app = createApp({ db, token, port: PORT, repoRoot, runtime });
+    const listModels = async () => ({ models: ["card-model"], error: null });
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime, listModels });
 
     await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
     await waitFor(() => calls.length > 0, "the run to spawn");
 
     expect(calls[0]?.options?.model).toBe("card-model");
+    expect(db.latestAgentRun(ticket.id)?.model).toBe("card-model");
+  });
+
+  it("starts on the default model, and records it, when the harness does not list the card's model", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    db.updateProfile("developer", { model: "profile-model" });
+    const token = generateToken();
+    const { calls, runtime } = capturingRuntime();
+    const ticket = db.createTicket({
+      title: "Reconnect the socket after a drop",
+      goal: "The board comes back without a reload",
+      out_of_scope: "Offline writes",
+      acceptance: "Killing the socket reconnects within a second",
+      likely_files: ["src/web/lib/api.ts"],
+      model: "card-model",
+    });
+    db.confirmTicket(ticket.id);
+    db.transition(ticket.id, "queued", { profile: "developer" });
+    const listModels = async () => ({ models: ["other-model"], error: null });
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime, listModels });
+
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+    await waitFor(() => calls.length > 0, "the run to spawn");
+
+    expect(calls[0]?.options?.model).toBe("profile-model");
+    expect(db.latestAgentRun(ticket.id)?.model).toBe("profile-model");
+  });
+
+  it("starts on the default model when the harness's model list cannot be read", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    db.updateProfile("developer", { model: "profile-model" });
+    const token = generateToken();
+    const { calls, runtime } = capturingRuntime();
+    const ticket = db.createTicket({
+      title: "Reconnect the socket after a drop",
+      goal: "The board comes back without a reload",
+      out_of_scope: "Offline writes",
+      acceptance: "Killing the socket reconnects within a second",
+      likely_files: ["src/web/lib/api.ts"],
+      model: "card-model",
+    });
+    db.confirmTicket(ticket.id);
+    db.transition(ticket.id, "queued", { profile: "developer" });
+    const listModels = async () => ({ models: [], error: "developer --list-models failed" });
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime, listModels });
+
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+    await waitFor(() => calls.length > 0, "the run to spawn");
+
+    expect(calls[0]?.options?.model).toBe("profile-model");
+    expect(db.latestAgentRun(ticket.id)?.model).toBe("profile-model");
+  });
+
+  it("never gives a run pinned to an earlier harness the developer profile's model", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    // The developer moved to a new harness since the run pinned to the old one.
+    db.updateProfile("developer", { harness: "new-harness", model: "new-model" });
+    const token = generateToken();
+    const ticket = queued(db);
+    db.transition(ticket.id, "in_progress");
+    // The state a restart leaves behind, on the harness the run started on.
+    db.startAgentRun(ticket.id, 1, null, {
+      id: "session-old",
+      harness: "old-harness",
+      model: "old-model",
+    });
+    await ensureWorktree(repoRoot, ticket.id);
+    const { calls, runtime } = capturingRuntime();
+    createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      runtime,
+      indexOnStart: false,
+      mergePollMs: 0,
+    });
+
+    await waitFor(() => calls.length > 0, "the resumed run to spawn");
+
+    expect(calls[0]?.options?.command).toBe("old-harness");
+    expect(calls[0]?.options?.model).toBeUndefined();
+    expect(db.latestAgentRun(ticket.id)?.model).toBeNull();
   });
 
   it("spawns each profile's own harness command", async () => {

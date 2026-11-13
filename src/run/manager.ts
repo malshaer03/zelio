@@ -468,6 +468,12 @@ export class RunManager {
      * database once it keeps skills, and no skills until then.
      */
     private readonly skills: SkillStore | null = skillStoreOf(db),
+    /**
+     * The models a harness lists. A card's model is kept only if the harness
+     * that runs it lists it; a list that cannot be read is empty, so the card
+     * runs on the default model instead of an unknown one.
+     */
+    private readonly listModels: (command: string) => Promise<string[]> = async () => [],
   ) {
     this.retry = { ...DEFAULT_RETRY, ...retry };
   }
@@ -635,7 +641,7 @@ export class RunManager {
         text: `Attempt ${latest.attempt} of ${this.retry.maxAttempts} was interrupted by a server restart. Resuming it from its last turn.`,
       });
       try {
-        this.start(ticket, worktree, latest.attempt, {
+        await this.begin(ticket, worktree, latest.attempt, {
           prompt: (ticket.verify ?? []).length > 0 ? VERIFIED_RESUME_PROMPT : RESUME_PROMPT,
           profile: latest.profile ?? ticket.profile ?? "developer",
           label: "Resumed",
@@ -680,7 +686,40 @@ export class RunManager {
     return started ? (this.statuses.get(ticket.id) ?? null) : null;
   }
 
-  start(ticket: Ticket, worktree: Worktree, attempt = 1, job?: RunJob): RunStatus {
+  /**
+   * Starts a run once the model list it needs is read. Only a developer run on
+   * the harness that names the card's model needs the list; every other run
+   * starts at once with `start`.
+   */
+  async begin(ticket: Ticket, worktree: Worktree, attempt = 1, job?: RunJob): Promise<RunStatus> {
+    const profileName = job?.profile ?? ticket.profile ?? "developer";
+    const profile = this.db.getProfile(profileName) ?? profileFor(profileName);
+    const defaults = this.defaults();
+    const command = job?.command?.trim() || profile.harness.trim() || defaults.harness;
+    const profileHarness = profile.harness.trim() || defaults.harness;
+    const cardOnHarness =
+      profileName === "developer" && command === profileHarness && Boolean(ticket.model?.trim());
+    const models = cardOnHarness ? await this.modelsOf(command) : undefined;
+    return this.start(ticket, worktree, attempt, job, models);
+  }
+
+  private async modelsOf(command: string): Promise<string[]> {
+    return Promise.resolve()
+      .then(() => this.listModels(command))
+      .catch(() => []);
+  }
+
+  /**
+   * `models` is the list of the run's harness when the card's model needs one;
+   * absent means it is unknown, so the card's model is not used.
+   */
+  start(
+    ticket: Ticket,
+    worktree: Worktree,
+    attempt = 1,
+    job?: RunJob,
+    models?: readonly string[],
+  ): RunStatus {
     if (this.active.has(ticket.id)) throw new RunAlreadyActiveError(ticket.id);
     const testsFirstEnabled = this.testsFirstEnabled();
 
@@ -706,15 +745,22 @@ export class RunManager {
     const profile = this.db.getProfile(resolvedJob.profile) ?? profileFor(resolvedJob.profile);
     const defaults = this.defaults();
     const command = resolvedJob.command?.trim() || profile.harness.trim() || defaults.harness;
+    // A profile's model is named by its own harness, so it applies only on that
+    // harness: a send-back pinned to an earlier one never gets the new model.
+    const profileHarness = profile.harness.trim() || defaults.harness;
     // A card's model is named by the developer harness, so it applies only to a
-    // developer run on that harness; a retry on another one keeps its own model.
-    const developerHarness = profile.harness.trim() || defaults.harness;
+    // developer run on that harness, and only if that harness lists it. Anything
+    // else runs on the default model, which is the one the board records.
     const cardModel =
-      resolvedJob.profile === "developer" && command === developerHarness
+      resolvedJob.profile === "developer" &&
+      command === profileHarness &&
+      models?.includes(ticket.model?.trim() ?? "")
         ? (ticket.model?.trim() ?? "")
         : "";
     const model =
-      cardModel || profile.model.trim() || (command === defaults.harness ? defaults.model : "");
+      cardModel ||
+      (command === profileHarness ? profile.model.trim() : "") ||
+      (command === defaults.harness ? defaults.model : "");
     // A pi run can seed its own session id before the process starts. Codex
     // returns a thread id instead, so its row stays open until that arrives.
     const seedId = !this.runtime.sessionIdFromHarness?.(command);
@@ -2513,7 +2559,7 @@ export class RunManager {
       if (job?.source === "comment") {
         // Keep the original task and add a factual lifecycle handoff: a fresh
         // comment turn must not have to rediscover why its predecessor ended.
-        this.start(ticket, worktree, attempt + 1, {
+        await this.begin(ticket, worktree, attempt + 1, {
           ...job,
           // The earlier attempt may have made the change before it stalled.
           expectsChange: false,
@@ -2528,7 +2574,7 @@ export class RunManager {
           this.db.listComments(ticketId),
           absoluteAttachments(this.repoRoot, ticket.attachments),
         );
-        this.start(ticket, worktree, attempt + 1, {
+        await this.begin(ticket, worktree, attempt + 1, {
           prompt: `${retryPrompt}\n\n## Recovery handoff\n${notice.comment}\nInspect the preserved work and run only checks that remain necessary.`,
           profile: job?.profile ?? ticket.profile ?? "developer",
           retry: true,
@@ -2640,7 +2686,7 @@ export class RunManager {
         return;
       }
       try {
-        this.applyLead(ticketId, worktree, decision);
+        await this.applyLead(ticketId, worktree, decision);
       } catch (cause) {
         const message = cause instanceof Error ? cause.message : String(cause);
         this.blockForLead(ticketId, request, `The lead's answer could not be applied: ${message}`);
@@ -2656,7 +2702,11 @@ export class RunManager {
     }
   }
 
-  private applyLead(ticketId: string, worktree: Worktree, decision: LeadDecision): void {
+  private async applyLead(
+    ticketId: string,
+    worktree: Worktree,
+    decision: LeadDecision,
+  ): Promise<void> {
     if (decision.decision === "guide") {
       this.db.addComment({
         ticket_id: ticketId,
@@ -2665,7 +2715,7 @@ export class RunManager {
         text: `Lead guidance:\n\n${decision.guidance}`,
       });
       const ticket = this.db.getTicket(ticketId);
-      if (ticket) this.restartWithLead(ticket, worktree, decision.guidance, true);
+      if (ticket) await this.restartWithLead(ticket, worktree, decision.guidance, true);
       return;
     }
 
@@ -2689,7 +2739,7 @@ export class RunManager {
         text: `Lead revised the ticket (${changed}):\n\n${decision.guidance}${verify}${acceptance}`,
       });
       // The ticket was wrong, not the work: the restart may have nothing to change.
-      this.restartWithLead(updated, worktree, decision.guidance, false);
+      await this.restartWithLead(updated, worktree, decision.guidance, false);
       return;
     }
 
@@ -2726,14 +2776,14 @@ export class RunManager {
   }
 
   /** The developer again, from the start, with the lead's guidance added to the brief. */
-  private restartWithLead(
+  private async restartWithLead(
     ticket: Ticket,
     worktree: Worktree,
     guidance: string,
     expectsChange: boolean,
-  ): void {
+  ): Promise<void> {
     try {
-      this.start(ticket, worktree, 1, {
+      await this.begin(ticket, worktree, 1, {
         prompt: `${buildTicketPrompt(
           ticket,
           { number: 1, of: this.retry.maxAttempts },
