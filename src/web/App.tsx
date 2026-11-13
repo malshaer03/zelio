@@ -1171,7 +1171,7 @@ export function App() {
               onComment={(text) => addComment(selectedTicket.id, text)}
               canWrite={canWrite && !selectedTicket.archived_at}
               canDelete={!remote}
-              canMerge={!remote && capabilities.includes("pr:merge") && !offline}
+              canMerge={capabilities.includes("pr:merge") && !offline}
               onLoadMergeOptions={loadSelectedMergeOptions}
               onMerge={mergeSelectedTicket}
               mergeRefreshKey={boardTick}

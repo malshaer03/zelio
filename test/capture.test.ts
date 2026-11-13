@@ -100,6 +100,9 @@ const wizard = (over: Partial<Parameters<typeof NewTaskDialog>[0]> = {}) =>
   );
 
 describe("the new-task wizard", () => {
+  it("hides dictation on mobile while retaining it on desktop", () => {
+    expect(wizard()).toMatch(/class="hidden md:inline-flex"[^>]*>\s*<button/);
+  });
   it("opens on a description, not a title", () => {
     const html = wizard();
 
