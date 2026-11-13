@@ -111,6 +111,28 @@ describe("action icons", () => {
     );
     expect(markup(createElement(ToolIcon, { tool: "unknown" }))).toContain("lucide-wrench");
   });
+
+  it("tells a timed out check from a failed one, by icon and by word", () => {
+    const timedOut = trace([
+      action({ tool: "check", name: "Check", state: "timed_out", endedAt: Date.now() }),
+    ]);
+    expect(timedOut).toContain("lucide-timer-off");
+    expect(timedOut).toContain("Timed out");
+    expect(timedOut).not.toContain("Failed");
+    expect(timedOut).not.toContain("lucide-circle-x");
+
+    const failed = trace([
+      action({ tool: "check", name: "Check", state: "failed", endedAt: Date.now() }),
+    ]);
+    expect(failed).toContain("lucide-circle-x");
+    expect(failed).toContain("Failed");
+
+    expect(
+      renderToStaticMarkup(
+        createElement(ActionIcon, { action: action({ tool: "check", state: "done" }) }),
+      ),
+    ).toContain("lucide-list-checks");
+  });
 });
 
 describe("the action trace", () => {

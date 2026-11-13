@@ -115,7 +115,7 @@ export function RunTrace({ run }: { run?: RunStatus }) {
           {(run.actions ?? []).map((action) => (
             <li key={action.id} className="flex items-center gap-1.5 text-[11.5px] text-ink-soft">
               <ActionIcon action={action} />
-              {action.label} · {action.state}
+              {action.label} · {action.state === "timed_out" ? "timed out" : action.state}
             </li>
           ))}
         </ul>

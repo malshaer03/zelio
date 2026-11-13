@@ -192,7 +192,9 @@ describe("failureReport", () => {
         timeoutMs: 200,
       });
 
-      expect(failureReport(results)).toContain('Check "slow" failed (timed out after');
+      const report = failureReport(results);
+      expect(report).toContain('Check "slow" timed out after');
+      expect(report).not.toContain("failed");
     });
   });
 

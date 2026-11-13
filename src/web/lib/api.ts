@@ -386,6 +386,7 @@ export function readActions(value: unknown): AgentAction[] | undefined {
       action.state === "running" ||
       action.state === "done" ||
       action.state === "failed" ||
+      action.state === "timed_out" ||
       action.state === "cancelled"
         ? action.state
         : "done";
