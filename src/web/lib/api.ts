@@ -110,6 +110,8 @@ export interface Ticket {
   thinking?: ThinkingLevel | null;
   /** The model the card chose for this ticket's run, or null for the profile's own. */
   model?: string | null;
+  /** The ids of the skills the planner chose for this ticket's run. */
+  skills?: string[];
   blocker_kind: "decision" | "needs_human" | null;
   blocker_reason: string | null;
   blocker_unblock: string | null;

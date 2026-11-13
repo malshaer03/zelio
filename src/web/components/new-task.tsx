@@ -1013,6 +1013,39 @@ export function CardSheet({
         </p>
       )}
 
+      {card.skills && card.skills.length > 0 && (
+        // The skills the planner chose are pasted into the run's prompt whole,
+        // so the person sees each one and can take it off before it runs.
+        <div
+          data-testid="card-skills"
+          className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-line pt-2"
+        >
+          <span className="text-[11px] font-medium uppercase tracking-wide text-ink-faint">
+            Skills
+          </span>
+          {card.skills.map((skill) => (
+            <span
+              key={skill.id}
+              data-skill-id={skill.id}
+              className="inline-flex items-center gap-1 rounded border border-line bg-surface px-1.5 py-px text-[11.5px] text-ink-soft"
+            >
+              {skill.name}
+              <button
+                type="button"
+                aria-label={`Remove skill ${skill.name}`}
+                onClick={() => {
+                  const rest = (card.skills ?? []).filter((kept) => kept.id !== skill.id);
+                  onChange({ skills: rest.length > 0 ? rest : undefined });
+                }}
+                className="text-ink-faint hover:text-ink"
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
       {run && (
         // The run's model and effort are part of what the person agrees to: a
         // card the planner judged hard says so here, and either can be changed

@@ -23,6 +23,7 @@ import {
   DEFAULT_PLANNER_THINKING,
   type BoardSettings,
 } from "../run/settings.js";
+import { skillIds } from "../run/skills.js";
 import { parseThinkingLevel, type ThinkingLevel } from "../run/thinking.js";
 import {
   emptyWorkflow,
@@ -108,6 +109,12 @@ export interface Ticket extends SpecFields {
    * it, or null for the profile's own. Chosen on the card, like `thinking`.
    */
   model?: string | null;
+  /**
+   * The ids of the skills the planner chose for this ticket's developer run.
+   * Read against the skill store when a run starts, so one disabled or deleted
+   * since is left out.
+   */
+  skills?: string[];
   blocker_kind: "decision" | "needs_human" | null;
   blocker_reason: string | null;
   blocker_unblock: string | null;
@@ -662,6 +669,7 @@ function toTicket(row: Row): Ticket {
     profile: row.profile === null ? null : String(row.profile),
     thinking: parseThinkingLevel(row.thinking === null ? null : String(row.thinking)) ?? null,
     model: typeof row.model === "string" && row.model.trim() ? row.model : null,
+    skills: parseSkills(row.skills),
     blocker_kind: (row.blocker_kind ?? null) as Ticket["blocker_kind"],
     blocker_reason: row.blocker_reason === null ? null : String(row.blocker_reason),
     blocker_unblock: row.blocker_unblock === null ? null : String(row.blocker_unblock),
@@ -676,6 +684,16 @@ function toTicket(row: Row): Ticket {
     updated_at: String(row.updated_at),
     confirmed_at: row.confirmed_at === null ? null : String(row.confirmed_at),
   };
+}
+
+/** A malformed column reads as "no skills chosen", never as a crash. */
+function parseSkills(value: unknown): string[] {
+  if (typeof value !== "string") return [];
+  try {
+    return skillIds(JSON.parse(value));
+  } catch {
+    return [];
+  }
 }
 
 /** A malformed or hostile column reads as "no screenshots", never as a crash. */
@@ -847,6 +865,8 @@ export interface NewTicket {
   profile?: string | null;
   thinking?: ThinkingLevel | null;
   model?: string | null;
+  /** Skill ids, or the card's `{ id, name }` pairs. */
+  skills?: unknown;
   /** A quick ticket may be parked in Todo until its spec is complete. */
   quick?: boolean;
   /** An added repository's name, or null/absent for the home repo. */
@@ -894,6 +914,7 @@ export class ZelioDb {
     this.ensureColumn("tickets", "quick", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("tickets", "thinking", "TEXT");
     this.ensureColumn("tickets", "model", "TEXT");
+    this.ensureColumn("tickets", "skills", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("tickets", "prepare_error", "TEXT");
     this.ensureColumn("tickets", "pr_url", "TEXT");
     this.ensureColumn("tickets", "branch", "TEXT");
@@ -1178,6 +1199,7 @@ export class ZelioDb {
     const state = input.state ?? "proposed";
     const thinking = parseThinkingLevel(input.thinking ?? null) ?? null;
     const model = input.model?.trim() || null;
+    const skills = skillIds(input.skills);
     const ticket: Ticket = {
       id: `T-${randomUUID().slice(0, 8)}`,
       title: input.title,
@@ -1192,6 +1214,7 @@ export class ZelioDb {
       profile: input.profile ?? null,
       thinking,
       model,
+      skills,
       blocker_kind: null,
       blocker_reason: null,
       blocker_unblock: null,
@@ -1209,9 +1232,9 @@ export class ZelioDb {
     this.db
       .prepare(
         `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, context, attachments,
-           verify, state, profile, thinking, model, blocker_kind, blocker_reason, blocker_unblock, quick,
-           prepare_error, repo, created_at, updated_at, confirmed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           verify, state, profile, thinking, model, skills, blocker_kind, blocker_reason, blocker_unblock,
+           quick, prepare_error, repo, created_at, updated_at, confirmed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         ticket.id,
@@ -1227,6 +1250,7 @@ export class ZelioDb {
         ticket.profile,
         thinking,
         model,
+        JSON.stringify(skills),
         null,
         null,
         null,

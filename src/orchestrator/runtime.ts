@@ -4,6 +4,7 @@ import { actionDetail, finishAction, startAction } from "../run/actions.js";
 import { resolveThinkingLevel, parseThinkingLevel, type ThinkingLevel } from "../run/thinking.js";
 import type { AgentAction } from "../run/types.js";
 import { renderWorkflowBrief, type StageWorkflow } from "../run/workflow.js";
+import { normaliseCardSkills } from "../run/skills.js";
 import { NEW_TASK_INTAKE_PROMPT, NEW_TASK_PROMPT } from "./new-task-prompt.js";
 import {
   MAX_CARD_CHECKS,
@@ -513,10 +514,20 @@ export function renderDeveloperRun(
           more > 0 ? `\n(${more} more not listed)` : ""
         }`
       : "This harness listed no models, so do not set `model` on any card.";
+  const skills = developer.skills ?? [];
+  const skillList =
+    skills.length > 0
+      ? `\nSkills the person enabled, as id — name: description:\n${skills
+          .map(
+            (skill) =>
+              `- ${skill.id} — ${skill.name}${skill.description ? `: ${skill.description}` : ""}`,
+          )
+          .join("\n")}`
+      : "";
   return `<developer-run>
 Each card you write is run by a developer agent on the \`${developer.harness}\` harness.
 Default model: ${developer.model || "the harness default"}. Default thinking: ${developer.thinking}.
-${models}
+${models}${skillList}
 </developer-run>`;
 }
 
@@ -525,6 +536,27 @@ ${models}
  * harness did not list is the planner's invention, and a run on it fails at
  * spawn, so it is dropped and the card runs on the profile's model instead.
  */
+/**
+ * A card's skills are ids the run will look up. One the planner invented, or
+ * one not enabled when it drafted, is dropped; the rest take the store's name,
+ * which is what the dialog shows.
+ */
+export function keepKnownSkills(plan: Plan, developer: DeveloperBrief | null | undefined): Plan {
+  if (plan.cards.every((card) => !card.skills)) return plan;
+  const known = new Map((developer?.skills ?? []).map((skill) => [skill.id, skill.name]));
+  return {
+    ...plan,
+    cards: plan.cards.map((card) => {
+      if (!card.skills) return card;
+      const { skills: chosen, ...rest } = card;
+      const skills = chosen
+        .filter((skill) => known.has(skill.id))
+        .map((skill) => ({ id: skill.id, name: known.get(skill.id) ?? skill.name }));
+      return skills.length > 0 ? { ...rest, skills } : rest;
+    }),
+  };
+}
+
 export function keepListedModels(plan: Plan, developer: DeveloperBrief | null | undefined): Plan {
   const listed = new Set(developer?.models ?? []);
   if (plan.cards.every((card) => !card.model || listed.has(card.model))) return plan;
@@ -776,6 +808,7 @@ export function renderDraft(plan: Plan): string {
         `  context: ${(card.context ?? []).map(oneLine).join("; ") || "none"}`,
         `  thinking: ${card.thinking ?? "default"}`,
         `  model: ${card.model ?? "default"}`,
+        `  skills: ${(card.skills ?? []).map((skill) => skill.id).join(", ") || "none"}`,
         `  assumed: ${card.assumed.map(oneLine).join("; ") || "none"}`,
         `  decided: ${card.decided.map(oneLine).join("; ") || "none"}`,
       ].join("\n"),
@@ -1175,7 +1208,10 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
   });
 
   const plan = parsePlan(text);
-  return keepListedModels(validatePlan(assignIds(plan, options.plan ?? null)), options.developer);
+  return keepKnownSkills(
+    keepListedModels(validatePlan(assignIds(plan, options.plan ?? null)), options.developer),
+    options.developer,
+  );
 }
 
 /**
@@ -1478,6 +1514,7 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
   const thinking = parseThinkingLevel(typeof card.thinking === "string" ? card.thinking : null);
   const board = typeof card.board === "string" ? card.board.trim() : "";
   const model = typeof card.model === "string" ? card.model.trim().slice(0, MAX_MODEL_CHARS) : "";
+  const skills = normaliseCardSkills(card.skills);
   return {
     // Empty here is normal: the server hands out ids, the model only echoes them.
     id: String(card.id ?? "").trim(),
@@ -1496,6 +1533,7 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
     decided: asStrings(card.decided),
     ...(thinking ? { thinking } : {}),
     ...(model ? { model } : {}),
+    ...(skills.length > 0 ? { skills } : {}),
     // Kept as written; the server drops a card whose board the person did not include.
     ...(board ? { board } : {}),
   };
