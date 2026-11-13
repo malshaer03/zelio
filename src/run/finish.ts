@@ -306,14 +306,20 @@ export async function hasTicketChanges(cwd: string, base?: string): Promise<bool
 }
 
 /**
- * The ticket's diff against its base, for the lead: committed and uncommitted
+ * The ticket's diff since it branched from its base (the merge-base), for the
+ * lead and the automatic review: commits the base gained since never show, and committed and uncommitted
  * tracked changes both show. Untracked files are named, never read, and
  * secret-looking paths are left out of both. Truncated to `maxChars`, with the
  * untracked list kept at the end. Never throws; an error reads as no diff.
  */
 export async function ticketDiff(cwd: string, maxChars = 12_000): Promise<string> {
   try {
-    const ref = (await baseRef(cwd)) ?? "HEAD";
+    // Compare with where the ticket branched, not the base's tip: a commit that
+    // lands on the base after the branch was cut would otherwise read as this
+    // ticket reverting it, and a reviewer would ask the developer to undo a
+    // change it never made.
+    const base = await baseRef(cwd);
+    const ref = base ? (await git(cwd, ["merge-base", "HEAD", base])).trim() : "HEAD";
     const status = await git(cwd, ["status", "--porcelain", "-z", "--untracked-files=all"]);
     const untracked = status
       .split("\0")
