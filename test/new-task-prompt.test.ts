@@ -44,6 +44,16 @@ describe("what both planners share", () => {
     }
   });
 
+  it("puts a shared interface's contract, including any reply, on both cards", () => {
+    // A split once named who owned the end-to-end check but never said which card
+    // sent the reply the other card waited for, so the owner could only block.
+    for (const prompt of [ORCHESTRATOR_PROMPT, NEW_TASK_PROMPT]) {
+      expect(prompt).toContain("Cards that share an interface share its contract");
+      expect(prompt).toContain("read the code on both sides before writing either card");
+      expect(prompt).toContain("the reply is the producer card's work, not the consumer's");
+    }
+  });
+
   it("keeps the exclusion rule in one place, not two", () => {
     // A field the wizard forgot to describe is a card that cannot pass the gate.
     expect(TICKET_RULES).toContain("out_of_scope");
