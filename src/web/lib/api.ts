@@ -25,6 +25,21 @@ export type {
 };
 
 /** The editable half of a profile. Permissions are not a form field. */
+/** Reusable agent guidance. Off skills stay listed; the switch is the only gate. */
+export interface Skill {
+  name: string;
+  text: string;
+  source: string;
+  enabled: boolean;
+}
+
+/** What an import of a GitHub file offers to save. Nothing is stored yet. */
+export interface SkillDraft {
+  name: string;
+  text: string;
+  source: string;
+}
+
 export interface ProfilePatch {
   model?: string;
   harness?: string;
@@ -1041,6 +1056,64 @@ export function createApi(token: string) {
         throw new BoardError(`could not reset profiles (${response.status})`, response.status);
       }
       return ((await response.json()) as { profiles: AgentProfile[] }).profiles;
+    },
+
+    /** Every skill, oldest first. */
+    async skills(): Promise<Skill[]> {
+      const response = await fetch("/api/skills", { headers });
+      if (!response.ok)
+        throw new BoardError(`could not load skills (${response.status})`, response.status);
+      return ((await response.json()) as { skills: Skill[] }).skills;
+    },
+
+    async addSkill(skill: { name: string; text: string; source: string }): Promise<Skill> {
+      const response = await write("/api/skills", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify(skill),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not add the skill (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { skill: Skill }).skill;
+    },
+
+    /** Saves the text, or the enabled switch, of one skill. */
+    async updateSkill(name: string, patch: { text?: string; enabled?: boolean }): Promise<Skill> {
+      const response = await write(`/api/skills/${encodeURIComponent(name)}`, {
+        method: "PUT",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not save ${name} (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { skill: Skill }).skill;
+    },
+
+    /** Reads a GitHub file's text into a draft. The draft is saved only by addSkill. */
+    async importSkill(url: string): Promise<SkillDraft> {
+      const response = await write("/api/skills/import", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not load that file (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { skill: SkillDraft }).skill;
     },
 
     /**

@@ -10,9 +10,11 @@ import {
   normaliseVerify,
   type Comment,
   type NewTicket,
+  type SkillPatch,
   type Ticket,
   type ZelioDb,
 } from "../db/db.js";
+import { checkSkillName, checkSkillText, fetchSkillText, githubSkillLink } from "../skills.js";
 import {
   AttachmentError,
   absoluteAttachments,
@@ -1817,6 +1819,80 @@ export function createApp({
 
   /** Back to the seed rows. The only way an edited profile forgets its edits. */
   app.post("/api/profiles/reset", (c) => c.json({ profiles: db.resetProfiles() }));
+
+  /**
+   * Skills a person keeps on the board. Like the profiles this is config: it
+   * survives a board reset, and a skill keeps its enabled switch across restarts.
+   */
+  app.get("/api/skills", (c) => c.json({ skills: db.listSkills() }));
+
+  app.post("/api/skills", async (c) => {
+    const body = await c.req
+      .json<Record<string, unknown>>()
+      .catch(() => ({}) as Record<string, unknown>);
+    const name = checkSkillName(body.name);
+    if (!name.ok) return c.json({ error: name.error }, 400);
+    const text = checkSkillText(body.text);
+    if (!text.ok) return c.json({ error: text.error }, 400);
+    if (body.enabled !== undefined && typeof body.enabled !== "boolean") {
+      return c.json({ error: "enabled must be true or false" }, 400);
+    }
+    // A source is a label the page links to, so only a GitHub file link is kept.
+    let source = "";
+    if (body.source !== undefined && body.source !== "") {
+      const link = githubSkillLink(body.source);
+      if (!link.ok) return c.json({ error: link.error }, 400);
+      source = link.value.source;
+    }
+    if (db.getSkill(name.value)) {
+      return c.json({ error: `a skill named ${name.value} already exists` }, 409);
+    }
+    const skill = db.addSkill({
+      name: name.value,
+      text: text.value,
+      source,
+      enabled: body.enabled !== false,
+    });
+    return c.json({ skill }, 201);
+  });
+
+  /**
+   * Reads a GitHub file and answers with what saving it would store. Nothing is
+   * written here: the page shows the draft, and the person's confirm is the POST.
+   */
+  app.post("/api/skills/import", async (c) => {
+    const body = await c.req.json<{ url?: unknown }>().catch(() => ({}) as { url?: unknown });
+    const link = githubSkillLink(body.url);
+    if (!link.ok) return c.json({ error: link.error }, 400);
+    const loaded = await fetchSkillText(link.value.rawUrl);
+    if (!loaded.ok) return c.json({ error: loaded.error }, loaded.status);
+    return c.json({
+      skill: { name: link.value.name, text: loaded.value.text, source: link.value.source },
+    });
+  });
+
+  /** Edits the text, or flips the enabled switch. The name is the key and stays. */
+  app.put("/api/skills/:name", async (c) => {
+    const name = c.req.param("name");
+    if (!db.getSkill(name)) return c.json({ error: "no such skill" }, 404);
+
+    const body = await c.req
+      .json<Record<string, unknown>>()
+      .catch(() => ({}) as Record<string, unknown>);
+    const patch: SkillPatch = {};
+    if (body.text !== undefined) {
+      const text = checkSkillText(body.text);
+      if (!text.ok) return c.json({ error: text.error }, 400);
+      patch.text = text.value;
+    }
+    if (body.enabled !== undefined) {
+      if (typeof body.enabled !== "boolean") {
+        return c.json({ error: "enabled must be true or false" }, 400);
+      }
+      patch.enabled = body.enabled;
+    }
+    return c.json({ skill: db.updateSkill(name, patch) });
+  });
 
   /**
    * What a harness says it can run. Discovery is a suggestion for the model

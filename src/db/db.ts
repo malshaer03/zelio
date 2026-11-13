@@ -552,6 +552,18 @@ const MIGRATIONS: readonly string[] = [
     PRIMARY KEY (repo, command)
   );
   `,
+  `
+  -- Reusable agent guidance a person keeps on the board. Config, not record: it
+  -- survives a board reset. The name is the key, so a skill is found by what it
+  -- is called. source is the GitHub link it was loaded from, or '' when typed.
+  CREATE TABLE IF NOT EXISTS skills (
+    name       TEXT PRIMARY KEY,
+    body       TEXT NOT NULL,
+    source     TEXT NOT NULL DEFAULT '',
+    enabled    INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+  );
+  `,
 ];
 
 /** A run keeps at most this many tool-call rows; later calls are not recorded. */
@@ -592,7 +604,37 @@ export interface PlannerTurn {
   started_at: string;
 }
 
+/** A reusable piece of agent guidance. Off skills are kept, just not offered. */
+export interface Skill {
+  name: string;
+  text: string;
+  /** The GitHub link it was loaded from, or '' when it was typed in. */
+  source: string;
+  enabled: boolean;
+}
+
+export interface NewSkill {
+  name: string;
+  text: string;
+  source?: string;
+  enabled?: boolean;
+}
+
+export interface SkillPatch {
+  text?: string;
+  enabled?: boolean;
+}
+
 type Row = Record<string, unknown>;
+
+function toSkill(row: Row): Skill {
+  return {
+    name: String(row.name),
+    text: String(row.body ?? ""),
+    source: String(row.source ?? ""),
+    enabled: Number(row.enabled) === 1,
+  };
+}
 
 function toProfile(row: Row): AgentProfile {
   return {
@@ -1090,6 +1132,45 @@ export class ZelioDb {
     this.db.exec("DELETE FROM agent_profiles");
     this.seedProfiles();
     return this.listProfiles();
+  }
+
+  /** Oldest first, so a skill keeps its place in the list once saved. */
+  listSkills(): Skill[] {
+    const rows = this.db
+      .prepare("SELECT * FROM skills ORDER BY created_at ASC, name ASC")
+      .all() as Row[];
+    return rows.map(toSkill);
+  }
+
+  getSkill(name: string): Skill | null {
+    const row = this.db.prepare("SELECT * FROM skills WHERE name = ?").get(name) as Row | undefined;
+    return row ? toSkill(row) : null;
+  }
+
+  addSkill(input: NewSkill): Skill {
+    this.db
+      .prepare(
+        "INSERT INTO skills (name, body, source, enabled, created_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(
+        input.name,
+        input.text,
+        input.source ?? "",
+        input.enabled === false ? 0 : 1,
+        new Date().toISOString(),
+      );
+    return this.getSkill(input.name)!;
+  }
+
+  /** Edits the text or the enabled switch; the name is the key and stays. */
+  updateSkill(name: string, patch: SkillPatch): Skill | null {
+    const current = this.getSkill(name);
+    if (!current) return null;
+    const next = { ...current, ...patch };
+    this.db
+      .prepare("UPDATE skills SET body = ?, enabled = ? WHERE name = ?")
+      .run(next.text, next.enabled ? 1 : 0, name);
+    return this.getSkill(name);
   }
 
   createTicket(input: NewTicket): Ticket {
