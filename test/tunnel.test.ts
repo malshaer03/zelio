@@ -201,6 +201,7 @@ describe("tunnel principal", () => {
     expect(answer.status).toBe(403);
     expect(JSON.parse(String(answer.body))).toMatchObject({ code: "forbidden" });
     expect(seen).toEqual([]);
+    // A paired phone may merge (#220), so merge is allowlisted and reaches the app.
     sockets[0]?.receive({
       t: "req",
       id: "r3",
@@ -210,9 +211,8 @@ describe("tunnel principal", () => {
       body: JSON.stringify({ method: "squash", headSha: "abc1234" }),
     });
     const merge = await waitForResponse(sockets[0] as FakeSocket, "r3");
-    expect(merge.status).toBe(403);
-    expect(JSON.parse(String(merge.body))).toMatchObject({ code: "forbidden" });
-    expect(seen).toEqual([]);
+    expect(merge.status).toBe(200);
+    expect(seen).toEqual(["POST /api/tickets/T-1/merge"]);
     client.stop();
   });
 

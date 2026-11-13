@@ -67,7 +67,10 @@ lines.on("line", (line) => {
   }
 
   const command = process.env.PI_GATE_VERIFY_COMMAND ?? "pnpm check";
-  if (process.env.PI_GATE_SELF_VERIFY !== "none") {
+  // PI_GATE_SELF_VERIFY: "pass" (default) and "fail" run the checks on every
+  // prompt, "first" only on the first prompt, "none" never.
+  const selfVerify = process.env.PI_GATE_SELF_VERIFY ?? "pass";
+  if (selfVerify !== "none" && (selfVerify !== "first" || prompts === 1)) {
     const commands = [...new Set([command, "pnpm check"])];
     for (const verificationCommand of commands) {
       emit({
@@ -78,7 +81,7 @@ lines.on("line", (line) => {
       emit({
         type: "tool_execution_end",
         toolName: "bash",
-        isError: process.env.PI_GATE_SELF_VERIFY === "fail",
+        isError: selfVerify === "fail",
       });
     }
   }

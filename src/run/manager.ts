@@ -219,6 +219,8 @@ interface ActiveRun {
   commandEvidence: CommandEvidence[];
   /** Commands observed from this developer process, never the board's later checks. */
   developerCommandEvidence: CommandEvidence[];
+  /** Set while the event loop hashes the worktree for a finished command's evidence. */
+  evidencePending?: Promise<string | null>;
   /** The In Progress workflow checks, run by the board after the ticket's own verify commands. */
   checks: VerifyCheck[];
   /** Failed verification rounds so far; the board stops asking after MAX_VERIFY_ROUNDS. */
@@ -950,6 +952,7 @@ export class RunManager {
   }
 
   private async continuationPrompt(ticketId: string, runId: string): Promise<string | undefined> {
+    await this.evidenceCaughtUp(ticketId, runId);
     const gate = await this.completionGate(ticketId, runId, false);
     if (gate.kind === "completed" || gate.kind === "escalated") return undefined;
     if (gate.kind === "continue") {
@@ -980,6 +983,23 @@ export class RunManager {
       tool: null,
     });
     return CONTINUATION_PROMPT;
+  }
+
+  /**
+   * A harness asks "keep going?" the moment it reads its own settle, which can
+   * be before the event loop has recorded the command that just finished: the
+   * loop hashes the worktree for that evidence asynchronously. Wait until every
+   * queued event has been handled, so the gate never misses a passing check
+   * the developer just ran.
+   */
+  private async evidenceCaughtUp(ticketId: string, runId: string): Promise<void> {
+    for (;;) {
+      // Queued events reach the loop as microtasks; this runs after them.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const active = this.active.get(ticketId);
+      if (!active || active.status.runId !== runId || !active.evidencePending) return;
+      await active.evidencePending.catch(() => null);
+    }
   }
 
   /**
@@ -2211,11 +2231,17 @@ export class RunManager {
               id,
               command: call.command,
               outcome: event.isError ? "failed" : "passed",
-              revision:
-                event.isError || !canUseAgentEvidence
-                  ? null
-                  : await evidenceRevision(worktree.path),
+              revision: null,
             };
+            if (!event.isError && canUseAgentEvidence) {
+              const pending = evidenceRevision(worktree.path);
+              active.evidencePending = pending;
+              try {
+                evidence.revision = await pending;
+              } finally {
+                if (active.evidencePending === pending) active.evidencePending = undefined;
+              }
+            }
             active.commandEvidence.push(evidence);
             if (canUseAgentEvidence && currentTicket?.verify.length) {
               active.developerCommandEvidence.push(evidence);
