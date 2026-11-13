@@ -109,6 +109,7 @@ import { listCodexModels } from "../run/codex-client.js";
 import { listHarnessModels } from "../run/harnesses.js";
 import type { ModelList } from "../run/models.js";
 import { profileFor, type ProfilePatch } from "../run/profiles.js";
+import { readSkills, skillBriefs, skillStoreOf, type SkillStore } from "../run/skills.js";
 import { asMaxAgents, asPlannerThinking, type BoardSettings } from "../run/settings.js";
 import {
   capThinking,
@@ -232,6 +233,11 @@ export interface AppOptions {
   setup?: SetupStore;
   /** Injected model discovery for tests. */
   listModels?: (command: string) => Promise<ModelList>;
+  /**
+   * Where skills are read from. Defaults to the board's database once it keeps
+   * them; tests inject a stub.
+   */
+  skills?: SkillStore;
   /** Planner thinking level. Defaults to ZELIO_PLANNER_THINKING, then `high`. */
   plannerThinking?: ThinkingLevel;
   /** Tool calls a planning turn may make. Defaults to ZELIO_PLANNER_BUDGET, then 10. */
@@ -493,6 +499,7 @@ export function createApp({
   harness,
   setup,
   listModels,
+  skills: skillStore,
   plannerThinking,
   plannerToolBudget,
   summaryTimeoutMs,
@@ -533,6 +540,7 @@ export function createApp({
   const build = buildOption?.trim() || process.env.ZELIO_BUILD_HASH?.trim() || "dev";
   const voice = voiceOverride ?? createVoice();
   const root = repoRoot ?? process.cwd();
+  const skills = skillStore ?? skillStoreOf(db);
   const setupStore = setup ?? memorySetupStore({ harness: "pi", modelChosen: true });
   const effectiveHarness = (): string =>
     harness?.trim() || process.env.ZELIO_HARNESS?.trim() || setupStore.read().harness || "pi";
@@ -817,6 +825,7 @@ export function createApp({
     reviewConsultant,
     redCheckEnabled ?? false,
     testsFirstForRun,
+    skills,
   );
 
   /**
@@ -1242,6 +1251,7 @@ export function createApp({
       model:
         profile.model.trim() || (command === effectiveHarness() ? effectiveDeveloperModel() : ""),
       thinking: profile.thinking,
+      skills: skillBriefs(readSkills(skills)),
     };
   };
 
@@ -2299,6 +2309,7 @@ export function createApp({
       quick: body.quick === true,
       thinking: asThinking(body.thinking) ?? null,
       model: typeof body.model === "string" ? body.model.trim().slice(0, 200) || null : null,
+      skills: body.skills,
     });
     return c.json({ ticket }, 201);
   });

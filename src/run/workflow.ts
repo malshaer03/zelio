@@ -1,6 +1,7 @@
 import { MAX_MESSAGE_CHARS } from "../limits.js";
 import type { RepoInstructions } from "../repo/instructions.js";
 import { PUBLISHING_FAILURE_RULE } from "./prompt.js";
+import { renderSkillsSection, type Skill } from "./skills.js";
 
 /**
  * The stages that can carry standing instructions: the two columns a run can
@@ -305,18 +306,21 @@ export function renderRepoInstructionsSection(instructions: RepoInstructions): s
 /**
  * The system prompt one agent run gets. With nothing configured this is exactly
  * the base prompt, so a board with no workflow is indistinguishable from the
- * board before workflows existed.
+ * board before workflows existed. Chosen skills sit after the repository file
+ * and before the workflow, which stays last.
  */
 export function buildRunSystemPrompt(
   base: string,
   stage: WorkflowStage,
   workflow: StageWorkflow,
   instructions?: RepoInstructions,
-  options: { verified?: boolean } = {},
+  options: { verified?: boolean; skills?: Skill[] } = {},
 ): string {
   const parts = [base];
   const repo = instructions ? renderRepoInstructionsSection(instructions) : "";
   if (repo) parts.push(repo);
+  const skills = renderSkillsSection(options.skills ?? []);
+  if (skills) parts.push(skills);
   const section = renderWorkflowSection(stage, workflow, options);
   if (section) parts.push(section);
   return parts.join("\n\n");

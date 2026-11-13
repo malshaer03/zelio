@@ -1,5 +1,6 @@
 import type { AgentAction } from "../run/types.js";
 import type { VerifyCheck } from "../db/db.js";
+import type { CardSkill, SkillBrief } from "../run/skills.js";
 import type { ThinkingLevel } from "../run/thinking.js";
 
 export interface DraftCard {
@@ -36,6 +37,12 @@ export interface DraftCard {
    * harness names it. Absent means the developer profile's own model.
    */
   model?: string;
+  /**
+   * The skills the developer run reads for this card, chosen by the planner from
+   * the enabled ones in `<developer-run>`. The id is stored on the ticket; the
+   * name is what the dialog shows.
+   */
+  skills?: CardSkill[];
   /** "field: what I assumed" — the things this card makes the person decide. */
   assumed: string[];
   /** "field: what the person chose" — answers, not guesses. Never mixed with `assumed`. */
@@ -139,6 +146,8 @@ export interface DeveloperBrief {
   model: string;
   /** The developer profile's thinking level. */
   thinking: ThinkingLevel;
+  /** The enabled skills a card may choose, without their text. */
+  skills?: SkillBrief[];
 }
 
 /** A project repository as the planner is told about it. */

@@ -36,6 +36,7 @@ import { readRepoInstructions } from "../repo/instructions.js";
 import { buildDeveloperContextPack } from "./context.js";
 import type { HarnessDefaults } from "./harness-runtime.js";
 import { profileFor } from "./profiles.js";
+import { chosenSkills, readSkills, skillStoreOf, type SkillStore } from "./skills.js";
 import { commentActionsFor, wasteSignalDetails, type RetroReviewer } from "./retro.js";
 import type {
   AgentAction,
@@ -459,6 +460,11 @@ export class RunManager {
      * pass a test review before the developer implements against them.
      */
     private readonly testsFirstEnabled: () => boolean = () => false,
+    /**
+     * Where the skills a ticket chose are read from. Absent, the board's own
+     * database once it keeps skills, and no skills until then.
+     */
+    private readonly skills: SkillStore | null = skillStoreOf(db),
   ) {
     this.retry = { ...DEFAULT_RETRY, ...retry };
   }
@@ -779,13 +785,23 @@ export class RunManager {
           this.runtime.instructionFilesFromHarness?.(command) ?? [],
         )
       : { files: [], text: "" };
+    // The skills the planner chose for the card, read now so a skill disabled or
+    // deleted since is simply absent. The harness loads none of its own.
+    const skills =
+      resolvedJob.profile === "developer" && (ticket.skills ?? []).length > 0
+        ? chosenSkills(ticket.skills, readSkills(this.skills))
+        : [];
     // The workflow section goes last: it closes by restating the board rules no
     // standing instruction may override, so it has to be the final thing the run
     // reads. With nothing configured it is a no-op and the prompt is untouched.
     const systemPrompt =
-      hasWorkflow(workflow) || instructions.text || instructions.loadedByHarness?.length
+      hasWorkflow(workflow) ||
+      instructions.text ||
+      instructions.loadedByHarness?.length ||
+      skills.length > 0
         ? buildRunSystemPrompt(profilePrompt ?? defaultPrompt, stage, workflow, instructions, {
             verified,
+            skills,
           })
         : profilePrompt;
     const status: RunStatus = {
