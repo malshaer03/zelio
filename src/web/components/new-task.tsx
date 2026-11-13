@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   ArrowRight,
-  CornerDownLeft,
   ImagePlus,
   NotebookPen,
   Plus,
@@ -513,7 +512,7 @@ export function NewTaskDialog({
                 <Plus className="mt-2 size-4 shrink-0 text-ink-faint" />
                 <textarea
                   ref={field}
-                  rows={4}
+                  rows={6}
                   value={text}
                   maxLength={MAX_MESSAGE_CHARS}
                   aria-label="Describe the task"
@@ -666,151 +665,146 @@ export function NewTaskDialog({
         </div>
 
         <footer className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:pb-2.5">
-          {!canWrite ? (
-            <span className="text-[11.5px] text-warning-ink">
-              Mac offline. The draft is kept; starting is disabled.
-            </span>
-          ) : null}
           {(stage === "describe" || stage === "questions") && (
-            <>
-              <ModelPicker
-                value={model}
-                models={plannerModels}
-                onChange={setModel}
-                disabled={stuck}
-                effort={thinking}
-                defaultEffort={defaultThinking}
-                onEffortChange={setThinking}
-              />
-            </>
+            <ModelPicker
+              value={model}
+              models={plannerModels}
+              onChange={setModel}
+              disabled={stuck}
+              effort={thinking}
+              defaultEffort={defaultThinking}
+              onEffortChange={setThinking}
+            />
           )}
-          {stage === "describe" && (
-            <>
-              <button
-                type="button"
-                disabled={stuck || shots.length >= MAX_ATTACHMENTS}
-                onClick={() => picker.current?.click()}
-                aria-label="Attach a screenshot"
-                title={
-                  shots.length >= MAX_ATTACHMENTS
-                    ? `Up to ${MAX_ATTACHMENTS} screenshots`
-                    : "Attach a screenshot — or paste one, or drop it on the box"
-                }
-                className="grid size-7 place-items-center rounded-md text-ink-faint hover:bg-picked hover:text-ink disabled:opacity-30"
-              >
-                <ImagePlus className="size-4" />
-              </button>
-              <input
-                ref={picker}
-                type="file"
-                accept={IMAGE_ACCEPT}
-                multiple
-                hidden
-                onChange={(event) => {
-                  attach([...(event.target.files ?? [])]);
-                  // The same file cannot be picked twice in a row otherwise.
-                  event.target.value = "";
-                }}
-              />
-              <VoiceButton
-                dictation={dictation}
-                disabled={stuck}
-                value={text}
-                onChange={setText}
-                onNote={setLocal}
-              />
-              {/* The footer is a row of controls, not a legend: Enter already
-                  starts the turn from inside the box, so the one line nobody
-                  can guess — the newline — is the only one worth spelling out. */}
-              <Hint className="whitespace-nowrap">
-                <CornerDownLeft className="size-3.5" />
-                Shift+Enter for a new line
-              </Hint>
-              <button
-                type="button"
-                disabled={stuck || !text.trim()}
-                onClick={auto}
-                className="ml-auto rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
-              >
-                Auto
-              </button>
-            </>
-          )}
+          <div className="min-w-0 flex-1 overflow-x-auto sm:overflow-visible">
+            <div className="flex w-max items-center gap-2 sm:w-full">
+              {!canWrite ? (
+                <span className="text-[11.5px] text-warning-ink">
+                  Mac offline. The draft is kept; starting is disabled.
+                </span>
+              ) : null}
+              {stage === "describe" && (
+                <>
+                  <button
+                    type="button"
+                    disabled={stuck || shots.length >= MAX_ATTACHMENTS}
+                    onClick={() => picker.current?.click()}
+                    aria-label="Attach a screenshot"
+                    title={
+                      shots.length >= MAX_ATTACHMENTS
+                        ? `Up to ${MAX_ATTACHMENTS} screenshots`
+                        : "Attach a screenshot — or paste one, or drop it on the box"
+                    }
+                    className="grid size-7 place-items-center rounded-md text-ink-faint hover:bg-picked hover:text-ink disabled:opacity-30"
+                  >
+                    <ImagePlus className="size-4" />
+                  </button>
+                  <input
+                    ref={picker}
+                    type="file"
+                    accept={IMAGE_ACCEPT}
+                    multiple
+                    hidden
+                    onChange={(event) => {
+                      attach([...(event.target.files ?? [])]);
+                      // The same file cannot be picked twice in a row otherwise.
+                      event.target.value = "";
+                    }}
+                  />
+                  <VoiceButton
+                    dictation={dictation}
+                    disabled={stuck}
+                    value={text}
+                    onChange={setText}
+                    onNote={setLocal}
+                  />
+                  <button
+                    type="button"
+                    disabled={stuck || !text.trim()}
+                    onClick={auto}
+                    className="ml-auto rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+                  >
+                    Auto
+                  </button>
+                </>
+              )}
 
-          {stage === "questions" && (
-            <>
-              <button
-                type="button"
-                disabled={at === 0 || stuck}
-                onClick={() => setAt((current) => Math.max(0, current - 1))}
-                className="flex items-center gap-1 rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-picked disabled:opacity-30"
-              >
-                <ArrowLeft className="size-3.5" />
-                Back
-              </button>
-              {/* An unanswered question is not a blocker: the planner drafts
+              {stage === "questions" && (
+                <>
+                  <button
+                    type="button"
+                    disabled={at === 0 || stuck}
+                    onClick={() => setAt((current) => Math.max(0, current - 1))}
+                    className="flex items-center gap-1 rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-picked disabled:opacity-30"
+                  >
+                    <ArrowLeft className="size-3.5" />
+                    Back
+                  </button>
+                  {/* An unanswered question is not a blocker: the planner drafts
                   anyway, and a card is easier to correct than a question. */}
-              <button
-                type="button"
-                disabled={stuck}
-                onClick={() => void answer(true)}
-                className="rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-picked disabled:opacity-30"
-                title="Send the rest of the answers and let the planner choose"
-              >
-                Not sure
-              </button>
-              <button
-                type="button"
-                disabled={stuck}
-                onClick={next}
-                className="ml-auto flex items-center gap-1 rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
-              >
-                {last ? "Continue" : "Next"}
-                <ArrowRight className="size-3.5" />
-              </button>
-            </>
-          )}
+                  <button
+                    type="button"
+                    disabled={stuck}
+                    onClick={() => void answer(true)}
+                    className="rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-picked disabled:opacity-30"
+                    title="Send the rest of the answers and let the planner choose"
+                  >
+                    Not sure
+                  </button>
+                  <button
+                    type="button"
+                    disabled={stuck}
+                    onClick={next}
+                    className="ml-auto flex items-center gap-1 rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+                  >
+                    {last ? "Continue" : "Next"}
+                    <ArrowRight className="size-3.5" />
+                  </button>
+                </>
+              )}
 
-          {stage === "review" && (
-            <>
-              <Hint>
-                {missing.length > 0
-                  ? `${missing.length} field${missing.length === 1 ? "" : "s"} still missing`
-                  : `${cards.length} card${cards.length === 1 ? "" : "s"} · starts as soon as you confirm`}
-              </Hint>
-              <button
-                type="button"
-                disabled={stuck}
-                onClick={() => void discard()}
-                className="ml-auto flex items-center gap-1 rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-picked disabled:opacity-30"
-              >
-                <Trash2 className="size-3.5" />
-                Discard
-              </button>
-              <button
-                type="button"
-                disabled={stuck || cards.length === 0 || missing.length > 0}
-                onClick={() => void confirm()}
-                className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
-              >
-                {working ? "Creating…" : "Confirm"}
-              </button>
-            </>
-          )}
+              {stage === "review" && (
+                <>
+                  <Hint>
+                    {missing.length > 0
+                      ? `${missing.length} field${missing.length === 1 ? "" : "s"} still missing`
+                      : `${cards.length} card${cards.length === 1 ? "" : "s"} · starts as soon as you confirm`}
+                  </Hint>
+                  <button
+                    type="button"
+                    disabled={stuck}
+                    onClick={() => void discard()}
+                    className="ml-auto flex items-center gap-1 rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-picked disabled:opacity-30"
+                  >
+                    <Trash2 className="size-3.5" />
+                    Discard
+                  </button>
+                  <button
+                    type="button"
+                    disabled={stuck || cards.length === 0 || missing.length > 0}
+                    onClick={() => void confirm()}
+                    className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+                  >
+                    {working ? "Creating…" : "Confirm"}
+                  </button>
+                </>
+              )}
 
-          {stage === "empty" && (
-            <>
-              <Hint>Nothing was created.</Hint>
-              <button
-                type="button"
-                disabled={stuck}
-                onClick={() => setStage("describe")}
-                className="ml-auto rounded-md border border-line px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-picked disabled:opacity-30"
-              >
-                Rewrite it
-              </button>
-            </>
-          )}
+              {stage === "empty" && (
+                <>
+                  <Hint>Nothing was created.</Hint>
+                  <button
+                    type="button"
+                    disabled={stuck}
+                    onClick={() => setStage("describe")}
+                    className="ml-auto rounded-md border border-line px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-picked disabled:opacity-30"
+                  >
+                    Rewrite it
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
         </footer>
       </div>
     </div>
