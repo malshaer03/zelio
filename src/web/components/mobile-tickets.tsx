@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Search } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronDown, Search } from "lucide-react";
 
 import type { AgentProfile, AgentRunRecord, RunStatus, Ticket } from "../lib/api";
 import { COLUMNS, type ColumnConfig } from "./columns";
@@ -25,6 +25,31 @@ export function MobileTickets({
 }) {
   const [filter, setFilter] = useState<ReadonlySet<ColumnConfig["id"]>>(() => new Set());
   const [sort, setSort] = useState("updated");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterRoot = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!filterRoot.current?.contains(event.target as Node)) setFilterOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFilterOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [filterOpen]);
+
+  const filterSummary =
+    filter.size === 0
+      ? "All tickets"
+      : COLUMNS.filter((column) => filter.has(column.id))
+          .map((column) => column.label)
+          .join(", ");
   const visible = useMemo(() => {
     const states = new Set(
       COLUMNS.filter((column) => filter.has(column.id)).flatMap((column) => column.states),
@@ -61,35 +86,60 @@ export function MobileTickets({
         </button>
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
-        <div role="group" aria-label="Filter tickets" className="flex flex-wrap gap-2">
+        <div ref={filterRoot} className="relative">
           <button
             type="button"
-            aria-pressed={filter.size === 0}
-            onClick={() => setFilter(new Set())}
-            className={`rounded-lg border px-3 py-2 text-[13px] ${
+            onClick={() => setFilterOpen((current) => !current)}
+            aria-label="Filter tickets"
+            aria-haspopup="menu"
+            aria-expanded={filterOpen}
+            className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[13px] ${
               filter.size === 0
-                ? "border-ink bg-ink text-surface"
-                : "border-line bg-surface text-ink"
+                ? "border-line bg-surface text-ink"
+                : "border-ink bg-ink text-surface"
             }`}
           >
-            All tickets
+            <span>Status: {filterSummary}</span>
+            <ChevronDown className="size-4" aria-hidden />
           </button>
-          {COLUMNS.map((column) => {
-            const selected = filter.has(column.id);
-            return (
+          {filterOpen && (
+            <div
+              role="menu"
+              aria-label="Filter tickets"
+              className="absolute top-full left-0 z-30 mt-1 w-56 rounded-lg border border-line bg-surface p-1 shadow-[0_12px_30px_-16px_rgb(0_0_0_/_0.35)]"
+            >
               <button
-                key={column.id}
                 type="button"
-                aria-pressed={selected}
-                onClick={() => toggleStatus(column.id)}
-                className={`rounded-lg border px-3 py-2 text-[13px] ${
-                  selected ? "border-ink bg-ink text-surface" : "border-line bg-surface text-ink"
-                }`}
+                role="menuitemcheckbox"
+                aria-checked={filter.size === 0}
+                onClick={() => setFilter(new Set())}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] text-ink hover:bg-muted"
               >
-                {column.label}
+                <span className="grid size-4 place-items-center">
+                  {filter.size === 0 && <Check className="size-4" aria-hidden />}
+                </span>
+                All tickets
               </button>
-            );
-          })}
+              {COLUMNS.map((column) => {
+                const selected = filter.has(column.id);
+                return (
+                  <button
+                    key={column.id}
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={selected}
+                    onClick={() => toggleStatus(column.id)}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] text-ink hover:bg-muted"
+                  >
+                    <span className="grid size-4 place-items-center">
+                      {selected && <Check className="size-4" aria-hidden />}
+                    </span>
+                    {column.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
         <label className="sr-only" htmlFor="mobile-ticket-sort">
           Sort tickets
