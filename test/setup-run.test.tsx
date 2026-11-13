@@ -10,7 +10,6 @@ import type { HarnessDetection } from "../src/run/harnesses.js";
 import { createInkUi } from "../src/setup/ink-ui.js";
 import { runSetup } from "../src/setup/run.js";
 
-const DOWN = "\u001B[B";
 const ENTER = "\r";
 const WAIT = { timeout: 15_000 };
 
@@ -88,18 +87,15 @@ describe("zelio setup mount path", () => {
     });
 
     await key(io, ENTER, "Which harness runs the planner and agents?");
-    await key(io, ENTER, "Planner model");
-    await key(io, DOWN + ENTER, "Developer model");
     await expect(done).resolves.toMatchObject({
       harness: "codex",
-      plannerModel: "",
-      developerModel: "gpt-6-astra",
       modelChosen: true,
     });
 
     const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-    expect(saved).toMatchObject({ harness: "codex", developerModel: "gpt-6-astra" });
-    expect(io.output()).toContain("Developer model gpt-6-astra");
+    expect(saved).toMatchObject({ harness: "codex", modelChosen: true });
+    expect(io.output()).not.toContain("Planner model");
+    expect(io.output()).not.toContain("Developer model");
 
     const after = new ZelioDb(boardPath);
     expect(after.getProfile("developer")).toMatchObject({

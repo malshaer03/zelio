@@ -162,8 +162,8 @@ describe("terminal setup", () => {
     ]);
   });
 
-  it("saves the planner and developer models picked from the listing", async () => {
-    const ui = fakeUi({ select: [pi(), "gpt-a", "gpt-b"] });
+  it("completes setup after readying the harness without model prompts", async () => {
+    const ui = fakeUi({ select: [pi()] });
     const listed: string[] = [];
     const result = await ensureSetup(
       base({
@@ -175,28 +175,19 @@ describe("terminal setup", () => {
       }),
     );
 
-    expect(listed).toEqual(["pi"]);
-    expect(ui.spinners).toEqual(["Loading models..."]);
+    expect(listed).toEqual([]);
+    expect(ui.spinners).toEqual([]);
     expect(ui.selects.map((call) => call.title)).toEqual([
       "Which harness runs the planner and agents?",
-      "Planner model",
-      "Developer model",
-    ]);
-    expect(ui.selects[1]?.choices.map((choice) => [choice.label, choice.value])).toEqual([
-      ["Harness default", ""],
-      ["gpt-a", "gpt-a"],
-      ["gpt-b", "gpt-b"],
     ]);
     expect(result).toMatchObject({
       harness: "pi",
-      plannerModel: "gpt-a",
-      developerModel: "gpt-b",
       modelChosen: true,
     });
   });
 
   it("saves empty model strings when the person keeps the harness default", async () => {
-    const ui = fakeUi({ select: [pi(), "", ""] });
+    const ui = fakeUi({ select: [pi()] });
     const result = await ensureSetup(
       base({
         listModels: async () => ({ models: ["gpt-a"], error: null }),
@@ -210,7 +201,7 @@ describe("terminal setup", () => {
       developerModel: "",
       modelChosen: true,
     });
-    expect(ui.selects).toHaveLength(3);
+    expect(ui.selects).toHaveLength(1);
   });
 
   it("falls back to defaults without model selects when listing fails", async () => {
@@ -229,7 +220,6 @@ describe("terminal setup", () => {
       modelChosen: true,
     });
     expect(ui.selects).toHaveLength(1);
-    expect(ui.statuses).toContain("pi models timed out");
   });
 
   it("continues when both providers are ready", async () => {

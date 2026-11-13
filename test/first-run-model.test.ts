@@ -23,8 +23,6 @@ describe("first-run model selection through App", () => {
   let saved: { plannerModel: string; developerModel: string }[];
   let profileUpdates: unknown[];
   let setupComplete: boolean;
-  let holdDiscovery: boolean;
-  let finishDiscovery: ((response: Response) => void) | undefined;
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -36,8 +34,6 @@ describe("first-run model selection through App", () => {
     saved = [];
     profileUpdates = [];
     setupComplete = false;
-    holdDiscovery = false;
-    finishDiscovery = undefined;
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
     vi.stubGlobal(
@@ -125,10 +121,6 @@ describe("first-run model selection through App", () => {
             );
           }
           case "/api/agent-models":
-            if (holdDiscovery)
-              return new Promise<Response>((resolve) => {
-                finishDiscovery = resolve;
-              });
             return Promise.resolve(json({ harness, models: error ? [] : models, error }));
           default:
             return Promise.reject(new Error(`Unexpected API request: ${path}`));
@@ -148,103 +140,13 @@ describe("first-run model selection through App", () => {
 
   async function open() {
     await act(async () => root.render(createElement(App)));
-    await vi.waitFor(
-      () => expect(document.querySelector("[data-first-run-model]")).not.toBeNull(),
-      { timeout: 15_000 },
-    );
-    await vi.waitFor(() => expect(document.body.textContent).toContain(error ?? models[0]), {
-      timeout: 15_000,
-    });
+    await vi.waitFor(() => expect(document.querySelector("[data-first-run-model]")).toBeNull());
   }
 
-  it("keeps both labeled model slots visible while discovery is pending, then saves", async () => {
-    holdDiscovery = true;
-    await act(async () => root.render(createElement(App)));
-    const dialog = await vi.waitFor(
-      () => {
-        const found = document.querySelector<HTMLElement>("[data-first-run-model]");
-        expect(found).not.toBeNull();
-        return found!;
-      },
-      { timeout: 15_000 },
-    );
-    expect(dialog.textContent).toContain("Planner model");
-    expect(dialog.textContent).toContain("Developer model");
-    expect(dialog.querySelector('[aria-label="Planner model loading"]')).not.toBeNull();
-    expect(dialog.querySelector('[aria-label="Developer model loading"]')).not.toBeNull();
-    const saveButton = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent === "Save",
-    )!;
-    expect(saveButton.disabled).toBe(true);
-
-    await act(async () => {
-      finishDiscovery!(json({ harness: "codex", models: ["gpt-test"], error: null }));
-    });
-    await vi.waitFor(() =>
-      expect(dialog.querySelector('[aria-label="Planner model"]')).not.toBeNull(),
-    );
-    expect(dialog.querySelector('[aria-label="Developer model"]')).not.toBeNull();
-    expect(saveButton.disabled).toBe(false);
-    await act(async () => saveButton.click());
-    expect(saved).toEqual([{ plannerModel: "gpt-test", developerModel: "gpt-test" }]);
-    expect(document.querySelector("[data-first-run-model]")).toBeNull();
-  });
-
-  it.each([
-    { harness: "codex", models: ["gpt-test", "gpt-other"] },
-    {
-      harness: "pi",
-      models: ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro", "google/gemini-2.5-pro"],
-    },
-  ])("saves full model IDs from $harness and closes the required dialog", async (catalog) => {
-    harness = catalog.harness;
-    models = catalog.models;
+  it("does not block the board when model choice is unfinished", async () => {
     await open();
-    const dialog = document.querySelector("[data-first-run-model]")!;
-    expect(dialog.textContent).toContain("Choose models");
-    expect(dialog.querySelector("[aria-label='Close']")).toBeNull();
-    expect(dialog.querySelector('[aria-label="Planner model"]')?.textContent).toContain(
-      "Harness default",
-    );
-    expect(dialog.querySelector('[aria-label="Developer model"]')?.textContent).toContain(
-      "Harness default",
-    );
-    const planner = dialog.querySelector<HTMLSelectElement>('[aria-label="Planner model"]')!;
-    expect([...planner.options].map((option) => option.value)).toEqual(["", ...models]);
-    const developer = dialog.querySelector<HTMLSelectElement>('[aria-label="Developer model"]')!;
-    await act(async () => {
-      planner.value = models.at(-1)!;
-      planner.dispatchEvent(new Event("change", { bubbles: true }));
-      developer.value = models[1]!;
-      developer.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    const button = Array.from(dialog.querySelectorAll("button")).find(
-      (element) => element.textContent === "Save",
-    )!;
-    await act(async () => button.click());
-    expect(saved).toEqual([{ plannerModel: models.at(-1), developerModel: models[1] }]);
     expect(document.querySelector("[data-first-run-model]")).toBeNull();
-  });
-
-  it("saves a custom planner model and the developer harness default when discovery fails", async () => {
-    error = "not available";
-    await open();
-    const dialog = document.querySelector("[data-first-run-model]")!;
-    expect(dialog.querySelector('[aria-label="Developer model id"]')).not.toBeNull();
-    const planner = dialog.querySelector<HTMLInputElement>('[aria-label="Model id"]')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
-        planner,
-        "custom-planner",
-      );
-      planner.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    const button = Array.from(dialog.querySelectorAll("button")).find(
-      (element) => element.textContent === "Save",
-    )!;
-    await act(async () => button.click());
-    expect(saved).toEqual([{ plannerModel: "custom-planner", developerModel: "" }]);
-    expect(document.querySelector("[data-first-run-model]")).toBeNull();
+    expect(saved).toEqual([]);
   });
 
   it("opens Edit Agent through the board's In Progress menu", async () => {
@@ -279,20 +181,9 @@ describe("first-run model selection through App", () => {
     expect(document.querySelector('[aria-label="developer model"]')).not.toBeNull();
   });
 
-  it("shows setup defaults in the In Progress editor and leaves inherited fields empty on save", async () => {
+  it("keeps inherited agent fields empty when setup has no model choice", async () => {
+    setupComplete = true;
     await open();
-    const dialog = document.querySelector("[data-first-run-model]")!;
-    const developerModel = dialog.querySelector<HTMLSelectElement>(
-      '[aria-label="Developer model"]',
-    )!;
-    await act(async () => {
-      developerModel.value = "gpt-other";
-      developerModel.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    const firstRunSave = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent === "Save",
-    )!;
-    await act(async () => firstRunSave.click());
 
     const menuButton = await vi.waitFor(
       () => {
@@ -318,11 +209,7 @@ describe("first-run model selection through App", () => {
     ).toBe("__default__");
     expect(
       document.querySelector<HTMLSelectElement>('select[aria-label="developer model"]')?.value,
-    ).toBe("__setup_default__");
-    expect(
-      document.querySelector<HTMLSelectElement>('select[aria-label="developer model"]')?.options[0]
-        ?.textContent,
-    ).toContain("Use setup default");
+    ).toBe("");
 
     const saveAgent = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent?.trim() === "Save agent",
