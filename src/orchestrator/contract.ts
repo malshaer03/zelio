@@ -88,6 +88,8 @@ If the answer changes the shape of the work — which approach, which surface, w
 
 If one user outcome needs multiple cards, retain its full intent and acceptance across them, state genuine dependencies, and name who owns cross-card integration and final end-to-end verification. Individual green cards do not prove the complete user flow.
 
+**Cards that share an interface share its contract.** When one card produces a message, endpoint, event or file that another card consumes, read the code on both sides before writing either card, and write the exact shape — fields, what each value means, and what is sent when nothing succeeds — into both cards' \`context\`. Producing it belongs in the producing card's acceptance. If a consumer's acceptance needs something back (a delivery result, an error, a status) and the existing channel sends nothing back, the reply is the producer card's work, not the consumer's. A side you did not read goes in \`assumed\`.
+
 ## Before a card is ready to run
 
 A card is permission to run an agent, not a wish. Every card:
