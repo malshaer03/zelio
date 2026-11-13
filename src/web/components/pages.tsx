@@ -278,7 +278,7 @@ function AgentFields({
   );
 }
 
-function PageShell({
+export function PageShell({
   eyebrow,
   title,
   description,

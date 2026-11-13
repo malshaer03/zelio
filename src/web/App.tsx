@@ -52,6 +52,7 @@ import {
   WorkflowsPage,
 } from "./components/pages";
 import { PlanPanel } from "./components/plan-panel";
+import { SkillsPage } from "./components/skills-page";
 import { SearchPalette } from "./components/search-palette";
 import { TerminalPanel, useTerminalShortcut } from "./components/terminal-panel";
 import { Sidebar } from "./components/sidebar";
@@ -1062,6 +1063,7 @@ export function App() {
                 effectiveModel={setup?.effectiveDeveloperModel ?? setup?.developerModel ?? ""}
               />
             )}
+            {page === "skills" && <SkillsPage api={api} />}
             {page === "profile" && <ProfilePage />}
             {page === "settings" && (
               <SettingsPage api={api} settings={settings} onSettings={setSettings} />

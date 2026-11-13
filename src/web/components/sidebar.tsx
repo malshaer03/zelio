@@ -7,6 +7,7 @@ import {
   NotebookPen,
   Settings,
   Smartphone,
+  Sparkles,
   UserRound,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -21,6 +22,7 @@ export const NAV: { id: Page; label: string; icon: LucideIcon }[] = [
   { id: "insights", label: "Insights", icon: ChartNoAxesColumnIncreasing },
   { id: "integrations", label: "Integrations", icon: Blocks },
   { id: "agents", label: "Agents", icon: Bot },
+  { id: "skills", label: "Skills", icon: Sparkles },
   { id: "profile", label: "Profile", icon: UserRound },
   { id: "settings", label: "Settings", icon: Settings },
 ];
