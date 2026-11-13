@@ -215,6 +215,18 @@ describe("New Task model and effort through App", () => {
     expect(setups).toEqual([{ plannerModel: "codex-big" }]);
   });
 
+  it("keeps Auto disabled for an empty description", async () => {
+    await open();
+
+    const auto = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (item) => item.textContent === "Auto",
+    );
+    expect(auto?.disabled).toBe(true);
+    click(auto!);
+    expect(intents).toEqual([]);
+    expect(created).toEqual([]);
+  });
+
   it("shows the card's run model and effort, and creates the ticket with what the person left", async () => {
     await open();
     await describeTask("Rework the lock");

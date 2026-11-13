@@ -298,7 +298,7 @@ export function VoiceButton({
       ) : (
         <Mic className="size-3.5" />
       )}
-      <span>{label}</span>
+      {label !== "Dictate" && <span>{label}</span>}
     </button>
   );
 }
