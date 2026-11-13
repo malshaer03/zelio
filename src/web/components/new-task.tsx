@@ -1135,6 +1135,27 @@ export function CardSheet({
           </span>
         </p>
       )}
+      {run && (
+        <div
+          data-testid="card-run"
+          className="mb-2 flex flex-wrap items-center gap-2 border-b border-line pb-2"
+        >
+          <span className="text-[11px] font-medium uppercase tracking-wide text-ink-faint">
+            Run with
+          </span>
+          <ModelPicker
+            subject="Run"
+            value={card.model ?? ""}
+            models={run.models}
+            defaultLabel={run.model || undefined}
+            direction="down"
+            onChange={(model) => onChange({ model: model || undefined })}
+            effort={card.thinking ?? run.thinking}
+            defaultEffort={run.thinking}
+            onEffortChange={(level) => onChange({ thinking: level })}
+          />
+        </div>
+      )}
       <SpecDocument card={card} onChange={onChange} />
 
       {card.assumed.length > 0 && (
@@ -1199,31 +1220,6 @@ export function CardSheet({
               </button>
             </span>
           ))}
-        </div>
-      )}
-
-      {run && (
-        // The run's model and effort are part of what the person agrees to: a
-        // card the planner judged hard says so here, and either can be changed
-        // before anything starts. Unset is the developer profile's own.
-        <div
-          data-testid="card-run"
-          className="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-2"
-        >
-          <span className="text-[11px] font-medium uppercase tracking-wide text-ink-faint">
-            Run with
-          </span>
-          <ModelPicker
-            subject="Run"
-            value={card.model ?? ""}
-            models={run.models}
-            defaultLabel={run.model || undefined}
-            direction="down"
-            onChange={(model) => onChange({ model: model || undefined })}
-            effort={card.thinking ?? run.thinking}
-            defaultEffort={run.thinking}
-            onEffortChange={(level) => onChange({ thinking: level })}
-          />
         </div>
       )}
     </div>
