@@ -37,7 +37,7 @@ import type {
   RunStatus,
   Ticket,
 } from "../lib/api";
-import { cn, formatRunCost } from "../lib/utils";
+import { cn, formatRunSpend } from "../lib/utils";
 import { CommentComposer } from "./comment-composer";
 import { HarnessIcon } from "./harness-icon";
 import { TicketRepoChip } from "./repo-chip";
@@ -539,6 +539,7 @@ function Overview({
   const effort = ticket.thinking ?? assignedProfile?.thinking;
   const column = columnForState(ticket.state);
   const cost = runCost(run, runRecord);
+  const tokens = runTokens(run, runRecord);
   const status = (
     <span
       className={cn(
@@ -667,7 +668,7 @@ function Overview({
                 data-ticket-cost=""
                 data-cost-live={run?.phase === "running" ? "true" : undefined}
               >
-                {formatRunCost(cost)}
+                {formatRunSpend(cost, tokens.input, tokens.output)}
               </span>
             </Fact>
             {prUrl && (
@@ -1683,6 +1684,15 @@ function runCost(
 ): number | null {
   if (run?.tokens) return run.tokens.cost ?? null;
   return runRecord?.cost ?? null;
+}
+
+/** Same preference as `runCost`: the live run's token counts, else the stored row's. */
+function runTokens(
+  run: RunStatus | undefined,
+  runRecord: AgentRunRecord | null | undefined,
+): { input: number | null; output: number | null } {
+  if (run?.tokens) return { input: run.tokens.input, output: run.tokens.output };
+  return { input: runRecord?.input_tokens ?? null, output: runRecord?.output_tokens ?? null };
 }
 
 function relativeTime(iso: string): string {

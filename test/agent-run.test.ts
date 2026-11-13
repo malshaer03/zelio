@@ -1531,7 +1531,7 @@ describe("run activity on the board", () => {
     expect(html).toContain('data-run-cost="0.42"');
   });
 
-  it("says a run's cost was never reported instead of printing $0.00", () => {
+  it("shows a run's token counts in place of a cost it never reported", () => {
     const html = renderToStaticMarkup(
       createElement(RunActivity, {
         run: {
@@ -1542,6 +1542,27 @@ describe("run activity on the board", () => {
           startedAt: Date.now(),
           phase: "done",
           tokens: { input: 1162, output: 2, cost: null },
+        },
+      }),
+    );
+
+    expect(html).toContain("1.2k in / 2 out tokens");
+    expect(html).toContain('data-run-cost="none"');
+    expect(html).not.toContain("Cost not reported");
+    expect(html).not.toContain("$0.00");
+  });
+
+  it("says a run's cost was not reported when it has neither cost nor tokens", () => {
+    const html = renderToStaticMarkup(
+      createElement(RunActivity, {
+        run: {
+          ticketId: "T-123",
+          runId: "run-1",
+          label: "Reading src/server/app.ts",
+          tool: "read",
+          startedAt: Date.now(),
+          phase: "done",
+          tokens: { input: 0, output: 0, cost: null },
         },
       }),
     );

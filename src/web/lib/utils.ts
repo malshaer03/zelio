@@ -33,3 +33,38 @@ export function formatRunCost(cost: number | null | undefined): string {
   if (cost > 0 && cents === "0.00") return `$${cost.toFixed(4)}`;
   return `$${cents}`;
 }
+
+function formatTokenCount(count: number): string {
+  if (count >= 1_000_000) return `${Number((count / 1_000_000).toFixed(1))}M`;
+  if (count >= 1_000) return `${Number((count / 1_000).toFixed(1))}k`;
+  return String(count);
+}
+
+/**
+ * The input and output tokens a run reports, for a harness that prices nothing
+ * (`1.2k in / 340 out tokens`). Null when there are no tokens to show, so the
+ * caller can fall back to saying the cost was not reported.
+ */
+export function formatRunTokens(
+  input: number | null | undefined,
+  output: number | null | undefined,
+): string | null {
+  const inTokens = typeof input === "number" && Number.isFinite(input) ? Math.max(0, input) : 0;
+  const outTokens = typeof output === "number" && Number.isFinite(output) ? Math.max(0, output) : 0;
+  if (inTokens === 0 && outTokens === 0) return null;
+  return `${formatTokenCount(inTokens)} in / ${formatTokenCount(outTokens)} out tokens`;
+}
+
+/**
+ * What a run spent, or what it used when no price was reported: the dollar
+ * amount when there is one, else its token counts, else the cost is said to be
+ * not reported.
+ */
+export function formatRunSpend(
+  cost: number | null | undefined,
+  input: number | null | undefined,
+  output: number | null | undefined,
+): string {
+  if (typeof cost === "number" && Number.isFinite(cost) && cost >= 0) return formatRunCost(cost);
+  return formatRunTokens(input, output) ?? formatRunCost(null);
+}

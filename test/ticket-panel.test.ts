@@ -382,9 +382,19 @@ describe("the ticket surface", () => {
     expect(html).toContain("completed");
   });
 
-  it("says cost was not reported rather than showing $0.00", () => {
+  it("shows a stored run's tokens in the cost row when it has no cost", () => {
     const html = panel({
-      storedRun: runRecord({ cost: null }),
+      storedRun: runRecord({ cost: null, input_tokens: 1162, output_tokens: 2 }),
+    });
+
+    expect(html).toContain("1.2k in / 2 out tokens");
+    expect(html).not.toContain("Cost not reported");
+    expect(html).not.toContain("$0.00");
+  });
+
+  it("says cost was not reported when a run has neither cost nor tokens", () => {
+    const html = panel({
+      storedRun: runRecord({ cost: null, input_tokens: null, output_tokens: null }),
     });
 
     expect(html).toContain("Cost not reported");

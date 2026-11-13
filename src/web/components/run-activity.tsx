@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, Loader2, Square, TriangleAlert } from "lucide-react";
 
 import type { RunStatus } from "../lib/api";
-import { cn, formatElapsed, formatRunCost } from "../lib/utils";
+import { cn, formatElapsed, formatRunCost, formatRunSpend } from "../lib/utils";
 import { ActionIcon, TurnLine } from "./turn-line";
 
 function useNow(intervalMs: number): number {
@@ -72,7 +72,7 @@ export function RunActivity({ run, showCost = true }: { run: RunStatus; showCost
               : "The harness reported no cost for this run"
           }
         >
-          · {formatRunCost(run.tokens.cost)}
+          · {formatRunSpend(run.tokens.cost, run.tokens.input, run.tokens.output)}
         </span>
       )}
       <span className="shrink-0 tabular-nums text-ink-faint">· {elapsed}</span>
