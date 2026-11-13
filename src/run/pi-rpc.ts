@@ -7,7 +7,11 @@ import { CODING_AGENT_PROMPT } from "./prompt.js";
 import { resolveThinkingLevel, thinkingArgs, type ThinkingLevel } from "./thinking.js";
 import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "./types.js";
 
-/** A ticket can be a long job; the timeout is a backstop, not a turn budget. */
+/**
+ * A ticket can be a long job, so a developer is timed by silence, not by the
+ * clock: this is how long one turn may go without a record. A read-only job
+ * keeps it as its whole budget.
+ */
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 const KILL_GRACE_MS = 2_000;
 /** Stable, machine-independent tools for ticket runs; local pi defaults are irrelevant. */
@@ -219,6 +223,7 @@ export class PiRpcRuntime implements AgentRuntime {
       pendingMessages.clear();
     };
     let killTimer: NodeJS.Timeout | undefined;
+    let timer: NodeJS.Timeout | undefined;
 
     const signal = () => {
       const resume = wake;
@@ -261,14 +266,28 @@ export class PiRpcRuntime implements AgentRuntime {
       finished = true;
       settleMessages(false);
       clearTimeout(timer);
+      timer = undefined;
       clearTimeout(killTimer);
       push(event);
     };
 
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGKILL");
-    }, this.timeoutMs);
+    // Read-only jobs keep one wall-clock budget. A developer times out only when
+    // its active turn goes silent: the clock stops while the board runs its
+    // checks between turns, and the next prompt starts it again.
+    const startClock = () => {
+      if (finished || (options.readOnly && timer)) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        timedOut = true;
+        child.kill("SIGKILL");
+      }, this.timeoutMs);
+    };
+    const pauseClock = () => {
+      if (options.readOnly) return;
+      clearTimeout(timer);
+      timer = undefined;
+    };
+    startClock();
 
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => {
@@ -319,6 +338,7 @@ export class PiRpcRuntime implements AgentRuntime {
         } catch {
           continue;
         }
+        if (!options.readOnly && !finished) timer?.refresh();
 
         if (typeof record.id === "string" && pendingMessages.has(record.id)) {
           const pending = pendingMessages.get(record.id)!;
@@ -377,8 +397,11 @@ export class PiRpcRuntime implements AgentRuntime {
         if (record.type === "agent_settled") {
           turnSettled = true;
           settleMessages(false);
+          pauseClock();
           push({ type: "settled" });
           const endStdin = () => {
+            // The clock is the only backstop for a harness that ignores a closed stdin.
+            startClock();
             if (!child.stdin.destroyed && !child.stdin.writableEnded) child.stdin.end();
           };
           const mayContinue =
@@ -396,6 +419,7 @@ export class PiRpcRuntime implements AgentRuntime {
                 if (continuation?.trim() && !finished && !aborted && !timedOut) {
                   turnSettled = false;
                   turnCanContinue = false;
+                  startClock();
                   void sendMessage("prompt", continuation).then((accepted) => {
                     if (!accepted) endStdin();
                   });

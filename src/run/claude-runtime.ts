@@ -13,6 +13,7 @@ import { DEVELOPER_TOOLS } from "./pi-rpc.js";
 import { CODING_AGENT_PROMPT } from "./prompt.js";
 import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "./types.js";
 
+/** A read-only job's whole budget; for a developer, how long one turn may stay silent. */
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 const KILL_GRACE_MS = 2_000;
 const STDERR_MAX = 4_000;
@@ -123,6 +124,7 @@ export class ClaudeRuntime implements AgentRuntime {
     let stdoutBuffer = "";
     let stderr = "";
     let killTimer: NodeJS.Timeout | undefined;
+    let timer: NodeJS.Timeout | undefined;
 
     const child = spawn(command, args, {
       cwd,
@@ -134,6 +136,7 @@ export class ClaudeRuntime implements AgentRuntime {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      timer = undefined;
       queue.push(event);
       queue.finish();
     };
@@ -158,15 +161,34 @@ export class ClaudeRuntime implements AgentRuntime {
       finish({ type: "exit", code: null, stderr: "", timedOut, spawnError: false });
     };
 
-    const timer = setTimeout(() => {
-      timedOut = true;
-      aborted = true;
-      interrupt();
-    }, this.timeoutMs);
+    // Read-only jobs keep one wall-clock budget. A developer times out only when
+    // its active turn goes silent: the clock stops while the board runs its
+    // checks between turns, and the next prompt starts it again.
+    const startClock = (): void => {
+      if (finished || (options.readOnly && timer)) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        timedOut = true;
+        aborted = true;
+        interrupt();
+      }, this.timeoutMs);
+    };
+    const pauseClock = (): void => {
+      if (options.readOnly) return;
+      clearTimeout(timer);
+      timer = undefined;
+    };
+    startClock();
 
     const writeLine = (line: string): boolean => {
       if (inputEnded || !child.stdin.writable) return false;
       child.stdin.write(line);
+      return true;
+    };
+
+    const sendUser = (text: string): boolean => {
+      if (!writeLine(userMessageLine(text))) return false;
+      startClock();
       return true;
     };
 
@@ -182,7 +204,7 @@ export class ClaudeRuntime implements AgentRuntime {
         .then((answer) => {
           if (finished || aborted) return;
           if (typeof answer === "string" && answer.trim() !== "") {
-            writeLine(userMessageLine(answer));
+            sendUser(answer);
           } else {
             endInput();
           }
@@ -190,6 +212,7 @@ export class ClaudeRuntime implements AgentRuntime {
     };
 
     const handleLine = (line: string): void => {
+      if (!options.readOnly) timer?.refresh();
       for (const event of mapper.push(line)) {
         if (finished) return;
         if (event.type === "exit") {
@@ -204,7 +227,10 @@ export class ClaudeRuntime implements AgentRuntime {
           return;
         }
         queue.push(event);
-        if (event.type === "settled") onSettled();
+        if (event.type === "settled") {
+          pauseClock();
+          onSettled();
+        }
       }
     };
 
@@ -243,7 +269,7 @@ export class ClaudeRuntime implements AgentRuntime {
       finish({ type: "exit", code, stderr: stderr.trim(), timedOut, spawnError: false });
     });
 
-    writeLine(userMessageLine(prompt));
+    sendUser(prompt);
 
     return {
       events: queue.events,
@@ -257,7 +283,7 @@ export class ClaudeRuntime implements AgentRuntime {
       },
       sendMessage: async (text: string) => {
         if (finished || aborted || !text.trim()) return false;
-        return writeLine(userMessageLine(text));
+        return sendUser(text);
       },
     };
   }

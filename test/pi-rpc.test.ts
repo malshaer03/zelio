@@ -217,7 +217,53 @@ describe("Pi RPC turn continuation", () => {
     expect(prompts()).toHaveLength(1);
   });
 
-  it("keeps the original deadline instead of extending it for idle turns", async () => {
+  it("keeps a developer turn alive while it talks and times out a read-only one", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const outcome = async (readOnly: boolean) => {
+        const { pi, env } = setup("trickle", 1_000);
+        const run = pi.spawn(process.cwd(), "ticket", { env, readOnly });
+        let last;
+        for await (const event of run.events) {
+          last = event;
+          // Each record is 600ms apart on the board's clock: 3s in all, past a 1s budget.
+          if (event.type === "text") await vi.advanceTimersByTimeAsync(600);
+        }
+        return last;
+      };
+
+      expect(await outcome(false)).toMatchObject({ type: "exit", code: 0, timedOut: false });
+      expect(await outcome(true)).toMatchObject({ type: "exit", timedOut: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops the developer's clock while the board runs its checks between turns", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { pi, env } = setup("repeat", 1_000);
+      let calls = 0;
+      const run = pi.spawn(process.cwd(), "ticket", {
+        env,
+        continuationPrompt: async () => {
+          if (++calls > 1) return undefined;
+          await vi.advanceTimersByTimeAsync(60_000);
+          return "fix the failing check";
+        },
+      });
+      const events = [];
+      for await (const event of run.events) events.push(event);
+
+      expect(calls).toBe(2);
+      expect(events.filter((event) => event.type === "settled")).toHaveLength(2);
+      expect(events.at(-1)).toMatchObject({ type: "exit", code: 0, timedOut: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("times out a continued turn that goes silent", async () => {
     const { pi, env } = setup("hold-continuation", 2_000);
     const continuationPrompt = vi.fn(() => "continue");
     const run = pi.spawn(process.cwd(), "ticket", { env, continuationPrompt });
