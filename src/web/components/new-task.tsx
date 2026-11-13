@@ -231,6 +231,11 @@ export function NewTaskDialog({
   const [picks, setPicks] = useState<Record<string, PlanPick | undefined>>({});
   const [working, setWorking] = useState(false);
   const [saving, setSaving] = useState(false);
+  /**
+   * Bumped by Stop. A turn remembers the generation it started in, so a result
+   * that lands after Stop is a turn the person gave up on, not a draft to show.
+   */
+  const generation = useRef(0);
   const exited = useRef(false);
   useEffect(() => {
     exited.current = false;
@@ -297,8 +302,9 @@ export function NewTaskDialog({
   };
 
   /** Where the turn landed, whatever door it came through. */
-  const advance = (turn: TaskTurn, asked: number) => {
-    if (exited.current) {
+  const advance = (turn: TaskTurn, asked: number, mine: number) => {
+    // The server finishes a turn Stop gave up on; it is discarded, not drawn.
+    if (exited.current || mine !== generation.current) {
       void onDiscard(turn.id, turn.plan?.cards ?? []).catch(() => undefined);
       return;
     }
@@ -374,16 +380,28 @@ export function NewTaskDialog({
   const start = async () => {
     const said = text.trim();
     if (!said || stuck) return;
+    const mine = generation.current;
     setWorking(true);
     setLocal(null);
     try {
       const attachments = await uploadShots();
-      if (!exited.current) advance(await onStart(said, attachments, thinking, model), 0);
+      // Stop during the upload means no turn starts at all.
+      if (mine !== generation.current) return;
+      if (!exited.current) advance(await onStart(said, attachments, thinking, model), 0, mine);
     } catch (cause) {
-      if (!exited.current) setLocal(message(cause, "the planner could not start"));
+      if (!exited.current && mine === generation.current) {
+        setLocal(message(cause, "the planner could not start"));
+      }
     } finally {
-      setWorking(false);
+      if (mine === generation.current) setWorking(false);
     }
+  };
+
+  /** Ends the wait on this turn. The planner keeps going on the server; its answer is dropped. */
+  const stop = () => {
+    generation.current += 1;
+    setWorking(false);
+    setLocal(null);
   };
 
   // One turn per round, not per question: three clicked answers are one message,
@@ -393,17 +411,21 @@ export function NewTaskDialog({
     const payload = skip
       ? { text: SKIP_ANSWER, answers: [] as PlanAnswer[] }
       : picksPayload(questions, picks);
+    const mine = generation.current;
     setWorking(true);
     setLocal(null);
     try {
       advance(
         await onAnswer(session, payload.text, payload.answers, uploaded.current, thinking, model),
         round + 1,
+        mine,
       );
     } catch (cause) {
-      if (!exited.current) setLocal(message(cause, "the planner could not take that answer"));
+      if (!exited.current && mine === generation.current) {
+        setLocal(message(cause, "the planner could not take that answer"));
+      }
     } finally {
-      setWorking(false);
+      if (mine === generation.current) setWorking(false);
     }
   };
 
@@ -415,11 +437,12 @@ export function NewTaskDialog({
   const rework = async () => {
     const said = comment.trim();
     if (!said || stuck || !session) return;
+    const mine = generation.current;
     setWorking(true);
     setLocal(null);
     try {
       if (onSavePlan) await onSavePlan(session, cards);
-      if (exited.current) return;
+      if (exited.current || mine !== generation.current) return;
       const before = plan?.cards ?? [];
       const turn = await onAnswer(
         session,
@@ -434,13 +457,19 @@ export function NewTaskDialog({
           ? { ...turn, plan: { ...turn.plan, cards: keepEdits(before, cards, turn.plan.cards) } }
           : turn,
         0,
+        mine,
       );
-      setComment("");
-      setCommenting(false);
+      // A stopped comment stays in the box, so the person can send it again.
+      if (mine === generation.current) {
+        setComment("");
+        setCommenting(false);
+      }
     } catch (cause) {
-      if (!exited.current) setLocal(message(cause, "the planner could not rework the draft"));
+      if (!exited.current && mine === generation.current) {
+        setLocal(message(cause, "the planner could not rework the draft"));
+      }
     } finally {
-      setWorking(false);
+      if (mine === generation.current) setWorking(false);
     }
   };
 
@@ -842,7 +871,21 @@ export function NewTaskDialog({
                * stretch that used to sit on a fixed line for a minute and look
                * like nothing was happening.
                */}
-              <TurnLine status={status} indexing={indexing} />
+              <div className="flex items-start gap-2">
+                <div className="min-w-0 flex-1">
+                  <TurnLine status={status} indexing={indexing} />
+                </div>
+                {!saving && (
+                  <button
+                    type="button"
+                    onClick={stop}
+                    aria-label="Stop the planner"
+                    className="shrink-0 rounded-md border border-line px-2.5 py-1 text-[12.5px] text-ink-soft hover:bg-picked hover:text-ink"
+                  >
+                    Stop
+                  </button>
+                )}
+              </div>
               <ActionList actions={status?.actions} />
             </div>
           )}
