@@ -219,24 +219,8 @@ export async function ensureSetup(options: EnsureSetupOptions): Promise<SetupCon
   const harness = await readyHarness(options, picked, true);
   if (harness.id === "pi") await readyPi(options);
 
-  const models = await ui.spinner("Loading models...", () => options.listModels(harness.id));
-  let plannerModel = "";
-  let developerModel = "";
-  if (models.error || models.models.length === 0) {
-    ui.status(models.error ?? "No models listed for " + harness.label + ". Using its default.");
-  } else {
-    const choices: Choice<string>[] = [
-      { label: "Harness default", value: "" },
-      ...models.models.map((id) => ({ label: id, value: id })),
-    ];
-    plannerModel = await ui.select("Planner model", choices);
-    developerModel = await ui.select("Developer model", choices);
-  }
-
   return options.save({
     harness: harness.id,
-    plannerModel,
-    developerModel,
     modelChosen: true,
     completedAt: now(),
   });

@@ -40,7 +40,6 @@ import { NewTaskDialog, type RunDefaults, type TaskTurn } from "./components/new
 import { OfflineBanner } from "./components/offline-banner";
 import { PairGate } from "./components/pair-gate";
 import { PairPhoneDialog } from "./components/pair-phone";
-import { FirstRunModelDialog } from "./components/first-run-model";
 import {
   AgentEditor,
   AgentsPage,
@@ -1096,14 +1095,6 @@ export function App() {
           <MobileNav page={page} onNavigate={navigate} unread={notifications.unread} />
 
           {pairOpen && <PairPhoneDialog api={api} onClose={() => setPairOpen(false)} />}
-
-          {setup && !setup.modelChosen && (
-            <FirstRunModelDialog
-              api={api}
-              harness={setup.harness || "pi"}
-              onSaved={(saved) => setSetup(saved)}
-            />
-          )}
 
           {newTaskOpen && (
             <NewTaskDialog
