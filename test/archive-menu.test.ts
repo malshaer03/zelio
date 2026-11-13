@@ -128,7 +128,9 @@ describe("archiving Complete from its column menu", () => {
     vi.unstubAllGlobals();
   });
 
-  const column = (id: string) => container.querySelector<HTMLElement>(`[data-column="${id}"]`);
+  // A section: the phone list's cards carry data-column too, for their status edge.
+  const column = (id: string) =>
+    container.querySelector<HTMLElement>(`section[data-column="${id}"]`);
 
   const openMenu = async () => {
     if (!container.querySelector('[role="menu"]')) {
