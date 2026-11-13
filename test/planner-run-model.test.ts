@@ -117,14 +117,15 @@ describe("the planner picks each card's run model and effort", () => {
     expect(OUTPUT_CONTRACT).toContain("copied exactly from the list in `<developer-run>`");
   });
 
-  it("steers low and medium cards to the cheapest listed model and high to the strongest", () => {
+  it("prefers cheap or mid-tier models at every effort level", () => {
     expect(OUTPUT_CONTRACT).toContain(
-      "for a `low` or `medium` card, pick the cheapest, fastest model on the list",
+      "pick the cheapest, fastest model that can reasonably handle the work",
     );
     expect(OUTPUT_CONTRACT).toContain("`haiku` for Claude, `luna` or `terra` for Codex");
-    expect(OUTPUT_CONTRACT).toContain("for a `high` card, pick the strongest model on the list");
+    expect(OUTPUT_CONTRACT).toContain("including for `high` effort cards");
+    expect(OUTPUT_CONTRACT).toContain("Do not escalate to strongest models such as Astra or Opus");
     expect(OUTPUT_CONTRACT).toContain(
-      "When you cannot tell which listed model is cheaper or stronger, omit it.",
+      "When you cannot tell which listed model is cheaper or mid-tier, omit it.",
     );
   });
 });
