@@ -51,6 +51,8 @@ function setup(mode = "hold-continuation") {
           ...options.env,
           PI_CONTINUATION_MODE: mode,
           PI_CONTINUATION_CAPTURE: capture,
+          // Only the first turn runs a check, so the continuation must rely on it.
+          PI_GATE_SELF_VERIFY: "first",
         },
       });
       runs.push(run);
