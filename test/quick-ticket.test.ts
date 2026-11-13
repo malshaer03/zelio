@@ -293,4 +293,152 @@ describe("quick tickets", () => {
     );
     expect(db.getTicket(ticket.id)?.prepare_error).toBeNull();
   });
+
+  it("turns each card the planner splits out of an Auto request into its own ticket", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      maxRunning: 0,
+      index: async () => null as never,
+      plan: async () => ({
+        reply: "Split it.",
+        questions: [],
+        cards: [plannedCard("c1", "Export CSV"), plannedCard("c2", "Export PDF")],
+      }),
+    });
+
+    const created = await post(app, token, "/api/tickets", {
+      title: "Exports",
+      goal: "Add exports for the view",
+      out_of_scope: "",
+      acceptance: "",
+      quick: true,
+    });
+    const ticket = ((await created.json()) as { ticket: Ticket }).ticket;
+    await post(app, token, `/api/tickets/${ticket.id}/confirm`);
+
+    await vi.waitFor(() => expect(db.getTicket(ticket.id)?.state).toBe("queued"), {
+      timeout: 15_000,
+      interval: 10,
+    });
+    await vi.waitFor(() => expect(db.listTickets()).toHaveLength(2), {
+      timeout: 15_000,
+      interval: 10,
+    });
+    expect(db.getTicket(ticket.id)?.title).toBe("Exports");
+    expect(db.getTicket(ticket.id)?.goal).toBe(
+      "Today: no export. After: Export CSV exists. Done when: selecting it downloads the view.",
+    );
+
+    const extra = db.listTickets().find((item) => item.id !== ticket.id)!;
+    expect(extra.title).toBe("Export PDF");
+    expect(extra.quick).toBe(true);
+    expect(["todo", "queued"]).toContain(extra.state);
+    expect(extra.context).toContain("Original user intent: Add exports for the view");
+  });
+
+  it("creates no extra ticket when the planner returns one card", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      maxRunning: 0,
+      index: async () => null as never,
+      plan: async () => ({
+        reply: "Filled it.",
+        questions: [],
+        cards: [plannedCard("c1", "Export CSV")],
+      }),
+    });
+
+    const created = await post(app, token, "/api/tickets", {
+      title: "Exports",
+      goal: "Add exports for the view",
+      out_of_scope: "",
+      acceptance: "",
+      quick: true,
+    });
+    const ticket = ((await created.json()) as { ticket: Ticket }).ticket;
+    await post(app, token, `/api/tickets/${ticket.id}/confirm`);
+
+    await vi.waitFor(() => expect(db.getTicket(ticket.id)?.state).toBe("queued"), {
+      timeout: 15_000,
+      interval: 10,
+    });
+    expect(db.listTickets()).toHaveLength(1);
+  });
+
+  it("does not duplicate split cards when a failed prepare is retried", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    let succeed = false;
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      maxRunning: 0,
+      index: async () => null as never,
+      plan: async () => {
+        if (!succeed) throw new Error("planner went away");
+        return {
+          reply: "Split it.",
+          questions: [],
+          cards: [plannedCard("c1", "Export CSV"), plannedCard("c2", "Export PDF")],
+        };
+      },
+    });
+
+    const created = await post(app, token, "/api/tickets", {
+      title: "Exports",
+      goal: "Add exports for the view",
+      out_of_scope: "",
+      acceptance: "",
+      quick: true,
+    });
+    const ticket = ((await created.json()) as { ticket: Ticket }).ticket;
+    await post(app, token, `/api/tickets/${ticket.id}/confirm`);
+
+    await vi.waitFor(
+      () => {
+        expect(db.getTicket(ticket.id)?.prepare_error).toContain("planner went away");
+      },
+      { timeout: 15_000, interval: 10 },
+    );
+    expect(db.listTickets()).toHaveLength(1);
+    expect(db.getTicket(ticket.id)?.state).toBe("todo");
+
+    succeed = true;
+    const other = db.createTicket({ ...complete("Next allocation"), quick: true });
+    await post(app, token, `/api/tickets/${other.id}/confirm`);
+
+    await vi.waitFor(() => expect(db.getTicket(ticket.id)?.state).toBe("queued"), {
+      timeout: 15_000,
+      interval: 10,
+    });
+    await vi.waitFor(() => expect(db.listTickets()).toHaveLength(3), {
+      timeout: 15_000,
+      interval: 10,
+    });
+    const titles = db.listTickets().map((item) => item.title);
+    expect(titles.filter((title) => title === "Export PDF")).toHaveLength(1);
+  });
 });
+
+function plannedCard(id: string, title: string) {
+  return {
+    id,
+    title,
+    goal: `Today: no export. After: ${title} exists. Done when: selecting it downloads the view.`,
+    out_of_scope: "Scheduled exports.",
+    acceptance: `${title} downloads the visible data; a failure is shown and can be retried.`,
+    likely_files: ["README.md"],
+    rationale: "",
+    assumed: [],
+    decided: [],
+  };
+}

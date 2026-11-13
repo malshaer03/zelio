@@ -34,6 +34,7 @@ import { Column } from "./components/column";
 import { COLUMNS } from "./components/columns";
 import { MobileNav } from "./components/mobile-nav";
 import { MobileHome, MobileMore } from "./components/mobile-pages";
+import { AlertPrompt } from "./components/alert-prompt";
 import { NotificationBell } from "./components/notification-bell";
 import { MobileTickets } from "./components/mobile-tickets";
 import { NewTaskDialog, type RunDefaults, type TaskTurn } from "./components/new-task";
@@ -1094,6 +1095,13 @@ export function App() {
 
           <MobileNav page={page} onNavigate={navigate} unread={notifications.unread} />
 
+          {notifications.promptVisible && (
+            <AlertPrompt
+              onEnable={() => void notifications.enablePush()}
+              onDismiss={notifications.dismissPushPrompt}
+            />
+          )}
+
           {pairOpen && <PairPhoneDialog api={api} onClose={() => setPairOpen(false)} />}
 
           {newTaskOpen && (
@@ -1184,6 +1192,7 @@ export function App() {
                 await api.deleteTicket(id);
                 setSelectedTicketId((current) => (current === id ? null : current));
               }}
+              onHandOff={!remote ? () => api.handOff(selectedTicket.id) : undefined}
               onClose={() => setSelectedTicketId(null)}
               onOpenWorkflows={() => {
                 setSelectedTicketId(null);

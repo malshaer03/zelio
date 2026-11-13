@@ -77,7 +77,7 @@ const dialog = (over: Partial<Parameters<typeof NewTaskDialog>[0]>) =>
   });
 const autoButton = () =>
   [...container.querySelectorAll("button")].find(
-    (item) => item.textContent === "Auto",
+    (item) => item.textContent === "Skip planning",
   ) as HTMLButtonElement;
 
 describe("Auto task mode", () => {

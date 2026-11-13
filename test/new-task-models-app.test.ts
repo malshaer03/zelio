@@ -215,16 +215,33 @@ describe("New Task model and effort through App", () => {
     expect(setups).toEqual([{ plannerModel: "codex-big" }]);
   });
 
-  it("keeps Auto disabled for an empty description", async () => {
+  it("keeps Skip planning disabled for an empty description", async () => {
     await open();
 
-    const auto = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent === "Auto",
+    const skip = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (item) => item.textContent === "Skip planning",
     );
-    expect(auto?.disabled).toBe(true);
-    click(auto!);
+    expect(skip?.disabled).toBe(true);
+    expect(
+      [...container.querySelectorAll<HTMLButtonElement>("button")].some(
+        (item) => item.textContent === "Auto",
+      ),
+    ).toBe(false);
+    click(skip!);
     expect(intents).toEqual([]);
     expect(created).toEqual([]);
+  });
+
+  it("puts Skip planning at the footer's right edge, outside the scrolling strip", async () => {
+    await open();
+
+    const skip = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (item) => item.textContent === "Skip planning",
+    )!;
+    const footer = skip.closest("footer")!;
+    expect(footer.lastElementChild).toBe(skip);
+    expect(skip.closest(".overflow-x-auto")).toBeNull();
+    expect(footer.querySelector('button[aria-label^="Planner model:"]')).toBeTruthy();
   });
 
   it("shows the card's run model and effort, and creates the ticket with what the person left", async () => {

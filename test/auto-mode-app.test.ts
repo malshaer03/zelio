@@ -205,7 +205,9 @@ describe("Auto through App", () => {
       setter?.call(field, text);
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    const auto = [...document.querySelectorAll("button")].find((b) => b.textContent === "Auto")!;
+    const auto = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === "Skip planning",
+    )!;
     await act(async () => {
       if (plan)
         field.dispatchEvent(

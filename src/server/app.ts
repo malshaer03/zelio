@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -96,6 +97,7 @@ import { pullRequestUrlIn } from "../run/pull-request.js";
 import { createIssue, prepareIssue } from "../run/issue.js";
 import { hasMentionInstruction, mentionedProfiles } from "../run/mentions.js";
 import { HarnessRuntime } from "../run/harness-runtime.js";
+import { handoffBrief, handoffCommand, handoffHarness } from "../run/handoff.js";
 import { consultLead, type LeadConsultant } from "../run/lead.js";
 import { consultReviewer, type ReviewConsultant } from "../run/auto-review.js";
 import type { RetroReviewer } from "../run/retro.js";
@@ -960,8 +962,33 @@ export function createApp({
    * pass fills them; a failed pass leaves the ticket in Todo with the reason on
    * it, so the next allocation pass can try again instead of losing the card.
    */
+  /**
+   * A card the planner split out of a parked quick ticket becomes its own quick
+   * ticket in Todo. It carries the person's original request, so each card still
+   * reads as the ask it came from.
+   */
+  function splitTicket(source: Ticket, card: DraftCard): void {
+    const intent = (source.context ?? []).find((line) => line.startsWith("Original user intent: "));
+    const context = [...(card.context ?? [])];
+    const requested = intent ?? (source.goal ? `Original user intent: ${source.goal}` : null);
+    if (requested && !context.includes(requested)) context.push(requested);
+    db.createTicket({
+      title: card.title.trim() || source.title,
+      goal: card.goal,
+      out_of_scope: card.out_of_scope,
+      acceptance: card.acceptance,
+      likely_files: [...card.likely_files],
+      context,
+      verify: normaliseVerify(card.verify),
+      state: "todo",
+      quick: true,
+      repo: source.repo,
+    });
+  }
+
   async function runPrepare(ticket: Ticket): Promise<Ticket> {
     const missing = checkSpec(ticket).missing;
+    const planned: DraftCard[] = [];
     try {
       const filled = prepareOverride
         ? await prepareOverride(ticket, missing)
@@ -1000,6 +1027,7 @@ export function createApp({
               null,
               "new-task",
             );
+            planned.push(...prepared.cards);
             return (
               prepared.cards.find((card) => card.id === ticket.id) ?? prepared.cards[0] ?? null
             );
@@ -1011,6 +1039,11 @@ export function createApp({
       if (!check.ok) {
         throw new Error(`spec is still incomplete: ${check.missing.join(", ")}`);
       }
+      // Only after the original is complete: a failed pass creates nothing, so
+      // the retry on the next allocation pass cannot duplicate these cards.
+      const extra = planned.filter((card) => card !== filled);
+      for (const card of extra) splitTicket(ticket, card);
+      if (extra.length > 0) void scheduleTickets();
       return next;
     } catch (cause) {
       db.setPrepareError(ticket.id, describeError(cause));
@@ -1536,7 +1569,7 @@ export function createApp({
   app.post("/api/tickets/:id/status", async (c) => {
     const id = c.req.param("id");
     const ticketToken = c.req.header("x-zelio-ticket-token") ?? "";
-    if (!runs.verifyStatusToken(id, ticketToken)) {
+    if (!agentTokenOk(id, ticketToken)) {
       return c.json({ error: "invalid ticket token" }, 401);
     }
 
@@ -1565,8 +1598,32 @@ export function createApp({
 
     const ticket = db.getTicket(id);
     if (!ticket) return c.json({ error: "no such ticket" }, 404);
-    if (ticket.state !== "in_progress") {
+    if (ticket.state !== "in_progress" && ticket.state !== "handed_off") {
       return c.json({ error: `ticket is ${ticket.state}` }, 409);
+    }
+
+    // A handed-off ticket has no board run to observe commands in, and the
+    // person drove the agent that did the work, so the review they are about
+    // to do is the gate. The board still wants the done report on the card.
+    if (ticket.state === "handed_off") {
+      if (to === "review") {
+        const since = Date.parse(ticket.handoff?.at ?? "") || 0;
+        const reported = db
+          .listComments(id)
+          .some((comment) => comment.type === "done" && Date.parse(comment.created_at) >= since);
+        if (!reported) {
+          return c.json(
+            { error: "post a done comment with what changed and how you verified it first" },
+            409,
+          );
+        }
+      }
+      const next = db.transition(id, to, {
+        blocker_kind: to === "blocked" ? "decision" : null,
+        blocker_reason: to === "blocked" ? reason : null,
+        blocker_unblock: to === "blocked" && unblock ? unblock : null,
+      });
+      return c.json({ ticket: next });
     }
 
     if (to === "review" && (ticket.verify ?? []).length > 0) {
@@ -1650,7 +1707,7 @@ export function createApp({
   app.post("/api/tickets/:id/agent-comments", async (c) => {
     const id = c.req.param("id");
     const ticketToken = c.req.header("x-zelio-ticket-token") ?? "";
-    if (!runs.verifyStatusToken(id, ticketToken)) {
+    if (!agentTokenOk(id, ticketToken)) {
       return c.json({ error: "invalid ticket token" }, 401);
     }
 
@@ -1684,7 +1741,10 @@ export function createApp({
 
     const ticket = db.getTicket(id);
     if (!ticket) return c.json({ error: "no such ticket" }, 404);
-    const identity = runs.activeIdentity(id);
+    const identity =
+      ticket.state === "handed_off"
+        ? { profile: ticket.handoff?.harness ?? "agent", runId: null }
+        : runs.activeIdentity(id);
     if (!identity) return c.json({ error: "the run has finished" }, 409);
 
     const comment = db.addComment({
@@ -2040,6 +2100,14 @@ export function createApp({
       run: db.latestAgentRun(ticket.id),
     });
   });
+
+  /**
+   * The agent working a ticket: the board's run, or the terminal agent the
+   * person took it into. Either token opens only that one ticket.
+   */
+  function agentTokenOk(ticketId: string, token: string): boolean {
+    return runs.verifyStatusToken(ticketId, token) || db.verifyHandoffToken(ticketId, token);
+  }
 
   /** Stop a live run and wait for its process before touching its worktree. */
   async function stopRun(ticketId: string, mode: "settle" | "cancel"): Promise<void> {
@@ -3377,6 +3445,55 @@ export function createApp({
     } finally {
       issueInFlight.delete(comment.id);
     }
+  });
+
+  /**
+   * The person takes the ticket into their own terminal agent. The card moves
+   * to `handed_off` before the run stops, so nothing that watches the run's
+   * end mistakes it for a run to restart. The token in the returned command is
+   * shown once; the database keeps only its hash.
+   */
+  app.post("/api/tickets/:id/handoff", async (c) => {
+    const id = c.req.param("id");
+    const ticket = db.getTicket(id);
+    if (!ticket) return c.json({ error: "no such ticket" }, 404);
+    if (!canTransition(ticket.state, "handed_off")) {
+      return c.json({ error: describeRefusal(ticket.state, "handed_off") }, 409);
+    }
+    const latest = db.latestAgentRun(id);
+    const handoffWith = handoffHarness(latest?.harness || effectiveHarness());
+    if (!handoffWith) {
+      return c.json(
+        {
+          error:
+            "only Claude Code and Codex sessions can be taken over in a terminal; this ticket runs on another harness",
+        },
+        409,
+      );
+    }
+    const session =
+      latest && handoffHarness(latest.harness) === handoffWith ? (latest.session_id ?? null) : null;
+    const worktree = await checkoutFor(ticket);
+    const handoffToken = randomBytes(24).toString("hex");
+    const moved = db.handOff(id, { harness: handoffWith, session, token: handoffToken });
+    await stopRun(id, "cancel");
+    const command = handoffCommand({
+      harness: handoffWith,
+      session,
+      worktree: worktree.path,
+      ticketId: id,
+      boardUrl: `http://127.0.0.1:${port}`,
+      token: handoffToken,
+      agentPath,
+      brief: handoffBrief(ticket, session !== null),
+    });
+    return c.json({
+      ticket: moved,
+      harness: handoffWith,
+      session,
+      worktree: worktree.path,
+      command,
+    });
   });
 
   app.post("/api/tickets/:id/transition", async (c) => {

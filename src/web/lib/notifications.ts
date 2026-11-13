@@ -29,6 +29,7 @@ const STATE_LABEL: Record<State, string> = {
   review: "Review",
   done: "Complete",
   cancelled: "Cancelled",
+  handed_off: "With your agent",
 };
 
 const STATES = new Set<string>(Object.keys(STATE_LABEL));

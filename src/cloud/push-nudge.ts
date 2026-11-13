@@ -2,7 +2,7 @@ import type { BoardEvent, ZelioDb } from "../db/db.js";
 import type { State } from "../db/lifecycle.js";
 
 /**
- * Which panel a state renders in. Eight states, five panels: proposed, todo
+ * Which panel a state renders in. Nine states, five panels: proposed, todo
  * and queued are all To Do, so a card that moves between them has not moved as
  * far as the person is concerned. The client's `columnForState` is the same
  * mapping; `test/push-nudge.test.ts` keeps the two honest.
@@ -12,6 +12,8 @@ const PANEL: Record<State, string | null> = {
   todo: "todo",
   queued: "todo",
   in_progress: "in_progress",
+  /** Taken into the person's own agent: still in progress, on the same panel. */
+  handed_off: "in_progress",
   blocked: "blocked",
   review: "review",
   done: "done",

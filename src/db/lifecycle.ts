@@ -5,7 +5,12 @@
  *                                                     ├→ blocked ─unblock→ in_progress
  *                                                     ├→ review ─approve→ done
  *                                                     │         └send back→ in_progress
- *                                                     └→ cancelled
+ *                                                     ├→ cancelled
+ *                                                     └→ handed_off ─→ review | blocked | in_progress
+ *
+ * `handed_off` is the person taking the ticket into their own terminal agent:
+ * the board's run stops and the board never starts one there, so the only
+ * writer is the agent they resumed. Blocked and Review can be handed off too.
  *
  * Everything else is refused. A board that can drift from reality is worse than
  * no board, so illegal transitions are an error, not a no-op.
@@ -20,6 +25,7 @@ export const STATES = [
   "review",
   "done",
   "cancelled",
+  "handed_off",
 ] as const;
 
 export type State = (typeof STATES)[number];
@@ -28,11 +34,12 @@ const TRANSITIONS: Record<State, readonly State[]> = {
   proposed: ["todo", "cancelled"],
   todo: ["queued", "cancelled"],
   queued: ["in_progress", "cancelled"],
-  in_progress: ["blocked", "review", "cancelled"],
-  blocked: ["in_progress", "cancelled"],
-  review: ["in_progress", "done", "cancelled"],
+  in_progress: ["blocked", "review", "cancelled", "handed_off"],
+  blocked: ["in_progress", "cancelled", "handed_off"],
+  review: ["in_progress", "done", "cancelled", "handed_off"],
   done: [],
   cancelled: [],
+  handed_off: ["review", "blocked", "in_progress", "cancelled"],
 };
 
 import type { VerifyCheck } from "./db.js";
@@ -92,10 +99,17 @@ export function canTransition(from: State, to: State): boolean {
  */
 export function describeRefusal(from: State, to: State): string {
   if (from === to) return `ticket is already ${from}`;
-  if (to === "in_progress" && from !== "queued" && from !== "blocked" && from !== "review") {
+  if (
+    to === "in_progress" &&
+    from !== "queued" &&
+    from !== "blocked" &&
+    from !== "review" &&
+    from !== "handed_off"
+  ) {
     return "only a queued ticket can start";
   }
   if (from === "done" || from === "cancelled") return `${from} is final`;
+  if (to === "handed_off") return "only a started ticket can be handed off";
   return `cannot go from ${from} to ${to}`;
 }
 

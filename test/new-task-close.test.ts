@@ -379,6 +379,7 @@ describe("closing the new-task dialog while a planner turn is in flight", () => 
     }
     expect(onQuick).not.toHaveBeenCalled();
     expect(onConfirm).toHaveBeenCalledOnce();
+    expect(panel()?.querySelector('button[aria-label="Stop the planner"]')).toBeFalsy();
     await act(async () => confirmation.resolve());
     expect(onClose).toHaveBeenCalledOnce();
   });
