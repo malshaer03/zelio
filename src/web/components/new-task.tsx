@@ -928,14 +928,6 @@ export function NewTaskDialog({
                       onNote={setLocal}
                     />
                   </span>
-                  <button
-                    type="button"
-                    disabled={stuck || !text.trim()}
-                    onClick={() => auto()}
-                    className="ml-auto rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
-                  >
-                    Auto
-                  </button>
                 </>
               )}
 
@@ -1015,6 +1007,17 @@ export function NewTaskDialog({
               )}
             </div>
           </div>
+          {/* Outside the scrolling strip so it stays at the footer's right edge on mobile. */}
+          {stage === "describe" && (
+            <button
+              type="button"
+              disabled={stuck || !text.trim()}
+              onClick={() => auto()}
+              className="shrink-0 rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+            >
+              Skip planning
+            </button>
+          )}
         </footer>
       </div>
     </div>
