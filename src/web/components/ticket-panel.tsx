@@ -20,6 +20,7 @@ import {
   GitBranch,
   MessageSquare,
   Sparkles,
+  SquareTerminal,
   Trash2,
   X,
 } from "lucide-react";
@@ -32,6 +33,7 @@ import type {
   Comment,
   DiffFile,
   DiffSummary,
+  HandoffResult,
   MergeOptions,
   MergeMethod,
   PullRequestCheck,
@@ -322,6 +324,8 @@ export interface TicketPanelProps {
   onComment?: (text: string) => Promise<Comment>;
   /** Deleting is the one destructive write this panel can make. */
   onDelete?: () => Promise<void>;
+  /** Takes the ticket into the person's own agent; absent on a phone. */
+  onHandOff?: () => Promise<HandoffResult>;
   /** False while the Mac is offline; the move row and delete are disabled. */
   canWrite?: boolean;
   /** False on a phone: the tunnel allowlist does not include ticket deletion. */
@@ -392,6 +396,7 @@ export function TicketPanel({
   profiles = [],
   onComment,
   onDelete,
+  onHandOff,
   canWrite = true,
   canDelete = true,
   canMerge = false,
@@ -467,6 +472,7 @@ export function TicketPanel({
               >
                 Close
               </button>
+              <HandOffSection ticket={ticket} onHandOff={onHandOff} canWrite={canWrite} />
               <DangerZone
                 ticketId={ticket.id}
                 onDelete={onDelete}
@@ -1302,6 +1308,163 @@ function DiffPatch({ file, maxLines }: { file: DiffFile; maxLines?: number }) {
         </div>
       )}
     </div>
+  );
+}
+
+const HARNESS_LABEL: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
+
+/**
+ * Takes the ticket off the board's agent and into the person's own terminal.
+ * The confirm says what stops; the answer is a command with a token that is
+ * shown once, so it stays on screen until the person closes the menu.
+ */
+export function HandOffSection({
+  ticket,
+  onHandOff,
+  canWrite = true,
+  initialResult = null,
+}: {
+  ticket: Ticket;
+  onHandOff?: () => Promise<HandoffResult>;
+  canWrite?: boolean;
+  /** Tests can start with the command on screen. */
+  initialResult?: HandoffResult | null;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<HandoffResult | null>(initialResult);
+  const [copied, setCopied] = useState(false);
+
+  if (result) {
+    const label = HARNESS_LABEL[result.harness] ?? result.harness;
+    return (
+      <section data-ticket-handoff="" aria-label="Hand off" className="mb-4">
+        <h4 className="text-[10px] font-bold tracking-[0.08em] text-ink-faint uppercase">
+          With your agent
+        </h4>
+        <p className="mt-2 text-[12px] leading-relaxed text-ink-soft">
+          The board stopped its run. Paste this into a terminal to{" "}
+          {result.session ? `resume the session in ${label}` : `open ${label} on the ticket`}. Your
+          agent updates this card with <span className="font-mono">zelio ticket comment</span>.
+        </p>
+        <pre
+          data-handoff-command=""
+          className="mt-2 max-h-32 overflow-auto rounded-lg border border-line bg-[#fafafa] p-2 font-mono text-[10.5px] whitespace-pre-wrap break-all text-ink"
+        >
+          {result.command}
+        </pre>
+        <button
+          type="button"
+          data-handoff-copy=""
+          onClick={() => {
+            void navigator.clipboard?.writeText(result.command).then(() => setCopied(true));
+          }}
+          className="mt-2 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11.5px] font-medium text-ink hover:bg-[#f5f5f5]"
+        >
+          {copied ? "Copied" : "Copy command"}
+        </button>
+        <p className="mt-2 text-[11px] leading-snug text-ink-faint">
+          The command holds this ticket's token and is shown once.
+        </p>
+      </section>
+    );
+  }
+
+  if (ticket.state === "handed_off") {
+    const label = HARNESS_LABEL[ticket.handoff?.harness ?? ""] ?? "your agent";
+    return (
+      <section data-ticket-handoff="" aria-label="Hand off" className="mb-4">
+        <h4 className="text-[10px] font-bold tracking-[0.08em] text-ink-faint uppercase">
+          With your agent
+        </h4>
+        <p className="mt-2 text-[12px] leading-relaxed text-ink-soft">
+          This ticket is with you in {label}
+          {ticket.handoff?.session ? (
+            <>
+              {" "}
+              (session <span className="font-mono">{ticket.handoff.session}</span>)
+            </>
+          ) : null}
+          . The board will not start an agent here; move it to In Progress to give it back.
+        </p>
+      </section>
+    );
+  }
+
+  const open =
+    ticket.state === "in_progress" || ticket.state === "blocked" || ticket.state === "review";
+  if (!onHandOff || !open) return null;
+
+  const confirm = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setResult(await onHandOff());
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "could not hand off this ticket");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section data-ticket-handoff="" aria-label="Hand off" className="mb-4">
+      <h4 className="text-[10px] font-bold tracking-[0.08em] text-ink-faint uppercase">Hand off</h4>
+      <div className="mt-2 rounded-xl border border-line p-3">
+        <p className="text-[12px] leading-relaxed text-ink-soft">
+          {confirming
+            ? "Stop the board's agent and continue this ticket in your own terminal? The worktree and its session stay as they are."
+            : "Continue this ticket in your own Claude Code or Codex session instead of the board's agent."}
+        </p>
+        {confirming ? (
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void confirm()}
+              disabled={busy || !canWrite}
+              data-handoff-confirm=""
+              className="flex items-center gap-1.5 rounded-lg bg-ink px-2.5 py-1.5 text-[11.5px] font-semibold text-white disabled:opacity-60"
+            >
+              <SquareTerminal className="size-3.5" strokeWidth={1.8} />
+              {busy ? "Handing off…" : "Stop and hand off"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setConfirming(false);
+                setError(null);
+              }}
+              disabled={busy}
+              className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11.5px] font-medium text-ink-soft hover:bg-[#f5f5f5] hover:text-ink disabled:opacity-60"
+            >
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConfirming(true)}
+            disabled={!canWrite}
+            data-handoff-ticket=""
+            className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11.5px] font-semibold text-ink hover:bg-[#f5f5f5] disabled:opacity-60"
+          >
+            <SquareTerminal className="size-3.5" strokeWidth={1.8} />
+            Hand to your agent
+          </button>
+        )}
+        {error && (
+          <p
+            role="alert"
+            data-handoff-error=""
+            className="mt-2 text-[11.5px] leading-snug text-red-800"
+          >
+            {error}
+          </p>
+        )}
+      </div>
+    </section>
   );
 }
 

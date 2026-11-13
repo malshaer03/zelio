@@ -32,7 +32,7 @@ export const COLUMNS: ColumnConfig[] = [
     id: "in_progress",
     label: "In Progress",
     icon: CircleDot,
-    states: ["in_progress"],
+    states: ["in_progress", "handed_off"],
     empty: "No agent is running.",
     workflow: true,
   },

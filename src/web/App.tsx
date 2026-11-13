@@ -1184,6 +1184,7 @@ export function App() {
                 await api.deleteTicket(id);
                 setSelectedTicketId((current) => (current === id ? null : current));
               }}
+              onHandOff={!remote ? () => api.handOff(selectedTicket.id) : undefined}
               onClose={() => setSelectedTicketId(null)}
               onOpenWorkflows={() => {
                 setSelectedTicketId(null);

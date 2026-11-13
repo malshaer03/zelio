@@ -71,6 +71,7 @@ let issueFiled = false;
 let issueStatus = 200;
 let issueError = "";
 let clipboardWrites: string[] = [];
+let handoffPosts = 0;
 
 const ISSUE_URL = "https://github.com/malshaer03/zelio/issues/9";
 const FIX_PROMPT = "Guard the retry so the second attempt waits for the lock.";
@@ -205,6 +206,17 @@ function apiResponse(input: RequestInfo | URL, init?: RequestInit): Response {
         return json({ url: ISSUE_URL, comment: null });
       }
       throw new Error("Unexpected GET on the issue route");
+    case "/api/tickets/T-122/handoff":
+      if (init?.method !== "POST") throw new Error("Unexpected GET on the handoff route");
+      handoffPosts += 1;
+      return json({
+        ticket: { ...ticket, state: "handed_off" },
+        harness: "claude",
+        session: "sess-122",
+        worktree: "/tmp/wt/T-122",
+        command:
+          "cd '/tmp/wt/T-122' && ZELIO_TICKET_TOKEN='tok' claude --resume 'sess-122' 'brief'",
+      });
     case "/api/tickets/T-122/merge":
       if (init?.method === "POST") {
         mergeBody = String(init.body ?? "");
@@ -257,6 +269,7 @@ describe("ticket brief on the board route", () => {
     issueStatus = 200;
     issueError = "";
     clipboardWrites = [];
+    handoffPosts = 0;
     Object.defineProperty(window.navigator, "clipboard", {
       configurable: true,
       value: {
@@ -494,6 +507,51 @@ describe("ticket brief on the board route", () => {
       document.querySelector<HTMLButtonElement>('[aria-label="Close ticket actions"]')?.click(),
     );
     expect(document.querySelector("[data-ticket-danger-zone]")).toBeNull();
+  });
+
+  it("hands an in-progress ticket to the person's agent from App's actions menu", async () => {
+    ticket.state = "in_progress";
+    await act(async () => {
+      root.render(createElement(App));
+    });
+    await vi.waitFor(
+      () => expect(container.querySelector('[data-ticket-pr="122"]')).not.toBeNull(),
+      { timeout: 15_000 },
+    );
+    act(() =>
+      container
+        .querySelector<Element>('[data-ticket-pr="122"]')
+        ?.closest<HTMLElement>('[role="button"]')
+        ?.click(),
+    );
+    await vi.waitFor(
+      () =>
+        expect(
+          document.querySelector<HTMLButtonElement>('button[aria-label="Ticket actions"]'),
+        ).not.toBeNull(),
+      { timeout: 15_000 },
+    );
+    act(() =>
+      document.querySelector<HTMLButtonElement>('button[aria-label="Ticket actions"]')?.click(),
+    );
+    expect(document.querySelector("[data-ticket-danger-zone]")).not.toBeNull();
+    act(() => document.querySelector<HTMLButtonElement>("[data-handoff-ticket]")?.click());
+    expect(handoffPosts).toBe(0);
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>("[data-handoff-confirm]")?.click();
+    });
+    await vi.waitFor(
+      () =>
+        expect(document.querySelector("[data-handoff-command]")?.textContent).toContain(
+          "claude --resume 'sess-122'",
+        ),
+      { timeout: 15_000 },
+    );
+    expect(handoffPosts).toBe(1);
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>("[data-handoff-copy]")?.click();
+    });
+    expect(clipboardWrites[0]).toContain("ZELIO_TICKET_TOKEN='tok'");
   });
 
   it("prints the same recorded branch in the drawer App opens", async () => {
