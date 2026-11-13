@@ -853,11 +853,19 @@ export function NewTaskDialog({
             </p>
           )}
           {refusalLine && !saving && (
-            <div role="group" aria-label="Leave planning" className="flex gap-3 py-2">
-              <button type="button" onClick={() => auto(true)}>
+            <div role="group" aria-label="Leave planning" className="flex flex-wrap gap-2 py-2">
+              <button
+                type="button"
+                onClick={() => auto(true)}
+                className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas hover:opacity-90"
+              >
                 Continue in Auto
               </button>
-              <button type="button" onClick={() => cancelPlanning()}>
+              <button
+                type="button"
+                onClick={() => cancelPlanning()}
+                className="rounded-md border border-line px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-picked"
+              >
                 Cancel planning
               </button>
             </div>
