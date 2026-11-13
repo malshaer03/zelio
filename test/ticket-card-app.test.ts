@@ -61,6 +61,9 @@ let capabilities: string[] = [];
 let mergeBody: string | null = null;
 let mergeBlocked = false;
 let mergeReads = 0;
+let mergeFailing = false;
+let boardRev = 1;
+let tickListeners: Array<() => void> = [];
 let includeManager = false;
 let issueBody: string | null = null;
 let issueFiled = false;
@@ -90,9 +93,17 @@ function managerNote() {
   };
 }
 
+/** Keeps the tick listeners so a test can fire a board tick like the server would. */
 class QuietEventSource {
-  addEventListener(): void {}
+  addEventListener(type: string, listener: () => void): void {
+    if (type === "tick") tickListeners.push(listener);
+  }
   close(): void {}
+}
+
+function boardTick(): void {
+  boardRev += 1;
+  for (const listener of tickListeners) listener();
 }
 
 function json(body: unknown, headers: Record<string, string> = {}): Response {
@@ -107,11 +118,14 @@ function apiResponse(input: RequestInfo | URL, init?: RequestInit): Response {
   switch (pathname) {
     case "/api/me":
       return json({ principal: { kind: principalKind }, capabilities, build: "test" });
-    case "/api/snapshot":
-      if (new Headers(init?.headers).has("if-none-match")) {
-        return new Response(null, { status: 304, headers: { etag: '"board-1"' } });
+    case "/api/snapshot": {
+      // A board tick only changes the board when its revision moved on.
+      const etag = `"board-${boardRev}"`;
+      if (new Headers(init?.headers).get("if-none-match") === etag) {
+        return new Response(null, { status: 304, headers: { etag } });
       }
-      return json(snapshot, { etag: '"board-1"' });
+      return json(snapshot, { etag });
+    }
     case "/api/profiles":
       return json({
         profiles: [
@@ -196,6 +210,12 @@ function apiResponse(input: RequestInfo | URL, init?: RequestInit): Response {
         return json({ merged: true, mergedAt: "2026-11-10T12:00:00.000Z", headSha: "abc1234" });
       }
       mergeReads += 1;
+      if (mergeFailing) {
+        return new Response(JSON.stringify({ error: "GitHub is unreachable" }), {
+          status: 502,
+          headers: { "content-type": "application/json" },
+        });
+      }
       return json({
         ready: true,
         reason: null,
@@ -221,6 +241,9 @@ describe("ticket brief on the board route", () => {
     mergeBody = null;
     mergeBlocked = false;
     mergeReads = 0;
+    mergeFailing = false;
+    boardRev = 1;
+    tickListeners = [];
     includeManager = false;
     issueBody = null;
     issueFiled = false;
@@ -244,9 +267,14 @@ describe("ticket brief on the board route", () => {
     vi.stubGlobal("EventSource", QuietEventSource);
     vi.stubGlobal(
       "fetch",
-      vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
-        Promise.resolve(apiResponse(input, init)),
-      ),
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const response = apiResponse(input, init);
+        // A status read takes a moment, so a refresh can be observed while it is in flight.
+        if (new URL(String(input), window.location.href).pathname.endsWith("/merge")) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        return response;
+      }),
     );
     container = document.createElement("div");
     document.body.append(container);
@@ -721,6 +749,81 @@ describe("ticket brief on the board route", () => {
       { timeout: 8_000, interval: 100 },
     );
   });
+
+  it("does not flash the merge status or disable Merge when the board refreshes", async () => {
+    await openReviewMergeTicket();
+    await vi.waitFor(() => expect(mergeControlState()).toBe("Ready to merge|enabled"));
+    const readsBefore = mergeReads;
+    act(() => boardTick());
+    await vi.waitFor(() => expect(mergeReads).toBeGreaterThan(readsBefore), { interval: 1 });
+    // The refreshed status read is still in flight here; the panel must already show the old status.
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(mergeControlState()).toBe("Ready to merge|enabled");
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 150)));
+    expect(mergeControlState()).toBe("Ready to merge|enabled");
+  });
+
+  it("swaps in GitHub's changed answer on the next board refresh", async () => {
+    await openReviewMergeTicket();
+    await vi.waitFor(() => expect(mergeControlState()).toBe("Ready to merge|enabled"));
+    mergeBlocked = true;
+    act(() => boardTick());
+    await vi.waitFor(
+      () =>
+        expect(mergeControlState()).toBe("Checks (or required reviews) are not passing|enabled"),
+      { timeout: 8_000, interval: 100 },
+    );
+    mergeBlocked = false;
+    act(() => boardTick());
+    await vi.waitFor(() => expect(mergeControlState()).toBe("Ready to merge|enabled"), {
+      timeout: 8_000,
+      interval: 100,
+    });
+  });
+
+  it("keeps the last good merge status when a background refresh fails", async () => {
+    await openReviewMergeTicket();
+    await vi.waitFor(() => expect(mergeControlState()).toBe("Ready to merge|enabled"));
+    mergeFailing = true;
+    const readsBefore = mergeReads;
+    act(() => boardTick());
+    await vi.waitFor(() => expect(mergeReads).toBeGreaterThan(readsBefore), { interval: 10 });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 150)));
+    expect(mergeControlState()).toBe("Ready to merge|enabled");
+  });
+
+  it("shows the error and keeps Merge disabled when the first merge status load fails", async () => {
+    mergeFailing = true;
+    await openReviewMergeTicket();
+    await vi.waitFor(() => expect(mergeControlState()).toBe("GitHub is unreachable|disabled"));
+  });
+
+  async function openReviewMergeTicket(): Promise<void> {
+    ticket.state = "review";
+    capabilities = ["board:read", "pr:merge"];
+    await act(async () => {
+      root.render(createElement(App));
+    });
+    await vi.waitFor(() =>
+      expect(container.querySelector('[data-ticket-pr="122"]')).not.toBeNull(),
+    );
+    act(() => {
+      container
+        .querySelector('[data-ticket-pr="122"]')
+        ?.closest<HTMLElement>('[role="button"]')
+        ?.click();
+    });
+    await vi.waitFor(() => expect(document.querySelector("[data-merge-control]")).not.toBeNull());
+  }
+
+  /** The merge status text and Merge button, read together as one string. */
+  function mergeControlState(): string {
+    const label = document.querySelector('[data-merge-control] [role="status"]')?.textContent;
+    const merge = document.querySelector<HTMLButtonElement>(
+      '[data-merge-control] button[aria-label^="Merge pull request"]',
+    );
+    return `${label}|${merge?.disabled ? "disabled" : "enabled"}`;
+  }
 
   async function openManagerTicket(sessionCapabilities: string[]): Promise<void> {
     ticket.state = "review";
