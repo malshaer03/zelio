@@ -1,6 +1,7 @@
 import { PLAN_TURN_CLIENT_WAIT_MS } from "../../limits.js";
 import type { AgentProfile } from "../../run/profiles.js";
 import type { DiffFile, DiffSummary } from "../../run/diff.js";
+import type { PullRequestCheck } from "../../run/pr-checks.js";
 import type { Conversation, DraftCard, PlanAnswer, TurnStatus } from "../../orchestrator/types.js";
 import type { ActionState, AgentAction, RunStatus } from "../../run/types.js";
 import type { StageWorkflow, WorkflowRunSummary, WorkflowStage } from "../../run/workflow.js";
@@ -17,6 +18,7 @@ export type {
   BoardSettings,
   DiffFile,
   DiffSummary,
+  PullRequestCheck,
   RunStatus,
   TurnStatus,
   StageWorkflow,
@@ -1231,6 +1233,35 @@ export function createApi(token: string) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
         throw new BoardError(
           body.error ?? `could not merge pull request (${response.status})`,
+          response.status,
+        );
+      }
+    },
+
+    /** GitHub's checks on the ticket's pull request. A list that could not be read is an error. */
+    async pullRequestChecks(id: string): Promise<PullRequestCheck[]> {
+      const response = await fetch(`/api/tickets/${encodeURIComponent(id)}/checks`, { headers });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not read GitHub checks (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { checks: PullRequestCheck[] }).checks;
+    },
+
+    /** Starts one run on the ticket's branch to fix one failing check. */
+    async fixCheck(id: string, name: string): Promise<void> {
+      const response = await write(`/api/tickets/${encodeURIComponent(id)}/checks/fix`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not start the fix (${response.status})`,
           response.status,
         );
       }

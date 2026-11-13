@@ -153,6 +153,20 @@ export function App() {
         : Promise.reject(new Error("No ticket is selected")),
     [api, selectedTicketId],
   );
+  const loadSelectedChecks = useCallback(
+    () =>
+      selectedTicketId
+        ? api.pullRequestChecks(selectedTicketId)
+        : Promise.reject(new Error("No ticket is selected")),
+    [api, selectedTicketId],
+  );
+  const fixSelectedCheck = useCallback(
+    (name: string) =>
+      selectedTicketId
+        ? api.fixCheck(selectedTicketId, name)
+        : Promise.reject(new Error("No ticket is selected")),
+    [api, selectedTicketId],
+  );
   // Filing is local-only, like merge: the server repeats the capability check.
   const canCreateIssue = !remote && capabilities.includes("issue:create") && !offline;
   const createSelectedIssue = useCallback(
@@ -1161,6 +1175,8 @@ export function App() {
               onLoadMergeOptions={loadSelectedMergeOptions}
               onMerge={mergeSelectedTicket}
               mergeRefreshKey={boardTick}
+              onLoadChecks={!remote && !offline ? loadSelectedChecks : undefined}
+              onFixCheck={!remote && !offline && canWrite ? fixSelectedCheck : undefined}
               canCreateIssue={canCreateIssue}
               onCreateIssue={createSelectedIssue}
               onDelete={async () => {

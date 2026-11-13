@@ -275,7 +275,7 @@ export interface AgentRunRecord {
    * the run resolved to none, and for runs recorded before the column existed.
    */
   model: string | null;
-  job_source: "ticket" | "comment" | "conflict";
+  job_source: "ticket" | "comment" | "conflict" | "check";
   job_prompt: string | null;
   job_system_prompt: string | null;
   result_report?: RunResult | null;
@@ -769,7 +769,9 @@ function toAgentRun(row: Row): AgentRunRecord {
     harness: row.harness === null || row.harness === undefined ? null : String(row.harness),
     model: row.model === null || row.model === undefined ? null : String(row.model),
     job_source:
-      row.job_source === "comment" || row.job_source === "conflict" ? row.job_source : "ticket",
+      row.job_source === "comment" || row.job_source === "conflict" || row.job_source === "check"
+        ? row.job_source
+        : "ticket",
     job_prompt:
       row.job_prompt === null || row.job_prompt === undefined ? null : String(row.job_prompt),
     job_system_prompt:

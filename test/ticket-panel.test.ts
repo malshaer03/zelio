@@ -1,13 +1,15 @@
 // @vitest-environment happy-dom
-import { createElement } from "react";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type {
   AgentProfile,
   AgentRunRecord,
   Comment,
   DiffSummary,
+  PullRequestCheck,
   RunStatus,
   Ticket,
 } from "../src/web/lib/api.js";
@@ -561,6 +563,81 @@ describe("the reference ticket layout", () => {
     expect(html).not.toContain("System · completed");
     expect(html).toContain('aria-label="Checked"');
     expect(html).toContain('aria-label="Unchecked"');
+  });
+});
+
+describe("the checks on a Review pull request", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  async function render(props: Partial<Parameters<typeof TicketPanel>[0]>) {
+    await act(async () => {
+      root.render(
+        createElement(TicketPanel, {
+          ticket: ticket({ state: "review", pr_url: "https://github.com/example/repo/pull/42" }),
+          comments: [],
+          profiles: [],
+          onClose: () => {},
+          ...props,
+        }),
+      );
+    });
+  }
+
+  it("lists each check and offers Fix only on the failing one, then starts that fix", async () => {
+    const fixed: string[] = [];
+    await render({
+      onLoadChecks: async () =>
+        [
+          { name: "lint", state: "passing", link: null },
+          { name: "unit", state: "failing", link: "https://ci.example/unit" },
+          { name: "e2e", state: "pending", link: null },
+        ] satisfies PullRequestCheck[],
+      onFixCheck: async (name: string) => {
+        fixed.push(name);
+      },
+    });
+
+    const rows = [...container.querySelectorAll("[data-check-state]")];
+    expect(rows.map((row) => row.getAttribute("data-check-state"))).toEqual([
+      "passing",
+      "failing",
+      "pending",
+    ]);
+    expect(rows[1]?.textContent).toContain("unit");
+    const fixButtons = container.querySelectorAll("button[aria-label^='Fix ']");
+    expect(fixButtons).toHaveLength(1);
+    expect(fixButtons[0]?.getAttribute("aria-label")).toBe("Fix unit");
+
+    await act(async () => {
+      (fixButtons[0] as HTMLButtonElement).click();
+    });
+    expect(fixed).toEqual(["unit"]);
+  });
+
+  it("says so and shows no Fix button when GitHub's checks cannot be read", async () => {
+    await render({
+      onLoadChecks: async () => {
+        throw new Error("gh is not logged in");
+      },
+      onFixCheck: async () => {},
+    });
+
+    expect(container.textContent).toContain("GitHub checks could not be read");
+    expect(container.textContent).toContain("gh is not logged in");
+    expect(container.querySelectorAll("button[aria-label^='Fix ']")).toHaveLength(0);
   });
 });
 

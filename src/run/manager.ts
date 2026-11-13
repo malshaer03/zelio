@@ -146,7 +146,7 @@ export interface RunJob {
   /** The original task retained while `prompt` is a short continuation instruction. */
   originalPrompt?: string;
   /** A ticket retry rebuilds its prompt; a comment retry keeps the same ask. */
-  source?: "ticket" | "comment" | "conflict";
+  source?: "ticket" | "comment" | "conflict" | "check";
   /**
    * A run outside In Progress — a conflict resolution started from Review —
    * takes no stage workflow, because that workflow was written for the ticket's
