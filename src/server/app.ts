@@ -80,6 +80,7 @@ import {
   type RunJob,
 } from "../run/manager.js";
 import { MergeWatcher } from "../run/merge-watch.js";
+import { readPullRequestChecks, type PullRequestCheck } from "../run/pr-checks.js";
 import { normaliseRunResult } from "../run/result.js";
 import {
   mergeBlockReason,
@@ -97,6 +98,7 @@ import { consultLead, type LeadConsultant } from "../run/lead.js";
 import { consultReviewer, type ReviewConsultant } from "../run/auto-review.js";
 import type { RetroReviewer } from "../run/retro.js";
 import {
+  buildCheckFixPrompt,
   buildCommentPrompt,
   buildConflictPrompt,
   buildReviewPrompt,
@@ -3003,6 +3005,140 @@ export function createApp({
         502,
       );
     }
+  });
+
+  /**
+   * Why a ticket's recorded pull request cannot be read for checks, or null when
+   * it can. The same gate as the merge status: Review only, no run in progress,
+   * and a checkout to read from.
+   */
+  function checksRefusal(ticket: Ticket): string | null {
+    if (ticket.state !== "review") return `ticket is ${ticket.state}`;
+    if (runs.isRunning(ticket.id)) return "ticket has a run in progress";
+    if (!ticket.pr_url || !ticket.branch) return "ticket has no linked pull request and branch";
+    if (!existsSync(join(worktreePath(rootFor(ticket), ticket.id), ".git")))
+      return "ticket checkout is missing";
+    return null;
+  }
+
+  /**
+   * The checks on the ticket's pull request, once GitHub confirms it is the
+   * ticket's own branch. A checks list GitHub did not return is an error, never
+   * an empty list the panel could mistake for "nothing failed".
+   */
+  async function pullRequestChecksFor(
+    ticket: Ticket,
+  ): Promise<{ checks: PullRequestCheck[] } | { error: string; status: 409 | 502 }> {
+    const checkout = worktreePath(rootFor(ticket), ticket.id);
+    const prUrl = ticket.pr_url ?? "";
+    try {
+      const [pr, checks] = await Promise.all([
+        readPullRequestSnapshot(checkout, prUrl, ghCommand),
+        readPullRequestChecks(checkout, prUrl, ghCommand),
+      ]);
+      if (pr.headRefName !== ticket.branch) {
+        return { error: "linked pull request does not match the ticket branch", status: 409 };
+      }
+      if (!checks) return { error: "could not read GitHub checks", status: 502 };
+      return { checks };
+    } catch (cause) {
+      return {
+        error: cause instanceof Error ? cause.message : "could not read pull request status",
+        status: 502,
+      };
+    }
+  }
+
+  app.get("/api/tickets/:id/checks", async (c) => {
+    if (c.get("principal").kind !== "local") {
+      return c.json({ error: "checks are available from the local board only" }, 403);
+    }
+    const ticket = db.getTicket(c.req.param("id"));
+    if (!ticket) return c.json({ error: "no such ticket" }, 404);
+    const refusal = checksRefusal(ticket);
+    if (refusal) return c.json({ error: refusal }, 409);
+    const result = await pullRequestChecksFor(ticket);
+    if ("error" in result) return c.json({ error: result.error }, result.status);
+    return c.json({ checks: result.checks });
+  });
+
+  /**
+   * Starts one developer run on the ticket's own branch for one failing check.
+   * It is the same start the card's comments use: the run exists first, and only
+   * then does the card move to In Progress.
+   */
+  app.post("/api/tickets/:id/checks/fix", async (c) => {
+    if (c.get("principal").kind !== "local") {
+      return c.json({ error: "fixing checks is available from the local board only" }, 403);
+    }
+    const ticket = db.getTicket(c.req.param("id"));
+    if (!ticket) return c.json({ error: "no such ticket" }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as { name?: unknown };
+    const name = typeof body.name === "string" ? body.name : "";
+    if (!name) return c.json({ error: "name the check to fix" }, 400);
+    const refusal = checksRefusal(ticket);
+    if (refusal) return c.json({ error: refusal }, 409);
+    if (runs.runningCount() >= maxConcurrentRuns()) {
+      return c.json({ error: "all agent slots are busy" }, 409);
+    }
+
+    const result = await pullRequestChecksFor(ticket);
+    if ("error" in result) return c.json({ error: result.error }, result.status);
+    const check = result.checks.find((item) => item.name === name);
+    if (!check) return c.json({ error: `no check named ${name} on this pull request` }, 409);
+    if (check.state !== "failing") {
+      return c.json({ error: `check ${name} is ${check.state}, not failing` }, 409);
+    }
+
+    // The reads took a moment; the person may have moved the card since.
+    const current = db.getTicket(ticket.id);
+    if (
+      !current ||
+      checksRefusal(current) ||
+      current.branch !== ticket.branch ||
+      current.pr_url !== ticket.pr_url
+    ) {
+      return c.json({ error: "ticket changed while checks were loading" }, 409);
+    }
+
+    let worktree: Worktree;
+    try {
+      worktree = await checkoutFor(current);
+    } catch {
+      return c.json({ error: "the ticket checkout could not be prepared" }, 409);
+    }
+
+    let status: RunStatus;
+    try {
+      status = runs.start(current, worktree, 1, {
+        prompt: buildCheckFixPrompt(current, {
+          name: check.name,
+          link: check.link,
+          branch: worktree.branch,
+        }),
+        profile: "developer",
+        label: `Fixing check ${check.name}`,
+        // A fix is one attempt; a retry would rebuild the ticket's original brief.
+        retry: false,
+        source: "check",
+      });
+    } catch (cause) {
+      return c.json({ error: cause instanceof Error ? cause.message : "the run was refused" }, 409);
+    }
+    if (status.phase !== "running") return c.json({ error: status.error ?? "the run failed" }, 409);
+
+    if (current.state !== "in_progress") {
+      try {
+        db.transition(current.id, "in_progress");
+      } catch (cause) {
+        runs.cancel(current.id);
+        return c.json(
+          { error: cause instanceof Error ? cause.message : "the ticket could not move" },
+          409,
+        );
+      }
+    }
+    return c.json({ started: check.name, run: status }, 202);
   });
 
   app.post("/api/tickets/:id/merge", async (c) => {

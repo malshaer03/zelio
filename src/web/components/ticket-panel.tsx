@@ -34,6 +34,7 @@ import type {
   DiffSummary,
   MergeOptions,
   MergeMethod,
+  PullRequestCheck,
   RunStatus,
   Ticket,
 } from "../lib/api";
@@ -329,6 +330,10 @@ export interface TicketPanelProps {
   canMerge?: boolean;
   onLoadMergeOptions?: () => Promise<MergeOptions>;
   onMerge?: (method: MergeMethod, headSha: string) => Promise<void>;
+  /** Reads GitHub's checks on the recorded pull request; absent where the board cannot read them. */
+  onLoadChecks?: () => Promise<PullRequestCheck[]>;
+  /** Starts one run that fixes one failing check; absent where the board cannot start runs. */
+  onFixCheck?: (name: string) => Promise<void>;
   mergeRefreshKey?: number;
   /** Tests can open the actions popover initially. */
   initialActionsOpen?: boolean;
@@ -393,6 +398,8 @@ export function TicketPanel({
   onLoadMergeOptions,
   onMerge,
   mergeRefreshKey,
+  onLoadChecks,
+  onFixCheck,
   onClose,
   initialActionsOpen = false,
   onOpenWorkflows,
@@ -496,6 +503,9 @@ export function TicketPanel({
             profiles={profiles}
             onComment={onComment}
             onOpenDiff={() => setDiffOpen(true)}
+            onLoadChecks={onLoadChecks}
+            onFixCheck={onFixCheck}
+            refreshKey={mergeRefreshKey}
             onOpenWorkflows={onOpenWorkflows}
             canCreateIssue={canCreateIssue}
             onCreateIssue={onCreateIssue}
@@ -518,6 +528,9 @@ function Overview({
   onOpenWorkflows,
   canCreateIssue,
   onCreateIssue,
+  onLoadChecks,
+  onFixCheck,
+  refreshKey,
 }: {
   ticket: Ticket;
   comments: Comment[];
@@ -530,6 +543,9 @@ function Overview({
   onOpenWorkflows?: () => void;
   canCreateIssue?: boolean;
   onCreateIssue?: (commentId: string, issue: IssueDraft) => Promise<unknown>;
+  onLoadChecks?: () => Promise<PullRequestCheck[]>;
+  onFixCheck?: (name: string) => Promise<void>;
+  refreshKey?: number;
 }) {
   const prUrl = pullRequestUrl(ticket, comments);
   const prNumber = prUrl?.match(/\/pull\/(\d+)/)?.[1];
@@ -718,6 +734,9 @@ function Overview({
             </Fact>
           </dl>
         </section>
+        {ticket.state === "review" && ticket.pr_url && onLoadChecks && (
+          <ChecksSection loadChecks={onLoadChecks} fixCheck={onFixCheck} refreshKey={refreshKey} />
+        )}
         <section aria-label="Related" className="border-t border-line pt-5">
           <h2 className="mb-3 text-[14px] font-semibold text-ink">Related</h2>
           <dl>
@@ -738,6 +757,126 @@ function Overview({
         />
       </aside>
     </div>
+  );
+}
+
+type ChecksReading =
+  | { status: "loading" }
+  | { status: "ready"; checks: PullRequestCheck[] }
+  | { status: "error"; message: string };
+
+const CHECK_STATE: Record<
+  PullRequestCheck["state"],
+  { label: string; icon: typeof CheckCircle2; className: string }
+> = {
+  passing: { label: "Passing", icon: CheckCircle2, className: "text-success-ink" },
+  failing: { label: "Failing", icon: AlertTriangle, className: "text-danger-ink" },
+  pending: { label: "Pending", icon: Clock, className: "text-warning-ink" },
+};
+
+/**
+ * The checks GitHub reports on the ticket's pull request, read when the panel
+ * opens and again on each merge refresh. Only a failing check can be fixed, and
+ * only on a click: the board never starts a fix by itself.
+ */
+function ChecksSection({
+  loadChecks,
+  fixCheck,
+  refreshKey,
+}: {
+  loadChecks: () => Promise<PullRequestCheck[]>;
+  fixCheck?: (name: string) => Promise<void>;
+  refreshKey?: number;
+}) {
+  const [reading, setReading] = useState<ChecksReading>({ status: "loading" });
+  const [fixing, setFixing] = useState<string | null>(null);
+  const [fixError, setFixError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    loadChecks().then(
+      (checks) => {
+        if (live) setReading({ status: "ready", checks });
+      },
+      (cause: unknown) => {
+        if (live) {
+          setReading({
+            status: "error",
+            message: cause instanceof Error ? cause.message : "Unknown error.",
+          });
+        }
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [loadChecks, refreshKey]);
+
+  const fix = async (name: string) => {
+    if (!fixCheck) return;
+    setFixing(name);
+    setFixError(null);
+    try {
+      await fixCheck(name);
+    } catch (cause) {
+      setFixError(cause instanceof Error ? cause.message : "The fix could not be started.");
+    } finally {
+      setFixing(null);
+    }
+  };
+
+  return (
+    <section aria-label="Checks" data-ticket-checks="" className="border-t border-line pt-5">
+      <h2 className="mb-3 text-[14px] font-semibold text-ink">Checks</h2>
+      {reading.status === "loading" && (
+        <p className="text-[13px] text-ink-faint">Reading checks…</p>
+      )}
+      {reading.status === "error" && (
+        <p role="alert" className="text-[13px] text-danger-ink">
+          GitHub checks could not be read. {reading.message}
+        </p>
+      )}
+      {reading.status === "ready" && reading.checks.length === 0 && (
+        <p className="text-[13px] text-ink-faint">No checks are reported on this pull request.</p>
+      )}
+      {reading.status === "ready" && reading.checks.length > 0 && (
+        <ul className="space-y-2">
+          {reading.checks.map((check) => {
+            const shown = CHECK_STATE[check.state];
+            const Icon = shown.icon;
+            return (
+              <li
+                key={check.name}
+                data-check-state={check.state}
+                className="flex items-center gap-2 text-[13px]"
+              >
+                <Icon className={cn("size-4 shrink-0", shown.className)} aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate text-ink" title={check.name}>
+                  {check.name}
+                </span>
+                <span className={cn("shrink-0", shown.className)}>{shown.label}</span>
+                {check.state === "failing" && fixCheck && (
+                  <button
+                    type="button"
+                    aria-label={`Fix ${check.name}`}
+                    disabled={fixing !== null}
+                    onClick={() => void fix(check.name)}
+                    className="shrink-0 rounded-md bg-brand-soft px-2 py-1 text-[12px] font-semibold text-brand-soft-ink hover:underline disabled:opacity-50"
+                  >
+                    {fixing === check.name ? "Starting…" : "Fix"}
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {fixError && (
+        <p role="alert" className="mt-2 text-[13px] text-danger-ink">
+          {fixError}
+        </p>
+      )}
+    </section>
   );
 }
 

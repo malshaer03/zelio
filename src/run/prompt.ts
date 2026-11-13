@@ -306,6 +306,27 @@ export function buildConflictPrompt(
 }
 
 /**
+ * One failing check on a Review ticket's pull request, handed to the developer
+ * by the board's Fix button. The check is named so the run reads that one
+ * failure, and the agent decides whether it is flaky only after rerunning it.
+ */
+export function buildCheckFixPrompt(
+  ticket: Ticket,
+  check: { name: string; link: string | null; branch: string },
+): string {
+  return [
+    `Ticket ${ticket.id}: ${ticket.title}`,
+    `Goal: ${ticket.goal}`,
+    `Out of scope: ${ticket.out_of_scope}`,
+    `The ticket's pull request on branch ${check.branch} has a failing check named "${check.name}"` +
+      (check.link ? ` (${check.link})` : "") +
+      ".",
+    `Read the failure first: find the step that failed in that check's log. Then rerun that check: run its command locally, or use \`gh run rerun\` when it is a GitHub Actions run. If it passes on the rerun and the code did not change, the check is flaky: say so and leave the code alone. If it fails again, fix the cause the failure names and change nothing the failure does not require.`,
+    "Stay on the ticket's existing branch. Do not open a second pull request and do not merge the pull request.",
+  ].join("\n\n");
+}
+
+/**
  * The reviewer is a read-only second pair of eyes. It runs in the ticket's
  * worktree but never changes it: its output is a comment, not a commit. It may
  * comment on the pull request, because that is where the developer reads it.

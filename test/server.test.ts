@@ -263,6 +263,113 @@ describe("local server guard", () => {
   });
 });
 
+describe("pull request checks", () => {
+  it("lists the checks in Review and starts one fix run per failing check, refusing the rest", async () => {
+    const root = gitRepo();
+    const db = new ZelioDb(":memory:");
+    const created = queued(db);
+    const worktree = await ensureWorktree(root, created.id, created.title);
+    db.setBranch(created.id, worktree.branch);
+    db.transition(created.id, "in_progress");
+    db.transition(created.id, "review");
+    const prUrl = "https://github.com/example/repo/pull/42";
+    db.setPullRequest(created.id, prUrl);
+    const unreadableFlag = join(worktree.path, ".fake-checks-unreadable");
+    const ghCommand = join(root, "fake-gh");
+    writeFileSync(
+      ghCommand,
+      `#!/bin/sh
+if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+  printf '%s\\n' '{"state":"OPEN","mergedAt":"","url":"${prUrl}","headRefOid":"abc1234","headRefName":"${worktree.branch}","baseRefName":"main","mergeable":"MERGEABLE","mergeStateStatus":"UNSTABLE"}'
+elif [ "$1" = "pr" ] && [ "$2" = "checks" ]; then
+  if [ -f ${JSON.stringify(unreadableFlag)} ]; then echo 'no network' >&2; exit 1; fi
+  printf '%s\\n' '[{"name":"lint","state":"SUCCESS","bucket":"pass","link":""},{"name":"unit","state":"FAILURE","bucket":"fail","link":"https://ci.example/unit"},{"name":"e2e","state":"IN_PROGRESS","bucket":"pending","link":""}]'
+  exit 1
+else
+  exit 4
+fi
+`,
+    );
+    chmodSync(ghCommand, 0o755);
+    const prompts: string[] = [];
+    const base = idleRuntime();
+    const runtime: AgentRuntime = {
+      ...base,
+      spawn(cwd: string, prompt: string, options?: AgentSpawnOptions) {
+        prompts.push(prompt);
+        return base.spawn(cwd, prompt, options);
+      },
+    };
+    const token = generateToken();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot: root,
+      ghCommand,
+      mergePollMs: 0,
+      runtime,
+    });
+
+    const listed = await call(app, `/api/tickets/${created.id}/checks`, token);
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toEqual({
+      checks: [
+        { name: "lint", state: "passing", link: null },
+        { name: "unit", state: "failing", link: "https://ci.example/unit" },
+        { name: "e2e", state: "pending", link: null },
+      ],
+    });
+
+    const passing = await post(app, `/api/tickets/${created.id}/checks/fix`, token, {
+      name: "lint",
+    });
+    expect(passing.status).toBe(409);
+    expect((await passing.json()).error).toBe("check lint is passing, not failing");
+    const missing = await post(app, `/api/tickets/${created.id}/checks/fix`, token, {
+      name: "nope",
+    });
+    expect(missing.status).toBe(409);
+    expect(prompts).toHaveLength(0);
+
+    writeFileSync(unreadableFlag, "unreadable");
+    const unreadable = await call(app, `/api/tickets/${created.id}/checks`, token);
+    expect(unreadable.status).toBe(502);
+    expect(await unreadable.json()).toMatchObject({ error: "could not read GitHub checks" });
+    const unreadableFix = await post(app, `/api/tickets/${created.id}/checks/fix`, token, {
+      name: "unit",
+    });
+    expect(unreadableFix.status).toBe(502);
+    rmSync(unreadableFlag);
+    expect(prompts).toHaveLength(0);
+
+    const fix = await post(app, `/api/tickets/${created.id}/checks/fix`, token, { name: "unit" });
+    expect(fix.status).toBe(202);
+    expect(db.getTicket(created.id)?.state).toBe("in_progress");
+    await vi.waitFor(() => expect(prompts).toHaveLength(1));
+    expect(prompts[0]).toContain('"unit"');
+    expect(prompts[0]).toContain("flaky");
+
+    // The card is In Progress now, so a second fix is refused and starts nothing.
+    const again = await post(app, `/api/tickets/${created.id}/checks/fix`, token, { name: "unit" });
+    expect(again.status).toBe(409);
+    expect(prompts).toHaveLength(1);
+
+    // A ticket that is not in Review never reads or fixes checks.
+    const notReview = queued(db);
+    db.setPullRequest(notReview.id, prUrl);
+    const refused = await post(app, `/api/tickets/${notReview.id}/checks/fix`, token, {
+      name: "unit",
+    });
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error).toBe("ticket is queued");
+    expect(prompts).toHaveLength(1);
+
+    // Let the fix run finish its own work before afterEach removes the repository.
+    await waitForRun(db, created.id);
+  });
+});
+
 describe("pull request merging", () => {
   it("offers allowed methods, rejects a stale head, and completes only after GitHub confirms merge", async () => {
     const root = gitRepo();
