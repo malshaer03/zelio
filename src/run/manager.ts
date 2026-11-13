@@ -60,6 +60,7 @@ import type { Worktree } from "./worktree.js";
 import { evidenceRevision } from "./evidence.js";
 import { resultComment, type RunResult, type CommandEvidence } from "./result.js";
 import { stripWorktreeCd } from "./actions.js";
+import { pipedEvidence, unpipedCommand } from "./piped-check.js";
 import {
   commitTicketWork,
   failureReport,
@@ -1112,7 +1113,10 @@ export class RunManager {
     if (!this.isLive(ticketId, active)) return { kind: "skip" };
     const inFlightCommands = [...active.toolCalls.values()]
       .filter((call) => call.tool === "bash" && call.command)
-      .map((call) => call.command!);
+      .flatMap((call) => {
+        const base = unpipedCommand(call.command!);
+        return base ? [call.command!, base] : [call.command!];
+      });
     const missingDeveloperChecks = ticket.verify.filter(
       (check) =>
         !developerCheckPassed(
@@ -1126,7 +1130,7 @@ export class RunManager {
       const commands = missingDeveloperChecks.map((check) => `\`${check.command}\``).join(", ");
       return this.failRound(ticketId, runId, active, final, {
         handoffOnly: true,
-        prompt: `Before handing this ticket to the board, run and finish these Verify commands yourself, each in its own shell call: ${commands}. The board will wait for your checks before its next verification. A command that is still running, failed, or passed before your latest edits does not count. If the shell returns a session id, keep reading that same session until it exits, then fix any failure and run the command again.`,
+        prompt: `Before handing this ticket to the board, run and finish these Verify commands yourself, each in its own shell call and exactly as written, without piping the output through tail, head or grep: ${commands}. The board will wait for your checks before its next verification. A command that is still running, failed, or passed before your latest edits does not count. If the shell returns a session id, keep reading that same session until it exits, then fix any failure and run the command again.`,
         summary: `the developer did not finish Verify: ${missingDeveloperChecks.map((check) => check.label).join(", ")}`,
         blocked: {
           summary: `The developer did not finish the ticket's Verify command after ${MAX_VERIFY_ROUNDS} handoff attempts.`,
@@ -2199,8 +2203,14 @@ export class RunManager {
               (action) => action.state === "running" && action.tool === event.tool,
             )?.id;
           const call = id ? active.toolCalls.get(id) : undefined;
+          // A test run piped through tail exits 0 whatever the tests did; its
+          // own summary is the outcome, so a failing piped run is a failed row.
+          const piped = call?.command
+            ? pipedEvidence(call.command, call.output, event.isError)
+            : null;
+          const callFailed = event.isError || piped?.outcome === "failed";
           active.actions = finishAction(active.actions, {
-            isError: event.isError,
+            isError: callFailed,
             output: call?.output,
             callId: id,
           });
@@ -2212,7 +2222,7 @@ export class RunManager {
             tool: call?.tool ?? event.tool,
             detail: call?.detail ?? "",
             path: call?.path ?? null,
-            state: event.isError ? "failed" : "done",
+            state: callFailed ? "failed" : "done",
             blocked: event.isError && bashGuardBlockedReader(call?.output) !== null,
             startedAt: call?.startedAt ?? endedAt,
             endedAt,
@@ -2230,10 +2240,10 @@ export class RunManager {
             const evidence: CommandEvidence = {
               id,
               command: call.command,
-              outcome: event.isError ? "failed" : "passed",
+              outcome: callFailed ? "failed" : "passed",
               revision: null,
             };
-            if (!event.isError && canUseAgentEvidence) {
+            if (!callFailed && canUseAgentEvidence) {
               const pending = evidenceRevision(worktree.path);
               active.evidencePending = pending;
               try {
@@ -2242,9 +2252,23 @@ export class RunManager {
                 if (active.evidencePending === pending) active.evidencePending = undefined;
               }
             }
-            active.commandEvidence.push(evidence);
+            // The filtered run also stands for the command under the filter, so
+            // `pnpm test x | tail -15` that the summary shows passing satisfies
+            // the Verify command `pnpm test x`.
+            const recorded: CommandEvidence[] = piped
+              ? [
+                  evidence,
+                  {
+                    id: `${id}:unpiped`,
+                    command: piped.command,
+                    outcome: piped.outcome,
+                    revision: evidence.revision,
+                  },
+                ]
+              : [evidence];
+            active.commandEvidence.push(...recorded);
             if (canUseAgentEvidence && currentTicket?.verify.length) {
-              active.developerCommandEvidence.push(evidence);
+              active.developerCommandEvidence.push(...recorded);
               active.developerCommandEvidence = active.developerCommandEvidence.slice(-64);
             }
             active.commandEvidence = active.commandEvidence.slice(-64);

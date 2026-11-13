@@ -68,9 +68,36 @@ lines.on("line", (line) => {
 
   const command = process.env.PI_GATE_VERIFY_COMMAND ?? "pnpm check";
   // PI_GATE_SELF_VERIFY: "pass" (default) and "fail" run the checks on every
-  // prompt, "first" only on the first prompt, "none" never.
+  // prompt, "first" only on the first prompt, "none" never. "piped-pass" and
+  // "piped-fail" run the Verify command through `| tail`, which always exits 0,
+  // and print a vitest summary that says how the tests really went.
   const selfVerify = process.env.PI_GATE_SELF_VERIFY ?? "pass";
-  if (selfVerify !== "none" && (selfVerify !== "first" || prompts === 1)) {
+  if (selfVerify === "piped-pass" || selfVerify === "piped-fail") {
+    const summary =
+      selfVerify === "piped-pass"
+        ? " Test Files  1 passed (1)\n      Tests  4 passed (4)\n"
+        : " Test Files  1 failed (1)\n      Tests  1 failed | 3 passed (4)\n";
+    for (const verificationCommand of [`${command} 2>&1 | tail -15`, "pnpm check"]) {
+      emit({
+        type: "tool_execution_start",
+        toolName: "bash",
+        args: { command: verificationCommand },
+      });
+      emit({
+        type: "tool_execution_end",
+        toolName: "bash",
+        isError: false,
+        ...(verificationCommand === "pnpm check"
+          ? {}
+          : { result: { content: [{ type: "text", text: summary }] } }),
+      });
+    }
+  }
+  if (
+    selfVerify !== "none" &&
+    !selfVerify.startsWith("piped-") &&
+    (selfVerify !== "first" || prompts === 1)
+  ) {
     const commands = [...new Set([command, "pnpm check"])];
     for (const verificationCommand of commands) {
       emit({

@@ -42,7 +42,7 @@ function setup(
     mode?: string;
     writes?: Write[];
     verify?: { label: string; command: string }[];
-    selfVerification?: "pass" | "fail" | "none";
+    selfVerification?: "pass" | "fail" | "none" | "piped-pass" | "piped-fail";
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "zelio-run-gate-"));
@@ -268,6 +268,45 @@ describe("the board's completion gate", () => {
     );
     expect(db.getTicket(ticket.id)?.state).toBe("in_progress");
     expect(db.getTicket(ticket.id)?.pr_url).toBeFalsy();
+  }, 30_000);
+
+  it("counts a piped Verify run whose test summary passed", async () => {
+    const { db, ticket, post, prompts } = setup({
+      writes: [{ prompt: 1, path: "state.txt", content: "ready\n" }],
+      verify: [stateCheck],
+      selfVerification: "piped-pass",
+    });
+    expect((await post(`/api/tickets/${ticket.id}/transition`, { to: "in_progress" })).status).toBe(
+      200,
+    );
+    await waitFor(() => db.getTicket(ticket.id)?.state === "review");
+
+    expect(prompts()).toHaveLength(1);
+  }, 30_000);
+
+  it("treats a piped Verify run whose summary failed as failed, not done", async () => {
+    const { db, ticket, post, prompts } = setup({
+      writes: [{ prompt: 1, path: "state.txt", content: "ready\n" }],
+      verify: [stateCheck],
+      selfVerification: "piped-fail",
+    });
+    expect((await post(`/api/tickets/${ticket.id}/transition`, { to: "in_progress" })).status).toBe(
+      200,
+    );
+    await waitFor(() => prompts().length >= 2);
+
+    expect(prompts()[1]?.message).toContain("Before handing this ticket to the board");
+    expect(prompts()[1]?.message).toContain("without piping the output through tail");
+    const evidence = db.latestAgentRun(ticket.id)?.command_evidence ?? [];
+    expect(evidence).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ command: stateCheck.command, outcome: "failed" }),
+        expect.objectContaining({
+          command: `${stateCheck.command} 2>&1 | tail -15`,
+          outcome: "failed",
+        }),
+      ]),
+    );
   }, 30_000);
 
   it("sends a failed developer check back without treating it as a board check result", async () => {
