@@ -100,6 +100,9 @@ const wizard = (over: Partial<Parameters<typeof NewTaskDialog>[0]> = {}) =>
   );
 
 describe("the new-task wizard", () => {
+  it("hides dictation on mobile while retaining it on desktop", () => {
+    expect(wizard()).toMatch(/class="hidden md:inline-flex"[^>]*>\s*<button/);
+  });
   it("opens on a description, not a title", () => {
     const html = wizard();
 
@@ -113,6 +116,9 @@ describe("the new-task wizard", () => {
       true,
     );
     expect(html).toContain('aria-label="Describe the task"');
+    expect(html).toContain('rows="6"');
+    expect(html).not.toContain("Shift+Enter for a new line");
+    expect(html).not.toContain(">Dictate</span>");
     expect(html).toContain("New task");
   });
 
@@ -131,7 +137,8 @@ describe("the new-task wizard", () => {
     expect(html).not.toContain(">Quick</button>");
     expect(html).toContain('aria-label="Attach a screenshot"');
     expect(html).toContain('aria-label="Dictate the description"');
-    expect(html).toContain('aria-label="Planner effort: High"');
+    expect(html).toContain('aria-label="Planner model: default"');
+    expect(html).toContain("· high");
   });
 
   it("knows when a keystroke belongs to something else", () => {

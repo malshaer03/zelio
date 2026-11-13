@@ -419,7 +419,7 @@ export function TicketPanel({
       aria-labelledby="ticket-panel-title"
       className="flex min-h-0 flex-1 flex-col bg-surface"
     >
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line/60 px-4 sm:px-6">
+      <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-3 border-b border-line/60 px-4 py-2 sm:h-14 sm:flex-nowrap sm:px-6 sm:py-0">
         <button
           type="button"
           onClick={diffOpen ? () => setDiffOpen(false) : onClose}
@@ -442,7 +442,7 @@ export function TicketPanel({
             onMerge={onMerge}
           />
         )}
-        <div className={cn("relative", !canShowMerge && "ml-auto")}>
+        <div className={cn("relative ml-auto", canShowMerge && "sm:ml-0")}>
           <button
             type="button"
             aria-label="Ticket actions"
@@ -1000,15 +1000,15 @@ function MergeControl({
   return (
     <div
       ref={menuRef}
-      className="relative ml-auto flex shrink-0 items-center gap-2"
+      className="relative order-last flex w-full items-center gap-2 sm:order-none sm:ml-auto sm:w-auto sm:shrink-0"
       data-merge-control=""
     >
       <span
         role="status"
         aria-live="polite"
         className={cn(
-          "hidden max-w-52 truncate text-[11px] sm:inline",
-          options?.ready && !busy ? "text-success-ink" : "text-ink-faint",
+          "min-w-0 flex-1 text-[11px] sm:max-w-52 sm:truncate",
+          options?.ready && !busy && !error ? "text-success-ink" : "text-ink-faint",
         )}
         title={error ?? status ?? "Ready to merge"}
       >

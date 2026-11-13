@@ -5,6 +5,7 @@ import { assignIds, buildPrompt, validatePlan } from "../src/orchestrator/runtim
 import type { DraftCard, Plan } from "../src/orchestrator/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
+import { reworkMessage } from "../src/web/components/new-task.js";
 
 const PORT = 7410;
 const HOST = `127.0.0.1:${PORT}`;
@@ -118,6 +119,21 @@ describe("the draft on the table", () => {
     );
 
     expect(prompt).toContain("decided: goal: person chose reuse the existing digests table");
+  });
+});
+
+describe("a comment on the draft", () => {
+  it("reaches the prompt with the saved edit, the comment, and the rule to change only that", () => {
+    const prompt = buildPrompt(
+      [{ role: "user", content: reworkMessage("split the UI from the API") }],
+      "",
+      plan([card({ id: "c1", acceptance: "300px wide, checked in DevTools." })]),
+    );
+
+    expect(prompt).toContain("<draft-plan>");
+    expect(prompt).toContain("300px wide, checked in DevTools.");
+    expect(prompt).toContain("Comment: split the UI from the API");
+    expect(prompt).toContain("change only what the last message asks for");
   });
 });
 

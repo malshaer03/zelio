@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   ArrowRight,
-  CornerDownLeft,
   ImagePlus,
+  MessageSquare,
   NotebookPen,
   Plus,
   Sparkles,
@@ -85,6 +85,46 @@ export function nextStage(plan: Plan | null, answered: number): WizardStage {
 const message = (cause: unknown, fallback: string): string =>
   cause instanceof Error ? cause.message : fallback;
 
+/**
+ * A comment on the whole draft, framed as the request it is. The planner only
+ * writes cards on a turn that asks for a draft, so the words say so; the rule
+ * that the planner changes only what the last message asks for does the rest.
+ */
+export function reworkMessage(comment: string): string {
+  return `Revise the draft in <draft-plan> with this comment on the whole draft. Change only what the comment asks for, and keep every other card and field as it is. Return the full draft, with any new questions.\n\nComment: ${comment}`;
+}
+
+/** The longest comment that still fits in one message once the request is around it. */
+export const COMMENT_CHARS = MAX_MESSAGE_CHARS - reworkMessage("").length;
+
+/**
+ * A field the person typed by hand survives a rework the planner did not move.
+ * If the revision still holds the value the planner wrote before the edit, the
+ * edit is what the person last wrote, so it goes back. A field the planner
+ * changed is the planner's answer to the comment, and it stays.
+ */
+const same = (left: unknown, right: unknown): boolean =>
+  JSON.stringify(left) === JSON.stringify(right);
+
+export function keepEdits(
+  before: DraftCard[],
+  edited: DraftCard[],
+  revised: DraftCard[],
+): DraftCard[] {
+  return revised.map((card) => {
+    const planned = before.find((item) => item.id === card.id);
+    const typed = edited.find((item) => item.id === card.id);
+    if (!planned || !typed) return card;
+    const kept: DraftCard = { ...card };
+    for (const key of Object.keys(typed) as (keyof DraftCard)[]) {
+      if (same(card[key], planned[key]) && !same(typed[key], planned[key])) {
+        Object.assign(kept, { [key]: typed[key] });
+      }
+    }
+    return kept;
+  });
+}
+
 export function NewTaskDialog({
   busy,
   status,
@@ -97,9 +137,10 @@ export function NewTaskDialog({
   run,
   onStart,
   onAnswer,
+  onSavePlan,
+  onQuestion,
   onConfirm,
   onQuick,
-  onQuestion,
   onDiscard,
   onUpload,
   onForget,
@@ -142,6 +183,11 @@ export function NewTaskDialog({
     thinking: ThinkingLevel,
     model: string,
   ) => Promise<TaskTurn>;
+  /**
+   * Saves the person's edits to the stored draft. A comment turn runs after it,
+   * because the planner reads the stored draft, not what is on the screen.
+   */
+  onSavePlan?: (session: string, cards: DraftCard[]) => Promise<void>;
   onConfirm: (
     session: string,
     cards: DraftCard[],
@@ -192,9 +238,15 @@ export function NewTaskDialog({
       exited.current = true;
     };
   }, []);
+  // The comment box on the whole draft, and what is typed in it so far.
+  const [commenting, setCommenting] = useState(false);
+  const [comment, setComment] = useState("");
+  const commentField = useRef<HTMLTextAreaElement>(null);
   const [local, setLocal] = useState<string | null>(null);
   /**
-   * Exit choices for someone leaving while a planner turn is in flight.
+   * The answer to someone who tried to leave while a turn was in flight. It is
+   * not an error: the dialog is doing exactly what they asked for and telling
+   * them why it cannot stop yet.
    */
   const [refusal, setRefusal] = useState<string | null>(null);
   /**
@@ -214,13 +266,17 @@ export function NewTaskDialog({
   const question: PlanningQuestion | undefined = questions[at];
   const last = at >= questions.length - 1;
   const pick = question ? picks[question.id] : undefined;
+  // A draft is what the planner has written or asked: cards, or questions about them.
+  const drafted = plan !== null && (cards.length > 0 || plan.questions.length > 0);
   const { canWrite } = useBoardMode();
   // Offline is treated like a busy planner: the draft stays, the writes do not
   // start. Nothing is queued for later.
   const stuck = working || saving || busy || !canWrite;
   /**
-   * A turn in flight needs an explicit exit choice. The server may finish,
-   * but the exit guard drops its result. Offline alone does not need a choice.
+   * A turn in flight owns the dialog. There is no abort on the server, so
+   * closing here would drop a draft the person is waiting for; the lock lifts
+   * on its own when the turn lands or fails. Offline is not a turn: nothing is
+   * running, so Escape still closes.
    */
   const locked = working || saving || busy;
   // The refusal belongs to the lock: once the turn lands the slot goes back to
@@ -351,6 +407,43 @@ export function NewTaskDialog({
     }
   };
 
+  /**
+   * A comment on the whole draft is one planner turn in the dialog's own session.
+   * The edits are saved first, so the turn reads what the person sees. If either
+   * step fails the draft stays as it was and the comment stays in the box.
+   */
+  const rework = async () => {
+    const said = comment.trim();
+    if (!said || stuck || !session) return;
+    setWorking(true);
+    setLocal(null);
+    try {
+      if (onSavePlan) await onSavePlan(session, cards);
+      if (exited.current) return;
+      const before = plan?.cards ?? [];
+      const turn = await onAnswer(
+        session,
+        reworkMessage(said),
+        [],
+        uploaded.current,
+        thinking,
+        model,
+      );
+      advance(
+        turn.plan
+          ? { ...turn, plan: { ...turn.plan, cards: keepEdits(before, cards, turn.plan.cards) } }
+          : turn,
+        0,
+      );
+      setComment("");
+      setCommenting(false);
+    } catch (cause) {
+      if (!exited.current) setLocal(message(cause, "the planner could not rework the draft"));
+    } finally {
+      setWorking(false);
+    }
+  };
+
   const auto = (leaving = false) => {
     const said = text.trim();
     if (!said || (!leaving && stuck) || exited.current) return;
@@ -420,6 +513,10 @@ export function NewTaskDialog({
   useEffect(() => {
     if (stage === "describe" && !isCoarsePointer()) field.current?.focus();
   }, [stage]);
+
+  useEffect(() => {
+    if (commenting && !isCoarsePointer()) commentField.current?.focus();
+  }, [commenting]);
 
   /**
    * The keyboard is the same three things the footer offers, and nothing else:
@@ -508,14 +605,32 @@ export function NewTaskDialog({
               question {at + 1} of {questions.length}
             </span>
           )}
-          <button
-            type="button"
-            onClick={attemptClose}
-            className="ml-auto grid size-7 place-items-center rounded-md text-ink-faint hover:bg-picked hover:text-ink"
-            aria-label="Close new task"
-          >
-            <X className="size-4" />
-          </button>
+          <div className="ml-auto flex items-center gap-1">
+            {drafted && (
+              <button
+                type="button"
+                onClick={() => setCommenting((open) => !open)}
+                disabled={stuck}
+                aria-label="Add a comment to the draft"
+                aria-expanded={commenting}
+                title="Comment on the whole draft — the planner reworks it"
+                className={cn(
+                  "grid size-7 place-items-center rounded-md hover:bg-picked hover:text-ink disabled:opacity-30",
+                  commenting ? "bg-picked text-ink" : "text-ink-faint",
+                )}
+              >
+                <MessageSquare className="size-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={attemptClose}
+              className="grid size-7 place-items-center rounded-md text-ink-faint hover:bg-picked hover:text-ink"
+              aria-label="Close new task"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
         </header>
 
         <div
@@ -527,6 +642,55 @@ export function NewTaskDialog({
             stage === "describe" && "min-h-[200px]",
           )}
         >
+          {commenting && drafted && (
+            <form
+              aria-label="Comment on the draft"
+              className="mb-3 space-y-2 rounded-lg border border-line bg-canvas px-3 py-2.5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void rework();
+              }}
+            >
+              <textarea
+                ref={commentField}
+                rows={3}
+                value={comment}
+                maxLength={COMMENT_CHARS}
+                disabled={stuck}
+                aria-label="Comment on the draft"
+                placeholder="What should change in the whole draft? The planner revises it and keeps what you edited that the comment does not touch."
+                onChange={(event) => setComment(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    void rework();
+                  }
+                }}
+                className="w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-ink outline-none placeholder:text-ink-faint"
+              />
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={working}
+                  onClick={() => {
+                    setComment("");
+                    setCommenting(false);
+                  }}
+                  className="rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-picked disabled:opacity-30"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={stuck || !comment.trim()}
+                  className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+                >
+                  {working ? "Reworking…" : "Rework the draft"}
+                </button>
+              </div>
+            </form>
+          )}
+
           {stage === "describe" && (
             <form
               onSubmit={(event) => {
@@ -538,7 +702,7 @@ export function NewTaskDialog({
                 <Plus className="mt-2 size-4 shrink-0 text-ink-faint" />
                 <textarea
                   ref={field}
-                  rows={4}
+                  rows={6}
                   value={text}
                   maxLength={MAX_MESSAGE_CHARS}
                   aria-label="Describe the task"
@@ -701,151 +865,148 @@ export function NewTaskDialog({
         </div>
 
         <footer className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:pb-2.5">
-          {!canWrite ? (
-            <span className="text-[11.5px] text-warning-ink">
-              Mac offline. The draft is kept; starting is disabled.
-            </span>
-          ) : null}
           {(stage === "describe" || stage === "questions") && (
-            <>
-              <ModelPicker
-                value={model}
-                models={plannerModels}
-                onChange={setModel}
-                disabled={stuck}
-                effort={thinking}
-                defaultEffort={defaultThinking}
-                onEffortChange={setThinking}
-              />
-            </>
+            <ModelPicker
+              value={model}
+              models={plannerModels}
+              onChange={setModel}
+              disabled={stuck}
+              effort={thinking}
+              defaultEffort={defaultThinking}
+              onEffortChange={setThinking}
+            />
           )}
-          {stage === "describe" && (
-            <>
-              <button
-                type="button"
-                disabled={stuck || shots.length >= MAX_ATTACHMENTS}
-                onClick={() => picker.current?.click()}
-                aria-label="Attach a screenshot"
-                title={
-                  shots.length >= MAX_ATTACHMENTS
-                    ? `Up to ${MAX_ATTACHMENTS} screenshots`
-                    : "Attach a screenshot — or paste one, or drop it on the box"
-                }
-                className="grid size-7 place-items-center rounded-md text-ink-faint hover:bg-picked hover:text-ink disabled:opacity-30"
-              >
-                <ImagePlus className="size-4" />
-              </button>
-              <input
-                ref={picker}
-                type="file"
-                accept={IMAGE_ACCEPT}
-                multiple
-                hidden
-                onChange={(event) => {
-                  attach([...(event.target.files ?? [])]);
-                  // The same file cannot be picked twice in a row otherwise.
-                  event.target.value = "";
-                }}
-              />
-              <VoiceButton
-                dictation={dictation}
-                disabled={stuck}
-                value={text}
-                onChange={setText}
-                onNote={setLocal}
-              />
-              {/* The footer is a row of controls, not a legend: Enter already
-                  starts the turn from inside the box, so the one line nobody
-                  can guess — the newline — is the only one worth spelling out. */}
-              <Hint className="whitespace-nowrap">
-                <CornerDownLeft className="size-3.5" />
-                Shift+Enter for a new line
-              </Hint>
-              <button
-                type="button"
-                disabled={stuck || !text.trim()}
-                onClick={() => auto()}
-                className="ml-auto rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
-              >
-                Auto
-              </button>
-            </>
-          )}
+          <div className="min-w-0 flex-1 overflow-x-auto sm:overflow-visible">
+            <div className="flex w-max items-center gap-2 sm:w-full">
+              {!canWrite ? (
+                <span className="text-[11.5px] text-warning-ink">
+                  Mac offline. The draft is kept; starting is disabled.
+                </span>
+              ) : null}
+              {stage === "describe" && (
+                <>
+                  <button
+                    type="button"
+                    disabled={stuck || shots.length >= MAX_ATTACHMENTS}
+                    onClick={() => picker.current?.click()}
+                    aria-label="Attach a screenshot"
+                    title={
+                      shots.length >= MAX_ATTACHMENTS
+                        ? `Up to ${MAX_ATTACHMENTS} screenshots`
+                        : "Attach a screenshot — or paste one, or drop it on the box"
+                    }
+                    className="grid size-7 place-items-center rounded-md text-ink-faint hover:bg-picked hover:text-ink disabled:opacity-30"
+                  >
+                    <ImagePlus className="size-4" />
+                  </button>
+                  <input
+                    ref={picker}
+                    type="file"
+                    accept={IMAGE_ACCEPT}
+                    multiple
+                    hidden
+                    onChange={(event) => {
+                      attach([...(event.target.files ?? [])]);
+                      // The same file cannot be picked twice in a row otherwise.
+                      event.target.value = "";
+                    }}
+                  />
+                  <span className="hidden md:inline-flex">
+                    <VoiceButton
+                      dictation={dictation}
+                      disabled={stuck}
+                      value={text}
+                      onChange={setText}
+                      onNote={setLocal}
+                    />
+                  </span>
+                  <button
+                    type="button"
+                    disabled={stuck || !text.trim()}
+                    onClick={() => auto()}
+                    className="ml-auto rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+                  >
+                    Auto
+                  </button>
+                </>
+              )}
 
-          {stage === "questions" && (
-            <>
-              <button
-                type="button"
-                disabled={at === 0 || stuck}
-                onClick={() => setAt((current) => Math.max(0, current - 1))}
-                className="flex items-center gap-1 rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-picked disabled:opacity-30"
-              >
-                <ArrowLeft className="size-3.5" />
-                Back
-              </button>
-              {/* An unanswered question is not a blocker: the planner drafts
+              {stage === "questions" && (
+                <>
+                  <button
+                    type="button"
+                    disabled={at === 0 || stuck}
+                    onClick={() => setAt((current) => Math.max(0, current - 1))}
+                    className="flex items-center gap-1 rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-picked disabled:opacity-30"
+                  >
+                    <ArrowLeft className="size-3.5" />
+                    Back
+                  </button>
+                  {/* An unanswered question is not a blocker: the planner drafts
                   anyway, and a card is easier to correct than a question. */}
-              <button
-                type="button"
-                disabled={stuck}
-                onClick={() => void answer(true)}
-                className="rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-picked disabled:opacity-30"
-                title="Send the rest of the answers and let the planner choose"
-              >
-                Not sure
-              </button>
-              <button
-                type="button"
-                disabled={stuck}
-                onClick={next}
-                className="ml-auto flex items-center gap-1 rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
-              >
-                {last ? "Continue" : "Next"}
-                <ArrowRight className="size-3.5" />
-              </button>
-            </>
-          )}
+                  <button
+                    type="button"
+                    disabled={stuck}
+                    onClick={() => void answer(true)}
+                    className="rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-picked disabled:opacity-30"
+                    title="Send the rest of the answers and let the planner choose"
+                  >
+                    Not sure
+                  </button>
+                  <button
+                    type="button"
+                    disabled={stuck}
+                    onClick={next}
+                    className="ml-auto flex items-center gap-1 rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+                  >
+                    {last ? "Continue" : "Next"}
+                    <ArrowRight className="size-3.5" />
+                  </button>
+                </>
+              )}
 
-          {stage === "review" && (
-            <>
-              <Hint>
-                {missing.length > 0
-                  ? `${missing.length} field${missing.length === 1 ? "" : "s"} still missing`
-                  : `${cards.length} card${cards.length === 1 ? "" : "s"} · starts as soon as you confirm`}
-              </Hint>
-              <button
-                type="button"
-                disabled={stuck}
-                onClick={() => void discard()}
-                className="ml-auto flex items-center gap-1 rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-picked disabled:opacity-30"
-              >
-                <Trash2 className="size-3.5" />
-                Discard
-              </button>
-              <button
-                type="button"
-                disabled={stuck || cards.length === 0 || missing.length > 0}
-                onClick={() => void confirm()}
-                className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
-              >
-                {saving ? "Creating…" : "Confirm"}
-              </button>
-            </>
-          )}
+              {stage === "review" && (
+                <>
+                  <Hint>
+                    {missing.length > 0
+                      ? `${missing.length} field${missing.length === 1 ? "" : "s"} still missing`
+                      : `${cards.length} card${cards.length === 1 ? "" : "s"} · starts as soon as you confirm`}
+                  </Hint>
+                  <button
+                    type="button"
+                    disabled={stuck}
+                    onClick={() => void discard()}
+                    className="ml-auto flex items-center gap-1 rounded-md px-2 py-1.5 text-[12.5px] text-ink-soft hover:bg-picked disabled:opacity-30"
+                  >
+                    <Trash2 className="size-3.5" />
+                    Discard
+                  </button>
+                  <button
+                    type="button"
+                    disabled={stuck || cards.length === 0 || missing.length > 0}
+                    onClick={() => void confirm()}
+                    className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+                  >
+                    {saving ? "Creating…" : "Confirm"}
+                  </button>
+                </>
+              )}
 
-          {stage === "empty" && (
-            <>
-              <Hint>Nothing was created.</Hint>
-              <button
-                type="button"
-                disabled={stuck}
-                onClick={() => setStage("describe")}
-                className="ml-auto rounded-md border border-line px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-picked disabled:opacity-30"
-              >
-                Rewrite it
-              </button>
-            </>
-          )}
+              {stage === "empty" && (
+                <>
+                  <Hint>Nothing was created.</Hint>
+                  <button
+                    type="button"
+                    disabled={stuck}
+                    onClick={() => setStage("describe")}
+                    className="ml-auto rounded-md border border-line px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-picked disabled:opacity-30"
+                  >
+                    Rewrite it
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
         </footer>
       </div>
     </div>

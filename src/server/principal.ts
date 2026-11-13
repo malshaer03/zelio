@@ -38,7 +38,7 @@ export interface TunnelRoute {
 /**
  * Deny by default. Everything the phone needs for the board, the ticket panel
  * and a new task is here; settings, cloud pairing, agent-token doors and the
- * event stream are not. `merge` is deliberately absent: a phone cannot merge.
+ * event stream are not.
  */
 export const TUNNEL_ROUTES: readonly TunnelRoute[] = [
   { method: "GET", path: /^\/api\/health$/ },
@@ -49,6 +49,8 @@ export const TUNNEL_ROUTES: readonly TunnelRoute[] = [
   { method: "GET", path: /^\/api\/tickets$/ },
   { method: "GET", path: /^\/api\/tickets\/[A-Za-z0-9_-]{1,80}$/ },
   { method: "GET", path: /^\/api\/tickets\/[A-Za-z0-9_-]{1,80}\/diff$/ },
+  { method: "GET", path: /^\/api\/tickets\/[A-Za-z0-9_-]{1,80}\/merge$/ },
+  { method: "POST", path: /^\/api\/tickets\/[A-Za-z0-9_-]{1,80}\/merge$/ },
   { method: "GET", path: /^\/api\/runs\/latest$/ },
   { method: "GET", path: /^\/api\/profiles$/ },
   { method: "GET", path: /^\/api\/workflows$/ },
@@ -105,5 +107,5 @@ export function capabilitiesFor(principal: Principal): string[] {
     ];
   }
 
-  return ["board:read", "board:write", "comment:write", "task:write", "agent:run"];
+  return ["board:read", "board:write", "comment:write", "task:write", "agent:run", "pr:merge"];
 }

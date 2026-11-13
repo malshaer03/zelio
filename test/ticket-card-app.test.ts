@@ -62,6 +62,7 @@ let mergeBody: string | null = null;
 let mergeBlocked = false;
 let mergeReads = 0;
 let mergeFailing = false;
+let mergePostFailing = false;
 let boardRev = 1;
 let tickListeners: Array<() => void> = [];
 let includeManager = false;
@@ -207,6 +208,11 @@ function apiResponse(input: RequestInfo | URL, init?: RequestInit): Response {
     case "/api/tickets/T-122/merge":
       if (init?.method === "POST") {
         mergeBody = String(init.body ?? "");
+        if (mergePostFailing)
+          return new Response(JSON.stringify({ error: "Merge was refused" }), {
+            status: 409,
+            headers: { "content-type": "application/json" },
+          });
         return json({ merged: true, mergedAt: "2026-11-10T12:00:00.000Z", headSha: "abc1234" });
       }
       mergeReads += 1;
@@ -242,6 +248,7 @@ describe("ticket brief on the board route", () => {
     mergeBlocked = false;
     mergeReads = 0;
     mergeFailing = false;
+    mergePostFailing = false;
     boardRev = 1;
     tickListeners = [];
     includeManager = false;
@@ -646,8 +653,9 @@ describe("ticket brief on the board route", () => {
     expect(document.body.textContent).not.toContain("zelio/T-122");
   });
 
-  it("reaches the local merge control through App and only offers repository methods", async () => {
+  it("reaches the paired phone merge control through App and only offers repository methods", async () => {
     ticket.state = "review";
+    principalKind = "tunnel";
     capabilities = ["board:read", "pr:merge"];
     await act(async () => {
       root.render(createElement(App));
@@ -793,9 +801,32 @@ describe("ticket brief on the board route", () => {
   });
 
   it("shows the error and keeps Merge disabled when the first merge status load fails", async () => {
+    principalKind = "tunnel";
     mergeFailing = true;
     await openReviewMergeTicket();
     await vi.waitFor(() => expect(mergeControlState()).toBe("GitHub is unreachable|disabled"));
+    expect(document.querySelector('[data-merge-control] [role="status"]')?.className).not.toMatch(
+      /(?:^|\s)(?:hidden|truncate)(?:\s|$)/,
+    );
+  });
+
+  it("shows a merge failure to a paired phone without reporting success", async () => {
+    principalKind = "tunnel";
+    mergePostFailing = true;
+    await openReviewMergeTicket();
+    await vi.waitFor(() => expect(mergeControlState()).toBe("Ready to merge|enabled"));
+    act(() =>
+      document
+        .querySelector<HTMLButtonElement>(
+          '[data-merge-control] button[aria-label^="Merge pull request"]',
+        )
+        ?.click(),
+    );
+    await vi.waitFor(() => expect(mergeControlState()).toBe("Merge was refused|disabled"));
+    expect(document.querySelector('[data-merge-control] [role="status"]')?.className).not.toContain(
+      "hidden",
+    );
+    expect(document.querySelector("[data-merge-control]")?.textContent).not.toContain("Merged");
   });
 
   async function openReviewMergeTicket(): Promise<void> {
@@ -915,9 +946,11 @@ describe("ticket brief on the board route", () => {
     act(() => findButton("Create issue")?.click());
 
     await vi.waitFor(() =>
-      expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-        "An issue was already filed for this comment",
-      ),
+      expect(
+        [...document.querySelectorAll('[role="alert"]')]
+          .map((alert) => alert.textContent)
+          .join(" "),
+      ).toContain("An issue was already filed for this comment"),
     );
     expect(document.querySelector('[aria-label="Issue title"]')).not.toBeNull();
     expect(document.querySelector(`a[href="${ISSUE_URL}"]`)).toBeNull();

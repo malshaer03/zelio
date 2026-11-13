@@ -3064,9 +3064,6 @@ export function createApp({
   });
 
   app.get("/api/tickets/:id/merge", async (c) => {
-    if (c.get("principal").kind !== "local") {
-      return c.json({ error: "merging is available from the local board only" }, 403);
-    }
     const ticket = db.getTicket(c.req.param("id"));
     if (!ticket) return c.json({ error: "no such ticket" }, 404);
     if (ticket.state !== "review") return c.json({ error: `ticket is ${ticket.state}` }, 409);
@@ -3253,9 +3250,6 @@ export function createApp({
   });
 
   app.post("/api/tickets/:id/merge", async (c) => {
-    if (c.get("principal").kind !== "local") {
-      return c.json({ error: "merging is available from the local board only" }, 403);
-    }
     const ticket = db.getTicket(c.req.param("id"));
     if (!ticket) return c.json({ error: "no such ticket" }, 404);
     if (ticket.state !== "review") return c.json({ error: `ticket is ${ticket.state}` }, 409);
