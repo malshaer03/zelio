@@ -176,13 +176,15 @@ describe("harness wiring", () => {
     db.close();
   });
 
-  it("migrates a model on an empty harness to pi", () => {
+  it("keeps a model on an empty harness empty across a reopen", () => {
+    // An empty harness means "follow the machine setup". Reopening the database
+    // must not pin it to pi, or a model chosen for Codex would be sent to pi.
     const file = join(tmpdir(), `zelio-profiles-${Date.now()}-${Math.random()}.db`);
     const first = new ZelioDb(file);
     first.updateProfile("developer", { model: "claude-sonnet", harness: "" });
     first.close();
     const second = new ZelioDb(file);
-    expect(second.getProfile("developer")).toMatchObject({ model: "claude-sonnet", harness: "pi" });
+    expect(second.getProfile("developer")).toMatchObject({ model: "claude-sonnet", harness: "" });
     second.close();
     rmSync(file, { force: true });
   });
