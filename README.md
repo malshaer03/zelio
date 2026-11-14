@@ -2,7 +2,7 @@
 
 Supervise a crew of coding agents from a kanban board instead of a chat window.
 
-> **Status: pre-alpha.** Nothing is published yet — no npm package, no release. This README describes what Zelio is meant to be, so the shape can be argued with before it's built.
+> **Status: beta.** Published on npm as [`zelio-cli`](https://www.npmjs.com/package/zelio-cli); the command it installs is `zelio`. Expect rough edges, and parts of this README (Autopilot, the roadmap) describe where Zelio is going rather than what ships today.
 
 ## The problem
 
@@ -41,7 +41,14 @@ You capture intents, promote the real ones into tickets, assign an agent, and wa
 Run it inside the repo you want to work on:
 
 ```bash
-npx zelio
+npx zelio-cli
+```
+
+Or install it once and run `zelio` from any repo:
+
+```bash
+npm install -g zelio-cli
+zelio
 ```
 
 A board opens in your browser. Everything stays on your machine — your repo, your keys, your harness, your model.
