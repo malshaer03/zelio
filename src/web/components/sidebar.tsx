@@ -13,6 +13,7 @@ import type { LucideIcon } from "lucide-react";
 
 import type { Page } from "../lib/pages";
 import { cn } from "../lib/utils";
+import { ProfileAvatar } from "./profile-avatar";
 
 export const NAV: { id: Page; label: string; icon: LucideIcon }[] = [
   { id: "board", label: "Board", icon: LayoutDashboard },
@@ -29,12 +30,15 @@ export function Sidebar({
   page,
   onNavigate,
   connected,
+  avatarUrl,
   compact = false,
   onPairPhone,
 }: {
   page: Page;
   onNavigate: (page: Page) => void;
   connected: boolean;
+  /** The account's picture; absent or broken shows the "Z" letter. */
+  avatarUrl?: string | null;
   /** A phone gets the board, not the Mac's settings rail. */
   compact?: boolean;
   /** Absent on a phone: pairing is a Mac action. */
@@ -75,9 +79,9 @@ export function Sidebar({
               onClick={() => onNavigate("profile")}
               aria-label="Profile"
               aria-current={page === "profile" ? "page" : undefined}
-              className="group relative grid size-9 place-items-center rounded-full bg-brand-soft text-[12px] font-bold text-brand-soft-ink"
+              className="group relative grid size-9 place-items-center rounded-full"
             >
-              Z
+              <ProfileAvatar avatarUrl={avatarUrl} className="size-9 rounded-full text-[12px]" />
               <span
                 className={cn(
                   "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-white",

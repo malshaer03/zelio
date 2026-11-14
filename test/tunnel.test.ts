@@ -276,6 +276,31 @@ describe("tunnel principal", () => {
     client.stop();
   });
 
+  it("shows the account picture to the Mac, never to a phone", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      build: "build-1",
+      runtime: idleRuntime(),
+      accountAvatarUrl: () => "https://avatars.example/zelio.png",
+    });
+    const own = await local(app, "/api/me", token);
+    expect(await own.json()).toMatchObject({ avatarUrl: "https://avatars.example/zelio.png" });
+
+    const { client, sockets } = tunnel(app);
+    client.start();
+    sockets[0]?.open();
+    sockets[0]?.receive({ t: "req", id: "r5", method: "GET", path: "/api/me" });
+    const answer = await waitForResponse(sockets[0] as FakeSocket, "r5");
+    const body = JSON.parse(String(answer.body)) as { principal: { kind: string } };
+    expect(body.principal.kind).toBe("tunnel");
+    expect(body).toMatchObject({ avatarUrl: null });
+    client.stop();
+  });
+
   it("refuses the agent-token door even though it sits before the auth middleware", async () => {
     const { app, db } = setup();
     const ticket = db.createTicket({ title: "Agent door" });

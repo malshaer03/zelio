@@ -87,6 +87,7 @@ export function App() {
     remote,
     sessionChecked,
     capabilities,
+    avatarUrl,
     versionMismatch,
     offline,
     lastUpdated,
@@ -825,6 +826,7 @@ export function App() {
             page={page}
             onNavigate={navigate}
             connected={connected}
+            avatarUrl={avatarUrl}
             onPairPhone={() => setPairOpen(true)}
           />
 
@@ -1027,7 +1029,7 @@ export function App() {
             {page === "insights" && <InsightsPage api={api} />}
             {page === "integrations" && <IntegrationsPage />}
             {page === "skills" && <SkillsPage api={api} />}
-            {page === "profile" && <ProfilePage />}
+            {page === "profile" && <ProfilePage avatarUrl={avatarUrl} />}
             {page === "settings" && (
               <SettingsPage api={api} settings={settings} onSettings={setSettings} />
             )}

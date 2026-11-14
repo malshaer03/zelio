@@ -204,6 +204,8 @@ export interface AppOptions {
   webRoot?: string;
   /** Repo the orchestrator reads. Defaults to the process cwd. */
   repoRoot?: string;
+  /** The `zelio login` account's picture, read per request; absent when signed out. */
+  accountAvatarUrl?: () => string | undefined;
   /** Machine-wide board registry, read when an added repo is checked. Defaults to ~/.zelio/boards.json. */
   repoRegistryFile?: string;
   /** Native picker boundary, injectable without opening a desktop dialog in tests. */
@@ -513,6 +515,7 @@ export function createApp({
   port,
   webRoot,
   repoRoot,
+  accountAvatarUrl,
   plan,
   summarize,
   harness,
@@ -1810,6 +1813,8 @@ export function createApp({
           : { kind: "local" },
       capabilities: capabilitiesFor(principal),
       build,
+      // The account is the Mac's: a phone tunnel never gets its picture.
+      avatarUrl: principal.kind === "local" ? (accountAvatarUrl?.() ?? null) : null,
     });
   });
 

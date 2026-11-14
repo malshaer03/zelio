@@ -60,6 +60,8 @@ export function useBoard(token: string) {
   const cacheKey = useRef<string | null>(null);
   const [cacheKeyReady, setCacheKeyReady] = useState<string | null>(null);
   const [capabilities, setCapabilities] = useState<string[]>([]);
+  /** The account picture from /api/me; null shows the "Z" letter. */
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [turnStatus, setTurnStatus] = useState<TurnStatus | null>(null);
   /** Live ticket runs, keyed by ticket id. Ephemeral, like the planner status. */
   const [runStatuses, setRunStatuses] = useState<Record<string, RunStatus>>({});
@@ -197,6 +199,7 @@ export function useBoard(token: string) {
       .then((me) => {
         if (cancelled) return;
         setCapabilities(me.capabilities);
+        setAvatarUrl(me.avatarUrl ?? null);
         if (me.principal.kind === "tunnel") {
           setTunnelBoardId(me.principal.boardId ?? null);
           setRemote(true);
@@ -548,6 +551,7 @@ export function useBoard(token: string) {
     remote: remote === true,
     sessionChecked: remote !== null,
     capabilities,
+    avatarUrl,
     versionMismatch,
     turnStatus,
     runStatuses,
