@@ -59,6 +59,16 @@ import { VoiceButton } from "./voice-button";
 const MAX_ROUNDS = 2;
 
 /**
+ * The harnesses the planner selector offers. The server's list is node-only, so
+ * the labels are repeated here the way the settings page repeats them.
+ */
+const PLANNER_HARNESSES = [
+  { id: "pi", label: "Pi" },
+  { id: "codex", label: "Codex" },
+  { id: "claude", label: "Claude Code" },
+] as const;
+
+/**
  * One wizard turn. The id is the session the turn landed in — it changes only if
  * the server handed the conversation off, and the next turn follows it.
  */
@@ -133,7 +143,9 @@ export function NewTaskDialog({
   workflow,
   defaultThinking = "high",
   plannerModel = "",
-  plannerModels = [],
+  plannerHarness = "pi",
+  plannerModelsFor = () => [],
+  onPlannerHarness,
   run,
   onStart,
   onAnswer,
@@ -161,8 +173,12 @@ export function NewTaskDialog({
   defaultThinking?: ThinkingLevel;
   /** The saved planner model, used as this capture's starting point; empty is the harness default. */
   plannerModel?: string;
-  /** What the planner's harness listed. */
-  plannerModels?: readonly string[];
+  /** The board's planner harness: where the harness selector starts. */
+  plannerHarness?: string;
+  /** What a harness listed, for the harness the selector is on. */
+  plannerModelsFor?: (harness: string) => readonly string[];
+  /** Told when the selector moves, so the models of that harness get asked for. */
+  onPlannerHarness?: (harness: string) => void;
   /**
    * What a card's developer run would use unless the card says otherwise, and
    * the models its harness listed. Absent hides the per-card run controls.
@@ -174,6 +190,7 @@ export function NewTaskDialog({
     attachments: string[],
     thinking: ThinkingLevel,
     model: string,
+    harness?: string,
   ) => Promise<TaskTurn>;
   onAnswer: (
     session: string,
@@ -182,6 +199,7 @@ export function NewTaskDialog({
     attachments: string[],
     thinking: ThinkingLevel,
     model: string,
+    harness?: string,
   ) => Promise<TaskTurn>;
   /**
    * Saves the person's edits to the stored draft. A comment turn runs after it,
@@ -218,6 +236,17 @@ export function NewTaskDialog({
   // The planner's model for this capture. Starting it from the saved one means
   // the chip shows what will actually run, not a blank that also means "saved".
   const [model, setModel] = useState(plannerModel);
+  // The harness the planner runs on for this capture. Left on the board's, it
+  // is not sent at all: the server then uses the board's harness as it always has.
+  const [harness, setHarness] = useState(plannerHarness);
+  const turnHarness = harness === plannerHarness ? undefined : harness;
+  const chooseHarness = (next: string) => {
+    setHarness(next);
+    // A model belongs to one harness: back on the board's, the saved model
+    // returns; on any other, the chip shows that harness's default.
+    setModel(next === plannerHarness ? plannerModel : "");
+    onPlannerHarness?.(next);
+  };
   /**
    * The conversation these turns belong to. It is not the panel's chat: the
    * questions this wizard asks never show up in the orchestrator transcript,
@@ -387,7 +416,9 @@ export function NewTaskDialog({
       const attachments = await uploadShots();
       // Stop during the upload means no turn starts at all.
       if (mine !== generation.current) return;
-      if (!exited.current) advance(await onStart(said, attachments, thinking, model), 0, mine);
+      if (!exited.current) {
+        advance(await onStart(said, attachments, thinking, model, turnHarness), 0, mine);
+      }
     } catch (cause) {
       if (!exited.current && mine === generation.current) {
         setLocal(message(cause, "the planner could not start"));
@@ -416,7 +447,15 @@ export function NewTaskDialog({
     setLocal(null);
     try {
       advance(
-        await onAnswer(session, payload.text, payload.answers, uploaded.current, thinking, model),
+        await onAnswer(
+          session,
+          payload.text,
+          payload.answers,
+          uploaded.current,
+          thinking,
+          model,
+          turnHarness,
+        ),
         round + 1,
         mine,
       );
@@ -451,6 +490,7 @@ export function NewTaskDialog({
         uploaded.current,
         thinking,
         model,
+        turnHarness,
       );
       advance(
         turn.plan
@@ -917,15 +957,30 @@ export function NewTaskDialog({
 
         <footer className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:pb-2.5">
           {(stage === "describe" || stage === "questions") && (
-            <ModelPicker
-              value={model}
-              models={plannerModels}
-              onChange={setModel}
-              disabled={stuck}
-              effort={thinking}
-              defaultEffort={defaultThinking}
-              onEffortChange={setThinking}
-            />
+            <>
+              <select
+                aria-label="Planner harness"
+                value={harness}
+                disabled={stuck}
+                onChange={(event) => chooseHarness(event.target.value)}
+                className="max-w-[9rem] shrink-0 truncate rounded-lg border border-line bg-surface px-2 py-1.5 text-[12px] font-medium text-ink-soft hover:bg-picked disabled:opacity-30"
+              >
+                {PLANNER_HARNESSES.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+              <ModelPicker
+                value={model}
+                models={plannerModelsFor(harness)}
+                onChange={setModel}
+                disabled={stuck}
+                effort={thinking}
+                defaultEffort={defaultThinking}
+                onEffortChange={setThinking}
+              />
+            </>
           )}
           <div className="min-w-0 flex-1 overflow-x-auto sm:overflow-visible">
             <div className="flex w-max items-center gap-2 sm:w-full">

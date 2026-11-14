@@ -114,7 +114,7 @@ import {
   VERIFIED_CODING_AGENT_PROMPT,
 } from "../run/prompt.js";
 import { listCodexModels } from "../run/codex-client.js";
-import { listHarnessModels } from "../run/harnesses.js";
+import { HARNESSES, listHarnessModels } from "../run/harnesses.js";
 import type { ModelList } from "../run/models.js";
 import { profileFor, type ProfilePatch } from "../run/profiles.js";
 import { readSkills, skillBriefs, skillStoreOf, type SkillStore } from "../run/skills.js";
@@ -228,6 +228,8 @@ export interface AppOptions {
     linkedBoards?: LinkedBoardBrief[],
     /** The planner model this turn asked for; absent means the saved one. */
     model?: string,
+    /** The planner harness this turn asked for; absent means the board's. */
+    turnHarness?: string,
   ) => Promise<Plan>;
   /** Injected in tests so the handoff summary does not spawn a subprocess. */
   summarize?: (request: SummaryRequest) => Promise<string>;
@@ -375,6 +377,13 @@ function turnRefusal(c: Context, cause: unknown) {
     return c.json({ error: "no such conversation" }, 404);
   }
   throw cause;
+}
+
+/** A harness id the dialog sent that the server does not know; null when it is fine or absent. */
+function unknownHarness(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const id = value.trim();
+  return id && !HARNESSES.some((harness) => harness.id === id) ? id : null;
 }
 
 /**
@@ -570,10 +579,13 @@ export function createApp({
   const setupStore = setup ?? memorySetupStore({ harness: "pi", modelChosen: true });
   const effectiveHarness = (): string =>
     harness?.trim() || process.env.ZELIO_HARNESS?.trim() || setupStore.read().harness || "pi";
-  const effectivePlannerModel = (): string => {
+  // A saved model belongs to the harness it was saved under, so a model picked
+  // on another harness never falls back to the saved one.
+  const plannerModelFor = (command: string): string => {
     const saved = setupStore.read();
-    return effectiveHarness() === saved.harness ? saved.plannerModel : "";
+    return command === saved.harness ? saved.plannerModel : "";
   };
+  const effectivePlannerModel = (): string => plannerModelFor(effectiveHarness());
   const effectiveDeveloperModel = (): string => {
     const saved = setupStore.read();
     return effectiveHarness() === saved.harness ? saved.developerModel : "";
@@ -1331,6 +1343,15 @@ export function createApp({
     };
   };
 
+  /**
+   * The harness and model one planner turn runs on: the dialog's pick for the
+   * turn, else the board's harness and its saved model.
+   */
+  const plannerChoice = (turnHarness?: string, turnModel?: string) => {
+    const command = turnHarness || effectiveHarness();
+    return { command, model: turnModel || plannerModelFor(command) };
+  };
+
   const runPlan =
     plan ??
     (async (
@@ -1349,8 +1370,10 @@ export function createApp({
       timeoutMs?: number,
       linked?: LinkedBoardBrief[],
       turnModel?: string,
-    ) =>
-      runOrchestrator({
+      turnHarness?: string,
+    ) => {
+      const choice = plannerChoice(turnHarness, turnModel);
+      return runOrchestrator({
         repoRoot: root,
         messages,
         brief,
@@ -1362,10 +1385,10 @@ export function createApp({
         mode,
         attachments,
         images,
-        command: effectiveHarness(),
-        // The dialog's choice for this turn, else the saved planner model.
-        planner: createPlanner(effectiveHarness(), turnModel || effectivePlannerModel()),
-        model: turnModel || effectivePlannerModel() || undefined,
+        command: choice.command,
+        // The dialog's choices for this turn, else the saved planner model for that harness.
+        planner: createPlanner(choice.command, choice.model),
+        model: choice.model || undefined,
         thinking: thinking ?? plannerThinkingForTurn(),
         budget: plannerToolBudget,
         // The planner and the run it writes for must agree on what "done" means;
@@ -1378,7 +1401,8 @@ export function createApp({
         linkedBoards: linked,
         // The intake drafts no run, so it does not wait on a model list.
         developer: mode === "intake" ? null : await developerBrief(),
-      }));
+      });
+    });
 
   // A test that injected the planner explicitly asked for no subprocess. Only
   // an explicitly named harness (or a summary injection) opts back in.
@@ -2656,6 +2680,8 @@ export function createApp({
        * saved planner model for the effective harness.
        */
       model?: string;
+      /** This turn's planner harness, when the dialog picked one. Absent means the board's. */
+      harness?: string;
     } = {},
   ): Promise<Conversation> => {
     // Read before the turn takes the lock: a screenshot that vanished is this
@@ -2852,6 +2878,7 @@ export function createApp({
           Math.max(MIN_PASS_MS, PLAN_TURN_DEADLINE_MS - (Date.now() - startedAt)),
           repoBriefs,
           options.model,
+          options.harness,
         );
       };
 
@@ -2975,6 +3002,7 @@ export function createApp({
         attachments?: unknown;
         thinking?: unknown;
         model?: unknown;
+        harness?: unknown;
       }>()
       .catch(
         () =>
@@ -2985,13 +3013,16 @@ export function createApp({
             attachments?: unknown;
             thinking?: unknown;
             model?: unknown;
+            harness?: unknown;
           },
       );
     const text = typeof body.text === "string" ? body.text.trim() : "";
     const thinking = asThinking(body.thinking);
+    const badHarness = unknownHarness(body.harness);
 
     if (!text) return c.json({ error: "text is required" }, 400);
     if (thinking === null) return c.json({ error: "unknown thinking level" }, 400);
+    if (badHarness) return c.json({ error: `unknown harness: ${badHarness}` }, 400);
     if (text.length > MAX_MESSAGE_CHARS) return c.json({ error: "message too long" }, 400);
     const attachments = attachmentPaths(body.attachments);
     if (!attachments) return c.json({ error: "those screenshots are not the board's" }, 400);
@@ -3004,6 +3035,7 @@ export function createApp({
           attachments,
           thinking: thinking ?? undefined,
           model: typeof body.model === "string" ? body.model.trim() || undefined : undefined,
+          harness: typeof body.harness === "string" ? body.harness.trim() || undefined : undefined,
         }),
       });
     } catch (cause) {
@@ -3042,16 +3074,30 @@ export function createApp({
 
   app.post("/api/orchestrator/intent", async (c) => {
     const body = await c.req
-      .json<{ text?: unknown; attachments?: unknown; thinking?: unknown; model?: unknown }>()
+      .json<{
+        text?: unknown;
+        attachments?: unknown;
+        thinking?: unknown;
+        model?: unknown;
+        harness?: unknown;
+      }>()
       .catch(
         () =>
-          ({}) as { text?: unknown; attachments?: unknown; thinking?: unknown; model?: unknown },
+          ({}) as {
+            text?: unknown;
+            attachments?: unknown;
+            thinking?: unknown;
+            model?: unknown;
+            harness?: unknown;
+          },
       );
     const text = typeof body.text === "string" ? body.text.trim() : "";
     const thinking = asThinking(body.thinking);
+    const badHarness = unknownHarness(body.harness);
 
     if (!text) return c.json({ error: "a description is required" }, 400);
     if (thinking === null) return c.json({ error: "unknown thinking level" }, 400);
+    if (badHarness) return c.json({ error: `unknown harness: ${badHarness}` }, 400);
     if (text.length > MAX_MESSAGE_CHARS) {
       return c.json({ error: "that description is too long" }, 400);
     }
@@ -3071,6 +3117,7 @@ export function createApp({
           attachments,
           thinking: thinking ?? undefined,
           model: typeof body.model === "string" ? body.model.trim() || undefined : undefined,
+          harness: typeof body.harness === "string" ? body.harness.trim() || undefined : undefined,
         }),
       });
     } catch (cause) {

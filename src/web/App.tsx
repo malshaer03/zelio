@@ -442,14 +442,17 @@ export function App() {
    * the panel. Drafting a ticket is not a conversation with the orchestrator,
    * and the chat the person left has to look untouched when they come back.
    */
+  // A harness the dialog picked is for that turn only: the saved planner model
+  // belongs to the board's harness, so a model picked elsewhere is not saved.
   const startTask = async (
     text: string,
     attachments: string[],
     thinking: ThinkingLevel,
     model: string,
+    harness?: string,
   ): Promise<TaskTurn> => {
-    await rememberPlannerModel(model);
-    const conversation = await api.newTask(text, attachments, thinking, model);
+    if (!harness) await rememberPlannerModel(model);
+    const conversation = await api.newTask(text, attachments, thinking, model, harness);
     return { id: conversation.id, plan: conversation.plan };
   };
 
@@ -460,9 +463,18 @@ export function App() {
     attachments: string[],
     thinking: ThinkingLevel,
     model: string,
+    harness?: string,
   ): Promise<TaskTurn> => {
-    await rememberPlannerModel(model);
-    const conversation = await api.send(text, answers, session, attachments, thinking, model);
+    if (!harness) await rememberPlannerModel(model);
+    const conversation = await api.send(
+      text,
+      answers,
+      session,
+      attachments,
+      thinking,
+      model,
+      harness,
+    );
     return { id: conversation.id, plan: conversation.plan };
   };
 
@@ -622,12 +634,16 @@ export function App() {
   const savedPlannerModel = setup && setup.harness === boardHarness ? setup.plannerModel : "";
   const runHarness = developerProfile?.harness.trim() || boardHarness;
   const [modelLists, setModelLists] = useState<Record<string, string[]>>({});
+  // The harness the new-task dialog's selector is on, when it is not the board's.
+  // Cleared when the dialog closes, so the next dialog starts on the board's.
+  const [plannerPick, setPlannerPick] = useState<string | null>(null);
   // Asked once per harness per page load: `--list-models` spawns a process, and
   // the list does not change while the dialog is open and closed again.
   const listed = useRef(new Set<string>());
   useEffect(() => {
     if (!newTaskOpen) return;
-    for (const harness of new Set([boardHarness, runHarness])) {
+    const harnesses = new Set([boardHarness, runHarness, ...(plannerPick ? [plannerPick] : [])]);
+    for (const harness of harnesses) {
       if (listed.current.has(harness)) continue;
       listed.current.add(harness);
       void api
@@ -635,7 +651,7 @@ export function App() {
         .then((list) => setModelLists((current) => ({ ...current, [harness]: list.models })))
         .catch(() => undefined);
     }
-  }, [api, newTaskOpen, boardHarness, runHarness]);
+  }, [api, newTaskOpen, boardHarness, runHarness, plannerPick]);
   const runDefaults: RunDefaults = {
     model:
       developerProfile?.model.trim() ||
@@ -1064,7 +1080,9 @@ export function App() {
               workflow={stageWorkflow("in_progress")}
               defaultThinking={settings?.plannerThinking ?? "high"}
               plannerModel={savedPlannerModel}
-              plannerModels={modelLists[boardHarness] ?? []}
+              plannerHarness={boardHarness}
+              plannerModelsFor={(harness) => modelLists[harness] ?? []}
+              onPlannerHarness={setPlannerPick}
               run={runDefaults}
               onStart={startTask}
               onAnswer={answerTask}
@@ -1080,7 +1098,10 @@ export function App() {
               onUpload={async (file) => (await api.uploadImage(file)).path}
               onForget={(paths) => api.deleteImages(paths)}
               onDiscard={discardTask}
-              onClose={() => setNewTaskOpen(false)}
+              onClose={() => {
+                setNewTaskOpen(false);
+                setPlannerPick(null);
+              }}
               dictation={dictation}
             />
           )}
