@@ -435,12 +435,13 @@ describe("terminal setup", () => {
     expect(saves).toBe(0);
   });
 
-  it("skips the picker for an existing board and writes pi without a model choice", async () => {
+  it("skips the picker for a non-interactive existing board and writes pi without a model choice", async () => {
     const saved: Partial<SetupConfig>[] = [];
     const ui = fakeUi();
     const result = await ensureSetup(
       base({
         existingBoard: true,
+        isTTY: false,
         save: (patch) => {
           saved.push(patch);
           return { ...emptySetup(), ...patch };
@@ -452,6 +453,25 @@ describe("terminal setup", () => {
     expect(result).toMatchObject({ harness: "pi", model: "", modelChosen: false });
     expect(saved).toHaveLength(1);
     expect(ui.selects).toEqual([]);
+  });
+
+  it("shows the picker for an existing board on an interactive run with no harness chosen yet", async () => {
+    const saved: Partial<SetupConfig>[] = [];
+    const ui = fakeUi({ select: [codex()] });
+    const result = await ensureSetup(
+      base({
+        existingBoard: true,
+        save: (patch) => {
+          saved.push(patch);
+          return { ...emptySetup(), ...patch };
+        },
+        ui,
+      }),
+    );
+
+    expect(ui.selects).toHaveLength(1);
+    expect(result).toMatchObject({ harness: "codex", modelChosen: true });
+    expect(saved).toHaveLength(1);
   });
 
   it("forces the picker on an existing board when zelio setup asks it to", async () => {

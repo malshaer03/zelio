@@ -144,8 +144,9 @@ async function readyHarness(
 }
 
 /**
- * First-run setup. It returns demo and existing-board defaults without asking,
- * and writes the machine file only after the chosen harness is ready.
+ * First-run setup. It returns the demo default without asking, defaults a
+ * non-interactive existing board without asking, and otherwise writes the
+ * machine file only after the chosen harness is ready.
  */
 export async function ensureSetup(options: EnsureSetupOptions): Promise<SetupConfig> {
   const current = options.load();
@@ -160,9 +161,12 @@ export async function ensureSetup(options: EnsureSetupOptions): Promise<SetupCon
     };
   }
 
-  // An existing board is not a reason to interrupt its owner. The setup
-  // command passes force and skips this branch.
-  if (options.existingBoard && !current.harness && !options.force) {
+  // A non-interactive existing board (no terminal to ask in, e.g. a headless
+  // upgrade from before this onboarding existed) is not a reason to fail: default
+  // it to pi quietly. An interactive run falls through to the real picker below,
+  // so the first person to hit a terminal still gets asked. The setup command
+  // passes force and skips this branch either way.
+  if (options.existingBoard && !current.harness && !options.force && !options.isTTY) {
     return options.save({
       harness: "pi",
       model: "",
