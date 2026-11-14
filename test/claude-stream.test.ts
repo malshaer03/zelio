@@ -276,8 +276,9 @@ describe("claudeArgs", () => {
 
   it("enables native skill settings without disabling slash commands", () => {
     const args = claudeArgs({ tools: ["Read", "Skill"], nativeSkills: true, persist: false });
-    expect(valueAfter(args, "--setting-sources")).toBe("user,project,local");
+    expect(valueAfter(args, "--setting-sources")).toBe("user,project");
     expect(args).not.toContain("--disable-slash-commands");
+    expect(JSON.parse(valueAfter(args, "--settings") ?? "{}")).toEqual({ disableAllHooks: true });
     expect(args).toContain("--strict-mcp-config");
     expect(args).toContain("--no-chrome");
     expect(valueAfter(args, "--tools")).toBe("Read,Skill");

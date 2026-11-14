@@ -156,7 +156,7 @@ describe("Claude ticket runtime", () => {
     const { capture, env, runtime } = setup();
     await collect(runtime.spawn(process.cwd(), "work", { env, nativeSkills: true }));
     const args = readCapture(capture).argv ?? [];
-    expect(valueAfter(args, "--setting-sources")).toBe("user,project,local");
+    expect(valueAfter(args, "--setting-sources")).toBe("user,project");
     expect(args).not.toContain("--disable-slash-commands");
     expect(valueAfter(args, "--tools")).toBe("Read,Bash,Edit,Write,Grep,Glob,Skill");
   });
@@ -166,7 +166,7 @@ describe("Claude ticket runtime", () => {
     await collect(runtime.spawn(process.cwd(), "work", { env, nativeSkills: true, tools: [] }));
     const args = readCapture(capture).argv ?? [];
     expect(valueAfter(args, "--tools")).toBe("");
-    expect(valueAfter(args, "--setting-sources")).toBe("user,project,local");
+    expect(valueAfter(args, "--setting-sources")).toBe("user,project");
   });
 
   it("keeps read-only runs isolated even when native skills were requested", async () => {
@@ -176,6 +176,7 @@ describe("Claude ticket runtime", () => {
     );
     const args = readCapture(capture).argv ?? [];
     expect(valueAfter(args, "--setting-sources")).toBe("");
+    expect(args).not.toContain("--settings");
     expect(args).toContain("--disable-slash-commands");
     expect(valueAfter(args, "--tools")).toBe("Read,Grep,Glob");
   });
