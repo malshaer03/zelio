@@ -1,4 +1,5 @@
 import { CodexClient, type CodexNotification } from "./codex-client.js";
+import { codexPlannerConfig } from "./codex-planner-config.js";
 import { CODING_AGENT_PROMPT, TOOL_READING_RULE } from "./prompt.js";
 import type { ThinkingLevel } from "./thinking.js";
 import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "./types.js";
@@ -318,6 +319,11 @@ export class CodexRuntime implements AgentRuntime {
       try {
         await client.initialize();
         if (finished) return;
+        const isolatedReadOnly = options.readOnly && options.tools !== undefined;
+        const threadConfig = isolatedReadOnly
+          ? await codexPlannerConfig(client, cwd, { webSearch: false })
+          : undefined;
+        if (finished) return;
         const instructions = codexInstructions(options.systemPrompt ?? CODING_AGENT_PROMPT);
         const sandbox = options.readOnly ? "read-only" : "danger-full-access";
         const thread = (
@@ -329,6 +335,7 @@ export class CodexRuntime implements AgentRuntime {
                 model: options.model?.trim() || undefined,
                 sandbox,
                 approvalPolicy: "never",
+                ...(threadConfig ? { config: threadConfig } : {}),
               })
             : await client.request("thread/start", {
                 ephemeral: false,
@@ -337,6 +344,7 @@ export class CodexRuntime implements AgentRuntime {
                 model: options.model?.trim() || undefined,
                 sandbox,
                 approvalPolicy: "never",
+                ...(threadConfig ? { config: threadConfig } : {}),
               })
         ) as { thread?: { id?: string } };
 

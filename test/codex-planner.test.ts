@@ -35,6 +35,7 @@ describe("Codex planner session", () => {
       systemPrompt: "PLANNER",
       prompt: "make a card",
       id: "plan-1",
+      thinking: "high",
       timeoutMs: 5_000,
     });
 
@@ -57,12 +58,64 @@ describe("Codex planner session", () => {
         web_search: "live",
         project_doc_max_bytes: 0,
         skills: { include_instructions: false, bundled: { enabled: false } },
+        features: { apps: false, hooks: false, multi_agent: false },
+        mcp_servers: {
+          personal: { enabled: false },
+          workspace: { enabled: false },
+        },
+        plugins: {
+          _default: { enabled: false },
+          personal: { enabled: false },
+          managed: { enabled: false },
+        },
       },
+    });
+    expect(sent.find((request) => request.method === "config/read")?.params).toEqual({
+      cwd: process.cwd(),
+      includeLayers: false,
     });
     expect(String(start?.params?.baseInstructions)).toContain(
       "On Codex you have a read-only shell",
     );
     expect(sent.some((request) => request.method === "turn/steer")).toBe(true);
+    expect(sent.find((request) => request.method === "turn/start")?.params).toMatchObject({
+      effort: "high",
+    });
+  });
+
+  it("disables available tools for an intake instead of only requesting that it avoid them", async () => {
+    const capture = configure("planner", "1");
+    const session = createCodexPlanner(fixture)({
+      cwd: process.cwd(),
+      systemPrompt: "INTAKE",
+      prompt: "ask questions",
+      id: "intake-1",
+      noTools: true,
+      timeoutMs: 5_000,
+    });
+
+    for await (const event of session.events) {
+      if (event.type === "settled" || event.type === "exit") {
+        session.close();
+        break;
+      }
+    }
+
+    const sent = requests(capture);
+    const config = sent.find((request) => request.method === "thread/start")?.params?.config;
+    expect(config).toMatchObject({
+      web_search: "disabled",
+      features: {
+        apps: false,
+        hooks: false,
+        multi_agent: false,
+        shell_tool: false,
+        view_image: false,
+      },
+    });
+    expect(
+      String(sent.find((request) => request.method === "thread/start")?.params?.baseInstructions),
+    ).toContain("This turn has no shell, web search");
   });
 
   it.each([
@@ -75,6 +128,7 @@ describe("Codex planner session", () => {
       systemPrompt: "PLANNER",
       prompt: "make a card",
       id: "plan-1",
+      thinking: "high",
       timeoutMs: 5_000,
     });
 
@@ -97,6 +151,7 @@ describe("Codex planner session", () => {
       systemPrompt: "PLANNER",
       prompt: "make a card",
       id: "plan-1",
+      thinking: "high",
       timeoutMs: 5_000,
     });
 
@@ -114,5 +169,6 @@ describe("Codex planner session", () => {
     expect(turns).toHaveLength(2);
     const wrapUp = turns[1]?.params?.input as { type: string; text: string }[];
     expect(wrapUp[0]?.text).toContain("hit its tool budget");
+    expect(turns.map((turn) => turn.params?.effort)).toEqual(["high", "low"]);
   });
 });

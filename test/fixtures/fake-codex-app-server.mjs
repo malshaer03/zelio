@@ -181,6 +181,23 @@ rl.on("line", (line) => {
     return;
   }
 
+  if (message.method === "config/read") {
+    send({
+      id: message.id,
+      result: {
+        config: {
+          mcp_servers: { personal: { enabled: true }, workspace: { enabled: true } },
+          plugins: {
+            _default: { enabled: true },
+            personal: { enabled: true },
+            managed: { enabled: true },
+          },
+        },
+      },
+    });
+    return;
+  }
+
   if (message.method === "thread/start" || message.method === "thread/resume") {
     if (message.method === "thread/start" && process.env.CODEX_FIXTURE_REQUIRE_RESUME === "1") {
       send({ id: message.id, error: { code: -1, message: "resume required" } });

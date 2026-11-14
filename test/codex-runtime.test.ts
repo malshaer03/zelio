@@ -51,6 +51,64 @@ describe("Codex ticket runtime", () => {
     expect(events.at(-1)).toMatchObject({ type: "exit", code: 0 });
   });
 
+  it("isolates a read-only scout while keeping its repo-reading turn available", async () => {
+    const capture = join(tmpdir(), `zelio-codex-scout-${randomUUID()}.jsonl`);
+    try {
+      await collect(
+        runtime().spawn(process.cwd(), "read the repository", {
+          readOnly: true,
+          tools: ["read", "grep", "find", "ls"],
+          env: { CODEX_FIXTURE_CAPTURE: capture },
+        }),
+      );
+      const messages = readFileSync(capture, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
+      const thread = messages.find((message) => message.method === "thread/start");
+
+      expect(messages.find((message) => message.method === "config/read")?.params).toEqual({
+        cwd: process.cwd(),
+        includeLayers: false,
+      });
+      expect(thread?.params.config).toMatchObject({
+        web_search: "disabled",
+        features: { apps: false, hooks: false, multi_agent: false },
+        mcp_servers: { personal: { enabled: false }, workspace: { enabled: false } },
+        plugins: {
+          _default: { enabled: false },
+          personal: { enabled: false },
+          managed: { enabled: false },
+        },
+      });
+    } finally {
+      // This fixture is the test's output, not repository state.
+      rmSync(capture, { force: true });
+    }
+  });
+
+  it("keeps automatic project instructions on other read-only Codex agents", async () => {
+    const capture = join(tmpdir(), `zelio-codex-readonly-${randomUUID()}.jsonl`);
+    try {
+      await collect(
+        runtime().spawn(process.cwd(), "review the repository", {
+          readOnly: true,
+          env: { CODEX_FIXTURE_CAPTURE: capture },
+        }),
+      );
+      const messages = readFileSync(capture, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
+      const thread = messages.find((message) => message.method === "thread/start");
+
+      expect(messages.some((message) => message.method === "config/read")).toBe(false);
+      expect(thread?.params.config).toBeUndefined();
+    } finally {
+      rmSync(capture, { force: true });
+    }
+  });
+
   it("does not count a completed command without an exit code as a pass", async () => {
     const events = await collect(
       runtime().spawn(process.cwd(), "verify", {
