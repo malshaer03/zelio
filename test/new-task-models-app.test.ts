@@ -105,7 +105,12 @@ describe("New Task model and effort through App", () => {
           case "/api/agent-models": {
             const harness = url.searchParams.get("harness") ?? "";
             listed.push(harness);
-            const models = harness === "pi" ? ["pi-fast", "pi-deep"] : ["codex-small", "codex-big"];
+            const models =
+              harness === "pi"
+                ? ["pi-fast", "pi-deep"]
+                : harness === "claude"
+                  ? []
+                  : ["codex-small", "codex-big"];
             return json({ harness, models, error: null });
           }
           case "/api/me":
@@ -177,17 +182,41 @@ describe("New Task model and effort through App", () => {
       element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     });
   const row = (model: string) =>
-    document.querySelector<HTMLButtonElement>(`[role="menuitemradio"][data-model="${model}"]`);
-  const pickHarness = (value: string) => {
-    const select = document.querySelector<HTMLSelectElement>(
-      'select[aria-label="Planner harness"]',
-    );
-    expect(select?.value).toBe("codex");
+    document.querySelector<HTMLElement>(`[role="menuitemradio"][data-model="${model}"]`);
+  const press = (element: Element) =>
     act(() => {
-      select!.value = value;
-      select!.dispatchEvent(new Event("change", { bubbles: true }));
+      for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+        element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+      }
+    });
+  const chip = () => button('button[aria-label^="Planner:"]');
+  const entry = (name: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+      item.textContent?.startsWith(name),
+    );
+  /** Opens the one planner menu, then the named entry's submenu. */
+  const openEntry = async (name: string) => {
+    if (chip()?.getAttribute("aria-expanded") !== "true") press(chip()!);
+    await vi.waitFor(() => expect(entry(name)).toBeTruthy(), { timeout: 15_000 });
+    press(entry(name)!);
+  };
+  const closeMenu = async () => {
+    press(chip()!);
+    await vi.waitFor(() => expect(chip()?.getAttribute("aria-expanded")).not.toBe("true"), {
+      timeout: 15_000,
     });
   };
+  const choose = async (name: string, selector: string) => {
+    await openEntry(name);
+    await vi.waitFor(() => expect(document.querySelector(selector)).toBeTruthy(), {
+      timeout: 15_000,
+    });
+    press(document.querySelector(selector)!);
+    await closeMenu();
+  };
+  const pickHarness = (id: string) =>
+    choose("Harness", `[role="menuitemradio"][data-harness="${id}"]`);
+  const pickModel = (id: string) => choose("Model", `[role="menuitemradio"][data-model="${id}"]`);
 
   const open = async () => {
     await act(async () => {
@@ -199,7 +228,10 @@ describe("New Task model and effort through App", () => {
     });
     // The chip starts on the saved planner model, and the list is the harness's.
     await vi.waitFor(
-      () => expect(button('button[aria-label="Planner model: codex-small"]')).toBeTruthy(),
+      () =>
+        expect(
+          button('button[aria-label="Planner: Codex, codex-small model, high effort"]'),
+        ).toBeTruthy(),
       { timeout: 15_000 },
     );
     await vi.waitFor(() => expect(listed).toContain("codex"), { timeout: 15_000 });
@@ -225,14 +257,15 @@ describe("New Task model and effort through App", () => {
 
   it("sends the planner model picked in the footer and remembers it", async () => {
     await open();
-    click(button('button[aria-label^="Planner model:"]')!);
-    click(
-      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) =>
-        item.textContent?.includes("Model"),
-      )!,
-    );
-    await vi.waitFor(() => expect(row("codex-big")).toBeTruthy(), { timeout: 15_000 });
-    click(row("codex-big")!);
+    // One chip, and no separate harness select beside it.
+    expect(document.querySelector('select[aria-label="Planner harness"]')).toBeNull();
+    press(chip()!);
+    await vi.waitFor(() => expect(entry("Harness")).toBeTruthy(), { timeout: 15_000 });
+    expect(entry("Harness")?.textContent).toContain("Codex");
+    expect(entry("Model")?.textContent).toContain("codex-small");
+    expect(entry("Effort")?.textContent).toContain("high");
+    await pickModel("codex-big");
+    expect(chip()?.textContent).toContain("codex-big");
 
     await describeTask("Rework the lock");
 
@@ -242,21 +275,41 @@ describe("New Task model and effort through App", () => {
     expect(setups).toEqual([{ plannerModel: "codex-big" }]);
   });
 
+  it("sends the effort picked in the combined menu and shows it on the chip", async () => {
+    await open();
+    await choose("Effort", '[role="menuitemradio"][data-effort="low"]');
+    expect(chip()?.textContent).toContain("low");
+
+    await describeTask("Rework the lock");
+
+    expect(intents).toEqual([expect.objectContaining({ thinking: "low" })]);
+  });
+
+  it("says so when the harness lists no models", async () => {
+    await open();
+    await pickHarness("claude");
+    await openEntry("Model");
+    await vi.waitFor(
+      () => expect(document.body.textContent).toContain("No models available from this harness."),
+      { timeout: 15_000 },
+    );
+  });
+
   it("filters the models to the picked harness, returns the chip to its default, and plans on that harness", async () => {
     await open();
-    pickHarness("pi");
+    await pickHarness("pi");
 
     // A model belongs to one harness, so the chip is back on the harness default.
-    expect(button('button[aria-label="Planner model: default"]')).toBeTruthy();
-    click(button('button[aria-label^="Planner model:"]')!);
-    click(
-      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) =>
-        item.textContent?.includes("Model"),
-      )!,
+    await vi.waitFor(
+      () =>
+        expect(button('button[aria-label="Planner: Pi, default model, high effort"]')).toBeTruthy(),
+      { timeout: 15_000 },
     );
+    await openEntry("Model");
     await vi.waitFor(() => expect(row("pi-deep")).toBeTruthy(), { timeout: 15_000 });
     expect(row("codex-big")).toBeNull();
-    click(row("pi-deep")!);
+    press(row("pi-deep")!);
+    await closeMenu();
 
     await describeTask("Rework the lock");
 
@@ -269,15 +322,8 @@ describe("New Task model and effort through App", () => {
 
   it("sends the picked harness and model with a rework comment on the draft", async () => {
     await open();
-    pickHarness("pi");
-    click(button('button[aria-label^="Planner model:"]')!);
-    click(
-      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) =>
-        item.textContent?.includes("Model"),
-      )!,
-    );
-    await vi.waitFor(() => expect(row("pi-deep")).toBeTruthy(), { timeout: 15_000 });
-    click(row("pi-deep")!);
+    await pickHarness("pi");
+    await pickModel("pi-deep");
     await describeTask("Rework the lock");
 
     click(button('button[aria-label="Add a comment to the draft"]')!);
@@ -326,7 +372,7 @@ describe("New Task model and effort through App", () => {
     const footer = skip.closest("footer")!;
     expect(footer.lastElementChild).toBe(skip);
     expect(skip.closest(".overflow-x-auto")).toBeNull();
-    expect(footer.querySelector('button[aria-label^="Planner model:"]')).toBeTruthy();
+    expect(footer.querySelector('button[aria-label^="Planner:"]')).toBeTruthy();
   });
 
   it("shows the card's run model and effort, and creates the ticket with what the person left", async () => {

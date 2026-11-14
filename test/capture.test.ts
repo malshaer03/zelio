@@ -137,7 +137,7 @@ describe("the new-task wizard", () => {
     expect(html).not.toContain(">Quick</button>");
     expect(html).toContain('aria-label="Attach a screenshot"');
     expect(html).toContain('aria-label="Dictate the description"');
-    expect(html).toContain('aria-label="Planner model: default"');
+    expect(html).toMatch(/aria-label="Planner: [^"]+, default model, high effort"/);
     expect(html).toContain("· high");
   });
 

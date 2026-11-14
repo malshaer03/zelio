@@ -175,7 +175,10 @@ describe("New Task card skills through App", () => {
     });
     // The chip starts on the saved planner model, and the list is the harness's.
     await vi.waitFor(
-      () => expect(button('button[aria-label="Planner model: codex-small"]')).toBeTruthy(),
+      () =>
+        expect(
+          button('button[aria-label="Planner: Codex, codex-small model, high effort"]'),
+        ).toBeTruthy(),
       { timeout: 15_000 },
     );
     await vi.waitFor(() => expect(listed).toContain("codex"), { timeout: 15_000 });

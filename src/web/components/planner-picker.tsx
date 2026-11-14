@@ -1,0 +1,132 @@
+import { ChevronDown } from "lucide-react";
+
+import { THINKING_LEVELS, type ThinkingLevel } from "../../run/thinking.js";
+import { modelLabel } from "./model-picker";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
+
+const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+
+/**
+ * One chip for what the planner runs on: harness, model and effort.
+ *
+ * The chip shows all three; the menu holds one submenu for each. The model
+ * rows follow ModelPicker: the empty row is the harness default, and a value the
+ * harness no longer lists stays as its own row so the chip never claims a model
+ * nobody chose.
+ */
+export function PlannerPicker({
+  harness,
+  harnesses,
+  onHarnessChange,
+  model,
+  models,
+  onModelChange,
+  effort,
+  defaultEffort,
+  onEffortChange,
+  disabled = false,
+}: {
+  harness: string;
+  harnesses: readonly { id: string; label: string }[];
+  onHarnessChange: (harness: string) => void;
+  /** The chosen model id; empty means the harness default. */
+  model: string;
+  /** What the chosen harness printed for `--list-models`, possibly nothing. */
+  models: readonly string[];
+  onModelChange: (model: string) => void;
+  effort: ThinkingLevel;
+  defaultEffort: ThinkingLevel;
+  onEffortChange: (level: ThinkingLevel) => void;
+  disabled?: boolean;
+}) {
+  const harnessName = harnesses.find((item) => item.id === harness)?.label ?? harness;
+  const modelName = model ? modelLabel(model) : "Default";
+  const rows = ["", ...(model && !models.includes(model) ? [model] : []), ...models];
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        disabled={disabled}
+        aria-label={`Planner: ${harnessName}, ${model || "default"} model, ${effort} effort`}
+        title={model || "Model chosen by the harness"}
+        data-harness={harness}
+        data-model={model}
+        className="flex max-w-[16rem] shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] font-medium text-ink-soft hover:bg-picked disabled:opacity-30"
+      >
+        <span className="truncate">{harnessName}</span>
+        <span className="truncate text-ink-faint">{`· ${modelName}`}</span>
+        <span className="text-ink-faint">{`· ${effort}`}</span>
+        <ChevronDown className="size-3.5 shrink-0 text-ink-faint" strokeWidth={2} />
+      </DropdownMenuTrigger>
+
+      <DropdownMenuContent className="w-60">
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            Harness <span className="truncate text-ink-faint">{harnessName}</span>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuContent side="right" align="start" sideOffset={4}>
+            <DropdownMenuRadioGroup value={harness} onValueChange={onHarnessChange}>
+              {harnesses.map((item) => (
+                <DropdownMenuRadioItem key={item.id} value={item.id} data-harness={item.id}>
+                  {item.label}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenuSub>
+
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            Model <span className="truncate text-ink-faint">{modelName}</span>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuContent side="right" align="start" sideOffset={4} className="w-64">
+            <DropdownMenuRadioGroup value={model} onValueChange={onModelChange}>
+              {rows.map((id) => (
+                <DropdownMenuRadioItem key={id || "default"} value={id} data-model={id}>
+                  {id || "Chosen by the harness"}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+            {models.length === 0 && (
+              <p className="px-2 py-1 text-[11.5px] leading-snug text-ink-faint">
+                No models available from this harness.
+              </p>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenuSub>
+
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            Effort <span className="text-ink-faint">{effort}</span>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuContent side="right" align="start" sideOffset={4}>
+            <DropdownMenuRadioGroup
+              value={effort}
+              onValueChange={(level) => onEffortChange(level as ThinkingLevel)}
+            >
+              {THINKING_LEVELS.map((level) => (
+                <DropdownMenuRadioItem key={level} value={level} data-effort={level}>
+                  {capitalize(level)}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => onEffortChange(defaultEffort)}>
+              Reset to {defaultEffort}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenuSub>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
