@@ -35,6 +35,7 @@ import { isCoarsePointer } from "../lib/pointer";
 import { cn } from "../lib/utils";
 import type { Dictation } from "../lib/voice";
 import { ModelPicker } from "./model-picker";
+import { PlannerPicker } from "./planner-picker";
 import { SpecDocument } from "./spec-document";
 import { ActionList, TurnLine } from "./turn-line";
 import { VoiceButton } from "./voice-button";
@@ -958,27 +959,17 @@ export function NewTaskDialog({
         <footer className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:pb-2.5">
           {(stage === "describe" || stage === "questions") && (
             <>
-              <select
-                aria-label="Planner harness"
-                value={harness}
-                disabled={stuck}
-                onChange={(event) => chooseHarness(event.target.value)}
-                className="max-w-[9rem] shrink-0 truncate rounded-lg border border-line bg-surface px-2 py-1.5 text-[12px] font-medium text-ink-soft hover:bg-picked disabled:opacity-30"
-              >
-                {PLANNER_HARNESSES.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-              <ModelPicker
-                value={model}
+              <PlannerPicker
+                harness={harness}
+                harnesses={PLANNER_HARNESSES}
+                onHarnessChange={chooseHarness}
+                model={model}
                 models={plannerModelsFor(harness)}
-                onChange={setModel}
-                disabled={stuck}
+                onModelChange={setModel}
                 effort={thinking}
                 defaultEffort={defaultThinking}
                 onEffortChange={setThinking}
+                disabled={stuck}
               />
             </>
           )}
