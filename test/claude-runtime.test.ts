@@ -152,6 +152,35 @@ describe("Claude ticket runtime", () => {
     expect(valueAfter(readCapture(capture).argv ?? [], "--tools")).toBe("Read,Grep,Glob");
   });
 
+  it("enables native skills only for writable runs with read access", async () => {
+    const { capture, env, runtime } = setup();
+    await collect(runtime.spawn(process.cwd(), "work", { env, nativeSkills: true }));
+    const args = readCapture(capture).argv ?? [];
+    expect(valueAfter(args, "--setting-sources")).toBe("user,project");
+    expect(args).not.toContain("--disable-slash-commands");
+    expect(valueAfter(args, "--tools")).toBe("Read,Bash,Edit,Write,Grep,Glob,Skill");
+  });
+
+  it("keeps explicit tool restrictions and does not add Skill without read", async () => {
+    const { capture, env, runtime } = setup();
+    await collect(runtime.spawn(process.cwd(), "work", { env, nativeSkills: true, tools: [] }));
+    const args = readCapture(capture).argv ?? [];
+    expect(valueAfter(args, "--tools")).toBe("");
+    expect(valueAfter(args, "--setting-sources")).toBe("user,project");
+  });
+
+  it("keeps read-only runs isolated even when native skills were requested", async () => {
+    const { capture, env, runtime } = setup();
+    await collect(
+      runtime.spawn(process.cwd(), "look", { env, nativeSkills: true, readOnly: true }),
+    );
+    const args = readCapture(capture).argv ?? [];
+    expect(valueAfter(args, "--setting-sources")).toBe("");
+    expect(args).not.toContain("--settings");
+    expect(args).toContain("--disable-slash-commands");
+    expect(valueAfter(args, "--tools")).toBe("Read,Grep,Glob");
+  });
+
   it("strips write tools from an explicit tool list on a read-only run", async () => {
     const { capture, env, runtime } = setup();
     await collect(

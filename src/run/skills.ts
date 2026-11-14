@@ -1,8 +1,8 @@
 /**
  * Skills are standing know-how a person writes once and the planner hands to a
  * card: "how we build frontend here", a terse-reply style. The harnesses' own
- * skill loading stays off (`--no-skills`, Codex's skills config), so a chosen
- * skill reaches the developer as prompt text and nowhere else.
+ * skill loading is separate: installed skills load on demand in developer
+ * runs, while a card's chosen board skills arrive as prompt text.
  */
 export interface Skill {
   id: string;
@@ -184,7 +184,7 @@ export function skillIds(value: unknown): string[] {
 
 /**
  * The chosen skills as a section of the developer's system prompt. Each is
- * pasted whole: the person wrote it for this, and the harness will not load it.
+ * pasted whole: these live in the board's store, outside native skill discovery.
  */
 export function renderSkillsSection(skills: Skill[]): string {
   if (skills.length === 0) return "";

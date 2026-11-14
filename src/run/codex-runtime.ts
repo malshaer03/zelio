@@ -320,6 +320,10 @@ export class CodexRuntime implements AgentRuntime {
         if (finished) return;
         const instructions = codexInstructions(options.systemPrompt ?? CODING_AGENT_PROMPT);
         const sandbox = options.readOnly ? "read-only" : "danger-full-access";
+        const skillConfig =
+          options.nativeSkills && !options.readOnly
+            ? {}
+            : { config: { skills: { include_instructions: false, bundled: { enabled: false } } } };
         const thread = (
           threadId
             ? await client.request("thread/resume", {
@@ -329,6 +333,7 @@ export class CodexRuntime implements AgentRuntime {
                 model: options.model?.trim() || undefined,
                 sandbox,
                 approvalPolicy: "never",
+                ...skillConfig,
               })
             : await client.request("thread/start", {
                 ephemeral: false,
@@ -337,6 +342,7 @@ export class CodexRuntime implements AgentRuntime {
                 model: options.model?.trim() || undefined,
                 sandbox,
                 approvalPolicy: "never",
+                ...skillConfig,
               })
         ) as { thread?: { id?: string } };
 

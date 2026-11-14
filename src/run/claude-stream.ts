@@ -60,14 +60,14 @@ const BASE_ARGS = [
   "stream-json",
   "--verbose",
   "--include-partial-messages",
-  "--setting-sources",
-  "",
   "--strict-mcp-config",
-  "--disable-slash-commands",
   "--no-chrome",
   "--permission-mode",
   "bypassPermissions",
 ];
+
+/** Inline settings layered over the user and project sources on a native-skills run. */
+const NATIVE_SKILL_SETTINGS = JSON.stringify({ disableAllHooks: true });
 
 /**
  * The argv after the `claude` command. `--bare` is deliberately never emitted:
@@ -80,9 +80,25 @@ export function claudeArgs(input: {
   resume?: boolean;
   systemPrompt?: string;
   tools: readonly string[];
+  nativeSkills?: boolean;
   persist: boolean;
 }): string[] {
   const args = [...BASE_ARGS];
+  // Skills are found through the user and project settings sources, so native
+  // skills need them on. Hooks stay off: the person's own hooks are not part of
+  // a board run, and the isolated default never loaded them either. Slash
+  // commands are disabled only when skills are, since the flag turns off both.
+  args.splice(
+    args.indexOf("--strict-mcp-config"),
+    0,
+    "--setting-sources",
+    input.nativeSkills ? "user,project" : "",
+  );
+  if (input.nativeSkills) {
+    args.splice(args.indexOf("--strict-mcp-config"), 0, "--settings", NATIVE_SKILL_SETTINGS);
+  } else {
+    args.splice(args.indexOf("--no-chrome"), 0, "--disable-slash-commands");
+  }
   if (input.model) args.push("--model", input.model);
   const effort = claudeEffort(input.thinking);
   if (effort !== undefined) args.push("--effort", effort);

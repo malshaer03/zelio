@@ -210,6 +210,7 @@ describe("chosen skills in the developer run's prompt", () => {
     expect(prompt).toContain("## Skills chosen for this ticket");
     expect(prompt).toContain("### Frontend");
     expect(prompt).toContain(FRONTEND.text);
+    expect(spawned.chosen.nativeSkills).toBe(true);
     expect(prompt).not.toContain("CAVEMAN-SKILL-TEXT");
     expect(prompt).not.toContain("PONYTAIL-SKILL-TEXT");
     expect(prompt).not.toContain("sk-deleted");

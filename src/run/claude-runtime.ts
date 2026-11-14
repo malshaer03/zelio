@@ -101,6 +101,7 @@ export class ClaudeRuntime implements AgentRuntime {
 
   spawn(cwd: string, prompt: string, options: AgentSpawnOptions = {}): AgentRun {
     const queue = new EventQueue();
+    const nativeSkills = options.nativeSkills === true && !options.readOnly;
     const base: readonly string[] =
       options.tools ?? (options.readOnly ? READ_ONLY_TOOLS : DEVELOPER_TOOLS);
     const tools = options.readOnly ? base.filter((tool) => !WRITE_TOOLS.has(tool)) : base;
@@ -111,7 +112,11 @@ export class ClaudeRuntime implements AgentRuntime {
       sessionId,
       resume: sessionId !== undefined && claudeSessionExists(sessionId, this.configDir),
       systemPrompt: options.systemPrompt ?? CODING_AGENT_PROMPT,
-      tools: claudeToolNames(tools),
+      tools: [
+        ...claudeToolNames(tools),
+        ...(nativeSkills && tools.includes("read") ? ["Skill"] : []),
+      ],
+      nativeSkills,
       persist: sessionId !== undefined,
     });
     const command = this.fixedCommand || options.command?.trim() || this.command;

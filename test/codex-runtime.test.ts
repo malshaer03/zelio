@@ -33,6 +33,45 @@ async function collect(run: AgentRun): Promise<AgentEvent[]> {
 }
 
 describe("Codex ticket runtime", () => {
+  it.each([
+    { nativeSkills: true, readOnly: false },
+    { nativeSkills: true, readOnly: true },
+    { nativeSkills: false, readOnly: false },
+    { nativeSkills: undefined, readOnly: false },
+  ])("scopes native skills on new and resumed threads (%j)", async (options) => {
+    for (const sessionId of [undefined, "thr_existing"]) {
+      const capture = join(tmpdir(), `zelio-codex-${randomUUID()}.jsonl`);
+      try {
+        // oxlint-disable-next-line no-await-in-loop
+        await collect(
+          runtime().spawn(process.cwd(), "do it", {
+            ...options,
+            sessionId,
+            env: { CODEX_FIXTURE_CAPTURE: capture },
+          }),
+        );
+        const messages = readFileSync(capture, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
+        const thread = messages.find((message) =>
+          ["thread/start", "thread/resume"].includes(message.method),
+        );
+        expect(thread).toBeDefined();
+        if (options.nativeSkills && !options.readOnly) {
+          // Leave the user's enabled/disabled skills and catalog settings to Codex.
+          expect(thread?.params.config).toBeUndefined();
+        } else {
+          expect(thread?.params.config).toEqual({
+            skills: { include_instructions: false, bundled: { enabled: false } },
+          });
+        }
+      } finally {
+        rmSync(capture, { force: true });
+      }
+    }
+  });
+
   it("maps a completed turn to the board's events", async () => {
     const events = await collect(runtime().spawn(process.cwd(), "do it"));
 
