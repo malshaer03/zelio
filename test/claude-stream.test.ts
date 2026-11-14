@@ -274,6 +274,15 @@ describe("claudeArgs", () => {
     ]);
   });
 
+  it("enables native skill settings without disabling slash commands", () => {
+    const args = claudeArgs({ tools: ["Read", "Skill"], nativeSkills: true, persist: false });
+    expect(valueAfter(args, "--setting-sources")).toBe("user,project,local");
+    expect(args).not.toContain("--disable-slash-commands");
+    expect(args).toContain("--strict-mcp-config");
+    expect(args).toContain("--no-chrome");
+    expect(valueAfter(args, "--tools")).toBe("Read,Skill");
+  });
+
   it("resumes a session with --resume", () => {
     expect(claudeArgs({ tools: ["Read"], persist: true, sessionId: "s1", resume: true })).toEqual([
       ...BASE_ARGS,
@@ -338,6 +347,11 @@ describe("claudeArgs", () => {
     }
   });
 });
+
+function valueAfter(args: readonly string[], flag: string): string | undefined {
+  const index = args.indexOf(flag);
+  return index === -1 ? undefined : args[index + 1];
+}
 
 describe("userMessageLine", () => {
   it("writes one newline-terminated user turn", () => {

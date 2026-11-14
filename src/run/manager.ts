@@ -879,7 +879,7 @@ export class RunManager {
         )
       : { files: [], text: "" };
     // The skills the planner chose for the card, read now so a skill disabled or
-    // deleted since is simply absent. The harness loads none of its own.
+    // deleted since is simply absent. Native harness skills load on demand.
     const skills =
       resolvedJob.profile === "developer" && (ticket.skills ?? []).length > 0
         ? chosenSkills(ticket.skills, readSkills(this.skills))
@@ -965,6 +965,7 @@ export class RunManager {
         model: model || undefined,
         command,
         readOnly: !profile.touchesRepo,
+        nativeSkills: resolvedJob.profile === "developer",
         systemPrompt,
         shellGuard: resolvedJob.profile === "developer",
         reporting: resolvedJob.profile === "developer" && !resolvedJob.outsideStage,

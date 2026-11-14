@@ -49,6 +49,8 @@ export interface AgentSpawnOptions {
   command?: string;
   /** Run without write access. The harness maps this to its own sandbox. */
   readOnly?: boolean;
+  /** Allow the harness's native skill loader for this run. Defaults to false. */
+  nativeSkills?: boolean;
   /** Exact tools the run may use, overriding the adapter's default set. */
   tools?: readonly string[];
   /** Overrides the runtime's default system prompt for this run. */

@@ -60,10 +60,7 @@ const BASE_ARGS = [
   "stream-json",
   "--verbose",
   "--include-partial-messages",
-  "--setting-sources",
-  "",
   "--strict-mcp-config",
-  "--disable-slash-commands",
   "--no-chrome",
   "--permission-mode",
   "bypassPermissions",
@@ -80,9 +77,17 @@ export function claudeArgs(input: {
   resume?: boolean;
   systemPrompt?: string;
   tools: readonly string[];
+  nativeSkills?: boolean;
   persist: boolean;
 }): string[] {
   const args = [...BASE_ARGS];
+  args.splice(
+    args.indexOf("--strict-mcp-config"),
+    0,
+    "--setting-sources",
+    input.nativeSkills ? "user,project,local" : "",
+  );
+  if (!input.nativeSkills) args.splice(args.indexOf("--no-chrome"), 0, "--disable-slash-commands");
   if (input.model) args.push("--model", input.model);
   const effort = claudeEffort(input.thinking);
   if (effort !== undefined) args.push("--effort", effort);

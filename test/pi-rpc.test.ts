@@ -275,6 +275,27 @@ describe("Pi RPC turn continuation", () => {
 });
 
 describe("Pi RPC tool allow-list", () => {
+  it("loads native skills only when enabled for a writable run", async () => {
+    const { pi, env, prompts } = setup();
+    for (const options of [{}, { nativeSkills: true }, { nativeSkills: true, readOnly: true }]) {
+      const run = pi.spawn(process.cwd(), "work", {
+        env,
+        systemPrompt: "custom system prompt",
+        ...options,
+      });
+      for await (const event of run.events) void event;
+    }
+
+    const captures = prompts();
+    expect(captures[0]!.argv).toContain("--no-skills");
+    expect(captures[1]!.argv).not.toContain("--no-skills");
+    expect(captures[1]!.argv).toContain("--system-prompt");
+    expect(captures[1]!.argv[captures[1]!.argv.indexOf("--system-prompt") + 1]).toBe(
+      "custom system prompt",
+    );
+    expect(captures[2]!.argv).toContain("--no-skills");
+  });
+
   it("passes an explicit tool list to --tools instead of the developer set", async () => {
     const { pi, env, prompts } = setup();
     const run = pi.spawn(process.cwd(), "lead", {

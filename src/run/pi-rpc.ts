@@ -186,7 +186,7 @@ export class PiRpcRuntime implements AgentRuntime {
         ...(reporting ? ["--extension", RESULT_TOOL_EXTENSION.href] : []),
         "--tools",
         [...(options.tools ?? DEVELOPER_TOOLS), ...(reporting ? ["report_result"] : [])].join(","),
-        "--no-skills",
+        ...(options.nativeSkills === true && !options.readOnly ? [] : ["--no-skills"]),
         "--no-prompt-templates",
         "--system-prompt",
         options.systemPrompt ?? CODING_AGENT_PROMPT,
