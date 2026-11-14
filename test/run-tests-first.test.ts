@@ -109,6 +109,9 @@ function setup(
   };
 
   const db = new ZelioDb(":memory:");
+  // The board default is off; this suite is about the tests-first workflow
+  // itself, so it opts the board setting on unless a test wants the default.
+  if (testsFirstOverride === true) db.setBoardSettings({ testsFirstEnabled: true });
   const token = generateToken();
   const app = createApp({
     db,

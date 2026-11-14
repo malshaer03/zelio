@@ -15,7 +15,7 @@ export const MIN_MAX_AGENTS = 2;
 export const MAX_MAX_AGENTS = 6;
 
 export const DEFAULT_PLANNER_THINKING: ThinkingLevel = "high";
-export const DEFAULT_TESTS_FIRST_ENABLED = true;
+export const DEFAULT_TESTS_FIRST_ENABLED = false;
 
 export interface BoardSettings {
   /** Ticket runs the allocator may have in flight at once, board-wide. */

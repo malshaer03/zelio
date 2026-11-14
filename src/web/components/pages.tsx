@@ -1522,21 +1522,21 @@ export function SettingsPage({
             <button
               type="button"
               role="switch"
-              aria-checked={settings?.testsFirstEnabled ?? true}
+              aria-checked={settings?.testsFirstEnabled ?? false}
               aria-label="Tests first"
               disabled={saving || settings?.testsFirstForcedOff === true}
               onClick={() =>
-                void save({ testsFirstEnabled: !(settings?.testsFirstEnabled ?? true) })
+                void save({ testsFirstEnabled: !(settings?.testsFirstEnabled ?? false) })
               }
               className={cn(
                 "relative h-6 w-10 shrink-0 rounded-full transition-colors disabled:opacity-40",
-                (settings?.testsFirstEnabled ?? true) ? "bg-ink" : "bg-line-strong",
+                (settings?.testsFirstEnabled ?? false) ? "bg-ink" : "bg-line-strong",
               )}
             >
               <span
                 className={cn(
                   "absolute top-0.5 left-0.5 size-5 rounded-full bg-canvas shadow-sm transition-transform",
-                  (settings?.testsFirstEnabled ?? true) && "translate-x-4",
+                  (settings?.testsFirstEnabled ?? false) && "translate-x-4",
                 )}
               />
             </button>

@@ -41,7 +41,7 @@ describe("board settings", () => {
     expect(db.getBoardSettings()).toEqual({
       maxAgents: 2,
       plannerThinking: "high",
-      testsFirstEnabled: true,
+      testsFirstEnabled: false,
     });
   });
 
@@ -51,7 +51,7 @@ describe("board settings", () => {
     expect(db.getBoardSettings()).toEqual({
       maxAgents: 4,
       plannerThinking: "high",
-      testsFirstEnabled: true,
+      testsFirstEnabled: false,
     });
     db.setBoardSettings({ plannerThinking: "low", testsFirstEnabled: false });
     expect(db.getBoardSettings()).toEqual({
@@ -90,7 +90,7 @@ describe("board settings", () => {
     expect(((await initial.json()) as { settings: unknown }).settings).toEqual({
       maxAgents: 2,
       plannerThinking: "high",
-      testsFirstEnabled: true,
+      testsFirstEnabled: false,
       testsFirstForcedOff: false,
     });
 
@@ -124,6 +124,7 @@ describe("board settings", () => {
 
   it("reports an explicit app override as an effective forced-off setting", async () => {
     const db = new ZelioDb(":memory:");
+    db.setBoardSettings({ testsFirstEnabled: true });
     const token = generateToken();
     const app = createApp({ db, token, port: PORT, mergePollMs: 0, testsFirstEnabled: false });
     const response = await request(app, "/api/settings", token);
@@ -144,6 +145,7 @@ describe("board settings", () => {
     vi.stubEnv("ZELIO_TESTS_FIRST", "off");
     try {
       const db = new ZelioDb(":memory:");
+      db.setBoardSettings({ testsFirstEnabled: true });
       const token = generateToken();
       const app = createApp({ db, token, port: PORT, mergePollMs: 0 });
       const response = await request(app, "/api/settings", token);
