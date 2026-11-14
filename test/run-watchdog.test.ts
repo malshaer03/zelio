@@ -168,7 +168,17 @@ function setup(answer: (input: WatchdogInput) => WatchdogDecision) {
     await waitFor(() => db.latestAgentRun(card.id)?.state !== "running", "run end");
     db.close();
   });
-  return { db, agent, looks, leadCalls, card, start };
+  /** The live run trace the board shows, read the way the board reads it. */
+  const trace = async (): Promise<{ tool: string | null; label: string }[]> => {
+    const response = await app.request(`${ORIGIN}/api/snapshot`, {
+      headers: { host: HOST, origin: ORIGIN, "x-zelio-token": token },
+    });
+    const body = (await response.json()) as {
+      runStatuses: { ticketId: string; actions?: { tool: string | null; label: string }[] }[];
+    };
+    return body.runStatuses.find((status) => status.ticketId === card.id)?.actions ?? [];
+  };
+  return { db, agent, looks, leadCalls, card, start, trace };
 }
 
 const STEER = "Stop rereading README.md; edit src/a.ts.";
@@ -181,7 +191,7 @@ const watchdogComments = (db: ZelioDb, ticketId: string) =>
 
 describe("the run watchdog", () => {
   it("steers a looping developer run mid-work and leaves it running", async () => {
-    const { db, agent, looks, card, start } = setup((input) =>
+    const { db, agent, looks, card, start, trace } = setup((input) =>
       sawLoop(input) ? { decision: "steer", message: STEER } : { decision: "continue" },
     );
     expect((await start()).status).toBe(200);
@@ -197,6 +207,17 @@ describe("the run watchdog", () => {
     expect(comment).toMatchObject({ type: "system" });
     expect(comment!.text).toMatch(new RegExp(`^${STEER_HEADING} 1 of 3:`));
     expect(db.latestAgentRun(card.id)?.state).toBe("running");
+    // The look shows in the run's own trace, with what it answered.
+    await vi.waitFor(
+      async () =>
+        expect(await trace()).toContainEqual(
+          expect.objectContaining({
+            tool: "watchdog",
+            label: "Watchdog: steered (read README.md three times without changing it)",
+          }),
+        ),
+      { timeout: 15_000, interval: 20 },
+    );
 
     // The backstop keeps looking after the cooldown, and a later look sees the
     // steer that was sent; the loop it answered is not raised again.
@@ -221,9 +242,21 @@ describe("the run watchdog", () => {
     expect(leadCalls[0]).toMatchObject({ trigger: "drifting", reason: ESCALATE });
     expect(leadCalls[0]!.watchdog).toHaveLength(1);
     expect(leadCalls[0]!.watchdog![0]).toContain(STEER);
-    expect(watchdogComments(db, card.id).at(-1)?.text).toBe(
+    expect(watchdogComments(db, card.id).map((comment) => comment.text)).toContain(
       `The watchdog stopped this run for the lead: ${ESCALATE}`,
     );
+    // The run ends with one comment that says every time the watchdog looked.
+    await waitFor(
+      () => watchdogComments(db, card.id).some((c) => c.text.startsWith("Watchdog looked")),
+      "the summary",
+    );
+    const summary = watchdogComments(db, card.id).find((c) =>
+      c.text.startsWith("Watchdog looked"),
+    )!;
+    expect(summary.text).toContain(
+      "in: steered. Why it looked: read README.md three times without changing it",
+    );
+    expect(summary.text).toContain("in: stopped for the lead. Why it looked: routine look");
     // A lead with no answer blocks the ticket, as it does for any other trigger.
     await waitFor(() => db.getTicket(card.id)?.state !== "in_progress", "the block");
   });

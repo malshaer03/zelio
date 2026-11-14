@@ -2,6 +2,7 @@ import { isAbsolute, relative } from "node:path";
 
 import { boundedText, fencedOr, lastJsonObject, listed, readOnlyAnswer } from "./consult.js";
 import type { VerifyCheck } from "./finish.js";
+import { isTestPath } from "./red-check.js";
 import type { AgentRuntime, RunToolCall } from "./types.js";
 
 /**
@@ -152,9 +153,9 @@ export function watchdogSignals(
     for (const call of edits) {
       if (!call.path) continue;
       const path = worktreeRelative(call.path, context.worktreePath);
-      if (onPlan(path, context.likelyFiles) || state.offPlan.has(path) || offPlan.includes(path)) {
-        continue;
-      }
+      // A test is how the named change gets proven, not a detour from it.
+      if (isTestPath(path) || onPlan(path, context.likelyFiles)) continue;
+      if (state.offPlan.has(path) || offPlan.includes(path)) continue;
       offPlan.push(path);
     }
   }
@@ -199,6 +200,53 @@ export type WatchdogDecision =
   | { decision: "escalate"; reason: string };
 
 export type WatchdogConsultant = (input: WatchdogInput) => Promise<WatchdogDecision | null>;
+
+/**
+ * One model look, kept so a person can tell a watchdog that looked and let the
+ * run be from one that never ran. "pending" is a look still out when the run ended.
+ */
+export interface WatchdogLook {
+  /** Milliseconds after the run started. */
+  at: number;
+  reasons: string[];
+  answer: "pending" | "none" | WatchdogDecision["decision"] | "lead_unavailable";
+}
+
+const ANSWER_WORDS: Record<WatchdogLook["answer"], string> = {
+  pending: "still looking when the run ended",
+  none: "no answer, run left alone",
+  continue: "on track",
+  steer: "steered",
+  escalate: "stopped for the lead",
+  lead_unavailable: "wanted the lead, which was not available",
+};
+
+/** "3m10s": how far into the run, which reads the same in any time zone. */
+export function runOffset(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  const minutes = Math.floor(seconds / 60);
+  return minutes > 0 ? `${minutes}m${String(seconds % 60).padStart(2, "0")}s` : `${seconds}s`;
+}
+
+/** The run trace row for a look, while it is out and once it has answered. */
+export function lookLabel(look: WatchdogLook): string {
+  const why = look.reasons[0] ?? "";
+  return look.answer === "pending"
+    ? `Watchdog looking: ${why}`
+    : `Watchdog: ${ANSWER_WORDS[look.answer]} (${why})`;
+}
+
+/** The one comment a watched run leaves: every look, when, why, and what it said. */
+export function watchdogSummary(looks: readonly WatchdogLook[]): string {
+  const count = looks.length === 1 ? "once" : `${looks.length} times`;
+  return [
+    `Watchdog looked ${count} during this run:`,
+    ...looks.map(
+      (look) =>
+        `- ${runOffset(look.at)} in: ${ANSWER_WORDS[look.answer]}. Why it looked: ${look.reasons.join("; ")}`,
+    ),
+  ].join("\n");
+}
 
 export const WATCHDOG_PROMPT = `You are the watchdog on a Zelio board. A developer model is working a ticket right now, and you look over its shoulder while it works. You are read-only: you may read and search the worktree, and you never edit, run commands, or move tickets.
 
