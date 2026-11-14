@@ -1,7 +1,8 @@
 /**
- * The research step between intake and draft: each question the intake named
- * gets its own read-only scout, and the scouts run side by side while the
- * person answers the planner's questions.
+ * Model scouts for a new task's linked repos: each repo the intake named gets
+ * its own read-only scout, side by side, while the person answers the
+ * planner's questions. This repo itself is read by code search; see
+ * retrieval.ts.
  *
  * Every scout uses the same read-only contract as the repo scout in explore.ts
  * (read, grep, find, ls; no writes, no shell). A scout that fails, times out or
@@ -27,18 +28,6 @@ export const SCOUT_STEER_MESSAGE =
 
 const MAX_QUESTION_CHARS = 20_000;
 const MAX_PATHS = 6;
-
-/** Deterministic, independent readings of the person's original request. */
-export function taskResearchQuestions(description: string): ResearchQuestion[] {
-  return [
-    `Where does this change belong? Identify relevant entry points, stores and routes. Trace every path that sets or reads the behavior the task describes — UI, API routes, CLI commands, stored rows and config files — and say which one wins when they disagree.`,
-    `Which existing tests cover the relevant behavior and entry points?`,
-    `How does the closest existing feature implement similar behavior?`,
-  ].map((question) => ({
-    question: `${question}\n\nTask: ${description.slice(0, MAX_QUESTION_CHARS - 200)}`,
-    paths: [],
-  }));
-}
 
 /** Keeps only well-formed questions, in order, and caps them at MAX_RESEARCH. */
 export function normaliseResearch(value: unknown): ResearchQuestion[] {

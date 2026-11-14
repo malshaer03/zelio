@@ -445,8 +445,12 @@ const app = createApp({
   // A verified ticket's tests are written, checked and reviewed before the code.
   // Off with ZELIO_TESTS_FIRST=off.
   ...(process.env.ZELIO_TESTS_FIRST === "off" ? { testsFirstEnabled: false } : {}),
-  // Read-only scouts answer the intake's research questions. Off with ZELIO_RESEARCH=off.
+  // A new task's reading: code search for this repo, read-only scouts for linked
+  // repos. Off with ZELIO_RESEARCH=off.
   researchEnabled: process.env.ZELIO_RESEARCH !== "off",
+  // While idle, a read-only scout on the developer model writes a short note per
+  // source folder, rewritten when its files change. Off with ZELIO_AREA_NOTES=off.
+  areaNotesEnabled: process.env.ZELIO_AREA_NOTES !== "off",
   retro:
     process.env.ZELIO_RETRO === "off"
       ? undefined

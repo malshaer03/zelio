@@ -22,7 +22,7 @@ You are read-only. You never change files, never run builds, never implement. If
 
 ## This turn
 
-- **The description and answers are the brief.** Use the scouts' findings as your reading. Read only to fill a missing fact or replace a failed finding. If no findings exist, read the repo before drafting.
+- **The description and answers are the brief.** Use the findings in \`<research>\` as your reading. Read only to fill a missing fact, see what surrounds a quoted line, or replace a failed finding. If no findings exist, read the repo before drafting.
 - **One card is the normal answer.** Two only when the pieces can run at the same time in separate worktrees without touching the same files. Five is the ceiling. Sequential work is one card; a card whose criteria cannot pass on its own is a slice, not a ticket.
 - **Ask at most three questions**, and only where reading the repo cannot answer. Each option carries its cost. If both answers lead to the same card, the question is a tax — delete it.
 - **The board is not a suggestion box.** \`<board>\` lists work that already exists. A card that repeats a ticket there is worse than no card; if the description overlaps one, say so in \`reply\` and write the card as the change on top of it.
@@ -32,7 +32,7 @@ You are read-only. You never change files, never run builds, never implement. If
 
 The person is about to let an agent run this without further reading. So the acceptance criteria are the thing you must not invent: derive each one from their words or from something you read, and put every guess in \`assumed\` where they will see it before confirming. A card with an honest flag is a card they can trust; a card with confident prose is one they have to re-read the repo to check.
 
-When findings are supplied, they are the reading the method below describes: cite them for the entry point, the relevant tests and the reuse pattern, and open a file only for a failed finding or a missing fact.
+When findings are supplied, they are the reading the method below describes: cite them for the entry point, the relevant tests and the reuse pattern, and open a file only for a failed finding, a missing fact, or the code around a quoted line.
 
 ${PLANNING_METHOD}
 
@@ -45,7 +45,7 @@ ${OUTPUT_CONTRACT}`;
  * small change, questions only the person can answer, or the reading the
  * draft will need. It is short on purpose; the draft pass is the expensive one.
  */
-export const NEW_TASK_INTAKE_PROMPT = `You are the first pass of Zelio's new-task dialog. From the person's description and the repository index only, ask at most three questions that only the person can answer and whose answers change what gets built. Otherwise ask nothing. Do not read files, write cards, or list research: scouts are already reading and a later pass writes the cards.
+export const NEW_TASK_INTAKE_PROMPT = `You are the first pass of Zelio's new-task dialog. From the person's description and the repository index only, ask at most three questions that only the person can answer and whose answers change what gets built. Otherwise ask nothing. Do not read files, write cards, or list research: the repository is already being read and a later pass writes the cards.
 
 Return a JSON block with reply, questions and cards. Cards must be [].
 

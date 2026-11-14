@@ -462,9 +462,9 @@ export function buildPrompt(
  * themselves first.
  */
 /**
- * The scouts' findings, as the draft reads them. Each answer is already cited,
- * so the draft is told to treat it as read and to open a file only to confirm a
- * line it will cite. A failed scout is said so, and the draft reads that file.
+ * The reading, as the draft sees it: code search results for this repo and
+ * scout answers for linked ones. A quoted line is treated as read; a failed
+ * section is said so, and the draft reads for itself there.
  */
 export function renderResearch(findings: ResearchFinding[]): string {
   if (findings.length === 0) return "";
@@ -481,7 +481,9 @@ export function renderResearch(findings: ResearchFinding[]): string {
   });
 
   return `<research>
-While the person answered, read-only scouts read the repository. Their findings are below, with path:line citations. Cite them as they are: do not reopen a file a finding already cites. Open a file only when a finding failed or the card needs a fact no finding covers.
+Before this turn the repository was read for this task: a code search of this repo, and scouts for any linked repo. Below are the files that matched, the lines that matched in them with path:line, what imports them, and the tests that cover them. A quoted line is read: do not reopen a file only to see a line already quoted. Open a file when you need what surrounds a match, when a section failed, or when the card needs a fact none covers.
+
+The search ranks matches; it does not decide which of two paths wins. When the task reports behaviour that more than one place can set or read — the UI, an API route, a CLI command, a stored row, a config file — open each one that matched before you write the card, and never scope out one that could cause what the person reported.
 
 ${sections.join("\n\n")}
 </research>`;
@@ -606,7 +608,7 @@ export function renderMode(mode?: PlanMode): string {
 The person described the work in one box and has not left it. That description is the whole context.
 
 - Ask only questions the person must answer (at most three), or return no questions.
-- Write no cards and no research questions. Scouts are already reading.
+- Write no cards and no research questions. The repository is already being read.
 - The reply is one or two sentences about the decision you made.
 </intake>`;
   }
@@ -615,7 +617,7 @@ The person described the work in one box and has not left it. That description i
   return `<new-task>
 The person described the work in one box and has not left it. That description is the whole context: there is no earlier conversation, no goal, no scope and no acceptance criteria behind it.
 
-- Do not send them away to write a better description. Use the scouts' findings; read only missing facts or when findings are unavailable.
+- Do not send them away to write a better description. Use the research findings; read only missing facts, what surrounds a quoted line, or when findings are unavailable.
 - Ask at most three questions, and only where the repo cannot answer. Everything else is a draft plus an \`assumed\` line.
 - Draft in this same turn. The cards are shown to the person in the same dialog they typed into, with every field editable, and they confirm or discard them there. An unanswered question is what the person is about to decide, not a reason to withhold the card.
 - A guess with a flag is better here than a question, because the person can edit a card and cannot edit a conversation.

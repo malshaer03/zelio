@@ -68,11 +68,16 @@ import type {
   LinkedBoardBrief,
   TurnStatus,
 } from "../orchestrator/types.js";
+import { linkedBoardQuestion, runResearch } from "../orchestrator/research.js";
+import { SEARCH_QUESTIONS, searchRepo } from "../orchestrator/retrieval.js";
 import {
-  linkedBoardQuestion,
-  runResearch,
-  taskResearchQuestions,
-} from "../orchestrator/research.js";
+  areaQuestion,
+  areasOf,
+  noteFindings,
+  staleArea,
+  type Area,
+} from "../orchestrator/area-notes.js";
+import { buildCodeMap, type CodeMap } from "../repo/code-map.js";
 import { describeRepo, type LinkedBoard } from "../repo/linked-boards.js";
 import { ProjectRepoError, validateRepoFolder } from "../repo/project-repos.js";
 import { pickRepoFolder } from "./repo-picker.js";
@@ -302,9 +307,18 @@ export interface AppOptions {
   redCheckEnabled?: boolean;
   /** A host-level false forces tests-first off; otherwise the board setting applies. */
   testsFirstEnabled?: boolean;
-  /** Injected in tests so no scout subprocess is spawned for an intake's research. */
+  /** Injected in tests so no scout subprocess is spawned for a linked repo's research. */
   research?: ResearchRunner;
-  /** Run the intake's research scouts with the planner's harness when no `research` is injected. */
+  /** Injected in tests so a new task's reading never runs `git grep` on the real repo. */
+  search?: (description: string) => Promise<ResearchFinding[]>;
+  /** Injected in tests so a folder's note is written without a model run. */
+  areaNote?: (area: Area) => Promise<string | null>;
+  /** Write folder notes in the background with the developer model when none is injected. */
+  areaNotesEnabled?: boolean;
+  /**
+   * Read for a new task when nothing is injected: code search for this repo,
+   * scouts on the planner's harness for linked repos.
+   */
   researchEnabled?: boolean;
   /** Backstop for a ticket run. Defaults to 30 minutes. */
   runTimeoutMs?: number;
@@ -455,6 +469,10 @@ interface ResolvedAnswers {
 const EMPTY_ANSWERS: ResolvedAnswers = { decided: [], block: "" };
 /** Repos one intake may send a scout into; more than this is a project, not a card set. */
 const MAX_REPO_SCOUTS = 2;
+/** How often an idle board checks whether HEAD moved and the code map needs the new files. */
+const CODE_MAP_POLL_MS = 30_000;
+/** How long a folder whose note could not be written waits before another try. */
+const NOTE_RETRY_MS = 60 * 60_000;
 
 /** Answers as they arrive from the panel: anything unreadable is simply not an answer. */
 function asAnswers(value: unknown): PlanAnswer[] {
@@ -557,6 +575,9 @@ export function createApp({
   redCheckEnabled,
   testsFirstEnabled,
   research,
+  search,
+  areaNote,
+  areaNotesEnabled,
   researchEnabled,
   maxRunning,
   prepare,
@@ -676,21 +697,109 @@ export function createApp({
             onFinding,
           })
       : undefined);
+  /**
+   * The code map, kept against `git HEAD` the way the repo index is. Built when
+   * the board starts and refreshed between turns, so a new task's search reads
+   * a warm map; a turn that finds HEAD moved waits only for the files that did.
+   */
+  let codeMap: CodeMap | null = null;
+  let mapping: Promise<CodeMap> | null = null;
+  const ensureCodeMap = (): Promise<CodeMap> => {
+    mapping ??= (async () => {
+      try {
+        if (!codeMap || codeMap.head !== (await readHead(root))) {
+          codeMap = await buildCodeMap(root, codeMap);
+        }
+        return codeMap;
+      } finally {
+        mapping = null;
+      }
+    })();
+    return mapping;
+  };
+  const searcher =
+    search ??
+    (researchEnabled
+      ? async (description: string) => searchRepo(description, { root, map: await ensureCodeMap() })
+      : undefined);
+  const noteWriter =
+    areaNote ??
+    (areaNotesEnabled && researchRunner
+      ? async (area: Area) => {
+          const [finding] = await researchRunner([areaQuestion(area)], () => {});
+          const note = finding?.error === null ? finding.answer.trim() : "";
+          return note || null;
+        }
+      : undefined);
+  // A folder whose scout failed waits this long before it is tried again.
+  const noteFailedAt = new Map<string, number>();
+  let noting = false;
+  /** At most one note at a time, and never while a person is waiting on a plan. */
+  const refreshAreaNote = async (map: CodeMap): Promise<void> => {
+    if (!noteWriter || noting || planning) return;
+    const now = Date.now();
+    const areas = areasOf(map).filter(
+      (area) => now - (noteFailedAt.get(area.path) ?? 0) >= NOTE_RETRY_MS,
+    );
+    const area = staleArea(areas, db.listAreaNotes(), now);
+    if (!area) return;
+    noting = true;
+    try {
+      const note = await noteWriter(area);
+      if (note) {
+        db.saveAreaNote({
+          path: area.path,
+          hash: area.hash,
+          head: map.head,
+          note,
+          written_at: new Date().toISOString(),
+        });
+      } else {
+        noteFailedAt.set(area.path, Date.now());
+      }
+    } catch {
+      noteFailedAt.set(area.path, Date.now());
+    } finally {
+      noting = false;
+    }
+  };
+  if (researchEnabled && !search && indexOnStart) {
+    void ensureCodeMap().catch(() => undefined);
+    // One git call while idle, a rebuild only when an agent's commit moved HEAD,
+    // and at most one folder note per tick.
+    setInterval(() => {
+      if (planning) return;
+      void ensureCodeMap()
+        .then(refreshAreaNote)
+        .catch(() => undefined);
+    }, CODE_MAP_POLL_MS).unref();
+  }
+  /** The reading, plus the notes for the folders its search placed the change in. */
+  const withNotes = (findings: ResearchFinding[] | undefined) =>
+    findings && [
+      ...findings,
+      ...noteFindings(
+        findings.find((finding) => finding.question === SEARCH_QUESTIONS.where),
+        db.listAreaNotes(),
+      ),
+    ];
+
   // Readings started by an intake, keyed by the conversation they belong to. The
   // answer turn takes its own; a reading nobody asks for is dropped after a while.
   const pendingResearch = new Map<string, PendingResearch>();
 
-  const startResearch = (
+  /** One row per reading, like a planner turn, and a TTL so an unanswered one is dropped. */
+  const startReading = (
     conversationId: string,
-    questions: ResearchQuestion[],
+    total: number,
+    read: (reading: PendingResearch) => Promise<ResearchFinding[]>,
     choice?: { command: string; model?: string },
-  ): PendingResearch | undefined => {
-    if (!researchRunner || questions.length === 0) return undefined;
+  ): PendingResearch => {
     const startedAt = Date.now();
     const reading: PendingResearch = {
       promise: Promise.resolve([]),
       done: 0,
-      total: questions.length,
+      total,
       choice,
     };
     // One row per reading, like a planner turn. It never throws.
@@ -712,7 +821,7 @@ export function createApp({
           capped: null,
           prompt_chars: 0,
           output_chars: 0,
-          questions: questions.length,
+          questions: total,
           cards: 0,
           started_at: new Date(startedAt).toISOString(),
         });
@@ -720,16 +829,18 @@ export function createApp({
         // The log is diagnostics only.
       }
     };
-    reading.promise = runReading(reading, questions).then(
-      (findings) => {
-        record(true, null);
-        return findings;
-      },
-      (cause: unknown) => {
-        record(false, describeError(cause));
-        return [];
-      },
-    );
+    reading.promise = Promise.resolve()
+      .then(() => read(reading))
+      .then(
+        (findings) => {
+          record(true, null);
+          return findings;
+        },
+        (cause: unknown) => {
+          record(false, describeError(cause));
+          return [];
+        },
+      );
     pendingResearch.set(conversationId, reading);
     void reading.promise.then(() => {
       const timer = setTimeout(() => {
@@ -741,6 +852,44 @@ export function createApp({
     });
     return reading;
   };
+
+  const startResearch = (
+    conversationId: string,
+    questions: ResearchQuestion[],
+    choice?: { command: string; model?: string },
+  ): PendingResearch | undefined =>
+    researchRunner && questions.length > 0
+      ? startReading(
+          conversationId,
+          questions.length,
+          (reading) => runReading(reading, questions),
+          choice,
+        )
+      : undefined;
+
+  /**
+   * A new task's reading of this repo: one code search, counted as the three
+   * findings it returns. `choice` rides along for the linked-repo scouts an
+   * intake may add to the same reading.
+   */
+  const startSearch = (
+    conversationId: string,
+    description: string,
+    choice?: { command: string; model?: string },
+  ): PendingResearch | undefined =>
+    searcher
+      ? startReading(
+          conversationId,
+          Object.keys(SEARCH_QUESTIONS).length,
+          async (reading) => {
+            const findings = await searcher(description);
+            reading.done += findings.length;
+            reading.listener?.(reading.done, reading.total);
+            return findings;
+          },
+          choice,
+        )
+      : undefined;
 
   /** One batch of scouts on a reading; `done` counts across every batch it has. */
   function runReading(
@@ -2901,15 +3050,15 @@ export function createApp({
         conversation = db.appendMessage("user", said, "message", conversation.id);
       }
 
-      // Start scouts before the index and intake, using only the original description.
+      // The reading starts with the request, from the original description only:
+      // a code search here, and scouts for any linked repo the intake names.
       const intakeReading =
         mode === "intake"
-          ? startResearch(
-              conversation.id,
-              taskResearchQuestions(text),
-              plannerChoice(options.harness, options.model),
-            )
+          ? startSearch(conversation.id, text, plannerChoice(options.harness, options.model))
           : undefined;
+      // With no linked repo there is nothing for the intake to decide that the
+      // draft cannot: the search has already read, so the first pass is the draft.
+      const merged = mode === "intake" && candidates.length === 0;
 
       // Waiting here is usually free: the index is built at startup and the
       // head check is one git call. When it is not free — a first run, or a
@@ -2996,18 +3145,20 @@ export function createApp({
         return { saved, questions: next.questions.length, cards: cards.length };
       };
 
-      // An answer turn in the wizard reads what its intake started, first.
-      let findings: ResearchFinding[] | undefined;
-      if (mode === "new-task") {
-        const reading = pendingResearch.get(target.id);
-        if (reading) {
-          pendingResearch.delete(target.id);
-          findings = forDraft(await awaitReading(reading));
-        }
-      }
+      // A draft reads what the request started: the merged first pass its own
+      // search, an answer turn what its intake began. The reading stays until it
+      // expires, so a second round of answers or a comment on the draft reads it too.
+      const pass = merged ? "new-task" : mode;
+      if (merged) door = "new-task";
+      const reading = merged
+        ? intakeReading
+        : mode === "new-task"
+          ? pendingResearch.get(target.id)
+          : undefined;
+      const findings = reading ? withNotes(forDraft(await awaitReading(reading))) : undefined;
 
-      const drafted = await planOnce(mode, findings);
-      if (mode === "intake") {
+      const drafted = await planOnce(pass, findings);
+      if (pass === "intake") {
         // The intake names the repos the work may touch. A scout starts reading
         // each one now, so the draft has its findings without asking the person.
         const onBoard = new Set(candidates.map((repo) => repo.name));
@@ -3023,18 +3174,20 @@ export function createApp({
         );
       }
       let outcome: ReturnType<typeof store>;
-      if (mode !== "intake") {
+      if (pass !== "intake") {
         outcome = store(drafted);
       } else {
-        // Scouts have been running since the request arrived.
+        // The reading has been running since the request arrived.
         if (normaliseQuestions(drafted.questions).length > 0) {
           outcome = store({ ...drafted, cards: [] });
         } else {
           // Nothing to ask and nothing drafted: the intake's row is recorded, then
           // the draft waits for the reading in this same request.
           measure({ ok: true });
-          pendingResearch.delete(conversation.id);
-          const readFirst = intakeReading ? forDraft(await awaitReading(intakeReading)) : undefined;
+          // The map, not `intakeReading`: linked-repo scouts may have started a
+          // reading of their own when this board searches nothing.
+          const started = pendingResearch.get(conversation.id);
+          const readFirst = started ? withNotes(forDraft(await awaitReading(started))) : undefined;
           door = "new-task";
           rowStartedAt = Date.now();
           indexMs = 0;
