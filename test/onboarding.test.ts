@@ -140,30 +140,16 @@ describe("terminal setup", () => {
     expect(ui.confirms).toEqual(["Install pi now?"]);
   });
 
-  it("saves the harness the person picks", async () => {
-    const ui = fakeUi({ select: [codex()] });
+  it("defaults first-run setup to pi without asking which harness to use", async () => {
+    const ui = fakeUi();
     const result = await ensureSetup(base({ ui }));
 
-    expect(result).toMatchObject({ harness: "codex", modelChosen: true });
-    expect(ui.selects[0]?.title).toBe("Which harness runs the planner and agents?");
-    expect(ui.selects[0]?.choices.map((choice) => choice.hint)).toEqual([
-      "installed (1.4.0)",
-      "installed (codex-cli 0.150.1)",
-    ]);
-  });
-
-  it("shows not installed as the hint for a missing harness", async () => {
-    const ui = fakeUi({ select: [pi()] });
-    await ensureSetup(base({ detect: async () => [pi(), codex(false)], ui }));
-
-    expect(ui.selects[0]?.choices.map((choice) => choice.hint)).toEqual([
-      "installed (1.4.0)",
-      "not installed",
-    ]);
+    expect(result).toMatchObject({ harness: "pi", modelChosen: true });
+    expect(ui.selects).toEqual([]);
   });
 
   it("completes setup after readying the harness without model prompts", async () => {
-    const ui = fakeUi({ select: [pi()] });
+    const ui = fakeUi();
     const listed: string[] = [];
     const result = await ensureSetup(
       base({
@@ -177,9 +163,7 @@ describe("terminal setup", () => {
 
     expect(listed).toEqual([]);
     expect(ui.spinners).toEqual([]);
-    expect(ui.selects.map((call) => call.title)).toEqual([
-      "Which harness runs the planner and agents?",
-    ]);
+    expect(ui.selects).toEqual([]);
     expect(result).toMatchObject({
       harness: "pi",
       modelChosen: true,
@@ -187,7 +171,7 @@ describe("terminal setup", () => {
   });
 
   it("saves empty model strings when the person keeps the harness default", async () => {
-    const ui = fakeUi({ select: [pi()] });
+    const ui = fakeUi();
     const result = await ensureSetup(
       base({
         listModels: async () => ({ models: ["gpt-a"], error: null }),
@@ -201,11 +185,11 @@ describe("terminal setup", () => {
       developerModel: "",
       modelChosen: true,
     });
-    expect(ui.selects).toHaveLength(1);
+    expect(ui.selects).toHaveLength(0);
   });
 
   it("falls back to defaults without model selects when listing fails", async () => {
-    const ui = fakeUi({ select: [pi()] });
+    const ui = fakeUi();
     const result = await ensureSetup(
       base({
         listModels: async () => ({ models: [], error: "pi models timed out" }),
@@ -219,7 +203,7 @@ describe("terminal setup", () => {
       developerModel: "",
       modelChosen: true,
     });
-    expect(ui.selects).toHaveLength(1);
+    expect(ui.selects).toHaveLength(0);
   });
 
   it("continues when both providers are ready", async () => {
@@ -228,7 +212,7 @@ describe("terminal setup", () => {
   });
 
   it("continues when only Codex is ready and does not ask for a provider choice", async () => {
-    const ui = fakeUi({ select: [pi()] });
+    const ui = fakeUi();
     const result = await ensureSetup(
       base({
         providerAuth: async () => ({ claude: { ok: false, message: "not ready" }, codex: ready }),
@@ -237,7 +221,7 @@ describe("terminal setup", () => {
     );
 
     expect(result).toMatchObject({ harness: "pi", modelChosen: true });
-    expect(ui.selects).toHaveLength(1);
+    expect(ui.selects).toHaveLength(0);
     expect(ui.pauses).toEqual([]);
   });
 
@@ -272,45 +256,18 @@ describe("terminal setup", () => {
     expect(result).toMatchObject({ harness: "pi", modelChosen: true });
   });
 
-  it("saves claude as the harness when the person picks Claude Code", async () => {
-    const ui = fakeUi({ select: [claude()] });
+  it("uses Claude Code when explicitly requested", async () => {
+    const ui = fakeUi();
     const result = await ensureSetup(
       base({
+        explicitHarness: "claude",
         detect: async () => [pi(), codex(), claude()],
         ui,
       }),
     );
 
     expect(result).toMatchObject({ harness: "claude", modelChosen: true });
-    expect(ui.selects[0]?.choices.map((choice) => choice.hint)).toEqual([
-      "installed (1.4.0)",
-      "installed (codex-cli 0.150.1)",
-      "installed (2.1.311)",
-    ]);
-  });
-
-  it("pauses on Claude Code sign-in and proceeds once the next check is ok", async () => {
-    const checked: string[] = [];
-    let attempts = 0;
-    const ui = fakeUi({ select: [claude()] });
-    const result = await ensureSetup(
-      base({
-        detect: async () => [pi(), codex(), claude()],
-        auth: async (id) => {
-          checked.push(id);
-          attempts += 1;
-          return attempts === 1 ? claudeNotSignedIn : ready;
-        },
-        ui,
-      }),
-    );
-
-    expect(checked).toEqual(["claude", "claude"]);
-    expect(ui.statuses).toContain(
-      "Claude Code is installed but not signed in. Run claude auth login.",
-    );
-    expect(ui.pauses).toEqual(["Press Enter to check again."]);
-    expect(result).toMatchObject({ harness: "claude", modelChosen: true });
+    expect(ui.selects).toEqual([]);
   });
 
   it("throws the Claude Code sign-in message for an explicit harness that is not signed in", async () => {
@@ -346,10 +303,11 @@ describe("terminal setup", () => {
 
   it("does not install Claude Code when the install is declined", async () => {
     let installs = 0;
-    const ui = fakeUi({ select: [claude(false)], confirm: [false] });
+    const ui = fakeUi({ confirm: [false] });
     await expect(
       ensureSetup(
         base({
+          explicitHarness: "claude",
           detect: async () => [pi(), codex(), claude(false)],
           install: async () => {
             installs += 1;
@@ -360,33 +318,30 @@ describe("terminal setup", () => {
     ).rejects.toThrow(
       /Install Claude Code manually:\n {2}npm install -g @anthropic-ai\/claude-code/,
     );
-    expect(ui.confirms).toEqual(["Install Claude Code now?"]);
+    expect(ui.confirms).toEqual([]);
     expect(installs).toBe(0);
   });
 
-  it("retries Codex sign-in through a pause until it succeeds", async () => {
-    let attempts = 0;
-    const ui = fakeUi({ select: [codex()] });
-    const result = await ensureSetup(
-      base({
-        auth: async () => {
-          attempts += 1;
-          return attempts === 1 ? { ok: false, message: "Run codex login" } : ready;
-        },
-        ui,
-      }),
-    );
+  it("does not retry Codex sign-in for an explicit harness", async () => {
+    const ui = fakeUi();
+    await expect(
+      ensureSetup(
+        base({
+          explicitHarness: "codex",
+          auth: async () => ({ ok: false, message: "Run codex login" }),
+          ui,
+        }),
+      ),
+    ).rejects.toThrow("Run codex login");
 
-    expect(attempts).toBe(2);
-    expect(ui.pauses).toEqual(["Press Enter to check again."]);
+    expect(ui.pauses).toEqual([]);
     expect(ui.statuses).toContain("Run codex login");
-    expect(result).toMatchObject({ harness: "codex", modelChosen: true });
   });
 
   it("does not check providers or save when pi installation is declined", async () => {
     let authChecks = 0;
     let saves = 0;
-    const ui = fakeUi({ select: [{ ...pi(), installed: false }], confirm: [false] });
+    const ui = fakeUi({ confirm: [false] });
     await expect(
       ensureSetup(
         base({
@@ -405,13 +360,13 @@ describe("terminal setup", () => {
     ).rejects.toThrow(/Install pi manually/);
     expect(authChecks).toBe(0);
     expect(saves).toBe(0);
-    expect(ui.selects).toHaveLength(1);
+    expect(ui.selects).toHaveLength(0);
   });
 
   it("does not check providers or save when pi installation fails", async () => {
     let authChecks = 0;
     let saves = 0;
-    const ui = fakeUi({ select: [{ ...pi(), installed: false }], confirm: [true] });
+    const ui = fakeUi({ confirm: [true] });
     await expect(
       ensureSetup(
         base({
@@ -455,9 +410,9 @@ describe("terminal setup", () => {
     expect(ui.selects).toEqual([]);
   });
 
-  it("shows the picker for an existing board on an interactive run with no harness chosen yet", async () => {
+  it("defaults an existing board with no harness to pi on an interactive run", async () => {
     const saved: Partial<SetupConfig>[] = [];
-    const ui = fakeUi({ select: [codex()] });
+    const ui = fakeUi();
     const result = await ensureSetup(
       base({
         existingBoard: true,
@@ -469,13 +424,13 @@ describe("terminal setup", () => {
       }),
     );
 
-    expect(ui.selects).toHaveLength(1);
-    expect(result).toMatchObject({ harness: "codex", modelChosen: true });
+    expect(ui.selects).toHaveLength(0);
+    expect(result).toMatchObject({ harness: "pi", modelChosen: true });
     expect(saved).toHaveLength(1);
   });
 
-  it("forces the picker on an existing board when zelio setup asks it to", async () => {
-    const ui = fakeUi({ select: [codex()] });
+  it("forces setup to the pi default on an existing board", async () => {
+    const ui = fakeUi();
     const result = await ensureSetup(
       base({
         existingBoard: true,
@@ -485,11 +440,11 @@ describe("terminal setup", () => {
       }),
     );
 
-    expect(ui.selects).toHaveLength(1);
-    expect(result).toMatchObject({ harness: "codex", modelChosen: true });
+    expect(ui.selects).toHaveLength(0);
+    expect(result).toMatchObject({ harness: "pi", modelChosen: true });
   });
 
-  it("refuses a non-TTY first run without an explicit harness and lists the harness ids", async () => {
+  it("refuses a non-TTY first run without an explicit harness", async () => {
     await expect(ensureSetup(base({ isTTY: false }))).rejects.toThrow(
       "Use --harness <pi|codex|claude> or ZELIO_HARNESS.",
     );

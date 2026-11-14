@@ -10,9 +10,6 @@ import type { HarnessDetection } from "../src/run/harnesses.js";
 import { createInkUi } from "../src/setup/ink-ui.js";
 import { runSetup } from "../src/setup/run.js";
 
-const ENTER = "\r";
-const WAIT = { timeout: 15_000 };
-
 const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -37,24 +34,16 @@ function fakeIo() {
   };
 }
 
-const codex: HarnessDetection = {
-  id: "codex",
-  label: "Codex",
-  command: "codex",
+const pi: HarnessDetection = {
+  id: "pi",
+  label: "pi",
+  command: "pi",
   installed: true,
-  version: "0.150.1",
+  version: "1.4.0",
 };
 
-async function key(io: ReturnType<typeof fakeIo>, input: string, screen: string): Promise<void> {
-  await vi.waitFor(() => {
-    expect(io.stdin.listenerCount("readable")).toBeGreaterThan(0);
-    expect(io.output()).toContain(screen);
-  }, WAIT);
-  io.stdin.write(input);
-}
-
 describe("zelio setup mount path", () => {
-  it("walks harness, planner model and developer model through the real Ink UI and saves them", async () => {
+  it("runs first-run setup through the real Ink UI without a harness picker", async () => {
     const dir = mkdtempSync(join(tmpdir(), "zelio-setup-run-"));
     dirs.push(dir);
     const file = join(dir, "setup.json");
@@ -80,20 +69,22 @@ describe("zelio setup mount path", () => {
       createUi: () =>
         createInkUi({ stdin: io.stdin as never, stdout: io.stdout as never, interactive: true }),
       deps: {
-        detect: async () => [codex],
-        auth: async () => ({ ok: true, method: "chatgpt" }),
+        detect: async () => [pi],
+        providerAuth: async () => ({
+          claude: { ok: true, method: "api-key" },
+          codex: { ok: true, method: "api-key" },
+        }),
         listModels: async () => ({ models: ["gpt-6-astra", "gpt-6-luna"], error: null }),
       },
     });
 
-    await key(io, ENTER, "Which harness runs the planner and agents?");
     await expect(done).resolves.toMatchObject({
-      harness: "codex",
+      harness: "pi",
       modelChosen: true,
     });
 
     const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-    expect(saved).toMatchObject({ harness: "codex", modelChosen: true });
+    expect(saved).toMatchObject({ harness: "pi", modelChosen: true });
     expect(io.output()).not.toContain("Planner model");
     expect(io.output()).not.toContain("Developer model");
 
