@@ -5,10 +5,13 @@ import {
   STALL_TICKS,
   WATCHDOG_PROMPT,
   consultWatchdog,
+  lookLabel,
   onPlan,
   readWatchdogDecision,
+  runOffset,
   watchdogPacket,
   watchdogSignals,
+  watchdogSummary,
   type WatchdogInput,
   type WatchdogTickState,
 } from "../src/run/watchdog.js";
@@ -111,6 +114,15 @@ describe("watchdogSignals", () => {
     expect(kinds([off], { ...state, offPlan: new Set(["src/other.ts"]) })).toEqual([]);
   });
 
+  it("never counts a test file as off the plan", () => {
+    const tests = [
+      call("write", "test/sync.test.ts", { path: `${WORKTREE}/test/sync.test.ts` }),
+      call("edit", "src/sync.test.ts", { path: "src/sync.test.ts" }),
+    ];
+    const named = { ...context, likelyFiles: ["src/sync.ts"] };
+    expect(kinds(tests, { ...fresh, edited: true }, named)).toEqual([]);
+  });
+
   it("raises no off-plan edit when the ticket names no files", () => {
     const off = call("write", "src/other.ts", { path: "src/other.ts" });
     expect(kinds([off], { ...fresh, edited: true }, { ...context, likelyFiles: [] })).toEqual([]);
@@ -211,5 +223,41 @@ describe("consultWatchdog", () => {
       message: "Edit sync.ts.",
     });
     expect(spawned[0]).toMatchObject({ readOnly: true, systemPrompt: WATCHDOG_PROMPT });
+  });
+});
+
+describe("what a look leaves behind", () => {
+  it("labels the trace row while it looks and once it answers", () => {
+    const look = {
+      at: 70_000,
+      reasons: ["the run made its first edit"],
+      answer: "pending" as const,
+    };
+    expect(lookLabel(look)).toBe("Watchdog looking: the run made its first edit");
+    expect(lookLabel({ ...look, answer: "continue" })).toBe(
+      "Watchdog: on track (the run made its first edit)",
+    );
+  });
+
+  it("summarises every look with its offset, answer and reasons", () => {
+    expect(runOffset(9_400)).toBe("9s");
+    expect(runOffset(190_000)).toBe("3m10s");
+    expect(
+      watchdogSummary([
+        { at: 70_000, reasons: ["read a.ts three times without changing it"], answer: "continue" },
+        { at: 190_000, reasons: ["routine look", "edited b.ts"], answer: "steer" },
+        { at: 260_000, reasons: ["the worktree has not changed"], answer: "pending" },
+      ]),
+    ).toBe(
+      [
+        "Watchdog looked 3 times during this run:",
+        "- 1m10s in: on track. Why it looked: read a.ts three times without changing it",
+        "- 3m10s in: steered. Why it looked: routine look; edited b.ts",
+        "- 4m20s in: still looking when the run ended. Why it looked: the worktree has not changed",
+      ].join("\n"),
+    );
+    expect(watchdogSummary([{ at: 0, reasons: ["x"], answer: "none" }])).toMatch(
+      /^Watchdog looked once during this run:/,
+    );
   });
 });

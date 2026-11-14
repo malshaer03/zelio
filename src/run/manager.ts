@@ -81,9 +81,12 @@ import {
   WATCHDOG_COOLDOWN_TICKS,
   WATCHDOG_TICK_MS,
   callLines,
+  lookLabel,
   watchdogSignals,
+  watchdogSummary,
   type WatchdogConsultant,
   type WatchdogDecision,
+  type WatchdogLook,
 } from "./watchdog.js";
 import { MAX_AUTO_REVIEWS, type ReviewConsultant } from "./auto-review.js";
 import { isTestPath, redCheck, ticketChanges } from "./red-check.js";
@@ -210,6 +213,8 @@ interface WatchdogRunState {
   fingerprint: string | null;
   unchangedTicks: number;
   offPlan: Set<string>;
+  /** Every model look, for the run trace while it goes and the summary when it ends. */
+  looks: WatchdogLook[];
 }
 
 /** The watchdog the board runs over live developer runs, and how often it looks. */
@@ -1049,6 +1054,7 @@ export class RunManager {
               fingerprint: null,
               unchangedTicks: 0,
               offPlan: new Set<string>(),
+              looks: [],
             },
           }
         : {}),
@@ -1893,6 +1899,15 @@ export class RunManager {
       signals.length > 0
         ? signals.map((signal) => signal.text)
         : ["routine look: nothing has looked at this run for a while"];
+    const look: WatchdogLook = { at: now - active.status.startedAt, reasons, answer: "pending" };
+    dog.looks.push(look);
+    const row = `watchdog-${runId}-${dog.looks.length}`;
+    this.showLook(ticketId, active, look, row);
+    const answered = (answer: WatchdogLook["answer"]) => {
+      look.answer = answer;
+      this.showLook(ticketId, active, look, row);
+    };
+
     const decision: WatchdogDecision | null = await watchdog
       .consult({
         ticketId,
@@ -1917,7 +1932,11 @@ export class RunManager {
       .catch(() => null);
 
     // No answer is "continue": a watchdog that fails is a look that did not happen.
-    if (!decision || decision.decision === "continue") return;
+    if (!decision || decision.decision === "continue") {
+      answered(decision ? "continue" : "none");
+      return;
+    }
+    // An answer that lands after the run ended or reached its checks is not applied.
     if (!this.isLive(ticketId, active) || active.gating) return;
 
     if (
@@ -1930,7 +1949,11 @@ export class RunManager {
           `A message from the board's watchdog, which is watching this run: ${decision.message}`,
         )
         .catch(() => false);
-      if (!accepted || !this.isLive(ticketId, active)) return;
+      if (!accepted || !this.isLive(ticketId, active)) {
+        answered("none");
+        return;
+      }
+      answered("steer");
       dog.steers += 1;
       dog.quietUntil = dog.tick + 1 + WATCHDOG_COOLDOWN_TICKS;
       this.db.addComment({
@@ -1956,6 +1979,7 @@ export class RunManager {
     if (!this.canConsultLead(ticket)) {
       // Nothing more a look can do for this run; stop paying for them.
       dog.checks = MAX_WATCHDOG_CHECKS;
+      answered("lead_unavailable");
       this.db.addComment({
         ticket_id: ticketId,
         type: "system",
@@ -1972,12 +1996,38 @@ export class RunManager {
       text: `The watchdog stopped this run for the lead: ${reason}`,
       run_id: runId,
     });
+    answered("escalate");
     // Settled first, so the abort reads as the board's own stop and the
     // completion gate skips a run that did not finish.
     active.leadRequest = { trigger: "drifting", reason, failure: "" };
     active.settled = true;
     this.update(ticketId, active, { label: "Asking the lead", tool: null });
     active.run.abort();
+  }
+
+  /**
+   * A look's row in the run trace: "looking" while it is out, its answer once it
+   * has one. Only the run that is still the ticket's current one is republished,
+   * so a late answer never overwrites a finished run's status.
+   */
+  private showLook(ticketId: string, active: ActiveRun, look: WatchdogLook, id: string): void {
+    const label = lookLabel(look);
+    const done = look.answer !== "pending";
+    active.actions = active.actions.some((action) => action.id === id)
+      ? active.actions.map((action) =>
+          action.id === id
+            ? { ...action, label, state: done ? "done" : "running", endedAt: Date.now() }
+            : action,
+        )
+      : startAction(active.actions, {
+          tool: "watchdog",
+          label,
+          detail: look.reasons.join("; ").slice(0, 160),
+          callId: id,
+        });
+    if (this.active.get(ticketId) === active) {
+      this.update(ticketId, active, { actions: active.actions });
+    }
   }
 
   private isLive(ticketId: string, active: ActiveRun): boolean {
@@ -2594,6 +2644,18 @@ export class RunManager {
 
     clearInterval(factsTimer);
     if (watchdogTimer) clearInterval(watchdogTimer);
+    // A look that answered "continue" leaves nothing else behind, so the run
+    // says how often it was looked at; without this a watchdog that never ran
+    // and one that approved every look read the same.
+    if (active.watchdog && active.watchdog.looks.length > 0) {
+      this.db.addComment({
+        ticket_id: ticketId,
+        type: "system",
+        author: "watchdog",
+        text: watchdogSummary(active.watchdog.looks),
+        run_id: runId,
+      });
+    }
     if (active.tokenTimer) {
       clearTimeout(active.tokenTimer);
       active.tokenTimer = undefined;

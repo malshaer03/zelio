@@ -3,6 +3,7 @@ import {
   Brain,
   ChevronDown,
   CircleX,
+  Eye,
   FileText,
   Folder,
   Globe,
@@ -299,6 +300,8 @@ export function ToolIcon({ tool }: { tool: string | null }) {
     case "web_search":
     case "web_fetch":
       return <Globe className={className} />;
+    case "watchdog":
+      return <Eye className={className} />;
     default:
       return <Wrench className={className} />;
   }
