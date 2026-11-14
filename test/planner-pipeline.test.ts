@@ -9,6 +9,8 @@ import type {
   ResearchFinding,
   ResearchQuestion,
 } from "../src/orchestrator/types.js";
+import type { AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
+import { memorySetupStore } from "../src/setup/config.js";
 import { createApp, type ResearchRunner } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
 
@@ -93,6 +95,24 @@ function gatedResearch() {
     });
   };
   return { started, release, runner };
+}
+
+function scoutRuntime() {
+  const spawned: { cwd: string; options: AgentSpawnOptions }[] = [];
+  const runtime: AgentRuntime = {
+    spawn(cwd, _prompt, options = {}) {
+      spawned.push({ cwd, options });
+      return {
+        events: (async function* () {
+          yield { type: "text", text: "Scout finding." };
+          yield { type: "exit", code: 0, stderr: "", timedOut: false };
+        })(),
+        abort() {},
+        aborted: false,
+      };
+    },
+  };
+  return { runtime, spawned };
 }
 
 interface Call {
@@ -233,6 +253,72 @@ describe("the intake, the reading and the draft", () => {
 
     await post(app, "/api/orchestrator/intent", token, { text: "digests" });
     expect(scoutsAtIntake).toBe(1);
+  });
+
+  it("runs research on the dialog-selected planner harness and model", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const planner = scriptedPlanner([
+      { reply: "One question.", questions: [question("Which team reads it?")], cards: [] },
+      { reply: "Drafted it.", questions: [], cards: [card()] },
+    ]);
+    const { runtime, spawned } = scoutRuntime();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      plan: planner.plan,
+      researchEnabled: true,
+      runtime,
+      harness: "pi",
+      setup: memorySetupStore({
+        harness: "pi",
+        developerModel: "pi-developer-model",
+        plannerModel: "pi-planner-model",
+      }),
+    });
+
+    const intent = await post(app, "/api/orchestrator/intent", token, {
+      text: "digests",
+      harness: "codex",
+      model: "codex-dialog-model",
+    });
+    const first = (await intent.json()) as { conversation: Turn };
+    await post(app, "/api/orchestrator/messages", token, {
+      text: "Finance.",
+      conversationId: first.conversation.id,
+    });
+
+    expect(spawned).toHaveLength(3);
+    expect(spawned.map(({ options }) => [options.command, options.model])).toEqual(
+      Array.from({ length: 3 }, () => ["codex", "codex-dialog-model"]),
+    );
+  });
+
+  it("does not fall back to the board developer model for another selected harness", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const planner = scriptedPlanner([
+      { reply: "One question.", questions: [question("Which team reads it?")], cards: [] },
+    ]);
+    const { runtime, spawned } = scoutRuntime();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      plan: planner.plan,
+      researchEnabled: true,
+      runtime,
+      harness: "pi",
+      setup: memorySetupStore({ harness: "pi", developerModel: "pi-developer-model" }),
+    });
+
+    await post(app, "/api/orchestrator/intent", token, { text: "digests", harness: "codex" });
+
+    expect(spawned).toHaveLength(3);
+    expect(spawned.map(({ options }) => [options.command, options.model])).toEqual(
+      Array.from({ length: 3 }, () => ["codex", undefined]),
+    );
   });
 
   it("returns questions while scouts are still reading, and the answer turn waits for them", async () => {

@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 
 import { CodexClient, type CodexNotification } from "../run/codex-client.js";
+import { codexPlannerConfig } from "../run/codex-planner-config.js";
 import { createClaudePlanner } from "./claude-session.js";
 import { PiPlannerSession } from "./pi-session.js";
 import type { PlannerFactory, PlannerRequest, PlannerSession } from "./session.js";
@@ -12,6 +13,8 @@ const CODEX_NOTE =
   "On Codex you have a read-only shell and a native web_search. Use web_search for " +
   "discovery and a read-only shell curl for a public page. There is no explore tool. " +
   "Zelio's role and read-only rules win over unrelated global guidance.";
+const CODEX_NO_TOOLS_NOTE =
+  "This turn has no shell, web search, MCP servers, apps, plugins, image viewer, or multi-agent tools. Answer without tools.";
 
 interface Item {
   id?: string;
@@ -149,18 +152,18 @@ export class CodexPlannerSession implements PlannerSession {
   private async run(options: CodexPlannerOptions): Promise<void> {
     try {
       await this.client.initialize();
+      const config = await codexPlannerConfig(this.client, options.cwd, {
+        noTools: options.noTools,
+      });
       const thread = (await this.client.request("thread/start", {
         ephemeral: true,
         cwd: options.cwd,
-        baseInstructions: options.systemPrompt + "\n\n" + CODEX_NOTE,
+        baseInstructions:
+          options.systemPrompt + "\n\n" + (options.noTools ? CODEX_NO_TOOLS_NOTE : CODEX_NOTE),
         model: options.model?.trim() || undefined,
         sandbox: "read-only",
         approvalPolicy: "never",
-        config: {
-          web_search: "live",
-          project_doc_max_bytes: 0,
-          skills: { include_instructions: false, bundled: { enabled: false } },
-        },
+        config,
       })) as { thread?: { id?: string } };
       this.threadId = thread.thread?.id ?? null;
       if (!this.threadId) throw new Error("Codex did not return a planner thread id");
@@ -217,7 +220,11 @@ export class CodexPlannerSession implements PlannerSession {
     }
   }
 
-  private async startTurn(text: string, includeImages: boolean): Promise<void> {
+  private async startTurn(
+    text: string,
+    includeImages: boolean,
+    thinking = this.options.thinking,
+  ): Promise<void> {
     if (!this.threadId) throw new Error("Codex planner has no thread");
     const input: unknown[] = [{ type: "text", text }];
     for (const image of includeImages ? (this.options.images ?? []) : []) {
@@ -231,7 +238,7 @@ export class CodexPlannerSession implements PlannerSession {
       threadId: this.threadId,
       input,
       model: this.options.model?.trim() || undefined,
-      effort: effort(this.options.thinking),
+      effort: effort(thinking),
       sandboxPolicy: { type: "readOnly", networkAccess: true },
     })) as { turn?: { id?: string } };
     this.turnId = started.turn?.id ?? null;
@@ -314,7 +321,7 @@ export class CodexPlannerSession implements PlannerSession {
 
   prompt(text: string): void {
     if (!this.threadId || this.finished) return;
-    void this.startTurn(text, false).catch((error: unknown) => {
+    void this.startTurn(text, false, "low").catch((error: unknown) => {
       this.finish({
         type: "exit",
         code: null,

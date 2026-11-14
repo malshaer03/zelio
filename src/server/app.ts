@@ -188,6 +188,7 @@ export interface PhonePairing {
 export type ResearchRunner = (
   questions: ResearchQuestion[],
   onFinding: (finding: ResearchFinding, done: number, total: number) => void,
+  choice?: { command: string; model?: string },
 ) => Promise<ResearchFinding[]>;
 
 /** Reading a turn started before the person answered. Kept per conversation. */
@@ -195,6 +196,7 @@ interface PendingResearch {
   promise: Promise<ResearchFinding[]>;
   done: number;
   total: number;
+  choice?: { command: string; model?: string };
   listener?: (done: number, total: number) => void;
 }
 
@@ -664,13 +666,13 @@ export function createApp({
   const researchRunner: ResearchRunner | undefined =
     research ??
     (researchEnabled
-      ? (questions, onFinding) =>
+      ? (questions, onFinding, choice) =>
           runResearch(questions, {
             runtime: agentRuntime,
             cwd: root,
             cwdFor: (name) => linkedBoards().find((board) => board.name === name)?.root,
-            command: effectiveHarness(),
-            model: effectiveDeveloperModel() || undefined,
+            command: choice?.command || effectiveHarness(),
+            model: choice ? choice.model || undefined : effectiveDeveloperModel() || undefined,
             onFinding,
           })
       : undefined);
@@ -681,6 +683,7 @@ export function createApp({
   const startResearch = (
     conversationId: string,
     questions: ResearchQuestion[],
+    choice?: { command: string; model?: string },
   ): PendingResearch | undefined => {
     if (!researchRunner || questions.length === 0) return undefined;
     const startedAt = Date.now();
@@ -688,6 +691,7 @@ export function createApp({
       promise: Promise.resolve([]),
       done: 0,
       total: questions.length,
+      choice,
     };
     // One row per reading, like a planner turn. It never throws.
     const record = (ok: boolean, error: string | null) => {
@@ -744,10 +748,14 @@ export function createApp({
     questions: ResearchQuestion[],
   ): Promise<ResearchFinding[]> {
     return Promise.resolve().then(() =>
-      researchRunner!(questions, () => {
-        reading.done += 1;
-        reading.listener?.(reading.done, reading.total);
-      }),
+      researchRunner!(
+        questions,
+        () => {
+          reading.done += 1;
+          reading.listener?.(reading.done, reading.total);
+        },
+        reading.choice,
+      ),
     );
   }
 
@@ -755,11 +763,15 @@ export function createApp({
    * Adds scouts to a reading already under way, for the linked boards the
    * intake named. The answer turn waits for both batches as one reading.
    */
-  const extendResearch = (conversationId: string, questions: ResearchQuestion[]): void => {
+  const extendResearch = (
+    conversationId: string,
+    questions: ResearchQuestion[],
+    choice?: { command: string; model?: string },
+  ): void => {
     if (!researchRunner || questions.length === 0) return;
     const reading = pendingResearch.get(conversationId);
     if (!reading) {
-      startResearch(conversationId, questions);
+      startResearch(conversationId, questions, choice);
       return;
     }
     reading.total += questions.length;
@@ -2891,7 +2903,13 @@ export function createApp({
 
       // Start scouts before the index and intake, using only the original description.
       const intakeReading =
-        mode === "intake" ? startResearch(conversation.id, taskResearchQuestions(text)) : undefined;
+        mode === "intake"
+          ? startResearch(
+              conversation.id,
+              taskResearchQuestions(text),
+              plannerChoice(options.harness, options.model),
+            )
+          : undefined;
 
       // Waiting here is usually free: the index is built at startup and the
       // head check is one git call. When it is not free — a first run, or a
@@ -3001,6 +3019,7 @@ export function createApp({
         extendResearch(
           conversation.id,
           named.map((name) => linkedBoardQuestion(name, text)),
+          plannerChoice(options.harness, options.model),
         );
       }
       let outcome: ReturnType<typeof store>;

@@ -1090,12 +1090,13 @@ export async function runPlannerSession(
     clearTimeout(timer);
     clearTimeout(stop);
     if (warning) clearTimeout(warning);
+    options.onStats?.(stats());
   }
 
   // A card written before the deadline is the turn's answer even if the process
   // was still going when the clock ran out: the timeout is only for no card.
   if (timedOut && !hasPlanBlock(text)) {
-    throw new OrchestratorError("timeout", "the orchestrator timed out");
+    throw new OrchestratorError("timeout", "the orchestrator timed out", text || undefined);
   }
   if (exitCode !== 0 && !text.trim()) {
     const tail = exitStderr.trim().split("\n").slice(-3).join(" ");
@@ -1103,9 +1104,9 @@ export async function runPlannerSession(
     throw new OrchestratorError(
       "harness",
       command + " exited " + (exitCode ?? "without a code") + (tail ? ": " + tail : ""),
+      text || undefined,
     );
   }
-  options.onStats?.(stats());
   return text;
 }
 

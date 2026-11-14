@@ -208,6 +208,64 @@ describe("the planner's wall clock", () => {
     }
   });
 
+  it("reports failed-turn stats once and keeps partial output on timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      const calls: string[] = [];
+      const session = slowSession(calls, null);
+      const events = session.events;
+      session.events = (async function* () {
+        yield { type: "text", text: "partial draft" } as AgentEvent;
+        yield* events;
+      })();
+      const measured: TurnStats[] = [];
+      const run = runPlannerSession(session, {
+        timeoutMs: 10_000,
+        systemPrompt: "s",
+        prompt: "p",
+        onStats: (stats) => measured.push(stats),
+      });
+      const settled = expect(run).rejects.toMatchObject({
+        kind: "timeout",
+        output: "partial draft",
+      });
+
+      await vi.advanceTimersByTimeAsync(10_000);
+      await settled;
+      expect(measured).toHaveLength(1);
+      expect(measured[0]?.outputChars).toBe("partial draft".length);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports stats once when the harness event stream throws", async () => {
+    const measured: TurnStats[] = [];
+    const session: PlannerSession = {
+      events: (async function* () {
+        yield { type: "text", text: "partial" } as AgentEvent;
+        throw new Error("fixture stream failed");
+      })(),
+      steer() {},
+      interrupt() {},
+      prompt() {},
+      close() {},
+      abort() {},
+      aborted: false,
+    };
+
+    await expect(
+      runPlannerSession(session, {
+        timeoutMs: 10_000,
+        systemPrompt: "s",
+        prompt: "p",
+        onStats: (stats) => measured.push(stats),
+      }),
+    ).rejects.toThrow("fixture stream failed");
+    expect(measured).toHaveLength(1);
+    expect(measured[0]?.outputChars).toBe("partial".length);
+  });
+
   it("stays quiet when the block is already written, and for the intake", async () => {
     vi.useFakeTimers();
     try {
