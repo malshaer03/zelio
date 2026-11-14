@@ -23,6 +23,7 @@ import { seedDemoBoard } from "./server/demo.js";
 import { createKeepAwake } from "./run/keep-awake.js";
 import { parseThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "./run/thinking.js";
 import { ticketCommand } from "./ticket-cli.js";
+import { readPackageVersion } from "./version.js";
 import { fileSetupStore } from "./setup/config.js";
 import { runSetup } from "./setup/run.js";
 
@@ -111,6 +112,7 @@ function usage(): string {
     "  --keep-awake   keep the Mac awake while runs are live (macOS; closing the lid still",
     "                 sleeps the machine)",
     "  --no-open      don't try to open a browser",
+    "  --version, -v  print the version and exit",
     "",
     "  The board opens only after a login: a first run signs you in, then starts it.",
     "",
@@ -319,6 +321,10 @@ function setupRoot(argv: string[]): string {
 }
 
 const argv = process.argv.slice(2);
+if (argv[0] === "--version" || argv[0] === "-v") {
+  console.log(readPackageVersion(here));
+  process.exit(0);
+}
 if (argv[0] === "setup") {
   try {
     await runSetup({ root: setupRoot(argv.slice(1)), demo: false, force: true });
