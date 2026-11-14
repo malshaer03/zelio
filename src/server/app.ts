@@ -114,7 +114,14 @@ import {
   VERIFIED_CODING_AGENT_PROMPT,
 } from "../run/prompt.js";
 import { listCodexModels } from "../run/codex-client.js";
-import { HARNESSES, listHarnessModels } from "../run/harnesses.js";
+import {
+  HARNESSES,
+  checkHarnessAuth,
+  checkPiModelAuth,
+  detectHarnesses,
+  installHarness,
+  listHarnessModels,
+} from "../run/harnesses.js";
 import type { ModelList } from "../run/models.js";
 import { profileFor, type ProfilePatch } from "../run/profiles.js";
 import { readSkills, skillBriefs, skillStoreOf, type SkillStore } from "../run/skills.js";
@@ -1542,6 +1549,53 @@ export function createApp({
     effectiveDeveloperModel: effectiveDeveloperModel(),
   });
   app.get("/api/setup", (c) => c.json({ setup: setupResponse() }));
+
+  app.get("/api/providers", async (c) => {
+    const detected = await detectHarnesses();
+    const installed = Object.fromEntries(detected.map((item) => [item.id, item.installed]));
+    const [
+      claude,
+      openai,
+      piOpenAISubscription,
+      piOpenAIKey,
+      deepseek,
+      googleSubscription,
+      googleApiKey,
+    ] = await Promise.all([
+      checkHarnessAuth("claude"),
+      checkHarnessAuth("codex"),
+      checkPiModelAuth("openai-codex/gpt-5"),
+      checkPiModelAuth("openai/gpt-5"),
+      checkPiModelAuth("deepseek/deepseek-chat"),
+      checkPiModelAuth("google-gemini-cli/gemini-2.5-pro"),
+      checkPiModelAuth("google/gemini-2.5-pro"),
+    ]);
+    return c.json({
+      providers: {
+        installed,
+        claude,
+        openai,
+        piOpenAISubscription,
+        piOpenAIKey,
+        deepseek,
+        googleSubscription,
+        googleApiKey,
+      },
+    });
+  });
+
+  app.post("/api/providers/pi/install", async (c) => {
+    if (c.get("principal").kind !== "local") {
+      return c.json({ error: "Pi can only be installed from the local board" }, 403);
+    }
+    try {
+      await installHarness("pi");
+      return c.json({ installed: true });
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "Pi installation failed";
+      return c.json({ error: message }, 500);
+    }
+  });
 
   app.put("/api/setup", async (c) => {
     const body = await c.req

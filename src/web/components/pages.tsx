@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import {
-  Blocks,
   Code2,
   FileText,
   Info,
@@ -9,7 +8,6 @@ import {
   Check,
   ChevronDown,
   FolderGit2,
-  GitPullRequest,
   LayoutGrid,
   List,
   Moon,
@@ -17,11 +15,9 @@ import {
   Plus,
   Search,
   ShieldCheck,
-  Smartphone,
   Star,
   Zap,
   Sun,
-  Terminal,
   Trash2,
   X,
 } from "lucide-react";
@@ -38,6 +34,8 @@ import type {
   AgentProfile,
   BoardSettings,
   ProfilePatch,
+  ProviderAuthStatus,
+  ProviderStatuses,
   RepoEntry,
   RepoStatus,
   createApi,
@@ -884,62 +882,267 @@ export function InsightsPage({ api }: { api: ReturnType<typeof createApi> }) {
   );
 }
 
-export function IntegrationsPage() {
+export function IntegrationsPage({ api }: { api: ReturnType<typeof createApi> }) {
+  const [providers, setProviders] = useState<ProviderStatuses | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [installing, setInstalling] = useState(false);
+  const [checking, setChecking] = useState(false);
+
+  const refresh = async () => {
+    setChecking(true);
+    try {
+      setProviders(await api.providers());
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not check provider connections");
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  const installPi = async () => {
+    setInstalling(true);
+    setError(null);
+    try {
+      await api.installPi();
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not install Pi");
+    } finally {
+      setInstalling(false);
+    }
+  };
+
+  const copy = async (command: string) => {
+    try {
+      await navigator.clipboard.writeText(command);
+    } catch {
+      setError("Could not copy the command. You can select and copy it instead.");
+    }
+  };
+
   return (
     <PageShell
       eyebrow="Integrations"
-      title="Connect the outside"
-      description="The tools Zelio uses to watch pull requests, run agents, and reach you when you are away."
+      title="AI providers"
+      description="Connect coding agents and model providers Zelio can run on this machine. Credentials stay in their native CLI configuration."
     >
-      <div className="grid gap-4 md:grid-cols-2">
-        {[
-          {
-            name: "GitHub",
-            icon: GitPullRequest,
-            status: "Via gh CLI",
-            copy: "Watch pull requests and close the ticket when its branch merges or is closed.",
-          },
-          {
-            name: "Agent harness",
-            icon: Terminal,
-            status: "pi",
-            copy: "The local process that runs a coding agent inside each ticket worktree.",
-          },
-          {
-            name: "Phone relay",
-            icon: Smartphone,
-            status: "Planned",
-            copy: "Read the board, answer a decision, and verify a blocker from your phone.",
-          },
-          {
-            name: "More connectors",
-            icon: Blocks,
-            status: "Planned",
-            copy: "A place for issue trackers, chat bridges, and whatever earns its keep.",
-          },
-        ].map((item) => {
-          const Icon = item.icon;
-          return (
-            <article key={item.name} className="rounded-2xl border border-line bg-surface p-5">
-              <div className="flex items-start gap-3">
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-muted text-ink-soft">
-                  <Icon className="size-5" strokeWidth={1.8} />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-[14px] font-semibold text-ink">{item.name}</h2>
-                    <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-ink-soft">
-                      {item.status}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-[12.5px] leading-relaxed text-ink-soft">{item.copy}</p>
-                </div>
-              </div>
-            </article>
-          );
-        })}
+      <div className="flex flex-col gap-3">
+        <ProviderRow
+          name="Claude Code"
+          subtitle="Use a Claude subscription or Anthropic API key."
+          status={statusLabel(providers?.claude, providers?.installed.claude)}
+          loading={!providers}
+          onRefresh={() => void refresh()}
+        >
+          <ProviderMethod
+            label="Claude subscription"
+            status={methodLabel(providers?.claude, "claude.ai")}
+            instruction="Run `claude auth login` in a terminal on the board machine."
+            onCopy={copy}
+          />
+          <ProviderMethod
+            label="Anthropic API key"
+            status={methodLabel(providers?.claude, "api-key")}
+            instruction="Set `ANTHROPIC_API_KEY` in the environment used to launch Zelio, then restart Zelio."
+            onCopy={copy}
+          />
+        </ProviderRow>
+        <ProviderRow
+          name="OpenAI Codex"
+          subtitle="Use ChatGPT subscription access or an OpenAI API key."
+          status={statusLabel(providers?.openai, providers?.installed.codex)}
+          loading={!providers}
+          onRefresh={() => void refresh()}
+        >
+          <ProviderMethod
+            label="ChatGPT subscription"
+            status={methodLabel(providers?.openai, "chatgpt")}
+            instruction="Run `codex login` in a terminal on the board machine."
+            onCopy={copy}
+          />
+          <ProviderMethod
+            label="OpenAI API key"
+            status={methodLabel(providers?.openai, "api-key")}
+            instruction="Set `OPENAI_API_KEY`, then run `printenv OPENAI_API_KEY | codex login --with-api-key`."
+            onCopy={copy}
+          />
+        </ProviderRow>
+        <ProviderRow
+          name="Pi"
+          subtitle="A local agent runner for subscriptions and API-key providers."
+          status={statusLabel(null, providers?.installed.pi)}
+          loading={!providers}
+          action={
+            !providers?.installed.pi && providers ? (
+              <button
+                type="button"
+                disabled={installing}
+                onClick={() => void installPi()}
+                className="rounded-lg bg-ink px-3 py-2 text-[12px] font-semibold text-canvas disabled:opacity-50"
+              >
+                {installing ? "Installing…" : "Install Pi"}
+              </button>
+            ) : undefined
+          }
+          onRefresh={() => void refresh()}
+        >
+          <ProviderMethod
+            label="OpenAI subscription (Codex)"
+            status={piAuthLabel(providers?.piOpenAISubscription)}
+            instruction="Run `pi`, enter `/login`, then choose ChatGPT Plus/Pro (Codex)."
+            onCopy={copy}
+          />
+          <ProviderMethod
+            label="OpenAI API key"
+            status={piAuthLabel(providers?.piOpenAIKey)}
+            instruction="Set `OPENAI_API_KEY` in the environment used to launch Zelio."
+            onCopy={copy}
+          />
+          <ProviderMethod
+            label="DeepSeek API key"
+            status={authLabel(providers?.deepseek)}
+            instruction="Set `DEEPSEEK_API_KEY` in the environment used to launch Zelio."
+            onCopy={copy}
+          />
+          <ProviderMethod
+            label="Google subscription (Gemini CLI)"
+            status={piAuthLabel(providers?.googleSubscription)}
+            instruction="Run `pi`, enter `/login`, then choose Google Gemini CLI."
+            onCopy={copy}
+          />
+          <ProviderMethod
+            label="Google API key"
+            status={piAuthLabel(providers?.googleApiKey)}
+            instruction="Set `GEMINI_API_KEY` in the environment used to launch Zelio."
+            onCopy={copy}
+          />
+        </ProviderRow>
       </div>
+      <div className="mt-4 flex items-center justify-between gap-3">
+        <p className="text-[12px] text-ink-faint">
+          Checks read local CLI credentials. They do not test live provider availability.
+        </p>
+        <button
+          type="button"
+          onClick={() => void refresh()}
+          disabled={checking}
+          className="rounded-lg border border-line-strong px-3 py-2 text-[12px] font-medium text-ink-soft hover:bg-muted disabled:opacity-50"
+        >
+          {checking ? "Checking…" : "Check connections"}
+        </button>
+      </div>
+      {error && (
+        <p
+          role="alert"
+          className="mt-3 rounded-lg border border-danger-line bg-danger-soft px-3 py-2 text-[12px] text-danger-ink"
+        >
+          {error}
+        </p>
+      )}
     </PageShell>
+  );
+}
+
+function authLabel(status: ProviderAuthStatus | undefined): string {
+  if (!status) return "Not checked";
+  if (status.ok) return "Credentials found";
+  return status.message?.includes("could not check")
+    ? "Check unavailable"
+    : "No credentials detected";
+}
+
+function methodLabel(status: ProviderAuthStatus | undefined, method: string): string {
+  if (!status) return "Not checked";
+  if (!status.ok) return authLabel(status);
+  return status.method === method ? "Credentials found" : "Other method configured";
+}
+
+function piAuthLabel(status: ProviderAuthStatus | undefined): string {
+  return status?.ok ? "Credentials found (Pi does not report type)" : authLabel(status);
+}
+
+function statusLabel(status: ProviderAuthStatus | null | undefined, installed?: boolean): string {
+  if (installed === false) return "Not installed";
+  if (installed === true && status == null) return "Installed";
+  return authLabel(status ?? undefined);
+}
+
+function ProviderRow({
+  name,
+  subtitle,
+  status,
+  loading,
+  action,
+  onRefresh,
+  children,
+}: {
+  name: string;
+  subtitle: string;
+  status: string;
+  loading: boolean;
+  action?: ReactNode;
+  onRefresh: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <details className="group rounded-xl border border-line bg-surface">
+      <summary className="flex cursor-pointer list-none items-center gap-4 px-5 py-4 [&::-webkit-details-marker]:hidden">
+        <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-ink-soft">
+          <Code2 className="size-4" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[14px] font-semibold text-ink">{name}</span>
+          <span className="mt-0.5 block text-[12px] text-ink-faint">{subtitle}</span>
+        </span>
+        <span className="shrink-0 rounded-full bg-muted px-2.5 py-1 text-[10px] font-semibold text-ink-soft">
+          {loading ? "Checking…" : status}
+        </span>
+        {action}
+        <ChevronDown className="size-4 shrink-0 text-ink-faint transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="border-t border-line px-5 py-4">
+        <div className="flex flex-col divide-y divide-line">{children}</div>
+        <button
+          type="button"
+          onClick={onRefresh}
+          className="mt-3 text-[11px] font-medium text-ink-faint hover:text-ink"
+        >
+          Refresh status
+        </button>
+      </div>
+    </details>
+  );
+}
+
+function ProviderMethod({
+  label,
+  status,
+  instruction,
+  onCopy,
+}: {
+  label: string;
+  status: string;
+  instruction: string;
+  onCopy: (command: string) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 py-3">
+      <span className="min-w-48 flex-1 text-[12.5px] font-medium text-ink">{label}</span>
+      <span className="text-[11px] text-ink-faint">{status}</span>
+      <p className="basis-full text-[11px] leading-relaxed text-ink-faint">{instruction}</p>
+      <button
+        type="button"
+        onClick={() => onCopy(instruction)}
+        className="rounded-md border border-line px-2.5 py-1.5 text-[11px] font-medium text-ink-soft hover:bg-muted"
+      >
+        Copy instructions
+      </button>
+    </div>
   );
 }
 
