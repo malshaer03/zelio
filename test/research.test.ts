@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { SCOUT_PROMPT } from "../src/orchestrator/explore.js";
+import { SCOUT_PROMPT, SCOUT_TOOL_BUDGET } from "../src/orchestrator/explore.js";
 import {
   MAX_RESEARCH,
   RESEARCH_TOOLS,
+  SCOUT_STEER_MESSAGE,
   normaliseResearch,
   researchPrompt,
   runResearch,
@@ -27,6 +28,10 @@ interface Plan {
   hang?: boolean;
   spawnError?: string;
   streamError?: string;
+  /** `tool_start` events to emit, before any text, each counted toward the scout's budget. */
+  toolStarts?: number;
+  /** The adapter has no `sendMessage`, the way some harnesses never will. */
+  noSendMessage?: boolean;
 }
 
 interface Call {
@@ -34,6 +39,7 @@ interface Call {
   prompt: string;
   options: AgentSpawnOptions | undefined;
   aborts: number;
+  sendMessages: string[];
 }
 
 /** A runtime whose behaviour is picked per prompt; every spawn is recorded. */
@@ -41,7 +47,7 @@ function fakeRuntime(plan: (prompt: string) => Plan) {
   const calls: Call[] = [];
   const runtime: AgentRuntime = {
     spawn(cwd, prompt, options) {
-      const call: Call = { cwd, prompt, options, aborts: 0 };
+      const call: Call = { cwd, prompt, options, aborts: 0, sendMessages: [] };
       calls.push(call);
       const script = plan(prompt);
       if (script.spawnError) throw new Error(script.spawnError);
@@ -53,6 +59,9 @@ function fakeRuntime(plan: (prompt: string) => Plan) {
       });
 
       const events = async function* (): AsyncGenerator<AgentEvent> {
+        for (let i = 0; i < (script.toolStarts ?? 0); i += 1) {
+          yield { type: "tool_start", tool: "read", args: {}, label: "Reading" };
+        }
         for (const text of script.chunks ?? []) yield { type: "text", text };
         if (script.hang) await stopped;
         else if (script.delayMs) await Promise.race([sleep(script.delayMs), stopped]);
@@ -70,6 +79,14 @@ function fakeRuntime(plan: (prompt: string) => Plan) {
           call.aborts += 1;
           wake();
         },
+        ...(script.noSendMessage
+          ? {}
+          : {
+              async sendMessage(text: string) {
+                call.sendMessages.push(text);
+                return true;
+              },
+            }),
       };
       return run;
     },
@@ -198,6 +215,41 @@ describe("runResearch", () => {
     await runResearch([q("alpha check")], { runtime, cwd: "/repo", command: "  ", model: "" });
     expect(at(calls, 0).options).not.toHaveProperty("command");
     expect(at(calls, 0).options).not.toHaveProperty("model");
+  });
+
+  it("steers a scout once it crosses the tool budget, instead of waiting for the timeout", async () => {
+    const { runtime, calls } = fakeRuntime(() => ({
+      toolStarts: SCOUT_TOOL_BUDGET,
+      chunks: ["Answer after the nudge."],
+    }));
+
+    const findings = await runResearch([q("alpha check")], { runtime, cwd: "/repo" });
+
+    expect(at(calls, 0).sendMessages).toEqual([SCOUT_STEER_MESSAGE]);
+    expect(at(findings, 0)).toMatchObject({ answer: "Answer after the nudge.", error: null });
+  });
+
+  it("does not steer a scout that stays under the tool budget", async () => {
+    const { runtime, calls } = fakeRuntime(() => ({
+      toolStarts: SCOUT_TOOL_BUDGET - 1,
+      chunks: ["ok"],
+    }));
+
+    await runResearch([q("alpha check")], { runtime, cwd: "/repo" });
+
+    expect(at(calls, 0).sendMessages).toEqual([]);
+  });
+
+  it("still answers past the tool budget when the adapter cannot be steered", async () => {
+    const { runtime } = fakeRuntime(() => ({
+      toolStarts: SCOUT_TOOL_BUDGET,
+      chunks: ["ok"],
+      noSendMessage: true,
+    }));
+
+    const findings = await runResearch([q("alpha check")], { runtime, cwd: "/repo" });
+
+    expect(at(findings, 0)).toMatchObject({ answer: "ok", error: null });
   });
 
   it("keeps partial text from a scout that times out", async () => {

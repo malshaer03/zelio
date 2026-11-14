@@ -8,12 +8,22 @@
  * is cancelled still yields a finding, so one bad question never hides the rest.
  */
 import type { AgentRun, AgentRuntime } from "../run/types.js";
-import { SCOUT_MAX_ANSWER_CHARS, SCOUT_PROMPT } from "./explore.js";
+import { SCOUT_MAX_ANSWER_CHARS, SCOUT_PROMPT, SCOUT_TOOL_BUDGET } from "./explore.js";
 import type { ResearchFinding, ResearchQuestion } from "./types.js";
 
 export const MAX_RESEARCH = 3;
 export const RESEARCH_TIMEOUT_MS = 90_000;
 export const RESEARCH_TOOLS = ["read", "grep", "find", "ls"] as const;
+
+/**
+ * The nudge sent once a scout crosses `SCOUT_TOOL_BUDGET` tool calls — the same
+ * ceiling `scoutRepo` steers at in explore.ts. Without this, a scout that keeps
+ * reading past the point of a useful answer runs silently to
+ * `RESEARCH_TIMEOUT_MS` and comes back clipped and marked as timed out, instead
+ * of answering from what it already has.
+ */
+export const SCOUT_STEER_MESSAGE =
+  "You have read enough to answer. Write your cited answer now and stop.";
 
 const MAX_QUESTION_CHARS = 20_000;
 const MAX_PATHS = 6;
@@ -109,6 +119,15 @@ function stopRun(run: AgentRun): void {
   }
 }
 
+/** Fire-and-forget: a steer that fails must not fail the scout reading it. */
+function nudge(run: AgentRun, message: string): void {
+  try {
+    void run.sendMessage?.(message)?.catch(() => {});
+  } catch {
+    // The adapter rejected the nudge; the scout still has until its timeout.
+  }
+}
+
 /** One question, one scout. Never rejects. */
 async function scout(
   question: ResearchQuestion,
@@ -141,10 +160,19 @@ async function scout(
   }
 
   let text = "";
+  let toolCalls = 0;
+  let steered = false;
   const reading: Promise<Outcome> = (async (): Promise<Outcome> => {
     try {
       for await (const event of run.events) {
         if (event.type === "text") text += event.text;
+        if (event.type === "tool_start") {
+          toolCalls += 1;
+          if (!steered && toolCalls >= SCOUT_TOOL_BUDGET) {
+            steered = true;
+            nudge(run, SCOUT_STEER_MESSAGE);
+          }
+        }
         if (event.type === "exit") break;
       }
       return { kind: "ended", error: null };
