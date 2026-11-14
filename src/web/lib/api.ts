@@ -69,6 +69,23 @@ export interface SetupConfig {
   effectiveDeveloperModel?: string;
 }
 
+export interface ProviderAuthStatus {
+  ok: boolean;
+  method?: string;
+  message?: string;
+}
+
+export interface ProviderStatuses {
+  installed: Record<string, boolean>;
+  claude: ProviderAuthStatus;
+  openai: ProviderAuthStatus;
+  piOpenAISubscription: ProviderAuthStatus;
+  piOpenAIKey: ProviderAuthStatus;
+  deepseek: ProviderAuthStatus;
+  googleSubscription: ProviderAuthStatus;
+  googleApiKey: ProviderAuthStatus;
+}
+
 export type State =
   | "proposed"
   | "todo"
@@ -925,6 +942,24 @@ export function createApi(token: string) {
       if (!response.ok)
         throw new BoardError(`could not load setup (${response.status})`, response.status);
       return ((await response.json()) as { setup: SetupConfig }).setup;
+    },
+
+    async providers(): Promise<ProviderStatuses> {
+      const response = await fetch("/api/providers", { headers });
+      if (!response.ok)
+        throw new BoardError(`could not check providers (${response.status})`, response.status);
+      return ((await response.json()) as { providers: ProviderStatuses }).providers;
+    },
+
+    async installPi(): Promise<void> {
+      const response = await write("/api/providers/pi/install", { method: "POST", headers });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not install Pi (${response.status})`,
+          response.status,
+        );
+      }
     },
 
     async saveSetup(

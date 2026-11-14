@@ -225,6 +225,12 @@ function runPiAuthCheck(command: string, model: string): Promise<string> {
   return run(command, ["auth", "check", "--model", model]);
 }
 
+/** Check one Pi model without exposing stored credentials to the web client. */
+export async function checkPiModelAuth(model: string, deps: AuthDeps = {}): Promise<HarnessAuth> {
+  const command = (await (deps.resolve ?? resolveHarnessCommand)("pi")) ?? "pi";
+  return checkPiProvider(command, model, deps);
+}
+
 async function checkPiProvider(
   command: string,
   model: string,

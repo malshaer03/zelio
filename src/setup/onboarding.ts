@@ -146,7 +146,7 @@ async function readyHarness(
 /**
  * First-run setup. It returns the demo default without asking, defaults a
  * non-interactive existing board without asking, and otherwise writes the
- * machine file only after the chosen harness is ready.
+ * machine file only after the default or explicit harness is ready.
  */
 export async function ensureSetup(options: EnsureSetupOptions): Promise<SetupConfig> {
   const current = options.load();
@@ -163,9 +163,7 @@ export async function ensureSetup(options: EnsureSetupOptions): Promise<SetupCon
 
   // A non-interactive existing board (no terminal to ask in, e.g. a headless
   // upgrade from before this onboarding existed) is not a reason to fail: default
-  // it to pi quietly. An interactive run falls through to the real picker below,
-  // so the first person to hit a terminal still gets asked. The setup command
-  // passes force and skips this branch either way.
+  // it to pi quietly. The setup command passes force and skips this branch either way.
   if (options.existingBoard && !current.harness && !options.force && !options.isTTY) {
     return options.save({
       harness: "pi",
@@ -208,17 +206,9 @@ export async function ensureSetup(options: EnsureSetupOptions): Promise<SetupCon
 
   const { ui } = options;
   const detected = await options.detect();
-  ui.status("Zelio setup");
-  const picked = await ui.select(
-    "Which harness runs the planner and agents?",
-    detected.map((item) => ({
-      label: item.label,
-      hint: item.installed
-        ? "installed (" + (item.version ?? "version unknown") + ")"
-        : "not installed",
-      value: item,
-    })),
-  );
+  const picked = detected.find((item) => item.id === "pi");
+  if (!picked) throw new Error(manualInstall("pi"));
+  if (options.isTTY) ui.status("Zelio setup");
 
   const harness = await readyHarness(options, picked, true);
   if (harness.id === "pi") await readyPi(options);

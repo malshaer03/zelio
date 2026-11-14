@@ -1043,7 +1043,7 @@ export function App() {
               />
             )}
             {page === "insights" && <InsightsPage api={api} />}
-            {page === "integrations" && <IntegrationsPage />}
+            {page === "integrations" && <IntegrationsPage api={api} />}
             {page === "skills" && <SkillsPage api={api} />}
             {page === "profile" && <ProfilePage avatarUrl={avatarUrl} />}
             {page === "settings" && (
