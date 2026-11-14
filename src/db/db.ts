@@ -980,12 +980,6 @@ export class ZelioDb {
     this.ensureColumn("planner_turns", "output", "TEXT");
 
     this.seedProfiles();
-    // A model written before harnesses were paired to profiles belonged to the
-    // only runtime that existed then. Record that instead of letting a later
-    // machine default send a pi model to Codex.
-    this.db.exec(
-      "UPDATE agent_profiles SET harness = 'pi' WHERE model <> '' AND (harness IS NULL OR harness = '')",
-    );
   }
 
   /**

@@ -143,6 +143,46 @@ describe("stored agent profiles", () => {
     second.db.close();
   });
 
+  it("keeps inherited harnesses empty across repeated restarts and preserves explicit Pi", async () => {
+    const file = join(tempDir(), "zelio.db");
+    const first = setup(file);
+    const saved = await Promise.all(
+      ["developer", "reviewer"].map((name) =>
+        request(first.app, first.token, `/api/profiles/${name}`, {
+          method: "PUT",
+          body: { model: "haiku", harness: "" },
+        }),
+      ),
+    );
+    expect(saved.map((response) => response.status)).toEqual([200, 200]);
+    const pi = await request(first.app, first.token, "/api/profiles/tester", {
+      method: "PUT",
+      body: { model: "pi-model", harness: "pi" },
+    });
+    expect(pi.status).toBe(200);
+    first.db.close();
+
+    const assertReopenedProfiles = async () => {
+      const reopened = setup(file);
+      const profiles = await profilesOf(reopened.app, reopened.token);
+      expect(profiles.find((profile) => profile.name === "developer")).toMatchObject({
+        model: "haiku",
+        harness: "",
+      });
+      expect(profiles.find((profile) => profile.name === "reviewer")).toMatchObject({
+        model: "haiku",
+        harness: "",
+      });
+      expect(profiles.find((profile) => profile.name === "tester")).toMatchObject({
+        model: "pi-model",
+        harness: "pi",
+      });
+      reopened.db.close();
+    };
+    await assertReopenedProfiles();
+    await assertReopenedProfiles();
+  });
+
   it("refuses a thinking level pi does not have", async () => {
     const { app, token } = setup();
     const response = await request(app, token, "/api/profiles/developer", {
