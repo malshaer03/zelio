@@ -55,6 +55,19 @@ lines.on("line", (line) => {
     emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "ready" } });
     return;
   }
+  // A turn that keeps talking for a while, then settles.
+  if (mode === "trickle") {
+    let ticks = 0;
+    const tick = setInterval(() => {
+      ticks += 1;
+      emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "." } });
+      if (ticks < 5) return;
+      clearInterval(tick);
+      emit({ type: "message_end", message: { role: "assistant", stopReason: "stop" } });
+      emit({ type: "agent_settled" });
+    }, 20);
+    return;
+  }
   // Six tool calls, the same one or six different ones, then the turn stays open.
   if (mode === "repeat-tool" || mode === "varied-tool") {
     for (let index = 0; index < 6; index += 1) {

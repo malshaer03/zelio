@@ -95,6 +95,31 @@ function runTurn() {
     return;
   }
 
+  // "trickle": a turn that keeps talking for a while, then finishes.
+  if (mode === "trickle") {
+    initOnce();
+    let ticks = 0;
+    const tick = setInterval(() => {
+      ticks += 1;
+      write(
+        JSON.stringify({
+          type: "stream_event",
+          event: {
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "text_delta", text: "." },
+          },
+          session_id: sessionId,
+          parent_tool_use_id: null,
+        }),
+      );
+      if (ticks < 5) return;
+      clearInterval(tick);
+      write(successResult("....."));
+    }, 20);
+    return;
+  }
+
   if (mode.startsWith("text:")) {
     const words = mode.slice("text:".length);
     initOnce();

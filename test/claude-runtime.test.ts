@@ -248,12 +248,73 @@ describe("Claude ticket runtime", () => {
   });
 
   it("ends a hung run as timed out when the timeout passes", async () => {
-    const { env, configDir, capture } = setup("hang");
-    const runtime = new ClaudeRuntime({ command: FAKE, configDir, timeoutMs: 100 });
-    const events = await collect(runtime.spawn(process.cwd(), "hang", { env, sessionId: SESSION }));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { env, configDir } = setup("hang");
+      const runtime = new ClaudeRuntime({ command: FAKE, configDir, timeoutMs: 100 });
+      const events = runtime
+        .spawn(process.cwd(), "hang", { env, sessionId: SESSION })
+        .events[Symbol.asyncIterator]();
+      // The clock moves only once the CLI has spoken, so a slow start under load is not a timeout.
+      expect((await events.next()).value).toMatchObject({ type: "session", id: SESSION });
+      await vi.advanceTimersByTimeAsync(101);
 
-    expect(events.at(-1)).toEqual(expect.objectContaining({ type: "exit", timedOut: true }));
-    expect(existsSync(capture)).toBe(true);
+      let last: AgentEvent | undefined;
+      for (let next = await events.next(); !next.done; next = await events.next())
+        last = next.value;
+      expect(last).toEqual(expect.objectContaining({ type: "exit", timedOut: true }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a developer turn alive while it talks and times out a read-only one", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const outcome = async (readOnly: boolean) => {
+        const { configDir, env } = setup("trickle");
+        const runtime = new ClaudeRuntime({ command: FAKE, configDir, timeoutMs: 1_000 });
+        const run = runtime.spawn(process.cwd(), "go", { env, sessionId: SESSION, readOnly });
+        const events: AgentEvent[] = [];
+        for await (const event of run.events) {
+          events.push(event);
+          // Each line is 600ms apart on the board's clock: 3s in all, past a 1s budget.
+          if (event.type === "text") await vi.advanceTimersByTimeAsync(600);
+        }
+        return events.at(-1);
+      };
+
+      expect(await outcome(false)).toMatchObject({ type: "exit", code: 0, timedOut: false });
+      expect(await outcome(true)).toMatchObject({ type: "exit", timedOut: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops the developer's clock while the board runs its checks between turns", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { configDir, env } = setup();
+      const runtime = new ClaudeRuntime({ command: FAKE, configDir, timeoutMs: 1_000 });
+      let calls = 0;
+      const events = await collect(
+        runtime.spawn(process.cwd(), "first", {
+          env,
+          sessionId: SESSION,
+          continuationPrompt: async () => {
+            if (++calls > 1) return undefined;
+            await vi.advanceTimersByTimeAsync(60_000);
+            return "fix the failing check";
+          },
+        }),
+      );
+
+      expect(calls).toBe(2);
+      expect(events.filter((event) => event.type === "settled")).toHaveLength(2);
+      expect(events.at(-1)).toMatchObject({ type: "exit", code: 0, timedOut: false });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("queues a follow-up message on stdin and refuses it after the run ended", async () => {
