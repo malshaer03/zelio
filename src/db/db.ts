@@ -10,6 +10,7 @@ import type {
   DraftCard,
 } from "../orchestrator/types.js";
 import { attachmentPaths } from "../attachments.js";
+import type { AreaNote } from "../orchestrator/area-notes.js";
 import type { RepoIndex } from "../repo/index.js";
 import { MAX_ACTION_OUTPUT } from "../run/actions.js";
 import type { RunToolCall } from "../run/types.js";
@@ -403,6 +404,18 @@ const MIGRATIONS: readonly string[] = [
     indexed_at TEXT NOT NULL,
     duration_ms INTEGER NOT NULL,
     json       TEXT NOT NULL
+  );
+  `,
+  `
+  -- A cache, not a record: one short note per source folder, written in the
+  -- background by a read-only scout and rewritten when the folder's files
+  -- change. It survives a board reset because it describes the repo, not the board.
+  CREATE TABLE IF NOT EXISTS area_notes (
+    path       TEXT PRIMARY KEY,
+    hash       TEXT NOT NULL,
+    head       TEXT,
+    note       TEXT NOT NULL,
+    written_at TEXT NOT NULL
   );
   `,
   `
@@ -2233,6 +2246,29 @@ export class ZelioDb {
     } catch {
       return null;
     }
+  }
+
+  listAreaNotes(): AreaNote[] {
+    const rows = this.db
+      .prepare("SELECT path, hash, head, note, written_at FROM area_notes ORDER BY path")
+      .all() as Row[];
+    return rows.map((row) => ({
+      path: String(row.path),
+      hash: String(row.hash),
+      head: row.head === null ? null : String(row.head),
+      note: String(row.note),
+      written_at: String(row.written_at),
+    }));
+  }
+
+  saveAreaNote(note: AreaNote): void {
+    this.db
+      .prepare(
+        `INSERT INTO area_notes (path, hash, head, note, written_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(path) DO UPDATE SET hash = excluded.hash, head = excluded.head,
+           note = excluded.note, written_at = excluded.written_at`,
+      )
+      .run(note.path, note.hash, note.head, note.note, note.written_at);
   }
 
   saveRepoIndex(index: RepoIndex): void {

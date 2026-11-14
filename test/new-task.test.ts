@@ -111,9 +111,9 @@ describe("one line into the planner", () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as { conversation: Turn };
     expect(body.conversation.plan?.cards).toHaveLength(1);
-    // Two passes in one request: the intake asks nothing, then the draft writes
-    // the card from the scouts' findings.
-    expect(modes).toEqual(["intake", "new-task"]);
+    // One pass: a board with no linked repo has no intake, and the draft writes
+    // the card from the search's findings.
+    expect(modes).toEqual(["new-task"]);
     expect(body.conversation.messages[0]).toEqual({
       role: "user",
       content: "(new task) digests should be weekly",
@@ -274,8 +274,8 @@ describe("one line into the planner", () => {
     });
 
     expect(answer.status).toBe(200);
-    // The intake drafts in its own request; the answer turn drafts again.
-    expect(modes).toEqual(["intake", "new-task", "new-task"]);
+    // The intent drafts in its own request; the answer turn drafts again.
+    expect(modes).toEqual(["new-task", "new-task"]);
   });
 
   it("hands the planner the model the dialog chose, on every pass", async () => {
@@ -310,7 +310,7 @@ describe("one line into the planner", () => {
       model: "  ",
     });
 
-    expect(models).toEqual(["gpt-6-astra", "gpt-6-astra", "gpt-6-luna", undefined]);
+    expect(models).toEqual(["gpt-6-astra", "gpt-6-luna", undefined]);
   });
 
   it("runs every pass on the harness the dialog picked, and refuses an unknown one before planning", async () => {
@@ -355,10 +355,8 @@ describe("one line into the planner", () => {
     expect(unknownIntent.status).toBe(400);
     expect(await unknownIntent.json()).toEqual({ error: "unknown harness: nope" });
 
-    // The intent is two planner passes (intake, then draft); the answer is one.
-    // The two refused calls ran none.
+    // The intent is one planner pass, and so is the answer. The two refused calls ran none.
     expect(runs).toEqual([
-      ["gpt-6-astra", "codex"],
       ["gpt-6-astra", "codex"],
       ["gpt-6-astra", "codex"],
     ]);

@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
 import type {
@@ -7,15 +11,26 @@ import type {
   PlanMode,
   PlanningQuestion,
   ResearchFinding,
-  ResearchQuestion,
 } from "../src/orchestrator/types.js";
 import type { AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
-import { memorySetupStore } from "../src/setup/config.js";
-import { createApp, type ResearchRunner } from "../src/server/app.js";
+import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
 
 const PORT = 7433;
 const HOST = `127.0.0.1:${PORT}`;
+
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "zelio",
+  GIT_AUTHOR_EMAIL: "zelio@example.invalid",
+  GIT_COMMITTER_NAME: "zelio",
+  GIT_COMMITTER_EMAIL: "zelio@example.invalid",
+};
+
+const made: string[] = [];
+afterEach(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 const card = (over: Partial<DraftCard> = {}): DraftCard => ({
   id: "c1",
@@ -31,7 +46,6 @@ const card = (over: Partial<DraftCard> = {}): DraftCard => ({
 });
 
 const question = (text: string) => text as unknown as PlanningQuestion;
-const ask: ResearchQuestion = { question: "Where does the digest job run?", paths: ["src"] };
 
 interface Turn {
   id: string;
@@ -51,68 +65,28 @@ async function post(
   });
 }
 
-/** A fake runner that records what it was asked and answers each question in turn. */
-function fakeResearch(delayMs = 0) {
-  const asked: ResearchQuestion[][] = [];
-  const runner: ResearchRunner = async (questions, onFinding) => {
-    asked.push(questions);
-    const findings: ResearchFinding[] = [];
-    for (const [index, item] of questions.entries()) {
-      if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
-      const finding: ResearchFinding = {
-        question: item.question,
-        answer: `read ${item.question}`,
-        error: null,
-        durationMs: delayMs,
-      };
-      findings.push(finding);
-      onFinding(finding, index + 1, questions.length);
-    }
-    return findings;
-  };
-  return { asked, runner };
-}
+const found = (question: string): ResearchFinding => ({
+  question,
+  answer: `src/digest.ts:3 answers ${question}`,
+  error: null,
+  durationMs: 1,
+});
 
-/** A runner that holds every scout until the test releases them. */
-function gatedResearch() {
-  const started: ResearchQuestion[][] = [];
+/** A search that records each description, optionally held until the test releases it. */
+function fakeSearch(gated = false) {
+  const asked: string[] = [];
   let release = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const runner: ResearchRunner = async (questions, onFinding) => {
-    started.push(questions);
+  const gate = gated
+    ? new Promise<void>((resolve) => {
+        release = resolve;
+      })
+    : Promise.resolve();
+  const search = async (description: string) => {
+    asked.push(description);
     await gate;
-    return questions.map((item, index) => {
-      const finding: ResearchFinding = {
-        question: item.question,
-        answer: `read ${item.question}`,
-        error: null,
-        durationMs: 0,
-      };
-      onFinding(finding, index + 1, questions.length);
-      return finding;
-    });
+    return [found("where"), found("tests"), found("related")];
   };
-  return { started, release, runner };
-}
-
-function scoutRuntime() {
-  const spawned: { cwd: string; options: AgentSpawnOptions }[] = [];
-  const runtime: AgentRuntime = {
-    spawn(cwd, _prompt, options = {}) {
-      spawned.push({ cwd, options });
-      return {
-        events: (async function* () {
-          yield { type: "text", text: "Scout finding." };
-          yield { type: "exit", code: 0, stderr: "", timedOut: false };
-        })(),
-        abort() {},
-        aborted: false,
-      };
-    },
-  };
-  return { runtime, spawned };
+  return { asked, search, release };
 }
 
 interface Call {
@@ -145,197 +119,140 @@ function scriptedPlanner(plans: Plan[]) {
   return { calls, plan: plan as never };
 }
 
-describe("the intake, the reading and the draft", () => {
-  it("asks questions first, then drafts with the reading the answer turn waited for", async () => {
+/** A git repo with one source file and the test that imports it. */
+function digestRepo(): string {
+  const root = mkdtempSync(join(tmpdir(), "zelio-pipeline-repo-"));
+  made.push(root);
+  const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { env: GIT_ENV });
+  git("init", "-q", "-b", "main");
+  mkdirSync(join(root, "src"));
+  mkdirSync(join(root, "test"));
+  writeFileSync(
+    join(root, "src", "digest.ts"),
+    "export function sendDigest(cadence: string) {\n  return `digest ${cadence}`;\n}\n",
+  );
+  writeFileSync(
+    join(root, "test", "digest.test.ts"),
+    'import { sendDigest } from "../src/digest.js";\nit("sends a weekly digest", () => sendDigest("weekly"));\n',
+  );
+  git("add", ".");
+  git("commit", "-q", "-m", "init");
+  return root;
+}
+
+describe("the reading and the draft", () => {
+  it("drafts in the first pass from the search when the board has no linked repo", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
-    const { asked, runner } = fakeResearch();
+    const { asked, search } = fakeSearch();
+    const planner = scriptedPlanner([{ reply: "Drafted it.", questions: [], cards: [card()] }]);
+    const app = createApp({ db, token, port: PORT, plan: planner.plan, search });
+
+    const response = await post(app, "/api/orchestrator/intent", token, { text: "weekly digests" });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { conversation: Turn };
+    expect(body.conversation.plan?.cards).toHaveLength(1);
+    expect(body.conversation.plan).not.toHaveProperty("research");
+
+    expect(asked).toEqual(["(new task) weekly digests"]);
+    expect(planner.calls.map((call) => call.mode)).toEqual(["new-task"]);
+    expect(planner.calls[0]!.research?.map((finding) => finding.question)).toEqual([
+      "where",
+      "tests",
+      "related",
+    ]);
+  });
+
+  it("asks in the first pass, and the answer turn drafts from the same reading", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const { asked, search } = fakeSearch();
     const planner = scriptedPlanner([
-      {
-        reply: "Two things first.",
-        questions: [question("Who reads the digest?")],
-        cards: [],
-        research: [ask],
-      },
+      { reply: "One thing first.", questions: [question("Who reads it?")], cards: [card()] },
       { reply: "Drafted it.", questions: [], cards: [card()] },
     ]);
-    const app = createApp({ db, token, port: PORT, plan: planner.plan, research: runner });
+    const app = createApp({ db, token, port: PORT, plan: planner.plan, search });
 
     const intent = await post(app, "/api/orchestrator/intent", token, { text: "digests" });
-    expect(intent.status).toBe(200);
     const first = (await intent.json()) as { conversation: Turn };
+    // Questions and the card arrive together; the dialog asks before it shows the card.
     expect(first.conversation.plan?.questions).toHaveLength(1);
-    expect(first.conversation.plan?.cards).toEqual([]);
-    expect(first.conversation.plan).not.toHaveProperty("research");
-    expect(asked[0]).toHaveLength(3);
-    expect(asked[0]?.every((item) => item.question.includes("digests"))).toBe(true);
+    expect(first.conversation.plan?.cards).toHaveLength(1);
 
     const answer = await post(app, "/api/orchestrator/messages", token, {
       text: "The finance team reads it.",
       conversationId: first.conversation.id,
     });
     expect(answer.status).toBe(200);
-    const second = (await answer.json()) as { conversation: Turn };
-    expect(second.conversation.plan?.cards).toHaveLength(1);
 
-    expect(planner.calls.map((call) => call.mode)).toEqual(["intake", "new-task"]);
-    const findings = planner.calls[1]!.research;
-    expect(findings).toHaveLength(3);
-    expect(findings![0]!.question).toBe(asked[0]![0]!.question);
-  });
-
-  it("drafts in the same request when the intake asks nothing and drafts nothing", async () => {
-    const db = new ZelioDb(":memory:");
-    const token = generateToken();
-    const { asked, runner } = fakeResearch();
-    const planner = scriptedPlanner([
-      { reply: "Looking.", questions: [], cards: [], research: [ask] },
-      { reply: "Drafted it.", questions: [], cards: [card()] },
-    ]);
-    const app = createApp({ db, token, port: PORT, plan: planner.plan, research: runner });
-
-    const response = await post(app, "/api/orchestrator/intent", token, { text: "digests" });
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { conversation: Turn };
-    expect(body.conversation.plan?.cards).toHaveLength(1);
-    expect(body.conversation.plan).not.toHaveProperty("research");
-
+    expect(planner.calls.map((call) => call.mode)).toEqual(["new-task", "new-task"]);
+    expect(planner.calls[1]!.research).toEqual(planner.calls[0]!.research);
+    // Searched once: the answer turn reads what the intent found.
     expect(asked).toHaveLength(1);
-    expect(planner.calls.map((call) => call.mode)).toEqual(["intake", "new-task"]);
-    expect(planner.calls[1]!.research).toHaveLength(3);
   });
 
-  it("ignores cards returned by intake and drafts after research", async () => {
+  it("drafts once without findings when nothing reads the repo", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
-    const { asked, runner } = fakeResearch();
-    const planner = scriptedPlanner([
-      { reply: "Small change.", questions: [], cards: [card()] },
-      { reply: "Drafted.", questions: [], cards: [card()] },
-    ]);
-    const app = createApp({ db, token, port: PORT, plan: planner.plan, research: runner });
-
-    const response = await post(app, "/api/orchestrator/intent", token, { text: "digests" });
-    const body = (await response.json()) as { conversation: Turn };
-    expect(body.conversation.plan?.cards).toHaveLength(1);
-    expect(asked).toHaveLength(1);
-    expect(planner.calls.map((call) => call.mode)).toEqual(["intake", "new-task"]);
-  });
-
-  it("drafts once without findings when there is no research runner", async () => {
-    const db = new ZelioDb(":memory:");
-    const token = generateToken();
-    const planner = scriptedPlanner([
-      { reply: "Looking.", questions: [], cards: [], research: [ask] },
-      { reply: "Drafted it.", questions: [], cards: [card()] },
-    ]);
+    const planner = scriptedPlanner([{ reply: "Drafted it.", questions: [], cards: [card()] }]);
     const app = createApp({ db, token, port: PORT, plan: planner.plan });
 
     const response = await post(app, "/api/orchestrator/intent", token, { text: "digests" });
     const body = (await response.json()) as { conversation: Turn };
     expect(body.conversation.plan?.cards).toHaveLength(1);
-    expect(planner.calls.map((call) => call.mode)).toEqual(["intake", "new-task"]);
-    expect(planner.calls[1]!.research).toBeUndefined();
+    expect(planner.calls.map((call) => call.mode)).toEqual(["new-task"]);
+    expect(planner.calls[0]!.research).toBeUndefined();
   });
 
-  it("starts the scouts before the intake is called", async () => {
+  it("reads this repo by code search, without spawning a model", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
-    const { asked, runner } = fakeResearch();
-    const planner = scriptedPlanner([{ reply: "Looking.", questions: [], cards: [card()] }]);
-    const intake = planner.plan as unknown as (...args: unknown[]) => Promise<Plan>;
-    let scoutsAtIntake = -1;
-    const plan = ((...args: unknown[]) => {
-      if (planner.calls.length === 0) scoutsAtIntake = asked.length;
-      return intake(...args);
-    }) as never;
-    const app = createApp({ db, token, port: PORT, plan, research: runner });
-
-    await post(app, "/api/orchestrator/intent", token, { text: "digests" });
-    expect(scoutsAtIntake).toBe(1);
-  });
-
-  it("runs research on the dialog-selected planner harness and model", async () => {
-    const db = new ZelioDb(":memory:");
-    const token = generateToken();
-    const planner = scriptedPlanner([
-      { reply: "One question.", questions: [question("Which team reads it?")], cards: [] },
-      { reply: "Drafted it.", questions: [], cards: [card()] },
-    ]);
-    const { runtime, spawned } = scoutRuntime();
+    const spawned: AgentSpawnOptions[] = [];
+    const runtime: AgentRuntime = {
+      spawn(_cwd, _prompt, options = {}) {
+        spawned.push(options);
+        throw new Error("no model should run to read this repo");
+      },
+    };
+    const planner = scriptedPlanner([{ reply: "Drafted it.", questions: [], cards: [card()] }]);
     const app = createApp({
       db,
       token,
       port: PORT,
+      repoRoot: digestRepo(),
       plan: planner.plan,
       researchEnabled: true,
       runtime,
-      harness: "pi",
-      setup: memorySetupStore({
-        harness: "pi",
-        developerModel: "pi-developer-model",
-        plannerModel: "pi-planner-model",
-      }),
     });
 
-    const intent = await post(app, "/api/orchestrator/intent", token, {
-      text: "digests",
-      harness: "codex",
-      model: "codex-dialog-model",
+    const response = await post(app, "/api/orchestrator/intent", token, {
+      text: "send the digest weekly instead of daily",
     });
-    const first = (await intent.json()) as { conversation: Turn };
-    await post(app, "/api/orchestrator/messages", token, {
-      text: "Finance.",
-      conversationId: first.conversation.id,
-    });
+    expect(response.status).toBe(200);
+    expect(spawned).toEqual([]);
 
-    expect(spawned).toHaveLength(3);
-    expect(spawned.map(({ options }) => [options.command, options.model])).toEqual(
-      Array.from({ length: 3 }, () => ["codex", "codex-dialog-model"]),
-    );
+    const [where, tests] = planner.calls[0]!.research ?? [];
+    expect(where?.error).toBeNull();
+    expect(where?.answer).toContain("src/digest.ts:1: export function sendDigest");
+    expect(tests?.answer).toContain("test/digest.test.ts (covers src/digest.ts)");
   });
 
-  it("does not fall back to the board developer model for another selected harness", async () => {
+  it("keeps the intake for a board with a linked repo, and the answer turn waits for the reading", async () => {
     const db = new ZelioDb(":memory:");
+    db.addRepo({ name: "cloud", root: tmpdir() });
     const token = generateToken();
-    const planner = scriptedPlanner([
-      { reply: "One question.", questions: [question("Which team reads it?")], cards: [] },
-    ]);
-    const { runtime, spawned } = scoutRuntime();
-    const app = createApp({
-      db,
-      token,
-      port: PORT,
-      plan: planner.plan,
-      researchEnabled: true,
-      runtime,
-      harness: "pi",
-      setup: memorySetupStore({ harness: "pi", developerModel: "pi-developer-model" }),
-    });
-
-    await post(app, "/api/orchestrator/intent", token, { text: "digests", harness: "codex" });
-
-    expect(spawned).toHaveLength(3);
-    expect(spawned.map(({ options }) => [options.command, options.model])).toEqual(
-      Array.from({ length: 3 }, () => ["codex", undefined]),
-    );
-  });
-
-  it("returns questions while scouts are still reading, and the answer turn waits for them", async () => {
-    const db = new ZelioDb(":memory:");
-    const token = generateToken();
-    const { started, release, runner } = gatedResearch();
+    const { asked, search, release } = fakeSearch(true);
     const planner = scriptedPlanner([
       { reply: "One question.", questions: [question("Which team reads it?")], cards: [] },
       { reply: "Drafted it.", questions: [], cards: [card()] },
     ]);
-    const app = createApp({ db, token, port: PORT, plan: planner.plan, research: runner });
+    const app = createApp({ db, token, port: PORT, plan: planner.plan, search });
 
-    // The gate is shut: the intent can only return if it does not wait for the scouts.
+    // The gate is shut: the intent can only return if the intake does not wait for the reading.
     const intent = await post(app, "/api/orchestrator/intent", token, { text: "digests" });
     const first = (await intent.json()) as { conversation: Turn };
     expect(first.conversation.plan?.questions).toHaveLength(1);
-    expect(started).toHaveLength(1);
+    expect(asked).toHaveLength(1);
     expect(planner.calls.map((call) => call.mode)).toEqual(["intake"]);
 
     const answer = post(app, "/api/orchestrator/messages", token, {
@@ -343,7 +260,7 @@ describe("the intake, the reading and the draft", () => {
       conversationId: first.conversation.id,
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    // The draft has not started: it waits for the reading the intake began.
+    // The draft has not started: it waits for the reading the intent began.
     expect(planner.calls).toHaveLength(1);
 
     release();
@@ -353,30 +270,17 @@ describe("the intake, the reading and the draft", () => {
     expect(planner.calls[1]!.research).toHaveLength(3);
   });
 
-  it("records a row for the intake, the reading and the draft", async () => {
+  it("records a row for the reading and the draft", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
-    const { runner } = fakeResearch();
-    const planner = scriptedPlanner([
-      {
-        reply: "One question.",
-        questions: [question("Which team reads it?")],
-        cards: [],
-        research: [ask],
-      },
-      { reply: "Drafted it.", questions: [], cards: [card()] },
-    ]);
-    const app = createApp({ db, token, port: PORT, plan: planner.plan, research: runner });
+    const { search } = fakeSearch();
+    const planner = scriptedPlanner([{ reply: "Drafted it.", questions: [], cards: [card()] }]);
+    const app = createApp({ db, token, port: PORT, plan: planner.plan, search });
 
-    const intent = await post(app, "/api/orchestrator/intent", token, { text: "digests" });
-    const first = (await intent.json()) as { conversation: Turn };
-    await post(app, "/api/orchestrator/messages", token, {
-      text: "Finance.",
-      conversationId: first.conversation.id,
-    });
+    await post(app, "/api/orchestrator/intent", token, { text: "digests" });
 
     const rows = db.listPlannerTurns(50);
-    expect(rows.map((row) => row.mode).sort()).toEqual(["intake", "new-task", "research"]);
+    expect(rows.map((row) => row.mode).toSorted()).toEqual(["new-task", "research"]);
     const reading = rows.find((row) => row.mode === "research");
     expect(reading).toMatchObject({ kind: "task", ok: true, questions: 3, cards: 0 });
   });

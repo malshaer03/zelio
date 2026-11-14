@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { NEW_TASK_INTAKE_PROMPT, NEW_TASK_PROMPT } from "../src/orchestrator/new-task-prompt.js";
-import { taskResearchQuestions } from "../src/orchestrator/research.js";
 import {
   buildPrompt,
   normaliseResearchQuestions,
@@ -47,13 +46,14 @@ const finding = (overrides: Partial<ResearchFinding>): ResearchFinding => ({
 });
 
 describe("research questions from the intake", () => {
-  it("sends one scout to trace every path that sets the reported behavior", () => {
-    const [first] = taskResearchQuestions("i chose claude at setup but tickets still show luna");
-    // The terminal setup and a stored profile row were both missed by a scout
-    // that looked only for where the change belongs.
-    expect(first?.question).toContain("CLI commands, stored rows and config files");
-    expect(first?.question).toContain("which one wins");
-    expect(first?.question).toContain("tickets still show luna");
+  it("tells the draft to trace every path that sets the reported behavior", () => {
+    // The terminal setup and a stored profile row were both missed by a reading
+    // that looked only for where the change belongs. Search ranks; it cannot
+    // decide which path wins, so the draft is told to open each one.
+    const text = renderResearch([finding({})]);
+    expect(text).toContain("a CLI command, a stored row, a config file");
+    expect(text).toContain("does not decide which of two paths wins");
+    expect(text).toContain("never scope out one that could cause what the person reported");
   });
 
   it("tells the draft not to scope out a found cause or a part in another repository", () => {
@@ -120,7 +120,9 @@ describe("research findings in the draft prompt", () => {
     expect(text).toContain("### Where does the digest send start?\nsrc/mail/send.ts:12 starts it.");
     expect(text).toContain("### Which test?\nFailed: timed out after 60s");
     expect(text).toContain("### What stores it?\ndb/digests.ts:4\n\n(Partial: budget)");
-    expect(text).toContain("Cite them as they are: do not reopen a file a finding already cites.");
+    expect(text).toContain(
+      "A quoted line is read: do not reopen a file only to see a line already quoted.",
+    );
     expect(text.endsWith("</research>")).toBe(true);
   });
 

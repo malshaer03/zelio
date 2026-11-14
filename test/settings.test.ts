@@ -195,12 +195,14 @@ describe("board settings", () => {
       thinking: "low",
     });
     expect(response.status).toBe(200);
-    // The intake asks nothing here, so the draft runs too; both get the turn's level.
-    expect(seen).toEqual(["low", "low"]);
+    // No linked repo, so no intake: the one draft pass gets the turn's level.
+    expect(seen).toEqual(["low"]);
   });
 
   it("caps the intake at medium, and leaves the draft at the turn's level", async () => {
     const db = new ZelioDb(":memory:");
+    // The intake only runs when a linked repo gives it something to decide.
+    db.addRepo({ name: "cloud", root: tmpdir() });
     const token = generateToken();
     const seen: unknown[] = [];
     const app = createApp({

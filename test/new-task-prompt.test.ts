@@ -168,7 +168,7 @@ describe("what the wizard's planner must not inherit", () => {
   });
 
   it("says the one thing that door needs instead", () => {
-    expect(NEW_TASK_PROMPT).toContain("Use the scouts' findings as your reading");
+    expect(NEW_TASK_PROMPT).toContain("Use the findings in `<research>` as your reading");
     expect(NEW_TASK_PROMPT).not.toContain("Draft now, in this turn");
     // Work that already exists must not come back as a new card.
     expect(NEW_TASK_PROMPT).toContain("<board>");

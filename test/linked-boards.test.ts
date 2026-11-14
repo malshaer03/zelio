@@ -220,13 +220,10 @@ describe("a new-task card for a project repository", () => {
     });
 
     expect(response.status).toBe(200);
-    expect(spawned).toHaveLength(4);
-    expect(
-      spawned.every(
-        ({ options }) => options.command === "codex" && options.model === "codex-dialog-model",
-      ),
-    ).toBe(true);
-    expect(spawned.find(({ cwd }) => cwd === cloudRoot)).toBeDefined();
+    // The home repo is read by code search; only the linked repo gets a model scout.
+    expect(spawned.map(({ cwd, options }) => [cwd, options.command, options.model])).toEqual([
+      [cloudRoot, "codex", "codex-dialog-model"],
+    ]);
   });
 
   it("asks nothing, reads the repository the intake names, and drafts its card for it", async () => {

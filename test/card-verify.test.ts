@@ -85,16 +85,7 @@ describe("a drafted card's verify list, through the new-task flow", () => {
         ]),
       ],
     };
-    let turn = 0;
-    const app = createApp({
-      db,
-      token,
-      port: PORT,
-      plan: async () => {
-        turn += 1;
-        return turn === 1 ? { reply: "Looking.", questions: [], cards: [] } : drafted;
-      },
-    });
+    const app = createApp({ db, token, port: PORT, plan: async () => drafted });
 
     const response = await app.request(`http://${HOST}/api/orchestrator/intent`, {
       method: "POST",
