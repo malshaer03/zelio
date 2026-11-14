@@ -37,6 +37,7 @@
     "test:changed": "vitest run --changed --passWithNoTests",
     "eval:prompts": "node scripts/prompt-eval.mjs",
     "verify:ui": "node scripts/verify-ui.mjs",
+    "publish:beta": "node scripts/publish-beta.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "lint": "oxlint . --no-error-on-unmatched-pattern",
     "lint:fix": "oxlint . --fix --no-error-on-unmatched-pattern",
