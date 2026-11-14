@@ -2331,7 +2331,8 @@ export class RunManager {
   /**
    * Ask the separate manager pass whether this run's evidence argues for a
    * better standing instruction. Gated by deterministic waste signals so a
-   * clean run costs nothing; the result is a proposal, never a workflow edit.
+   * clean run costs nothing; the result is a note on the ticket, never a
+   * workflow edit.
    */
   private reviewRun(
     ticketId: string,
@@ -2366,35 +2367,29 @@ export class RunManager {
       .then((result) => {
         if (!result) return;
         const evidence = result.evidence.length > 0 ? result.evidence : signals;
-        const suggestion = this.db.addWorkflowSuggestion({
-          stage: record?.workflow_stage ?? "in_progress",
+        const offered = commentActionsFor(result, details);
+        // The notes stay on the ticket whose run they came from. A queue on the
+        // Workflows page stacked one near-identical rewrite per run; on the
+        // ticket the person reads it beside the run and copies what helps.
+        this.db.addComment({
           ticket_id: ticketId,
-          evidence,
-          notes: result.notes,
+          type: "system",
+          author: "manager",
+          text: [
+            "Manager notes on this run",
+            "",
+            "In Progress notes that would have avoided the waste:",
+            "",
+            result.notes,
+            "",
+            "Why:",
+            ...evidence.map((line) => `- ${line}`),
+          ].join("\n"),
+          run_id: runId,
+          ...(offered.fixPrompt || offered.issue ? { actions: offered } : {}),
         });
-        // The suggestion lives beside the workflow, but the person meets it
-        // where they review the run. The comment is the pointer; applying still
-        // happens in Workflows, so a system message cannot rewrite config.
-        if (suggestion) {
-          this.db.addComment({
-            ticket_id: ticketId,
-            type: "system",
-            author: "manager",
-            text: [
-              "Workflow suggestion for In Progress",
-              "",
-              result.notes,
-              "",
-              "Why:",
-              ...evidence.map((line) => `- ${line}`),
-              "",
-              "Apply or dismiss it in Workflows.",
-            ].join("\n"),
-            actions: commentActionsFor(result, details),
-          });
-        }
       })
-      // A manager that fails is a missing suggestion, not a failed run.
+      // A manager that fails is a missing note, not a failed run.
       .catch(() => {});
   }
 

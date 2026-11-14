@@ -174,12 +174,11 @@ export interface ProjectRepo {
 }
 
 /**
- * What a comment offers the person beyond its text. A manager comment can point
- * at the Workflows view, carry a ready-to-paste prompt for the user's own coding
- * assistant, or carry an issue draft; `issue.url` is filled once it is filed.
+ * What a comment offers the person beyond its text. A manager comment can carry
+ * a ready-to-paste prompt for the user's own coding assistant, or an issue
+ * draft; `issue.url` is filled once it is filed.
  */
 export interface CommentActions {
-  workflows?: boolean;
   fixPrompt?: string;
   issue?: { title: string; body: string; url?: string };
 }
@@ -196,7 +195,6 @@ function parseCommentActions(raw: unknown): CommentActions | undefined {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
   const value = parsed as Record<string, unknown>;
   const actions: CommentActions = {};
-  if (typeof value.workflows === "boolean") actions.workflows = value.workflows;
   if (typeof value.fixPrompt === "string") actions.fixPrompt = value.fixPrompt;
   const issue = value.issue as Record<string, unknown> | null | undefined;
   if (issue && typeof issue === "object") {
@@ -294,34 +292,12 @@ export interface AgentRunRecord {
   command_evidence?: CommandEvidence[];
 }
 
-/**
- * A manager's proposed change to a stage workflow, waiting for a person.
- *
- * The proposal is a replacement for `notes` only: checks and ask-first are the
- * person's guardrails, and a model must not rewrite them in a suggestion. The
- * evidence is the trail the proposal came from, so a bad suggestion can be
- * argued with instead of believed.
- */
-export interface WorkflowSuggestion {
-  id: string;
-  stage: WorkflowStage;
-  /** The run that produced it; the branch still names it. */
-  ticket_id: string;
-  evidence: string[];
-  /** The full text the stage's notes would become if the proposal is applied. */
-  notes: string;
-  created_at: string;
-  applied_at: string | null;
-  dismissed_at: string | null;
-}
-
 export type BoardEvent =
   | { type: "ticket_created"; ticket: Ticket }
   | { type: "ticket_updated"; ticket: Ticket }
   /** The card is gone for good. The client drops it rather than patching it. */
   | { type: "ticket_deleted"; ticket: Ticket }
   | { type: "comment_added"; comment: Comment }
-  | { type: "workflow_suggestion"; suggestion: WorkflowSuggestion }
   /** An added repository was attached or removed; the board's revision moves with it. */
   | { type: "repo_changed"; name: string };
 
@@ -489,22 +465,9 @@ const MIGRATIONS: readonly string[] = [
   );
   `,
   `
-  -- A manager's proposal is evidence beside the workflow, not the workflow.
-  -- Pending rows are what the Workflows page shows; applying or dismissing
-  -- stamps the row rather than deleting it, so a bad suggestion stays visible in
-  -- the record after it was refused.
-  CREATE TABLE IF NOT EXISTS workflow_suggestions (
-    id           TEXT PRIMARY KEY,
-    stage        TEXT NOT NULL,
-    ticket_id    TEXT NOT NULL,
-    evidence     TEXT NOT NULL DEFAULT '[]',
-    notes        TEXT NOT NULL,
-    created_at   TEXT NOT NULL,
-    applied_at   TEXT,
-    dismissed_at TEXT
-  );
-  CREATE INDEX IF NOT EXISTS idx_workflow_suggestions_stage
-    ON workflow_suggestions(stage, created_at);
+  -- Manager notes used to queue here for the Workflows page, one near-identical
+  -- rewrite per run. They are a comment on the ticket now; the queue is gone.
+  DROP TABLE IF EXISTS workflow_suggestions;
   `,
   `
   -- The board's revision is a counter, not a timestamp: a client that saw
@@ -2463,143 +2426,6 @@ export class ZelioDb {
         new Date().toISOString(),
       );
     return this.getStageWorkflow(stage);
-  }
-
-  /** One row as the API sees it: evidence is JSON in the row, an array outside. */
-  private readSuggestion(row: Row): WorkflowSuggestion {
-    let evidence: string[] = [];
-    try {
-      const parsed = JSON.parse(String(row.evidence ?? "[]")) as unknown;
-      if (Array.isArray(parsed)) {
-        evidence = parsed.filter((entry): entry is string => typeof entry === "string");
-      }
-    } catch {
-      evidence = [];
-    }
-    return {
-      id: String(row.id),
-      stage: row.stage as WorkflowStage,
-      ticket_id: String(row.ticket_id),
-      evidence,
-      notes: String(row.notes ?? ""),
-      created_at: String(row.created_at),
-      applied_at:
-        row.applied_at === null || row.applied_at === undefined ? null : String(row.applied_at),
-      dismissed_at:
-        row.dismissed_at === null || row.dismissed_at === undefined
-          ? null
-          : String(row.dismissed_at),
-    };
-  }
-
-  /**
-   * A pending proposal. Duplicates are dropped: the same notes for the same
-   * stage is one decision, however many runs reached it.
-   */
-  addWorkflowSuggestion(input: {
-    stage: WorkflowStage;
-    ticket_id: string;
-    evidence: string[];
-    notes: string;
-  }): WorkflowSuggestion | null {
-    const notes = input.notes.trim();
-    if (!notes) return null;
-
-    const duplicate = this.db
-      .prepare(
-        `SELECT 1 FROM workflow_suggestions
-          WHERE stage = ? AND notes = ? AND applied_at IS NULL AND dismissed_at IS NULL`,
-      )
-      .get(input.stage, notes);
-    if (duplicate) return null;
-
-    const suggestion: WorkflowSuggestion = {
-      id: randomUUID(),
-      stage: input.stage,
-      ticket_id: input.ticket_id,
-      evidence: input.evidence
-        .map((entry) => entry.trim())
-        .filter(Boolean)
-        .slice(0, 12),
-      notes,
-      created_at: new Date().toISOString(),
-      applied_at: null,
-      dismissed_at: null,
-    };
-    this.db
-      .prepare(
-        `INSERT INTO workflow_suggestions
-           (id, stage, ticket_id, evidence, notes, created_at, applied_at, dismissed_at)
-         VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)`,
-      )
-      .run(
-        suggestion.id,
-        suggestion.stage,
-        suggestion.ticket_id,
-        JSON.stringify(suggestion.evidence),
-        suggestion.notes,
-        suggestion.created_at,
-      );
-    this.emit({ type: "workflow_suggestion", suggestion });
-    return suggestion;
-  }
-
-  /** Pending proposals for a stage, newest first. */
-  listWorkflowSuggestions(stage: WorkflowStage): WorkflowSuggestion[] {
-    const rows = this.db
-      .prepare(
-        `SELECT * FROM workflow_suggestions
-          WHERE stage = ? AND applied_at IS NULL AND dismissed_at IS NULL
-          ORDER BY created_at DESC`,
-      )
-      .all(stage) as Row[];
-    return rows.map((row) => this.readSuggestion(row));
-  }
-
-  private pendingSuggestion(id: string): WorkflowSuggestion | null {
-    const row = this.db
-      .prepare(
-        `SELECT * FROM workflow_suggestions
-          WHERE id = ? AND applied_at IS NULL AND dismissed_at IS NULL`,
-      )
-      .get(id) as Row | undefined;
-    return row ? this.readSuggestion(row) : null;
-  }
-
-  /**
-   * Applies the notes to the stage, keeping checks and ask-first as they are.
-   * A person applying a proposal is the only way it reaches future runs.
-   */
-  applyWorkflowSuggestion(id: string): {
-    suggestion: WorkflowSuggestion;
-    workflow: StageWorkflow;
-  } | null {
-    const suggestion = this.pendingSuggestion(id);
-    if (!suggestion) return null;
-
-    const current = this.getStageWorkflow(suggestion.stage);
-    const workflow = this.setStageWorkflow(suggestion.stage, {
-      ...current,
-      notes: suggestion.notes,
-    });
-    this.db
-      .prepare("UPDATE workflow_suggestions SET applied_at = ? WHERE id = ?")
-      .run(new Date().toISOString(), id);
-    return {
-      suggestion: { ...suggestion, applied_at: new Date().toISOString() },
-      workflow,
-    };
-  }
-
-  /** Refuses a proposal without touching the workflow. */
-  dismissWorkflowSuggestion(id: string): WorkflowSuggestion | null {
-    const suggestion = this.pendingSuggestion(id);
-    if (!suggestion) return null;
-    const dismissed_at = new Date().toISOString();
-    this.db
-      .prepare("UPDATE workflow_suggestions SET dismissed_at = ? WHERE id = ?")
-      .run(dismissed_at, id);
-    return { ...suggestion, dismissed_at };
   }
 
   /** Tickets in a state where something is (or is about to be) running. */

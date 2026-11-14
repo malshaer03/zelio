@@ -2028,29 +2028,6 @@ export function createApp({
     return c.json({ workflows });
   });
 
-  /**
-   * Pending manager proposals. They are evidence beside the workflow, never the
-   * workflow itself: the person applies one or refuses it, and either way the
-   * row keeps what was proposed.
-   */
-  app.get("/api/workflows/suggestions", (c) => {
-    const stage = c.req.query("stage") ?? "in_progress";
-    if (!isWorkflowStage(stage)) return c.json({ error: `no such stage: ${stage}` }, 400);
-    return c.json({ suggestions: db.listWorkflowSuggestions(stage) });
-  });
-
-  app.post("/api/workflows/suggestions/:id/apply", (c) => {
-    const applied = db.applyWorkflowSuggestion(c.req.param("id"));
-    if (!applied) return c.json({ error: "no such pending suggestion" }, 404);
-    return c.json(applied);
-  });
-
-  app.post("/api/workflows/suggestions/:id/dismiss", (c) => {
-    const dismissed = db.dismissWorkflowSuggestion(c.req.param("id"));
-    if (!dismissed) return c.json({ error: "no such pending suggestion" }, 404);
-    return c.json({ suggestion: dismissed });
-  });
-
   app.put("/api/workflows/:stage", async (c) => {
     const stage = c.req.param("stage");
     if (!isWorkflowStage(stage)) return c.json({ error: `no such stage: ${stage}` }, 400);

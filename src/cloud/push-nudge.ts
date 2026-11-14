@@ -69,7 +69,6 @@ export function watchPushNudges(
 
   return db.onChange((event: BoardEvent) => {
     if (event.type === "comment_added") return;
-    if (event.type === "workflow_suggestion") return;
     if (event.type === "repo_changed") return;
     if (event.type === "ticket_deleted") {
       states.delete(event.ticket.id);

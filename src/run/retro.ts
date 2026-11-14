@@ -14,7 +14,7 @@ import type { StageWorkflow } from "./workflow.js";
  * The developer cannot be the judge of its own run: it will explain the loop it
  * ran as diligence. So this is a separate, read-only pass over the evidence the
  * run actually left — commands, durations, failures — and its only output is a
- * proposal. A person applies it or refuses it; nothing here touches a workflow.
+ * note on that ticket. A person copies what helps; nothing here touches a workflow.
  */
 
 /**
@@ -185,7 +185,7 @@ const ISSUE_BODY_MAX = 2000;
 /** Injected by the server; tests and the default both use this shape. */
 export type RetroReviewer = (input: RetroInput) => Promise<RetroResult | null>;
 
-const RETRO_PROMPT = `You review one finished developer run for Zelio. Your outputs are proposals only: a change to the In Progress "How I work" notes, an optional prompt for the repo's own instructions file, and an optional issue draft.
+const RETRO_PROMPT = `You review one finished developer run for Zelio. Your outputs are proposals only, posted on the ticket for the person to read: a change to the In Progress "How I work" notes, an optional prompt for the repo's own instructions file, and an optional issue draft.
 
 Rules:
 - Use only the evidence below. Do not invent commands, files or failures.
@@ -361,7 +361,7 @@ export function commentActionsFor(
   const repo = details.filter((signal) => signal.cause === "repo-instructions");
   const zelio = details.filter((signal) => signal.cause === "zelio");
   const guarded = details.some((signal) => signal.text.includes("blocked by the guard"));
-  const actions: CommentActions = { workflows: true };
+  const actions: CommentActions = {};
 
   if (repo.length > 0) {
     const fixPrompt = cleanFixPrompt(result?.fixPrompt ?? "") || templateFixPrompt(repo);

@@ -1,7 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import { ZelioDb } from "../src/db/db.js";
 import type { AgentAction, RunToolCall } from "../src/run/types.js";
 import {
   cleanIssueText,
@@ -209,61 +208,6 @@ describe("the manager pass", () => {
   });
 });
 
-describe("workflow suggestions in the database", () => {
-  it("keeps a proposal pending until a person applies it, and only rewrites notes", () => {
-    const db = new ZelioDb(":memory:");
-    const ticket = db.createTicket({ title: "Use the icon", likely_files: [] });
-    db.setStageWorkflow("in_progress", {
-      checks: [{ label: "unit", command: "pnpm test" }],
-      notes: "Old notes.",
-      askFirst: ["something only I can do"],
-    });
-
-    const suggestion = db.addWorkflowSuggestion({
-      stage: "in_progress",
-      ticket_id: ticket.id,
-      evidence: ["oxfmt failed twice"],
-      notes: "New notes.",
-    });
-    expect(suggestion).not.toBeNull();
-    expect(db.listWorkflowSuggestions("in_progress")).toHaveLength(1);
-
-    // The same proposal from another run is the same decision.
-    expect(
-      db.addWorkflowSuggestion({
-        stage: "in_progress",
-        ticket_id: ticket.id,
-        evidence: [],
-        notes: "New notes.",
-      }),
-    ).toBeNull();
-
-    const applied = db.applyWorkflowSuggestion(suggestion!.id);
-    expect(applied?.workflow.notes).toBe("New notes.");
-    // Guardrails are the person's, not the manager's.
-    expect(applied?.workflow.checks).toEqual([{ label: "unit", command: "pnpm test" }]);
-    expect(applied?.workflow.askFirst).toEqual(["something only I can do"]);
-    expect(db.listWorkflowSuggestions("in_progress")).toHaveLength(0);
-
-    expect(db.applyWorkflowSuggestion(suggestion!.id)).toBeNull();
-  });
-
-  it("dismisses without touching the workflow", () => {
-    const db = new ZelioDb(":memory:");
-    db.setStageWorkflow("in_progress", { ...emptyWorkflow(), notes: "Old notes." });
-    const suggestion = db.addWorkflowSuggestion({
-      stage: "in_progress",
-      ticket_id: "T-1",
-      evidence: [],
-      notes: "New notes.",
-    })!;
-
-    expect(db.dismissWorkflowSuggestion(suggestion.id)?.dismissed_at).toBeTruthy();
-    expect(db.getStageWorkflow("in_progress").notes).toBe("Old notes.");
-    expect(db.listWorkflowSuggestions("in_progress")).toHaveLength(0);
-  });
-});
-
 describe("reading the fix prompt and the issue draft", () => {
   it("keeps a fix prompt and an issue beside the notes", () => {
     expect(
@@ -366,7 +310,6 @@ describe("choosing the actions a manager comment offers", () => {
 
   it("keeps the reviewer's fix prompt when a repo-instructions signal exists", () => {
     expect(commentActionsFor(result({ fixPrompt: "Add: read once." }), [repo])).toEqual({
-      workflows: true,
       fixPrompt: "Add: read once.",
     });
   });
@@ -377,7 +320,7 @@ describe("choosing the actions a manager comment offers", () => {
         result({ fixPrompt: "Add: read once.", issue: { title: "x", body: "y" } }),
         [zelio],
       ),
-    ).toEqual({ workflows: true, issue: { title: "x", body: "y" } });
+    ).toEqual({ issue: { title: "x", body: "y" } });
   });
 
   it("falls back to a template fix prompt built from the signals", () => {
@@ -400,6 +343,6 @@ describe("choosing the actions a manager comment offers", () => {
   });
 
   it("offers no fix prompt or issue when there is nothing to support one", () => {
-    expect(commentActionsFor(result(), [])).toEqual({ workflows: true });
+    expect(commentActionsFor(result(), [])).toEqual({});
   });
 });
