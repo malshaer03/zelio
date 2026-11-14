@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import {
   Blocks,
-  Bot,
+  Code2,
+  FileText,
+  Info,
+  Layers3,
   ChartNoAxesColumnIncreasing,
   Check,
   ChevronDown,
@@ -11,13 +14,13 @@ import {
   List,
   Moon,
   NotebookPen,
-  Pencil,
   Plus,
   Search,
   ShieldCheck,
   Smartphone,
   Sparkles,
   Star,
+  Zap,
   Sun,
   Terminal,
   Trash2,
@@ -46,24 +49,16 @@ import { useBoardMode } from "../lib/board-mode";
 import { useTheme, type Theme } from "../lib/theme";
 import { cn, formatRunCost } from "../lib/utils";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "./ui/drawer";
+import { HarnessIcon } from "./harness-icon";
+import { ModelIcon } from "./brand-icons";
 
-/** The level's id is what saves; the label and dot are only the closed state. */
+/** The level id is saved; the label is its reader friendly name. */
 function thinkingLabel(level: string): string {
   return level.charAt(0).toUpperCase() + level.slice(1);
 }
 
-const THINKING_DOT: Record<string, string> = {
-  off: "bg-ink-faint",
-  minimal: "bg-[#38bdf8]",
-  low: "bg-[#22c55e]",
-  medium: "bg-[#eab308]",
-  high: "bg-[#ef4444]",
-  xhigh: "bg-[#f97316]",
-  max: "bg-[#a855f7]",
-};
-
 /** The three fields a run inherits from its profile. */
-type AgentDraft = Pick<AgentProfile, "harness" | "model" | "thinking">;
+type AgentDraft = Pick<AgentProfile, "harness" | "model" | "thinking" | "extraPrompt">;
 
 /**
  * Discovery is a hint, so a pause in typing is enough. A failed lookup leaves
@@ -103,9 +98,7 @@ function useAgentModels(api: ReturnType<typeof createApi>, harness: string) {
 }
 
 /**
- * Harness, model and thinking, shared by the Agents page card and the board's
- * In Progress editor. The extra prompt stays on the card: it is not part of
- * what the column menu edits.
+ * Runtime fields for each role in the board's agent editor.
  */
 function AgentFields({
   name,
@@ -128,7 +121,7 @@ function AgentFields({
 }) {
   const [customModel, setCustomModel] = useState(false);
   const [customHarness, setCustomHarness] = useState(false);
-  const standardHarnesses = ["pi", "codex"];
+  const standardHarnesses = ["pi", "codex", "claude"];
   const shownHarness = draft.harness || effectiveHarness;
   const shownModel = draft.model || (shownHarness === effectiveHarness ? effectiveModel : "");
   const inheritedModel = shownHarness === effectiveHarness ? effectiveModel : "";
@@ -140,35 +133,53 @@ function AgentFields({
     <>
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block min-w-0">
-          <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
-            Harness
-          </span>
-          <select
-            value={customHarness ? "__custom__" : draft.harness || "__default__"}
-            onChange={(event) => {
-              if (event.target.value === "__custom__") setCustomHarness(true);
-              else if (event.target.value === "__default__") {
-                setCustomHarness(false);
-                onChange({ harness: "" });
-              } else {
-                setCustomHarness(false);
-                onChange({ harness: event.target.value });
-              }
-            }}
-            aria-label={`${name} harness`}
-            className="mt-1.5 w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[12.5px] text-ink"
-          >
-            <option value="__default__">Use setup default ({effectiveHarness})</option>
-            {standardHarnesses.map((harness) => (
-              <option key={harness} value={harness}>
-                {harness}
+          <span className="text-[12px] font-medium text-ink-soft">Harness</span>
+          <span className="relative mt-1.5 block">
+            <HarnessIcon
+              harness={shownHarness}
+              className="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-ink-soft"
+            />
+            <select
+              value={customHarness ? "__custom__" : draft.harness || "__default__"}
+              onChange={(event) => {
+                if (event.target.value === "__custom__") setCustomHarness(true);
+                else if (event.target.value === "__default__") {
+                  setCustomHarness(false);
+                  onChange({ harness: "" });
+                } else {
+                  setCustomHarness(false);
+                  onChange({ harness: event.target.value });
+                }
+              }}
+              aria-label={`${name} harness`}
+              className="w-full min-w-0 appearance-none rounded-lg border border-line bg-surface py-2 pr-9 pl-9 text-[12.5px] text-ink"
+            >
+              <option value="__default__">
+                {effectiveHarness === "claude"
+                  ? "Claude Code"
+                  : effectiveHarness === "codex"
+                    ? "Codex"
+                    : effectiveHarness === "pi"
+                      ? "Pi"
+                      : effectiveHarness}{" "}
+                (from setup)
               </option>
-            ))}
-            {!knownHarness && shownHarness && (
-              <option value={shownHarness}>{shownHarness} (saved custom)</option>
-            )}
-            <option value="__custom__">Custom command…</option>
-          </select>
+              {standardHarnesses.map((harness) => (
+                <option key={harness} value={harness}>
+                  {harness === "claude" ? "Claude Code" : harness === "codex" ? "Codex" : "Pi"}
+                </option>
+              ))}
+              {!knownHarness && shownHarness && (
+                <option value={shownHarness}>{shownHarness} (saved custom)</option>
+              )}
+              <option value="__custom__">Custom command…</option>
+            </select>
+            <ChevronDown
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 right-3 size-3.5 -translate-y-1/2 text-ink-faint"
+            />
+          </span>
+          {!draft.harness && <p className="mt-1 text-[10.5px] text-ink-faint">From setup</p>}
           {(customHarness || (!knownHarness && shownHarness)) && (
             <input
               ref={harnessRef}
@@ -182,51 +193,60 @@ function AgentFields({
         </label>
 
         <label className="block min-w-0">
-          <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
-            Model
-          </span>
-          <select
-            value={
-              customModel || (draft.model && !knownModel)
-                ? "__custom__"
-                : draft.model
-                  ? draft.model
-                  : inheritedModel
-                    ? "__setup_default__"
-                    : ""
-            }
-            onChange={(event) => {
-              if (event.target.value === "__custom__") {
-                setCustomModel(true);
-                onChange({ model: "" });
-              } else if (event.target.value === "__setup_default__" || event.target.value === "") {
-                setCustomModel(false);
-                onChange({ model: "" });
-              } else {
-                setCustomModel(false);
-                onChange({ model: event.target.value });
+          <span className="text-[12px] font-medium text-ink-soft">Model</span>
+          <span className="relative mt-1.5 block">
+            <ModelIcon
+              model={shownModel}
+              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
+            />
+            <select
+              value={
+                customModel || (draft.model && !knownModel)
+                  ? "__custom__"
+                  : draft.model
+                    ? draft.model
+                    : inheritedModel
+                      ? "__setup_default__"
+                      : ""
               }
-            }}
-            aria-label={`${name} model`}
-            className="mt-1.5 w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[12.5px] text-ink"
-          >
-            {!inheritedModel && <option value="">Harness default</option>}
-            {inheritedModel && (
-              <option value="__setup_default__">Use setup default ({inheritedModel})</option>
-            )}
-            {models.map((model) => (
-              <option key={model} value={model}>
-                {model}
-              </option>
-            ))}
-            {inheritedModel && !models.includes(inheritedModel) && (
-              <option value={inheritedModel}>{inheritedModel} (setup default)</option>
-            )}
-            {shownModel && !knownModel && (
-              <option value={shownModel}>{shownModel} (saved custom)</option>
-            )}
-            <option value="__custom__">Custom model id…</option>
-          </select>
+              onChange={(event) => {
+                if (event.target.value === "__custom__") {
+                  setCustomModel(true);
+                  onChange({ model: "" });
+                } else if (
+                  event.target.value === "__setup_default__" ||
+                  event.target.value === ""
+                ) {
+                  setCustomModel(false);
+                  onChange({ model: "" });
+                } else {
+                  setCustomModel(false);
+                  onChange({ model: event.target.value });
+                }
+              }}
+              aria-label={`${name} model`}
+              className="w-full min-w-0 appearance-none rounded-lg border border-line bg-surface py-2 pr-9 pl-9 text-[12.5px] text-ink"
+            >
+              {!inheritedModel && <option value="">Chosen by {shownHarness}</option>}
+              {inheritedModel && <option value="__setup_default__">{inheritedModel}</option>}
+              {models.map((model) => (
+                <option key={model} value={model}>
+                  {model}
+                </option>
+              ))}
+              {inheritedModel && !models.includes(inheritedModel) && (
+                <option value={inheritedModel}>{inheritedModel} (setup default)</option>
+              )}
+              {shownModel && !knownModel && (
+                <option value={shownModel}>{shownModel} (saved custom)</option>
+              )}
+              <option value="__custom__">Custom model id…</option>
+            </select>
+            <ChevronDown
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 right-3 size-3.5 -translate-y-1/2 text-ink-faint"
+            />
+          </span>
           {(customModel || (shownModel !== "" && !knownModel)) && (
             <input
               value={customModel ? draft.model : draft.model || shownModel}
@@ -236,44 +256,106 @@ function AgentFields({
               className="mt-2 w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[12.5px] text-ink"
             />
           )}
-          <p className="mt-1.5 truncate text-[11px] leading-snug text-ink-faint" title={modelHint}>
-            {modelHint}
-          </p>
+          {inheritedModel && !draft.model && (
+            <p className="mt-1 text-[10.5px] text-ink-faint">From setup</p>
+          )}
+          {modelHint && (
+            <p
+              className="mt-1.5 truncate text-[11px] leading-snug text-ink-faint"
+              title={modelHint}
+            >
+              {modelHint}
+            </p>
+          )}
         </label>
       </div>
 
-      <label className="mt-4 block min-w-0">
-        <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
-          Thinking level
-        </span>
-        <span className="relative mt-1.5 block">
+      <div className="mt-4">
+        <div className="mb-1.5 flex items-center gap-2">
+          <span className="text-[12px] font-medium text-ink-soft">Thinking effort</span>
           <span
-            aria-hidden
-            className={cn(
-              "pointer-events-none absolute top-1/2 left-3 size-2 -translate-y-1/2 rounded-full",
-              THINKING_DOT[draft.thinking] ?? "bg-ink-faint",
-            )}
-          />
-          <select
-            value={draft.thinking}
-            onChange={(event) =>
-              onChange({ thinking: event.target.value as AgentProfile["thinking"] })
-            }
-            aria-label={`${name} thinking`}
-            className="w-full appearance-none rounded-lg border border-line bg-surface py-2 pr-9 pl-8 text-[12.5px] text-ink outline-none focus:border-line-strong"
+            className="group relative inline-flex"
+            title="Higher effort can improve reasoning but uses more time and tokens."
           >
-            {THINKING_LEVELS.map((level) => (
+            <Info className="size-3.5 text-ink-faint" aria-label="Thinking effort information" />
+          </span>
+          <select
+            aria-label={`${name} advanced thinking`}
+            value={
+              (["low", "medium", "high", "max"] as string[]).includes(draft.thinking)
+                ? ""
+                : draft.thinking
+            }
+            onChange={(event) => {
+              if (event.target.value)
+                onChange({ thinking: event.target.value as AgentProfile["thinking"] });
+            }}
+            className="ml-auto max-w-[130px] rounded-md border border-line bg-surface px-2 py-1 text-[10.5px] text-ink-soft"
+          >
+            <option value="">More levels…</option>
+            {THINKING_LEVELS.filter(
+              (level) => !["low", "medium", "high", "max"].includes(level),
+            ).map((level) => (
               <option key={level} value={level}>
                 {thinkingLabel(level)}
               </option>
             ))}
           </select>
-          <ChevronDown
-            aria-hidden
-            className="pointer-events-none absolute top-1/2 right-3 size-3.5 -translate-y-1/2 text-ink-faint"
-          />
-        </span>
-      </label>
+        </div>
+        <div
+          className="grid grid-cols-2 overflow-hidden rounded-lg border border-line sm:grid-cols-4"
+          role="group"
+          aria-label={`${name} thinking effort`}
+        >
+          {["low", "medium", "high", "max"].map((level, index) => {
+            const selected = draft.thinking === level;
+            return (
+              <button
+                key={level}
+                type="button"
+                aria-label={`${name} thinking ${level}`}
+                aria-pressed={selected}
+                onClick={() => onChange({ thinking: level as AgentProfile["thinking"] })}
+                className={cn(
+                  "flex min-h-10 items-center justify-center gap-1.5 border-b border-line px-2 text-[12px] transition-colors sm:border-r sm:border-b-0 last:border-0",
+                  selected
+                    ? "bg-brand-soft font-semibold text-brand-soft-ink ring-1 ring-inset ring-brand"
+                    : "bg-surface text-ink-soft hover:bg-muted",
+                )}
+              >
+                <Zap
+                  className="size-3.5"
+                  fill={
+                    index < ["low", "medium", "high", "max"].indexOf(draft.thinking) + 1
+                      ? "currentColor"
+                      : "none"
+                  }
+                  aria-hidden
+                />
+                {thinkingLabel(level)}
+              </button>
+            );
+          })}
+        </div>
+        {(["low", "medium", "high", "max"] as string[]).includes(draft.thinking) ? (
+          <p className="mt-1.5 text-[11px] leading-snug text-ink-faint">
+            {
+              (
+                {
+                  low: "Fast, low-cost implementation and iterative changes.",
+                  medium: "Balanced reasoning for everyday changes.",
+                  high: "Deeper analysis, thorough reviews, and edge cases.",
+                  max: "Maximum effort for the hardest problems.",
+                } as Record<string, string>
+              )[draft.thinking]
+            }
+          </p>
+        ) : (
+          <p className="mt-1.5 text-[11px] leading-snug text-ink-faint">
+            Advanced effort: {thinkingLabel(draft.thinking)}.
+          </p>
+        )}
+      </div>
     </>
   );
 }
@@ -865,11 +947,7 @@ export function IntegrationsPage() {
 export function ProfilePage() {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return (
-    <PageShell
-      eyebrow="Profile"
-      title="Local profile"
-      description="How you appear on this board and which defaults new runs inherit."
-    >
+    <PageShell eyebrow="Profile" title="Local profile" description="How you appear on this board.">
       <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
         <div className="rounded-2xl border border-line bg-surface p-6">
           <div className="flex items-center gap-4">
@@ -892,22 +970,6 @@ export function ProfilePage() {
           <p className="mt-6 rounded-lg bg-sunken px-3 py-2.5 text-[12px] leading-relaxed text-ink-faint">
             Editing is not wired to a profile store yet. This page is the shell for it.
           </p>
-        </div>
-
-        <div className="rounded-2xl border border-line bg-surface p-5">
-          <h2 className="text-[13px] font-semibold text-ink">Agent defaults</h2>
-          <dl className="mt-4 space-y-3">
-            {[
-              ["Harness", "pi"],
-              ["Concurrent runs", "2"],
-              ["Retries", "Once"],
-            ].map(([label, value]) => (
-              <div key={label} className="flex items-center justify-between gap-3">
-                <dt className="text-[12.5px] text-ink-soft">{label}</dt>
-                <dd className="text-[12.5px] font-medium text-ink">{value}</dd>
-              </div>
-            ))}
-          </dl>
         </div>
       </div>
     </PageShell>
@@ -1189,203 +1251,230 @@ export function WorkflowsPage({
 }
 
 /**
- * One profile's form. The model field is always free text: discovery only adds
- * a datalist. A harness that is missing or broken must not stop a person from
- * typing the model and saving it.
+ * A role can use discovered models or a custom id when discovery is unavailable.
  */
-function AgentCard({
+function AgentRoleForm({
   api,
   profile,
+  draft,
   effectiveHarness,
-  effectiveModel,
-  onSaved,
+  effectiveDeveloperModel,
+  onChange,
+  error,
+  saved,
 }: {
   api: ReturnType<typeof createApi>;
   profile: AgentProfile;
+  draft: AgentDraft;
   effectiveHarness: string;
-  effectiveModel: string;
-  onSaved: (profile: AgentProfile) => void;
+  effectiveDeveloperModel: string;
+  onChange: (patch: Partial<AgentDraft>) => void;
+  error?: string;
+  saved: boolean;
 }) {
-  const [draft, setDraft] = useState({
-    model: profile.model,
-    harness: profile.harness,
-    thinking: profile.thinking,
-    extraPrompt: profile.extraPrompt,
-  });
-  const { models, modelError, discovering } = useAgentModels(
-    api,
-    draft.harness.trim() || effectiveHarness,
-  );
-  const [saving, setSaving] = useState(false);
-  const [status, setStatus] = useState<string | null>(null);
-  const harnessRef = useRef<HTMLInputElement>(null);
-
-  const save = async () => {
-    setSaving(true);
-    setStatus(null);
-    try {
-      const saved = await api.updateProfile(profile.name, draft);
-      setDraft({
-        model: saved.model,
-        harness: saved.harness,
-        thinking: saved.thinking,
-        extraPrompt: saved.extraPrompt,
-      });
-      onSaved(saved);
-      setStatus("Saved");
-    } catch (cause) {
-      setStatus(cause instanceof Error ? cause.message : "Could not save this profile");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const modelHint = discovering
-    ? "Asking the harness for its models…"
+  const [promptOpen, setPromptOpen] = useState(Boolean(draft.extraPrompt));
+  const inheritedModel = effectiveDeveloperModel;
+  const resolvedHarness = draft.harness.trim() || effectiveHarness;
+  const resolvedModel =
+    draft.model.trim() || (resolvedHarness === effectiveHarness ? inheritedModel : "");
+  const { models, modelError, discovering } = useAgentModels(api, resolvedHarness);
+  const hint = discovering
+    ? "Loading models…"
     : modelError
-      ? "Type a model id instead; saving still works."
-      : `${models.length} model${models.length === 1 ? "" : "s"} from the harness. The field stays free text.`;
-
+      ? "Model discovery is unavailable; enter an id."
+      : "";
+  const developer = profile.name === "developer";
   return (
-    <article
+    <section
+      className="rounded-2xl border border-brand/20 bg-brand-soft/35 p-4 sm:p-5"
       data-agent-card={profile.name}
-      className="flex min-w-0 flex-col rounded-2xl border border-line bg-surface p-5"
     >
-      <div className="flex items-center gap-3">
-        <h2 className="text-[19px] font-bold tracking-[-0.01em] text-ink">{profile.name}</h2>
-        <span className="rounded-full bg-picked px-2.5 py-1 text-[10px] font-semibold tracking-[0.06em] text-ink-soft uppercase">
-          {profile.touchesRepo ? "Writes to the repo" : "Read-only"}
-        </span>
-        <div className="ml-auto flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => harnessRef.current?.focus()}
-            aria-label={`Edit ${profile.name} harness`}
-            title="Edit the harness"
-            className="inline-flex size-7 items-center justify-center rounded-md text-ink-faint transition-colors hover:bg-muted hover:text-ink"
-          >
-            <Pencil className="size-4" aria-hidden />
-          </button>
-          <button
-            type="button"
-            disabled
-            aria-label={`Delete ${profile.name}`}
-            title="Deleting a profile is not wired up yet"
-            className="inline-flex size-7 cursor-not-allowed items-center justify-center rounded-md text-ink-faint opacity-45"
-          >
-            <Trash2 className="size-4" aria-hidden />
-          </button>
-        </div>
-      </div>
-
-      <div className="mt-5">
-        <AgentFields
-          name={profile.name}
-          draft={draft}
-          effectiveHarness={effectiveHarness}
-          effectiveModel={effectiveModel}
-          onChange={(patch) => setDraft({ ...draft, ...patch })}
-          harnessRef={harnessRef}
-          models={models}
-          modelHint={modelHint}
-        />
-      </div>
-
-      <label className="mt-4 block min-w-0">
-        <span className="text-[10.5px] font-semibold tracking-[0.06em] text-ink-faint uppercase">
-          Extra prompt
-        </span>
-        <textarea
-          value={draft.extraPrompt}
-          onChange={(event) => setDraft({ ...draft, extraPrompt: event.target.value })}
-          rows={3}
-          placeholder="Appended after the base prompt, never instead of it."
-          aria-label={`${profile.name} extra prompt`}
-          className="mt-1.5 max-h-[240px] min-h-[92px] w-full resize-y overflow-y-auto rounded-lg border border-line bg-surface px-3 py-2 text-[12.5px] leading-relaxed text-ink outline-none placeholder:italic placeholder:text-ink-faint focus:border-line-strong"
-        />
-      </label>
-
-      <div className="mt-auto flex items-center justify-end gap-3 pt-4">
-        {status && (
-          <span
-            role="status"
-            className={cn(
-              "text-[12px] font-medium",
-              status === "Saved" ? "text-success-ink" : "text-danger-ink",
-            )}
-          >
-            {status}
+      <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand-soft-ink">
+            {developer ? <Code2 className="size-5" /> : <ShieldCheck className="size-5" />}
           </span>
-        )}
-        <button
-          type="button"
-          onClick={() => void save()}
-          disabled={saving}
-          className="rounded-lg bg-ink px-4 py-2 text-[13px] font-semibold text-canvas disabled:opacity-50"
+          <div className="min-w-0">
+            <h2 className="text-[15px] font-semibold text-ink">
+              {developer ? "Developer" : "Reviewer"}
+            </h2>
+            <p className="mt-0.5 text-[12px] leading-snug text-ink-soft">
+              {developer
+                ? "Builds, implements, and updates changes."
+                : "Reviews changes, checks quality, and catches issues."}
+            </p>
+          </div>
+        </div>
+        <span
+          data-run-harness={resolvedHarness}
+          className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] text-ink-soft"
         >
-          {saving ? "Saving…" : `Save ${profile.name}`}
-        </button>
+          <span className="shrink-0 text-ink-faint">Runs as</span>
+          <HarnessIcon harness={resolvedHarness} className="size-3.5 shrink-0" />
+          <span className="min-w-0 truncate font-medium text-ink">
+            {harnessLabel(resolvedHarness)}
+          </span>
+          {resolvedModel && (
+            <>
+              <span className="text-ink-faint">·</span>
+              <ModelIcon model={resolvedModel} className="size-3.5 shrink-0" />
+              <span className="min-w-0 truncate font-mono text-ink">{resolvedModel}</span>
+            </>
+          )}
+        </span>
       </div>
-    </article>
+      <AgentFields
+        name={profile.name}
+        draft={draft}
+        effectiveHarness={effectiveHarness}
+        effectiveModel={inheritedModel}
+        onChange={onChange}
+        models={models}
+        modelHint={hint}
+      />
+      <div className="mt-4 border-t border-brand/15 pt-3">
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            aria-expanded={promptOpen}
+            onClick={() => setPromptOpen((open) => !open)}
+            className="flex min-w-0 items-center gap-2 text-left text-[12px] font-medium text-ink-soft"
+          >
+            <ChevronDown
+              className={cn("size-3.5 transition-transform", promptOpen && "rotate-180")}
+            />
+            <FileText className="size-4 text-ink-faint" />
+            <span>
+              System prompt <span className="font-normal text-ink-faint">(optional)</span>
+            </span>
+          </button>
+          {!promptOpen && (
+            <button
+              type="button"
+              onClick={() => setPromptOpen(true)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line bg-surface px-2.5 py-1.5 text-[11.5px] font-medium text-ink-soft hover:bg-muted"
+            >
+              <Plus className="size-3.5" />
+              Add prompt
+            </button>
+          )}
+        </div>
+        {promptOpen && (
+          <div className="mt-2">
+            <textarea
+              aria-label={`${profile.name} extra prompt`}
+              value={draft.extraPrompt}
+              onChange={(event) => onChange({ extraPrompt: event.target.value })}
+              rows={3}
+              placeholder="Add instructions after the built-in system prompt."
+              className="w-full resize-y rounded-lg border border-line bg-surface px-3 py-2 text-[12px] text-ink placeholder:text-ink-faint"
+            />
+            <p className="mt-1 text-[10.5px] text-ink-faint">
+              Appended after the built-in instructions.
+            </p>
+          </div>
+        )}
+      </div>
+      {error && (
+        <p
+          role="alert"
+          data-agent-error={profile.name}
+          className="mt-3 text-[12px] text-danger-ink"
+        >
+          {profile.name}: {error}
+        </p>
+      )}
+      {saved && (
+        <p role="status" className="mt-3 text-[12px] text-success-ink">
+          {profile.name} saved
+        </p>
+      )}
+    </section>
   );
 }
+function harnessLabel(harness: string) {
+  return harness === "claude"
+    ? "Claude Code"
+    : harness === "codex"
+      ? "Codex"
+      : harness === "pi"
+        ? "Pi"
+        : harness;
+}
 
-/**
- * The In Progress column's agent editor. It is the same three fields the
- * developer card owns, opened from the board so changing the harness, model or
- * thinking does not require a trip to the Agents page.
- */
 export function AgentEditor({
   api,
-  profile,
+  profiles,
   effectiveHarness,
-  effectiveModel,
+  effectiveDeveloperModel,
   onSave,
   onClose,
 }: {
   api: ReturnType<typeof createApi>;
-  profile: AgentProfile;
-  effectiveHarness?: string;
-  effectiveModel?: string;
-  /** Resolves with what the server stored; the drawer closes after it. */
-  onSave: (patch: ProfilePatch) => Promise<AgentProfile>;
+  profiles: AgentProfile[];
+  effectiveHarness: string;
+  effectiveDeveloperModel: string;
+  onSave: (name: string, patch: ProfilePatch) => Promise<AgentProfile>;
   onClose: () => void;
 }) {
-  const [draft, setDraft] = useState<AgentDraft>(() => ({
-    model: profile.model,
-    harness: profile.harness,
-    thinking: profile.thinking,
-  }));
-  const resolvedEffectiveHarness = effectiveHarness || "pi";
-  const resolvedEffectiveModel = effectiveModel || "";
-  const resolvedHarness = draft.harness.trim() || resolvedEffectiveHarness;
-  const { models, modelError, discovering } = useAgentModels(api, resolvedHarness);
+  const roles = profiles.filter(
+    (profile) => profile.name === "developer" || profile.name === "reviewer",
+  );
+  const [drafts, setDrafts] = useState(
+    () =>
+      Object.fromEntries(
+        roles.map((profile) => [
+          profile.name,
+          {
+            model: profile.model,
+            harness: profile.harness,
+            thinking: profile.thinking,
+            extraPrompt: profile.extraPrompt,
+          },
+        ]),
+      ) as Record<string, AgentDraft>,
+  );
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const modelHint = discovering
-    ? "Asking the harness for its models…"
-    : modelError
-      ? "Type a model id instead; saving still works."
-      : `${models.length} model${models.length === 1 ? "" : "s"} from the harness. The field stays free text.`;
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [saved, setSaved] = useState<string[]>([]);
 
   const save = async () => {
     if (saving) return;
     setSaving(true);
-    setError(null);
-    try {
-      const saved = await onSave({
-        model: draft.model,
-        harness: draft.harness,
-        thinking: draft.thinking,
-      });
-      setDraft({ model: saved.model, harness: saved.harness, thinking: saved.thinking });
-      onClose();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not save this profile");
-    } finally {
-      setSaving(false);
+    setErrors({});
+    setSaved([]);
+    const failures: Record<string, string> = {};
+    const successes: string[] = [];
+    for (const profile of roles) {
+      const draft = drafts[profile.name]!;
+      if (
+        draft.model === profile.model &&
+        draft.harness === profile.harness &&
+        draft.thinking === profile.thinking &&
+        draft.extraPrompt === profile.extraPrompt
+      )
+        continue;
+      try {
+        const result = await onSave(profile.name, draft);
+        setDrafts((current) => ({
+          ...current,
+          [profile.name]: {
+            model: result.model,
+            harness: result.harness,
+            thinking: result.thinking,
+            extraPrompt: result.extraPrompt,
+          },
+        }));
+        successes.push(profile.name);
+      } catch (cause) {
+        failures[profile.name] =
+          cause instanceof Error ? cause.message : "Could not save this profile";
+      }
     }
+    setSaved(successes);
+    setErrors(failures);
+    setSaving(false);
+    if (Object.keys(failures).length === 0) onClose();
   };
 
   return (
@@ -1397,183 +1486,75 @@ export function AgentEditor({
         if (!open) onClose();
       }}
     >
-      <DrawerContent className="data-[vaul-drawer-direction=right]:w-[520px] data-[vaul-drawer-direction=right]:max-w-[94vw]">
-        <div className="flex min-h-0 flex-1 flex-col" data-agent-editor={profile.name}>
+      <DrawerContent className="data-[vaul-drawer-direction=right]:w-[700px] data-[vaul-drawer-direction=right]:max-w-[94vw]">
+        <div className="flex min-h-0 flex-1 flex-col" data-agents-editor="">
           <header className="flex shrink-0 items-start gap-3 border-b border-line px-5 pt-4 pb-3">
-            <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-picked">
-              <Bot className="size-4 text-ink-soft" strokeWidth={1.8} />
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand-soft-ink">
+              <Layers3 className="size-5" />
             </span>
             <div className="min-w-0 flex-1">
-              <DrawerTitle className="text-[15px] font-semibold">{profile.name}</DrawerTitle>
+              <DrawerTitle className="text-[18px] font-semibold">Edit agents</DrawerTitle>
               <DrawerDescription className="mt-0.5 text-[12px] leading-snug">
-                The harness, model and thinking In Progress runs.
+                Configure the developer and reviewer agents for this board.
               </DrawerDescription>
             </div>
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close agent editor"
+              aria-label="Close agents editor"
               className="grid size-8 place-items-center rounded-full text-ink-faint hover:bg-picked hover:text-ink"
             >
               <X className="size-4" />
             </button>
           </header>
-
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-            <p className="mb-4 text-[12.5px] leading-relaxed text-ink-soft">
-              Applies to the next run. A running agent keeps the values it started with.
-            </p>
-            <AgentFields
-              name={profile.name}
-              draft={draft}
-              effectiveHarness={resolvedEffectiveHarness}
-              effectiveModel={resolvedEffectiveModel}
-              onChange={(patch) => setDraft((current) => ({ ...current, ...patch }))}
-              models={models}
-              modelHint={modelHint}
-            />
-            {error && (
-              <p
-                role="alert"
-                data-agent-error=""
-                className="mt-4 rounded-md border border-danger-line bg-danger-soft px-2.5 py-2 text-[12.5px] text-danger-ink"
-              >
-                {error}
-              </p>
-            )}
+            <div className="space-y-4">
+              {roles.map((profile) => (
+                <AgentRoleForm
+                  key={profile.name}
+                  api={api}
+                  profile={profile}
+                  draft={drafts[profile.name]!}
+                  effectiveHarness={effectiveHarness}
+                  effectiveDeveloperModel={effectiveDeveloperModel}
+                  onChange={(patch) => {
+                    setSaved((current) => current.filter((name) => name !== profile.name));
+                    setDrafts((current) => ({
+                      ...current,
+                      [profile.name]: { ...current[profile.name]!, ...patch },
+                    }));
+                  }}
+                  error={errors[profile.name]}
+                  saved={saved.includes(profile.name)}
+                />
+              ))}
+            </div>
           </div>
-
-          <footer className="flex shrink-0 items-center gap-2 border-t border-line px-4 py-3">
-            <span className="mr-auto text-[11.5px] text-ink-faint">
-              Permissions stay fixed in code.
+          <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line px-4 py-3">
+            <span className="mr-auto w-full text-[10.5px] text-ink-faint sm:w-auto">
+              New runs only · Ticket overrides still apply.
             </span>
             <button
               type="button"
               onClick={onClose}
               disabled={saving}
-              className="rounded-md px-2.5 py-1.5 text-[12.5px] text-ink-soft hover:bg-picked disabled:opacity-30"
+              className="shrink-0 rounded-lg border border-line bg-surface px-3.5 py-2 text-[12.5px] font-medium text-ink-soft hover:bg-muted disabled:opacity-30"
             >
               Cancel
             </button>
             <button
               type="button"
               onClick={() => void save()}
-              disabled={saving}
-              className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+              disabled={saving || roles.length === 0}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-[13px] font-semibold whitespace-nowrap text-white hover:bg-brand-hover disabled:opacity-50"
             >
-              {saving ? "Saving…" : "Save agent"}
+              {!saving && <Check className="size-4" />}
+              {saving ? "Saving…" : "Save changes"}
             </button>
           </footer>
         </div>
       </DrawerContent>
     </Drawer>
-  );
-}
-
-export function AgentsPage({
-  api,
-  effectiveHarness = "pi",
-  effectiveModel = "",
-}: {
-  api: ReturnType<typeof createApi>;
-  effectiveHarness?: string;
-  effectiveModel?: string;
-}) {
-  const [profiles, setProfiles] = useState<AgentProfile[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [resetting, setResetting] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    api
-      .profiles()
-      .then((loadedProfiles) => {
-        if (!live) return;
-        setProfiles(loadedProfiles);
-        setLoaded(true);
-      })
-      .catch((cause: unknown) => {
-        if (!live) return;
-        setError(
-          cause instanceof Error
-            ? `Could not load the profiles: ${cause.message}`
-            : "Could not load the profiles",
-        );
-        setLoaded(true);
-      });
-    return () => {
-      live = false;
-    };
-  }, [api]);
-
-  const replace = (saved: AgentProfile) =>
-    setProfiles((current) =>
-      current.map((profile) => (profile.name === saved.name ? saved : profile)),
-    );
-
-  const reset = async () => {
-    setResetting(true);
-    setError(null);
-    try {
-      setProfiles(await api.resetProfiles());
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not reset the profiles");
-    } finally {
-      setResetting(false);
-    }
-  };
-
-  return (
-    <PageShell
-      eyebrow="Agents"
-      title="Who runs your tickets"
-      description="Each profile carries its own harness, model, thinking level and extra prompt. The base rules stay intact; extra instructions are appended after them."
-    >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-[12.5px] text-ink-soft">
-          Permissions are fixed in code. What runs, and how hard it thinks, is yours to set here.
-        </p>
-        <button
-          type="button"
-          onClick={() => void reset()}
-          disabled={resetting}
-          className="rounded-lg border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium text-ink-soft disabled:opacity-50"
-        >
-          {resetting ? "Resetting…" : "Reset to seed"}
-        </button>
-      </div>
-
-      {error && (
-        <p className="mt-3 rounded-lg border border-danger-line bg-danger-soft px-3 py-2 text-[12.5px] text-danger-ink">
-          {error}
-        </p>
-      )}
-
-      {!loaded ? (
-        <p className="mt-6 text-[12.5px] text-ink-faint">Loading agents…</p>
-      ) : (
-        <>
-          {profiles.length === 0 && !error && (
-            <p className="mt-6 text-[12.5px] text-ink-soft">
-              No agent profiles. Reset to seed to bring back the four defaults.
-            </p>
-          )}
-          <div className="mt-4 grid items-start gap-4 sm:grid-cols-2">
-            {profiles.map((profile) => (
-              <AgentCard
-                key={profile.name}
-                api={api}
-                profile={profile}
-                effectiveHarness={effectiveHarness}
-                effectiveModel={effectiveModel}
-                onSaved={replace}
-              />
-            ))}
-          </div>
-        </>
-      )}
-    </PageShell>
   );
 }
 

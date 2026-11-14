@@ -260,20 +260,12 @@ describe("discovering a harness's models", () => {
   });
 });
 
-describe("the Agents page entry", () => {
-  it("is a page and a sidebar rail item, next to Profile", () => {
-    expect(isPage("agents")).toBe(true);
-    expect(isPage("profile")).toBe(true);
-
+describe("agent navigation", () => {
+  it("has no standalone Agents page or sidebar item", () => {
+    expect(isPage("agents")).toBe(false);
     const html = renderToStaticMarkup(
-      createElement(Sidebar, {
-        page: "agents",
-        onNavigate: () => undefined,
-        connected: true,
-      }),
+      createElement(Sidebar, { page: "board", onNavigate: () => undefined, connected: true }),
     );
-    expect(html).toContain('aria-label="Agents"');
-    expect(html).toContain('aria-label="Profile"');
-    expect(html).toContain('aria-current="page"');
+    expect(html).not.toContain('aria-label="Agents"');
   });
 });

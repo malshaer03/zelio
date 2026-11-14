@@ -85,6 +85,7 @@ export function ModelPicker({
 
   const rows = ["", ...(value && !models.includes(value) ? [value] : []), ...models];
   const name = `${subject} model`;
+  const shownModel = value || defaultLabel || "";
 
   return (
     <div ref={root} className={cn("relative", className)}>
@@ -97,12 +98,12 @@ export function ModelPicker({
         }}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`${name}: ${value || "default"}`}
-        title={value || (defaultLabel ? `Default: ${defaultLabel}` : "The harness default")}
+        aria-label={`${name}: ${shownModel || "default"}`}
+        title={value || (defaultLabel ? `Inherited: ${defaultLabel}` : "Chosen by the harness")}
         data-model={value}
         className="flex max-w-[11rem] items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] font-medium text-ink-soft hover:bg-picked disabled:opacity-30"
       >
-        <span className="truncate">{modelLabel(value)}</span>
+        <span className="truncate">{shownModel ? modelLabel(shownModel) : "Harness choice"}</span>
         {!!effort && <span className="text-ink-faint">· {effort}</span>}
         <ChevronDown className="size-3.5 shrink-0 text-ink-faint" strokeWidth={2} />
       </button>
@@ -168,8 +169,8 @@ export function ModelPicker({
                     <span className="truncate">
                       {model ||
                         (defaultLabel
-                          ? `Default (${modelLabel(defaultLabel)})`
-                          : "Harness default")}
+                          ? `${modelLabel(defaultLabel)} · inherited`
+                          : "Chosen by the harness")}
                     </span>
                     {picked && (
                       <Check className="size-3.5 shrink-0 text-ink-soft" strokeWidth={2} />
@@ -179,7 +180,7 @@ export function ModelPicker({
               })}
               {models.length === 0 && (
                 <p className="px-2 py-1 text-[11.5px] leading-snug text-ink-faint">
-                  The harness listed no models; set one on the Agents page.
+                  No models available from this harness.
                 </p>
               )}
             </>

@@ -39,6 +39,7 @@ describe("New Task model and effort through App", () => {
   let setups: Array<Record<string, unknown>>;
   let created: Array<Record<string, unknown>>;
   let listed: string[];
+  let developerModel: string;
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -48,6 +49,7 @@ describe("New Task model and effort through App", () => {
     setups = [];
     created = [];
     listed = [];
+    developerModel = "";
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
     const setup = {
@@ -111,7 +113,7 @@ describe("New Task model and effort through App", () => {
                 {
                   name: "developer",
                   harness: "",
-                  model: "",
+                  model: developerModel,
                   thinking: "low",
                   touchesRepo: true,
                   extraPrompt: "",
@@ -245,6 +247,7 @@ describe("New Task model and effort through App", () => {
   });
 
   it("shows the card's run model and effort, and creates the ticket with what the person left", async () => {
+    developerModel = "codex-small";
     await open();
     await describeTask("Rework the lock");
 
@@ -260,7 +263,10 @@ describe("New Task model and effort through App", () => {
       )!,
     );
     click(row("")!);
-    expect(button('button[aria-label="Run model: default"]')).toBeTruthy();
+    const inherited = button('button[aria-label="Run model: codex-small"]');
+    expect(inherited).toBeTruthy();
+    expect(inherited?.textContent).toContain("codex-small");
+    expect(inherited?.textContent).not.toContain("Default");
 
     const confirm = [...document.querySelectorAll("button")].find(
       (item) => item.textContent === "Confirm",

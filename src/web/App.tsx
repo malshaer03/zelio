@@ -43,7 +43,6 @@ import { PairGate } from "./components/pair-gate";
 import { PairPhoneDialog } from "./components/pair-phone";
 import {
   AgentEditor,
-  AgentsPage,
   IntegrationsPage,
   InsightsPage,
   ProfilePage,
@@ -1070,13 +1069,6 @@ export function App() {
             )}
             {page === "insights" && <InsightsPage api={api} />}
             {page === "integrations" && <IntegrationsPage />}
-            {page === "agents" && (
-              <AgentsPage
-                api={api}
-                effectiveHarness={setup?.effectiveHarness ?? setup?.harness ?? "pi"}
-                effectiveModel={setup?.effectiveDeveloperModel ?? setup?.developerModel ?? ""}
-              />
-            )}
             {page === "skills" && <SkillsPage api={api} />}
             {page === "profile" && <ProfilePage />}
             {page === "settings" && (
@@ -1147,10 +1139,12 @@ export function App() {
           {agentOpen && developerProfile && (
             <AgentEditor
               api={api}
-              profile={developerProfile}
+              profiles={profiles}
               effectiveHarness={setup?.effectiveHarness ?? setup?.harness ?? "pi"}
-              effectiveModel={setup?.effectiveDeveloperModel ?? setup?.developerModel ?? ""}
-              onSave={(patch) => saveProfile(developerProfile.name, patch)}
+              effectiveDeveloperModel={
+                setup?.effectiveDeveloperModel ?? setup?.developerModel ?? ""
+              }
+              onSave={saveProfile}
               onClose={() => setAgentOpen(false)}
             />
           )}

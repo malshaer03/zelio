@@ -114,7 +114,7 @@ function ColumnMenu({
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[12.5px] font-medium text-ink-soft hover:bg-muted hover:text-ink"
             >
               <Bot className="size-4 text-ink-faint" strokeWidth={1.8} />
-              Agent
+              Edit agents
             </button>
           )}
         </div>

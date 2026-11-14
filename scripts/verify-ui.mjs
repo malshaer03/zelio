@@ -23,7 +23,6 @@ const ROUTES = [
   { name: "settings", hash: "#/settings" },
   { name: "insights", hash: "#/insights" },
   { name: "integrations", hash: "#/integrations" },
-  { name: "agents", hash: "#/agents" },
   { name: "profile", hash: "#/profile" },
 ];
 
@@ -218,9 +217,12 @@ class Cdp {
     return result.result?.value;
   }
 
-  async screenshot(file) {
+  async screenshot(file, clip) {
     await sleep(700);
-    const { data } = await this.send("Page.captureScreenshot", { format: "png" });
+    const { data } = await this.send("Page.captureScreenshot", {
+      format: "png",
+      ...(clip ? { clip } : {}),
+    });
     writeFileSync(file, Buffer.from(data, "base64"));
   }
 
@@ -275,7 +277,41 @@ async function captureDialogs(cdp, outDir, prefix) {
   if (menu) {
     await sleep(300);
     await cdp.screenshot(join(outDir, `${prefix}column-menu.png`));
-    await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`);
+    const agents = await cdp.evaluate(`(() => {
+      const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+        (item) => item.textContent?.trim() === "Edit agents",
+      );
+      if (!item) return false;
+      item.click();
+      return true;
+    })()`);
+    if (agents) {
+      await sleep(700);
+      await cdp.screenshot(join(outDir, `${prefix}edit-agents.png`));
+      const bounds = await cdp.evaluate(`(() => {
+        const panel = document.querySelector('[data-agents-editor]')?.closest('[data-slot="drawer-content"]');
+        if (!panel) return null;
+        const { x, y, width, height } = panel.getBoundingClientRect();
+        return { x, y, width, height, scale: 1 };
+      })()`);
+      if (bounds) await cdp.screenshot(join(outDir, `${prefix}edit-agents-panel.png`), bounds);
+      await cdp.send("Emulation.setDeviceMetricsOverride", {
+        width: 390,
+        height: 844,
+        deviceScaleFactor: 1,
+        mobile: true,
+      });
+      await cdp.screenshot(join(outDir, `${prefix}edit-agents-mobile.png`));
+      await cdp.send("Emulation.setDeviceMetricsOverride", {
+        width: 1440,
+        height: 1000,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await cdp.evaluate(`document.querySelector('[aria-label="Close agents editor"]')?.click()`);
+    } else {
+      await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`);
+    }
     await sleep(300);
   }
 

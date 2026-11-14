@@ -444,3 +444,22 @@
     display: none !important;
   }
 }
+
+.codex-brand-icon {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.codex-brand-icon--dark {
+  display: none;
+}
+[data-theme="dark"] .codex-brand-icon--light {
+  display: none;
+}
+[data-theme="dark"] .codex-brand-icon--dark {
+  display: block;
+}
+
+[data-theme="dark"] img[data-brand="openai"] {
+  filter: invert(1);
+}

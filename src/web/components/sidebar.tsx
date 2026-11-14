@@ -1,6 +1,5 @@
 import {
   Blocks,
-  Bot,
   ChartNoAxesColumnIncreasing,
   FolderGit2,
   LayoutDashboard,
@@ -21,7 +20,6 @@ export const NAV: { id: Page; label: string; icon: LucideIcon }[] = [
   { id: "workflows", label: "Workflows", icon: NotebookPen },
   { id: "insights", label: "Insights", icon: ChartNoAxesColumnIncreasing },
   { id: "integrations", label: "Integrations", icon: Blocks },
-  { id: "agents", label: "Agents", icon: Bot },
   { id: "skills", label: "Skills", icon: Sparkles },
   { id: "profile", label: "Profile", icon: UserRound },
   { id: "settings", label: "Settings", icon: Settings },
