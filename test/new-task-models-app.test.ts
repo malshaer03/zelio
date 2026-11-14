@@ -217,6 +217,21 @@ describe("New Task model and effort through App", () => {
   const pickHarness = (id: string) =>
     choose("Harness", `[role="menuitemradio"][data-harness="${id}"]`);
   const pickModel = (id: string) => choose("Model", `[role="menuitemradio"][data-model="${id}"]`);
+  const primary = () => document.querySelector<HTMLButtonElement>("[data-start-split] button")!;
+  const toggle = () =>
+    document.querySelector<HTMLButtonElement>('button[aria-label="Choose how to start"]')!;
+  const startMenu = () =>
+    document.querySelector<HTMLElement>('[role="menu"][aria-label="Start with"]');
+  const startItem = (choice: string) =>
+    document.querySelector<HTMLButtonElement>(`[role="menuitemradio"][data-choice="${choice}"]`);
+  const typeTask = (text: string) => {
+    const field = document.querySelector("textarea")!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(field, text);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
 
   const open = async () => {
     await act(async () => {
@@ -346,33 +361,72 @@ describe("New Task model and effort through App", () => {
     expect(String(turns[0]!.text)).toContain("Comment: Shorter goal");
   });
 
-  it("keeps Skip planning disabled for an empty description", async () => {
+  it("keeps Plan and its dropdown disabled for an empty description", async () => {
     await open();
 
-    const skip = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent === "Skip planning",
-    );
-    expect(skip?.disabled).toBe(true);
-    expect(
-      [...container.querySelectorAll<HTMLButtonElement>("button")].some(
-        (item) => item.textContent === "Auto",
-      ),
-    ).toBe(false);
-    click(skip!);
+    expect(primary().textContent).toBe("Plan");
+    expect(primary().disabled).toBe(true);
+    expect(toggle().disabled).toBe(true);
+    click(primary());
+    click(toggle());
+    expect(startMenu()).toBeNull();
     expect(intents).toEqual([]);
     expect(created).toEqual([]);
   });
 
-  it("puts Skip planning at the footer's right edge, outside the scrolling strip", async () => {
+  it("puts the start split button at the footer's right edge, outside the scrolling strip", async () => {
     await open();
 
-    const skip = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent === "Skip planning",
-    )!;
-    const footer = skip.closest("footer")!;
-    expect(footer.lastElementChild).toBe(skip);
-    expect(skip.closest(".overflow-x-auto")).toBeNull();
+    const split = document.querySelector<HTMLElement>("[data-start-split]")!;
+    const footer = split.closest("footer")!;
+    expect(footer.lastElementChild).toBe(split);
+    expect(split.closest(".overflow-x-auto")).toBeNull();
     expect(footer.querySelector('button[aria-label^="Planner:"]')).toBeTruthy();
+  });
+
+  it("starts planning from the Plan button", async () => {
+    await open();
+    typeTask("Rework the lock");
+
+    click(primary());
+
+    await vi.waitFor(() => expect(intents).toHaveLength(1), { timeout: 15_000 });
+    expect(intents[0]).toMatchObject({ model: "codex-small", thinking: "high" });
+    await vi.waitFor(
+      () => expect(document.querySelector('[data-testid="card-run"]')).toBeTruthy(),
+      { timeout: 15_000 },
+    );
+    expect(created).toEqual([]);
+  });
+
+  it("offers Skip planning with an icon in the dropdown, and files it as the primary action", async () => {
+    await open();
+    typeTask("Rework the lock");
+
+    click(toggle());
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+    expect(items.map((item) => item.textContent)).toEqual(["Plan", "Skip planning"]);
+    expect(items[0]!.querySelector("svg")).toBeNull();
+    expect(items[1]!.querySelector("svg")).toBeTruthy();
+
+    // Escape closes the menu without changing the choice.
+    act(() => {
+      startMenu()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(startMenu()).toBeNull();
+    expect(primary().textContent).toBe("Plan");
+
+    click(toggle());
+    click(startItem("skip")!);
+    expect(startMenu()).toBeNull();
+    expect(primary().textContent).toBe("Skip planning");
+    expect(primary().querySelector("svg")).toBeTruthy();
+
+    click(primary());
+
+    await vi.waitFor(() => expect(created).toHaveLength(1), { timeout: 15_000 });
+    expect(created[0]).toMatchObject({ title: "Rework the lock", quick: true });
+    expect(intents).toEqual([]);
   });
 
   it("shows the card's run model and effort, and creates the ticket with what the person left", async () => {
