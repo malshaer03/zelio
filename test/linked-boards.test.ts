@@ -13,6 +13,7 @@ import type {
   ResearchFinding,
   ResearchQuestion,
 } from "../src/orchestrator/types.js";
+import type { AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
 import {
   describeRepo,
   readRegistry,
@@ -21,6 +22,7 @@ import {
 } from "../src/repo/linked-boards.js";
 import { createApp, type ResearchRunner } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
+import { memorySetupStore } from "../src/setup/config.js";
 
 const PORT = 7435;
 const HOST = `127.0.0.1:${PORT}`;
@@ -174,6 +176,59 @@ describe("the machine's board registry", () => {
 });
 
 describe("a new-task card for a project repository", () => {
+  it("uses the dialog's planner choice for linked-board scouts too", async () => {
+    const parent = tempDir("zelio-selected-research-");
+    const homeRoot = repoDir(parent, "home");
+    const cloudRoot = repoDir(parent, "cloud");
+    const db = new ZelioDb(":memory:");
+    db.addRepo({ name: "cloud", root: cloudRoot });
+    const token = generateToken();
+    const planner = scriptedPlanner([
+      { reply: "This touches cloud.", questions: [], cards: [], boards: ["cloud"] },
+      { reply: "Drafted.", questions: [], cards: [cloudCard()], boards: ["cloud"] },
+    ]);
+    const spawned: { cwd: string; options: AgentSpawnOptions }[] = [];
+    const runtime: AgentRuntime = {
+      spawn(cwd, _prompt, options = {}) {
+        spawned.push({ cwd, options });
+        return {
+          events: (async function* () {
+            yield { type: "text", text: "Cloud route finding." };
+            yield { type: "exit", code: 0, stderr: "", timedOut: false };
+          })(),
+          abort() {},
+          aborted: false,
+        };
+      },
+    };
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot: homeRoot,
+      plan: planner.plan,
+      researchEnabled: true,
+      runtime,
+      harness: "pi",
+      setup: memorySetupStore({ harness: "pi", developerModel: "pi-developer-model" }),
+    });
+
+    const response = await post(app, "/api/orchestrator/intent", token, {
+      text: "tapping a push notification opens that ticket",
+      harness: "codex",
+      model: "codex-dialog-model",
+    });
+
+    expect(response.status).toBe(200);
+    expect(spawned).toHaveLength(4);
+    expect(
+      spawned.every(
+        ({ options }) => options.command === "codex" && options.model === "codex-dialog-model",
+      ),
+    ).toBe(true);
+    expect(spawned.find(({ cwd }) => cwd === cloudRoot)).toBeDefined();
+  });
+
   it("asks nothing, reads the repository the intake names, and drafts its card for it", async () => {
     const { app, db, token, planner, research, cloudRoot } = boardWithRepo([
       { reply: "This touches the relay too.", questions: [], cards: [], boards: ["cloud"] },
