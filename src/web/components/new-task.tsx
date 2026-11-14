@@ -2,12 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   ArrowRight,
+  ChevronDown,
   ImagePlus,
   MessageSquare,
   NotebookPen,
   Plus,
   Sparkles,
   Trash2,
+  VectorSquare,
   X,
 } from "lucide-react";
 
@@ -293,6 +295,18 @@ export function NewTaskDialog({
   const [dragging, setDragging] = useState(false);
   const uploaded = useRef<string[]>([]);
   const picker = useRef<HTMLInputElement>(null);
+  // The footer's split button. Plan is the default; this dialog's choice is not kept after it closes.
+  const [choice, setChoice] = useState<"plan" | "skip">("plan");
+  const [choosing, setChoosing] = useState(false);
+  const splitMenu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!choosing) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!splitMenu.current?.contains(event.target as Node)) setChoosing(false);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [choosing]);
   const shotUrls = useRef<string[]>([]);
   shotUrls.current = shots.map((shot) => shot.url);
   useEffect(() => () => shotUrls.current.forEach((url) => URL.revokeObjectURL(url)), []);
@@ -534,6 +548,14 @@ export function NewTaskDialog({
       shots.map((shot) => shot.file),
     );
     onClose();
+  };
+
+  // Empty or stuck: the split button and its menu cannot start either path.
+  const blocked = stuck || !text.trim();
+  const runChoice = () => {
+    setChoosing(false);
+    if (choice === "plan") void start();
+    else auto();
   };
 
   const cancelPlanning = (close = true) => {
@@ -1098,14 +1120,70 @@ export function NewTaskDialog({
           </div>
           {/* Outside the scrolling strip so it stays at the footer's right edge on mobile. */}
           {stage === "describe" && (
-            <button
-              type="button"
-              disabled={stuck || !text.trim()}
-              onClick={() => auto()}
-              className="shrink-0 rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+            <div
+              ref={splitMenu}
+              className="relative flex shrink-0 items-center"
+              data-start-split=""
             >
-              Skip planning
-            </button>
+              <div className="inline-flex overflow-hidden rounded-md bg-ink text-canvas shadow-sm">
+                <button
+                  type="button"
+                  disabled={blocked}
+                  onClick={runChoice}
+                  className="inline-flex h-8 items-center gap-1.5 px-3 text-[13px] font-medium hover:bg-ink/85 disabled:opacity-30"
+                >
+                  {choice === "skip" && <VectorSquare className="size-3.5" aria-hidden="true" />}
+                  {choice === "plan" ? "Plan" : "Skip planning"}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Choose how to start"
+                  aria-haspopup="menu"
+                  aria-expanded={choosing}
+                  disabled={blocked}
+                  onClick={() => setChoosing((open) => !open)}
+                  className="grid h-8 w-8 place-items-center border-l border-canvas/25 hover:bg-ink/85 disabled:opacity-30"
+                >
+                  <ChevronDown className="size-3.5" aria-hidden="true" />
+                </button>
+              </div>
+              {choosing && !blocked && (
+                <div
+                  role="menu"
+                  aria-label="Start with"
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.stopPropagation();
+                      setChoosing(false);
+                    }
+                  }}
+                  className="absolute right-0 bottom-full z-30 mb-1 min-w-48 rounded-lg border border-line bg-surface p-1 text-ink shadow-xl"
+                >
+                  {(["plan", "skip"] as const).map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={choice === option}
+                      data-choice={option}
+                      onClick={() => {
+                        setChoice(option);
+                        setChoosing(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] hover:bg-picked"
+                    >
+                      {option === "skip" && (
+                        <VectorSquare
+                          className="size-3.5 shrink-0 text-ink-soft"
+                          aria-hidden="true"
+                        />
+                      )}
+                      {option === "plan" ? "Plan" : "Skip planning"}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
         </footer>
       </div>
