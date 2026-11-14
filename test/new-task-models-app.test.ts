@@ -38,6 +38,7 @@ describe("New Task model and effort through App", () => {
   let intents: Array<Record<string, unknown>>;
   let setups: Array<Record<string, unknown>>;
   let created: Array<Record<string, unknown>>;
+  let turns: Array<Record<string, unknown>>;
   let listed: string[];
   let developerModel: string;
 
@@ -48,6 +49,7 @@ describe("New Task model and effort through App", () => {
     intents = [];
     setups = [];
     created = [];
+    turns = [];
     listed = [];
     developerModel = "";
     vi.stubGlobal("indexedDB", undefined);
@@ -84,6 +86,16 @@ describe("New Task model and effort through App", () => {
             },
           });
         }
+        if (path === "/api/orchestrator/messages") {
+          turns.push(body);
+          return json({
+            conversation: {
+              id: "s1",
+              messages: [],
+              plan: { reply: "Revised.", questions: [], cards: [card] },
+            },
+          });
+        }
         if (path === "/api/tickets" && init?.method === "POST") {
           created.push(body);
           return json({ ticket: { ...body, id: "T-1", state: "proposed" } }, 201);
@@ -93,7 +105,8 @@ describe("New Task model and effort through App", () => {
           case "/api/agent-models": {
             const harness = url.searchParams.get("harness") ?? "";
             listed.push(harness);
-            return json({ harness, models: ["codex-small", "codex-big"], error: null });
+            const models = harness === "pi" ? ["pi-fast", "pi-deep"] : ["codex-small", "codex-big"];
+            return json({ harness, models, error: null });
           }
           case "/api/me":
             return json({ principal: { kind: "local" }, capabilities: [], build: "test" });
@@ -165,6 +178,16 @@ describe("New Task model and effort through App", () => {
     });
   const row = (model: string) =>
     document.querySelector<HTMLButtonElement>(`[role="menuitemradio"][data-model="${model}"]`);
+  const pickHarness = (value: string) => {
+    const select = document.querySelector<HTMLSelectElement>(
+      'select[aria-label="Planner harness"]',
+    );
+    expect(select?.value).toBe("codex");
+    act(() => {
+      select!.value = value;
+      select!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  };
 
   const open = async () => {
     await act(async () => {
@@ -214,7 +237,67 @@ describe("New Task model and effort through App", () => {
     await describeTask("Rework the lock");
 
     expect(intents).toEqual([expect.objectContaining({ model: "codex-big", thinking: "high" })]);
+    // Leaving the harness selector alone sends no change of harness.
+    expect(intents[0]).not.toHaveProperty("harness");
     expect(setups).toEqual([{ plannerModel: "codex-big" }]);
+  });
+
+  it("filters the models to the picked harness, returns the chip to its default, and plans on that harness", async () => {
+    await open();
+    pickHarness("pi");
+
+    // A model belongs to one harness, so the chip is back on the harness default.
+    expect(button('button[aria-label="Planner model: default"]')).toBeTruthy();
+    click(button('button[aria-label^="Planner model:"]')!);
+    click(
+      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) =>
+        item.textContent?.includes("Model"),
+      )!,
+    );
+    await vi.waitFor(() => expect(row("pi-deep")).toBeTruthy(), { timeout: 15_000 });
+    expect(row("codex-big")).toBeNull();
+    click(row("pi-deep")!);
+
+    await describeTask("Rework the lock");
+
+    expect(intents).toEqual([
+      expect.objectContaining({ harness: "pi", model: "pi-deep", thinking: "high" }),
+    ]);
+    // A model picked on another harness is not the board's saved planner model.
+    expect(setups).toEqual([]);
+  });
+
+  it("sends the picked harness and model with a rework comment on the draft", async () => {
+    await open();
+    pickHarness("pi");
+    click(button('button[aria-label^="Planner model:"]')!);
+    click(
+      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) =>
+        item.textContent?.includes("Model"),
+      )!,
+    );
+    await vi.waitFor(() => expect(row("pi-deep")).toBeTruthy(), { timeout: 15_000 });
+    click(row("pi-deep")!);
+    await describeTask("Rework the lock");
+
+    click(button('button[aria-label="Add a comment to the draft"]')!);
+    const comment = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Comment on the draft"]',
+    )!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(comment, "Shorter goal");
+      comment.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      comment
+        .closest("form")!
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    await vi.waitFor(() => expect(turns).toHaveLength(1), { timeout: 15_000 });
+    expect(turns[0]).toMatchObject({ harness: "pi", model: "pi-deep" });
+    expect(String(turns[0]!.text)).toContain("Comment: Shorter goal");
   });
 
   it("keeps Skip planning disabled for an empty description", async () => {

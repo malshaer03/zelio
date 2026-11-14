@@ -1426,6 +1426,7 @@ export function createApi(token: string) {
       attachments: string[] = [],
       thinking?: ThinkingLevel,
       model?: string,
+      harness?: string,
     ): Promise<Conversation> {
       const response = await write(
         "/api/orchestrator/intent",
@@ -1437,6 +1438,7 @@ export function createApi(token: string) {
             ...(attachments.length > 0 ? { attachments } : {}),
             ...(thinking ? { thinking } : {}),
             ...(model ? { model } : {}),
+            ...(harness ? { harness } : {}),
           }),
         },
         PLAN_TURN_CLIENT_WAIT_MS,
@@ -1460,6 +1462,7 @@ export function createApi(token: string) {
       attachments: string[] = [],
       thinking?: ThinkingLevel,
       model?: string,
+      harness?: string,
     ): Promise<Conversation> {
       const response = await write(
         "/api/orchestrator/messages",
@@ -1477,6 +1480,7 @@ export function createApi(token: string) {
             ...(attachments.length > 0 ? { attachments } : {}),
             ...(thinking ? { thinking } : {}),
             ...(model ? { model } : {}),
+            ...(harness ? { harness } : {}),
           }),
         },
         PLAN_TURN_CLIENT_WAIT_MS,

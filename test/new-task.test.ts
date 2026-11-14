@@ -313,6 +313,57 @@ describe("one line into the planner", () => {
     expect(models).toEqual(["gpt-6-astra", "gpt-6-astra", "gpt-6-luna", undefined]);
   });
 
+  it("runs every pass on the harness the dialog picked, and refuses an unknown one before planning", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const runs: unknown[][] = [];
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      plan: async (...args) => {
+        runs.push([args[14], args[15]]);
+        return { reply: "Drafted it.", questions: [], cards: [card()] };
+      },
+    });
+
+    const first = await post(app, "/api/orchestrator/intent", token, {
+      text: "digests",
+      harness: "codex",
+      model: "gpt-6-astra",
+    });
+    expect(first.status).toBe(200);
+    const saved = (await first.json()) as { conversation: Turn };
+    await post(app, "/api/orchestrator/messages", token, {
+      text: "reuse it",
+      conversationId: saved.conversation.id,
+      harness: "codex",
+      model: "gpt-6-astra",
+    });
+    // A harness the server does not know is an error the dialog shows, not a turn.
+    const unknownAnswer = await post(app, "/api/orchestrator/messages", token, {
+      text: "and this",
+      conversationId: saved.conversation.id,
+      harness: "nope",
+    });
+    expect(unknownAnswer.status).toBe(400);
+    expect(await unknownAnswer.json()).toEqual({ error: "unknown harness: nope" });
+    const unknownIntent = await post(app, "/api/orchestrator/intent", token, {
+      text: "digests",
+      harness: "nope",
+    });
+    expect(unknownIntent.status).toBe(400);
+    expect(await unknownIntent.json()).toEqual({ error: "unknown harness: nope" });
+
+    // The intent is two planner passes (intake, then draft); the answer is one.
+    // The two refused calls ran none.
+    expect(runs).toEqual([
+      ["gpt-6-astra", "codex"],
+      ["gpt-6-astra", "codex"],
+      ["gpt-6-astra", "codex"],
+    ]);
+  });
+
   it("refuses a description with nothing in it", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
