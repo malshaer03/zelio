@@ -76,15 +76,8 @@ const dialog = (over: Partial<Parameters<typeof NewTaskDialog>[0]>) =>
     ...over,
   });
 const primary = () => container.querySelector<HTMLButtonElement>("[data-start-split] button")!;
-const toggle = () =>
-  container.querySelector<HTMLButtonElement>('button[aria-label="Choose how to start"]')!;
-const skipItem = () =>
-  container.querySelector<HTMLButtonElement>('[role="menuitemradio"][data-choice="skip"]');
-/** Picks Skip planning from the split menu, the way a person does. */
-const chooseSkip = () => {
-  act(() => toggle().click());
-  act(() => skipItem()!.click());
-};
+const skip = () =>
+  container.querySelector<HTMLButtonElement>('button[aria-label="Skip planning"]')!;
 
 describe("Auto task mode", () => {
   it("is disabled without a description and closes before the board has answered", () => {
@@ -97,14 +90,13 @@ describe("Auto task mode", () => {
     mount(dialog({ onStart, onAnswer, onConfirm, onQuick, onClose }));
     expect(primary().textContent).toBe("Plan");
     expect(primary().disabled).toBe(true);
-    expect(toggle().disabled).toBe(true);
+    expect(skip().disabled).toBe(true);
     type("Ship the widget");
     expect(primary().disabled).toBe(false);
-    chooseSkip();
-    expect(primary().textContent).toBe("Skip planning");
-    expect(container.querySelector('[role="menu"]')).toBeNull();
+    expect(skip().disabled).toBe(false);
+    expect(skip().title).toBe("Skip planning");
     // No await: the close is part of the click, not of anything it started.
-    act(() => primary().click());
+    act(() => skip().click());
     expect(onQuick).toHaveBeenCalledWith(
       expect.objectContaining({
         title: "Ship the widget",
@@ -120,15 +112,12 @@ describe("Auto task mode", () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
-  it("plans from the Plan button, and closes the split menu on an outside press", async () => {
+  it("plans from the Plan button, which has no menu beside it", async () => {
     const onStart = vi.fn(async (..._args: unknown[]) => new Promise<never>(() => undefined));
     const onQuick = vi.fn();
     mount(dialog({ onStart, onQuick }));
     type("Ship the widget");
-    act(() => toggle().click());
-    expect(container.querySelectorAll('[role="menuitemradio"]')).toHaveLength(2);
-    act(() => document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
-    expect(container.querySelector('[role="menu"]')).toBeNull();
+    expect(container.querySelector('[data-start-split] [aria-haspopup="menu"]')).toBeNull();
     await act(async () => primary().click());
     // Planning waits for the screenshot upload step, which is empty here.
     await vi.waitFor(() => expect(onStart).toHaveBeenCalledOnce());
@@ -148,8 +137,7 @@ describe("Auto task mode", () => {
       picker.dispatchEvent(new Event("change", { bubbles: true }));
     });
     type("First line\nsecond line");
-    chooseSkip();
-    act(() => primary().click());
+    act(() => skip().click());
     expect(onUpload).not.toHaveBeenCalled();
     expect(onQuick).toHaveBeenCalledWith(expect.objectContaining({ title: "First line" }), [file]);
     expect(onClose).toHaveBeenCalledOnce();
