@@ -425,6 +425,9 @@ const app = createApp({
   // A stuck verified ticket gets one read-only consult of a stronger model before
   // the person is asked. Off with ZELIO_LEAD=off.
   leadEnabled: process.env.ZELIO_LEAD !== "off",
+  // A live developer run is watched every 70s and may be steered mid-run, or
+  // stopped for the lead. Off with ZELIO_WATCHDOG=off.
+  watchdogEnabled: process.env.ZELIO_WATCHDOG !== "off",
   // A verified ticket whose checks pass is reviewed against the person's request
   // before it is published. Off with ZELIO_AUTO_REVIEW=off.
   autoReviewEnabled: process.env.ZELIO_AUTO_REVIEW !== "off",
