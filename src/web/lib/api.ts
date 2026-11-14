@@ -604,6 +604,8 @@ export function createApi(token: string) {
       principal: { kind: "local" | "tunnel"; boardId?: string };
       capabilities: string[];
       build: string;
+      /** The signed-in account's picture; only the local board is told it. */
+      avatarUrl?: string | null;
     }> {
       const response = await fetch("/api/me", { headers });
       if (!response.ok) {

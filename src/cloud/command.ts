@@ -38,7 +38,7 @@ function overrides(argv: string[], base: ConfigOverrides = {}): ConfigOverrides 
 }
 
 interface Me {
-  user: { id: string };
+  user: { id: string; avatarUrl?: string };
   boards: number;
 }
 
@@ -70,6 +70,22 @@ function terminalSafe(value: unknown, max: number): string | undefined {
   // eslint-disable-next-line no-control-regex
   const cleaned = value.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
   return cleaned ? cleaned.slice(0, max) : undefined;
+}
+
+/**
+ * The account picture the board shows. Only a plain https URL is kept: it is
+ * loaded as an image, so nothing that could be a script or a local file gets in.
+ */
+export function avatarUrlFrom(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 2_048) return undefined;
+  // eslint-disable-next-line no-control-regex
+  if (!value.startsWith("https://") || /[\s\u0000-\u001f\u007f-\u009f]/.test(value))
+    return undefined;
+  try {
+    return new URL(value).href;
+  } catch {
+    return undefined;
+  }
 }
 
 async function planRequired(response: Response): Promise<string | undefined> {
@@ -107,7 +123,9 @@ export async function fetchMe(
     return { ok: false, kind: "rejected", status: response.status };
   }
   try {
-    return { ok: true, me: (await response.json()) as Me };
+    const body = (await response.json()) as Me;
+    const avatarUrl = avatarUrlFrom(body.user?.avatarUrl);
+    return { ok: true, me: { ...body, user: { ...body.user, avatarUrl } } };
   } catch {
     return { ok: false, kind: "unreachable" };
   }
@@ -134,7 +152,7 @@ export async function accessTokenFor(
 }
 
 export type StoredLogin =
-  | { kind: "usable" }
+  | { kind: "usable"; avatarUrl?: string }
   | { kind: "login" }
   | { kind: "plan_required"; message: string };
 
@@ -176,7 +194,8 @@ export async function checkStoredLogin(
     // A valid token can still belong to another deployment: ask this API. An
     // unreachable API is not a bad login — the local board stays usable.
     const result = await fetchMe(config, credentials.accessToken, fetchImpl);
-    if (result.ok || result.kind === "unreachable") return { kind: "usable" };
+    if (result.ok) return { kind: "usable", avatarUrl: result.me.user.avatarUrl };
+    if (result.kind === "unreachable") return { kind: "usable" };
     if (result.kind === "plan_required") return { kind: "plan_required", message: result.message };
     return { kind: "login" };
   } catch {

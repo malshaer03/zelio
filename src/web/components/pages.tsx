@@ -49,6 +49,7 @@ import { cn, formatRunCost } from "../lib/utils";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "./ui/drawer";
 import { HarnessIcon } from "./harness-icon";
 import { ModelIcon } from "./brand-icons";
+import { ProfileAvatar } from "./profile-avatar";
 
 /** The level id is saved; the label is its reader friendly name. */
 function thinkingLabel(level: string): string {
@@ -942,16 +943,14 @@ export function IntegrationsPage() {
   );
 }
 
-export function ProfilePage() {
+export function ProfilePage({ avatarUrl }: { avatarUrl?: string | null }) {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return (
     <PageShell eyebrow="Profile" title="Local profile" description="How you appear on this board.">
       <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
         <div className="rounded-2xl border border-line bg-surface p-6">
           <div className="flex items-center gap-4">
-            <span className="grid size-14 place-items-center rounded-2xl bg-brand-soft text-[22px] font-bold text-brand-soft-ink">
-              Z
-            </span>
+            <ProfileAvatar avatarUrl={avatarUrl} className="size-14 rounded-2xl text-[22px]" />
             <div>
               <p className="text-[15px] font-semibold text-ink">You</p>
               <p className="mt-0.5 text-[12.5px] text-ink-faint">Local board owner</p>
