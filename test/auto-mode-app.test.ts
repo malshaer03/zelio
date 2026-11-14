@@ -205,24 +205,12 @@ describe("Auto through App", () => {
       setter?.call(field, text);
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    if (!plan) {
-      act(() => {
-        document
-          .querySelector<HTMLButtonElement>('button[aria-label="Choose how to start"]')!
-          .click();
-      });
-      act(() => {
-        document
-          .querySelector<HTMLButtonElement>('[role="menuitemradio"][data-choice="skip"]')!
-          .click();
-      });
-    }
     await act(async () => {
       if (plan)
         field.dispatchEvent(
           new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
         );
-      else document.querySelector<HTMLButtonElement>("[data-start-split] button")!.click();
+      else document.querySelector<HTMLButtonElement>('button[aria-label="Skip planning"]')!.click();
     });
   };
 

@@ -218,12 +218,8 @@ describe("New Task model and effort through App", () => {
     choose("Harness", `[role="menuitemradio"][data-harness="${id}"]`);
   const pickModel = (id: string) => choose("Model", `[role="menuitemradio"][data-model="${id}"]`);
   const primary = () => document.querySelector<HTMLButtonElement>("[data-start-split] button")!;
-  const toggle = () =>
-    document.querySelector<HTMLButtonElement>('button[aria-label="Choose how to start"]')!;
-  const startMenu = () =>
-    document.querySelector<HTMLElement>('[role="menu"][aria-label="Start with"]');
-  const startItem = (choice: string) =>
-    document.querySelector<HTMLButtonElement>(`[role="menuitemradio"][data-choice="${choice}"]`);
+  const skip = () =>
+    document.querySelector<HTMLButtonElement>('button[aria-label="Skip planning"]')!;
   const typeTask = (text: string) => {
     const field = document.querySelector("textarea")!;
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
@@ -361,15 +357,14 @@ describe("New Task model and effort through App", () => {
     expect(String(turns[0]!.text)).toContain("Comment: Shorter goal");
   });
 
-  it("keeps Plan and its dropdown disabled for an empty description", async () => {
+  it("keeps Plan and the skip lightning disabled for an empty description", async () => {
     await open();
 
     expect(primary().textContent).toBe("Plan");
     expect(primary().disabled).toBe(true);
-    expect(toggle().disabled).toBe(true);
+    expect(skip().disabled).toBe(true);
     click(primary());
-    click(toggle());
-    expect(startMenu()).toBeNull();
+    click(skip());
     expect(intents).toEqual([]);
     expect(created).toEqual([]);
   });
@@ -399,30 +394,16 @@ describe("New Task model and effort through App", () => {
     expect(created).toEqual([]);
   });
 
-  it("offers Skip planning with an icon in the dropdown, and files it as the primary action", async () => {
+  it("shows a lightning beside Plan with a skip tooltip, and files it as a quick ticket", async () => {
     await open();
     typeTask("Rework the lock");
 
-    click(toggle());
-    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
-    expect(items.map((item) => item.textContent)).toEqual(["Plan", "Skip planning"]);
-    expect(items[0]!.querySelector("svg")).toBeNull();
-    expect(items[1]!.querySelector("svg")).toBeTruthy();
-
-    // Escape closes the menu without changing the choice.
-    act(() => {
-      startMenu()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    });
-    expect(startMenu()).toBeNull();
+    expect(document.querySelector('[data-start-split] [aria-haspopup="menu"]')).toBeNull();
     expect(primary().textContent).toBe("Plan");
+    expect(skip().title).toBe("Skip planning");
+    expect(skip().querySelector("svg")).toBeTruthy();
 
-    click(toggle());
-    click(startItem("skip")!);
-    expect(startMenu()).toBeNull();
-    expect(primary().textContent).toBe("Skip planning");
-    expect(primary().querySelector("svg")).toBeTruthy();
-
-    click(primary());
+    click(skip());
 
     await vi.waitFor(() => expect(created).toHaveLength(1), { timeout: 15_000 });
     expect(created[0]).toMatchObject({ title: "Rework the lock", quick: true });
