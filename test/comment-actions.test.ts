@@ -10,7 +10,6 @@ function setup() {
 }
 
 const actions = {
-  workflows: true,
   fixPrompt: "Add to AGENTS.md: read each file once.",
   issue: { title: "Guard blocks cat", body: "1 shell read blocked by the guard" },
 };
@@ -22,7 +21,7 @@ describe("comment actions", () => {
       ticket_id: ticketId,
       type: "system",
       author: "manager",
-      text: "Workflow suggestion for In Progress",
+      text: "Manager notes on this run",
       actions,
     });
 
@@ -60,7 +59,7 @@ describe("comment actions", () => {
       ticket_id: ticketId,
       type: "system",
       author: "manager",
-      text: "Workflow suggestion for In Progress",
+      text: "Manager notes on this run",
       actions,
     });
 
@@ -83,7 +82,7 @@ describe("comment actions", () => {
       type: "system",
       author: "manager",
       text: "No issue here",
-      actions: { workflows: true },
+      actions: { fixPrompt: "Add to AGENTS.md: run pnpm fmt once." },
     });
 
     expect(db.setCommentIssueUrl("missing-id", "https://example.invalid/issues/1")).toBeNull();

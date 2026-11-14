@@ -298,7 +298,9 @@ describe("POST /api/tickets/:id/comments/:commentId/issue", () => {
 
   it("returns 409 for a comment that has no issue draft", async () => {
     const { db, ticket, token } = setup();
-    const comment = seedComment(db, ticket.id, { workflows: true });
+    const comment = seedComment(db, ticket.id, {
+      fixPrompt: "Add to AGENTS.md: run pnpm fmt once.",
+    });
     const gh = fakeGh();
     const app = makeApp(db, token, gh.ghCommand);
 

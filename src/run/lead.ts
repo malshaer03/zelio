@@ -17,7 +17,7 @@ import type { AgentRuntime } from "./types.js";
  * applied here; the run manager decides what to do with it.
  */
 
-export type LeadTrigger = "checks_failing" | "developer_blocked" | "no_status";
+export type LeadTrigger = "checks_failing" | "developer_blocked" | "no_status" | "drifting";
 
 export interface LeadInput {
   ticketId: string;
@@ -51,6 +51,11 @@ export interface LeadInput {
    * instead of repeating it.
    */
   earlier: string[];
+  /**
+   * What the watchdog told the developer while it worked, oldest first. The
+   * developer already had these, so the lead should not say them again.
+   */
+  watchdog?: string[];
   worktreePath: string;
 }
 
@@ -70,7 +75,7 @@ const EARLIER_MAX = 3000;
 
 export const LEAD_PROMPT = `You are the lead engineer on a Zelio board. A cheaper developer model works each ticket; you are called only when it is stuck. You are read-only: you can read and search the worktree, and you never edit files, run commands, commit, or move tickets.
 
-You get the ticket (goal, out of scope, acceptance, likely files, verify commands), what the planner verified while writing it, why you were called, the failure output, the diff so far, and the developer's last commands. The planner's facts and the person's intent there are why the ticket exists: weigh the developer's work against them. If you answered on this ticket before, your earlier answers are included and the developer is stuck again after following them: do not repeat them, say what they missed, or revise the ticket if it is the ticket that is wrong. Read the code you need to be sure, then decide one thing:
+You get the ticket (goal, out of scope, acceptance, likely files, verify commands), what the planner verified while writing it, why you were called, the failure output, the diff so far, and the developer's last commands. The planner's facts and the person's intent there are why the ticket exists: weigh the developer's work against them. If the board's watchdog steered the developer while it worked, those messages are included: the developer already had them. If you answered on this ticket before, your earlier answers are included and the developer is stuck again after following them: do not repeat them, say what they missed, or revise the ticket if it is the ticket that is wrong. Read the code you need to be sure, then decide one thing:
 
 - "guide": the ticket is right and the developer can finish it. Write what a capable but literal junior needs to finish: the cause of the failure, the files and functions to change, and the approach. Concrete, under 1200 characters. This is the usual answer.
 - "revise": the ticket itself is wrong. A verify command names a file or script that does not exist or contradicts the acceptance, or the acceptance contradicts itself or the repository. Give the corrected verify list and/or acceptance, plus guidance. Never remove or weaken a check because the code fails it; only fix a check that is itself wrong.
@@ -88,6 +93,7 @@ const TRIGGER_WORDS: Record<LeadTrigger, string> = {
   checks_failing: "the board's checks still fail",
   developer_blocked: "the developer reported a blocker",
   no_status: "the developer stopped without finishing",
+  drifting: "the watchdog stopped the run while it was going wrong",
 };
 
 export function leadPacket(input: LeadInput): string {
@@ -112,11 +118,21 @@ export function leadPacket(input: LeadInput): string {
         ]
       : [];
 
+  const watchdog =
+    input.watchdog && input.watchdog.length > 0
+      ? [
+          "",
+          "What the watchdog told the developer while it worked:",
+          ...input.watchdog.map((steer, index) => `${index + 1}. ${steer}`),
+        ]
+      : [];
+
   return [
     `Ticket ${input.ticketId}: ${input.title}`,
     `Why you were called: ${TRIGGER_WORDS[input.trigger]} — ${input.reason}`,
     `This is consult ${input.consult} on this ticket.`,
     ...earlier,
+    ...watchdog,
     "",
     "Goal:",
     input.goal,

@@ -86,7 +86,6 @@ function managerNote() {
     blocker_kind: null,
     created_at: ticket.updated_at,
     actions: {
-      workflows: true,
       fixPrompt: FIX_PROMPT,
       issue: issueFiled
         ? { title: "Flaky retry", body: "The retry hides a race.", url: ISSUE_URL }
@@ -992,7 +991,8 @@ describe("ticket brief on the board route", () => {
 
     expect(findButton("Copy fix prompt")).toBeDefined();
     expect(findButton("Create GitHub issue")).toBeUndefined();
-    expect(findButton("View in Workflows")).toBeDefined();
+    // The notes live on the ticket; there is no Workflows queue to send anyone to.
+    expect(findButton("View in Workflows")).toBeUndefined();
   });
 
   it("keeps the issue form open and shows the server's refusal inline", async () => {

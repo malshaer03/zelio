@@ -115,7 +115,6 @@ function panel({
   storedRun,
   rail,
   changes,
-  openWorkflows,
   profiles,
   canCreateIssue = false,
 }: {
@@ -125,7 +124,6 @@ function panel({
   storedRun?: AgentRunRecord | null;
   rail?: "comments" | "activity" | "spec" | "settings";
   changes?: DiffSummary | null;
-  openWorkflows?: () => void;
   profiles?: AgentProfile[];
   canCreateIssue?: boolean;
 } = {}) {
@@ -139,7 +137,6 @@ function panel({
       profiles,
       onClose: () => undefined,
       initialActionsOpen: rail === "settings",
-      onOpenWorkflows: openWorkflows,
       canCreateIssue,
       onCreateIssue: canCreateIssue ? () => Promise.resolve({ url: "" }) : undefined,
     }),
@@ -421,42 +418,6 @@ describe("the ticket surface", () => {
   });
 });
 
-describe("a manager suggestion in the timeline", () => {
-  it("points at the workflow instead of pretending to apply it", () => {
-    const html = panel({
-      rail: "activity",
-      comments: [
-        comment({
-          id: "s1",
-          type: "system",
-          author: "manager",
-          text: "Workflow suggestion for In Progress\n\nRun fmt once.",
-        }),
-      ],
-      openWorkflows: () => undefined,
-    });
-
-    expect(html).toContain("View in Workflows");
-    expect(html).not.toContain("Apply notes");
-  });
-
-  it("hides the shortcut when the panel has nowhere to navigate", () => {
-    const html = panel({
-      rail: "activity",
-      comments: [
-        comment({
-          id: "s1",
-          type: "system",
-          author: "manager",
-          text: "Workflow suggestion for In Progress\n\nRun fmt once.",
-        }),
-      ],
-    });
-
-    expect(html).not.toContain("View in Workflows");
-  });
-});
-
 describe("manager comment actions in the activity rail", () => {
   const managerNote = (actions: Comment["actions"], patch: Partial<Comment> = {}) =>
     comment({
@@ -505,21 +466,10 @@ describe("manager comment actions in the activity rail", () => {
     expect(html).not.toContain("Create GitHub issue");
   });
 
-  it("keeps View in Workflows for a comment that flags it in actions", () => {
-    const html = panel({
-      rail: "activity",
-      comments: [managerNote({ workflows: true })],
-      openWorkflows: () => undefined,
-    });
-
-    expect(html).toContain("View in Workflows");
-  });
-
   it("shows no action buttons on a plain system comment", () => {
     const html = panel({
       rail: "activity",
       canCreateIssue: true,
-      openWorkflows: () => undefined,
       comments: [
         comment({ id: "g1", type: "system", author: "git", text: "Committed the ticket changes" }),
       ],

@@ -73,6 +73,18 @@ import {
   type VerifyCheck,
 } from "./finish.js";
 import type { LeadConsultant, LeadDecision, LeadInput, LeadTrigger } from "./lead.js";
+import {
+  MAX_WATCHDOG_CHECKS,
+  MAX_WATCHDOG_STEERS,
+  STEER_HEADING,
+  WATCHDOG_BACKSTOP_MS,
+  WATCHDOG_COOLDOWN_TICKS,
+  WATCHDOG_TICK_MS,
+  callLines,
+  watchdogSignals,
+  type WatchdogConsultant,
+  type WatchdogDecision,
+} from "./watchdog.js";
 import { MAX_AUTO_REVIEWS, type ReviewConsultant } from "./auto-review.js";
 import { isTestPath, redCheck, ticketChanges } from "./red-check.js";
 import {
@@ -183,6 +195,30 @@ export interface RunJob {
 
 type LeadRequest = NonNullable<ActiveRun["leadRequest"]>;
 
+/** The watchdog's view of one live developer run. */
+interface WatchdogRunState {
+  tick: number;
+  /** True while a tick is in flight; a tick that finds one running does nothing. */
+  busy: boolean;
+  checks: number;
+  steers: number;
+  /** The first tick after a steer's cooldown. */
+  quietUntil: number;
+  lastCheckAt: number;
+  lastSeq: number;
+  edited: boolean;
+  fingerprint: string | null;
+  unchangedTicks: number;
+  offPlan: Set<string>;
+}
+
+/** The watchdog the board runs over live developer runs, and how often it looks. */
+export interface WatchdogOptions {
+  consult: WatchdogConsultant;
+  tickMs?: number;
+  backstopMs?: number;
+}
+
 interface ActiveRun {
   run: AgentRun;
   job: RunJob;
@@ -259,6 +295,8 @@ interface ActiveRun {
   approved: { sha: string; files: string[] } | null;
   /** Set when the run ends with the lead to consult instead of a block or an escalation. */
   leadRequest?: { trigger: LeadTrigger; reason: string; failure: string };
+  /** Present only on a developer run the watchdog may steer. */
+  watchdog?: WatchdogRunState;
   /** True while the board's completion gate is running for this run. */
   gating: boolean;
   /** Aborts the gate's running checks when the person cancels the run. */
@@ -475,6 +513,11 @@ export class RunManager {
      * runs on the default model instead of an unknown one.
      */
     private readonly listModels: (command: string) => Promise<string[]> = async () => [],
+    /**
+     * Looks over a live developer run and may steer it or stop it for the lead.
+     * Absent, a run is only looked at once it has stopped.
+     */
+    private readonly watchdog?: WatchdogOptions,
   ) {
     this.retry = { ...DEFAULT_RETRY, ...retry };
   }
@@ -988,6 +1031,27 @@ export class RunManager {
       worktreePath: worktree.path,
       tokens: null,
       ...(resolvedJob.profile === "developer" ? { executionPhase: "inspect" as const } : {}),
+      ...(this.watchdog &&
+      run.sendMessage &&
+      resolvedJob.profile === "developer" &&
+      stage === "in_progress" &&
+      !resolvedJob.outsideStage
+        ? {
+            watchdog: {
+              tick: 0,
+              busy: false,
+              checks: 0,
+              steers: 0,
+              quietUntil: 0,
+              lastCheckAt: Date.now(),
+              lastSeq: 0,
+              edited: false,
+              fingerprint: null,
+              unchangedTicks: 0,
+              offPlan: new Set<string>(),
+            },
+          }
+        : {}),
     };
     if (active.commandEvidence.length)
       this.db.recordCommandEvidence(record.id, active.commandEvidence);
@@ -1757,6 +1821,165 @@ export class RunManager {
     void active.run.sendMessage(REPEAT_NUDGE).catch(() => false);
   }
 
+  /** The watchdog's comments on a ticket that are steers, oldest first. */
+  private watchdogSteers(ticketId: string): string[] {
+    return this.db
+      .listComments(ticketId)
+      .filter((comment) => comment.author === "watchdog" && comment.text.startsWith(STEER_HEADING))
+      .map((comment) => comment.text);
+  }
+
+  /**
+   * One watchdog tick. The signals cost nothing; a model looks only when one
+   * fires or the backstop comes due, never twice at once, and not during a
+   * steer's cooldown or while the board's own checks run.
+   */
+  private async watchdogTick(
+    ticketId: string,
+    worktree: Worktree,
+    runId: string,
+    active: ActiveRun,
+  ): Promise<void> {
+    const dog = active.watchdog;
+    const watchdog = this.watchdog;
+    if (!dog || !watchdog || dog.busy) return;
+    if (!this.isLive(ticketId, active) || active.gating) return;
+    dog.busy = true;
+    try {
+      await this.watchdogLook(ticketId, worktree, runId, active, dog, watchdog);
+    } finally {
+      dog.busy = false;
+    }
+  }
+
+  private async watchdogLook(
+    ticketId: string,
+    worktree: Worktree,
+    runId: string,
+    active: ActiveRun,
+    dog: WatchdogRunState,
+    watchdog: WatchdogOptions,
+  ): Promise<void> {
+    dog.tick += 1;
+
+    const print = await worktreeFingerprint(worktree.path);
+    dog.unchangedTicks = print !== null && print === dog.fingerprint ? dog.unchangedTicks + 1 : 0;
+    dog.fingerprint = print;
+    if (dog.tick < dog.quietUntil || dog.checks >= MAX_WATCHDOG_CHECKS) return;
+
+    const ticket = this.db.getTicket(ticketId);
+    if (!ticket || !this.isLive(ticketId, active) || active.gating) return;
+    const calls = this.db.listToolCalls(runId);
+    const { signals, offPlan } = watchdogSignals(calls, dog, {
+      likelyFiles: ticket.likely_files,
+      worktreePath: worktree.path,
+    });
+    const now = Date.now();
+    const due = now - dog.lastCheckAt >= (watchdog.backstopMs ?? WATCHDOG_BACKSTOP_MS);
+    if (signals.length === 0 && !due) return;
+
+    // The window moves on now, so what this look answers is not raised again.
+    const window = calls.filter((call) => call.seq > dog.lastSeq);
+    dog.lastSeq = calls.at(-1)?.seq ?? dog.lastSeq;
+    dog.edited ||= window.some(
+      (call) => (call.tool === "edit" || call.tool === "write") && call.state === "done",
+    );
+    for (const path of offPlan) dog.offPlan.add(path);
+    if (signals.some((signal) => signal.kind === "stalled")) dog.unchangedTicks = 0;
+    dog.checks += 1;
+    dog.lastCheckAt = now;
+
+    const reasons =
+      signals.length > 0
+        ? signals.map((signal) => signal.text)
+        : ["routine look: nothing has looked at this run for a while"];
+    const decision: WatchdogDecision | null = await watchdog
+      .consult({
+        ticketId,
+        title: ticket.title,
+        goal: ticket.goal,
+        outOfScope: ticket.out_of_scope,
+        acceptance: ticket.acceptance,
+        likelyFiles: [...ticket.likely_files],
+        verify: ticket.verify,
+        reasons,
+        minutes: Math.round((now - active.status.startedAt) / 60_000),
+        leadGuidance: this.db
+          .listComments(ticketId)
+          .filter((comment) => comment.author === "lead")
+          .map((comment) => comment.text),
+        earlierSteers: this.watchdogSteers(ticketId),
+        steersLeft: MAX_WATCHDOG_STEERS - dog.steers,
+        calls: callLines(calls),
+        diff: await ticketDiff(worktree.path, 8_000),
+        worktreePath: worktree.path,
+      })
+      .catch(() => null);
+
+    // No answer is "continue": a watchdog that fails is a look that did not happen.
+    if (!decision || decision.decision === "continue") return;
+    if (!this.isLive(ticketId, active) || active.gating) return;
+
+    if (
+      decision.decision === "steer" &&
+      dog.steers < MAX_WATCHDOG_STEERS &&
+      active.run.sendMessage
+    ) {
+      const accepted = await active.run
+        .sendMessage(
+          `A message from the board's watchdog, which is watching this run: ${decision.message}`,
+        )
+        .catch(() => false);
+      if (!accepted || !this.isLive(ticketId, active)) return;
+      dog.steers += 1;
+      dog.quietUntil = dog.tick + 1 + WATCHDOG_COOLDOWN_TICKS;
+      this.db.addComment({
+        ticket_id: ticketId,
+        type: "system",
+        author: "watchdog",
+        text: [
+          `${STEER_HEADING} ${dog.steers} of ${MAX_WATCHDOG_STEERS}:`,
+          "",
+          decision.message,
+          "",
+          `Why it looked: ${reasons.join("; ")}`,
+        ].join("\n"),
+        run_id: runId,
+      });
+      return;
+    }
+
+    const reason =
+      decision.decision === "escalate"
+        ? decision.reason
+        : `the run still needed steering after ${MAX_WATCHDOG_STEERS} messages: ${decision.message}`;
+    if (!this.canConsultLead(ticket)) {
+      // Nothing more a look can do for this run; stop paying for them.
+      dog.checks = MAX_WATCHDOG_CHECKS;
+      this.db.addComment({
+        ticket_id: ticketId,
+        type: "system",
+        author: "watchdog",
+        text: `The watchdog would hand this run to the lead, but the lead is not available for this ticket, so the run goes on. Reason: ${reason}`,
+        run_id: runId,
+      });
+      return;
+    }
+    this.db.addComment({
+      ticket_id: ticketId,
+      type: "system",
+      author: "watchdog",
+      text: `The watchdog stopped this run for the lead: ${reason}`,
+      run_id: runId,
+    });
+    // Settled first, so the abort reads as the board's own stop and the
+    // completion gate skips a run that did not finish.
+    active.leadRequest = { trigger: "drifting", reason, failure: "" };
+    active.settled = true;
+    this.update(ticketId, active, { label: "Asking the lead", tool: null });
+    active.run.abort();
+  }
+
   private isLive(ticketId: string, active: ActiveRun): boolean {
     return (
       this.active.get(ticketId) === active &&
@@ -2108,7 +2331,8 @@ export class RunManager {
   /**
    * Ask the separate manager pass whether this run's evidence argues for a
    * better standing instruction. Gated by deterministic waste signals so a
-   * clean run costs nothing; the result is a proposal, never a workflow edit.
+   * clean run costs nothing; the result is a note on the ticket, never a
+   * workflow edit.
    */
   private reviewRun(
     ticketId: string,
@@ -2143,35 +2367,29 @@ export class RunManager {
       .then((result) => {
         if (!result) return;
         const evidence = result.evidence.length > 0 ? result.evidence : signals;
-        const suggestion = this.db.addWorkflowSuggestion({
-          stage: record?.workflow_stage ?? "in_progress",
+        const offered = commentActionsFor(result, details);
+        // The notes stay on the ticket whose run they came from. A queue on the
+        // Workflows page stacked one near-identical rewrite per run; on the
+        // ticket the person reads it beside the run and copies what helps.
+        this.db.addComment({
           ticket_id: ticketId,
-          evidence,
-          notes: result.notes,
+          type: "system",
+          author: "manager",
+          text: [
+            "Manager notes on this run",
+            "",
+            "In Progress notes that would have avoided the waste:",
+            "",
+            result.notes,
+            "",
+            "Why:",
+            ...evidence.map((line) => `- ${line}`),
+          ].join("\n"),
+          run_id: runId,
+          ...(offered.fixPrompt || offered.issue ? { actions: offered } : {}),
         });
-        // The suggestion lives beside the workflow, but the person meets it
-        // where they review the run. The comment is the pointer; applying still
-        // happens in Workflows, so a system message cannot rewrite config.
-        if (suggestion) {
-          this.db.addComment({
-            ticket_id: ticketId,
-            type: "system",
-            author: "manager",
-            text: [
-              "Workflow suggestion for In Progress",
-              "",
-              result.notes,
-              "",
-              "Why:",
-              ...evidence.map((line) => `- ${line}`),
-              "",
-              "Apply or dismiss it in Workflows.",
-            ].join("\n"),
-            actions: commentActionsFor(result, details),
-          });
-        }
       })
-      // A manager that fails is a missing suggestion, not a failed run.
+      // A manager that fails is a missing note, not a failed run.
       .catch(() => {});
   }
 
@@ -2190,6 +2408,11 @@ export class RunManager {
     const factsTimer = setInterval(() => {
       void this.pollFacts(ticketId, worktree, active);
     }, this.factsPollMs);
+    const watchdogTimer = active.watchdog
+      ? setInterval(() => {
+          void this.watchdogTick(ticketId, worktree, runId, active).catch(() => {});
+        }, this.watchdog?.tickMs ?? WATCHDOG_TICK_MS)
+      : undefined;
 
     try {
       for await (const event of active.run.events) {
@@ -2370,6 +2593,7 @@ export class RunManager {
     }
 
     clearInterval(factsTimer);
+    if (watchdogTimer) clearInterval(watchdogTimer);
     if (active.tokenTimer) {
       clearTimeout(active.tokenTimer);
       active.tokenTimer = undefined;
@@ -2683,6 +2907,7 @@ export class RunManager {
             .listComments(ticketId)
             .filter((comment) => comment.author === "lead")
             .map((comment) => comment.text),
+          watchdog: this.watchdogSteers(ticketId),
           worktreePath: worktree.path,
         };
         decision = await lead(input).catch(() => null);

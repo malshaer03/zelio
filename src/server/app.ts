@@ -100,6 +100,7 @@ import { hasMentionInstruction, mentionedProfiles } from "../run/mentions.js";
 import { HarnessRuntime } from "../run/harness-runtime.js";
 import { handoffBrief, handoffCommand, handoffHarness } from "../run/handoff.js";
 import { consultLead, type LeadConsultant } from "../run/lead.js";
+import { consultWatchdog, type WatchdogConsultant } from "../run/watchdog.js";
 import { consultReviewer, type ReviewConsultant } from "../run/auto-review.js";
 import type { RetroReviewer } from "../run/retro.js";
 import {
@@ -266,6 +267,16 @@ export interface AppOptions {
   lead?: LeadConsultant;
   /** Consult the built-in lead, the planner's harness and model, when no `lead` is injected. */
   leadEnabled?: boolean;
+  /**
+   * Looks over a live developer run and may steer it, or stop it for the lead.
+   * Injected in tests; absent otherwise, and then `watchdogEnabled` decides.
+   */
+  watchdog?: WatchdogConsultant;
+  /** Run the built-in watchdog, the planner's harness and model, when no `watchdog` is injected. */
+  watchdogEnabled?: boolean;
+  /** How often the watchdog reads its signals and how long before it looks anyway; tests shorten them. */
+  watchdogTickMs?: number;
+  watchdogBackstopMs?: number;
   /**
    * The read-only review between a verified ticket's passing checks and its
    * pull request. Injected in tests; absent otherwise, and then
@@ -516,6 +527,10 @@ export function createApp({
   retro,
   lead,
   leadEnabled,
+  watchdog,
+  watchdogEnabled,
+  watchdogTickMs,
+  watchdogBackstopMs,
   autoReview,
   autoReviewEnabled,
   redCheckEnabled,
@@ -773,6 +788,16 @@ export function createApp({
             model: effectivePlannerModel() || undefined,
           })
       : undefined);
+  const watchdogConsultant: WatchdogConsultant | undefined =
+    watchdog ??
+    (watchdogEnabled
+      ? (input) =>
+          consultWatchdog(input, {
+            runtime: agentRuntime,
+            command: effectiveHarness(),
+            model: effectivePlannerModel() || undefined,
+          })
+      : undefined);
   // The reviewer profile, as the person edited it on the Agents page, decides
   // the harness, model and effort; an empty field falls back like a run's does.
   const reviewConsultant: ReviewConsultant | undefined =
@@ -835,6 +860,13 @@ export function createApp({
     testsFirstForRun,
     skills,
     (command) => harnessModels(command),
+    watchdogConsultant
+      ? {
+          consult: watchdogConsultant,
+          ...(watchdogTickMs ? { tickMs: watchdogTickMs } : {}),
+          ...(watchdogBackstopMs ? { backstopMs: watchdogBackstopMs } : {}),
+        }
+      : undefined,
   );
 
   /**
@@ -1994,29 +2026,6 @@ export function createApp({
       ]),
     );
     return c.json({ workflows });
-  });
-
-  /**
-   * Pending manager proposals. They are evidence beside the workflow, never the
-   * workflow itself: the person applies one or refuses it, and either way the
-   * row keeps what was proposed.
-   */
-  app.get("/api/workflows/suggestions", (c) => {
-    const stage = c.req.query("stage") ?? "in_progress";
-    if (!isWorkflowStage(stage)) return c.json({ error: `no such stage: ${stage}` }, 400);
-    return c.json({ suggestions: db.listWorkflowSuggestions(stage) });
-  });
-
-  app.post("/api/workflows/suggestions/:id/apply", (c) => {
-    const applied = db.applyWorkflowSuggestion(c.req.param("id"));
-    if (!applied) return c.json({ error: "no such pending suggestion" }, 404);
-    return c.json(applied);
-  });
-
-  app.post("/api/workflows/suggestions/:id/dismiss", (c) => {
-    const dismissed = db.dismissWorkflowSuggestion(c.req.param("id"));
-    if (!dismissed) return c.json({ error: "no such pending suggestion" }, 404);
-    return c.json({ suggestion: dismissed });
   });
 
   app.put("/api/workflows/:stage", async (c) => {

@@ -341,8 +341,6 @@ export interface TicketPanelProps {
   mergeRefreshKey?: number;
   /** Tests can open the actions popover initially. */
   initialActionsOpen?: boolean;
-  /** Where a manager suggestion goes to be applied. Absent in tests. */
-  onOpenWorkflows?: () => void;
   /** Filing a GitHub issue is local-only; the server repeats the capability check. */
   canCreateIssue?: boolean;
   /** Files the issue for one manager comment; rejects with the server's message. */
@@ -407,7 +405,6 @@ export function TicketPanel({
   onFixCheck,
   onClose,
   initialActionsOpen = false,
-  onOpenWorkflows,
   canCreateIssue = false,
   onCreateIssue,
 }: TicketPanelProps) {
@@ -512,7 +509,6 @@ export function TicketPanel({
             onLoadChecks={onLoadChecks}
             onFixCheck={onFixCheck}
             refreshKey={mergeRefreshKey}
-            onOpenWorkflows={onOpenWorkflows}
             canCreateIssue={canCreateIssue}
             onCreateIssue={onCreateIssue}
           />
@@ -531,7 +527,6 @@ function Overview({
   profiles,
   onComment,
   onOpenDiff,
-  onOpenWorkflows,
   canCreateIssue,
   onCreateIssue,
   onLoadChecks,
@@ -546,7 +541,6 @@ function Overview({
   profiles: AgentProfile[];
   onComment?: (text: string) => Promise<Comment>;
   onOpenDiff: () => void;
-  onOpenWorkflows?: () => void;
   canCreateIssue?: boolean;
   onCreateIssue?: (commentId: string, issue: IssueDraft) => Promise<unknown>;
   onLoadChecks?: () => Promise<PullRequestCheck[]>;
@@ -757,7 +751,6 @@ function Overview({
           comments={comments}
           run={run}
           runRecord={runRecord}
-          onOpenWorkflows={onOpenWorkflows}
           canCreateIssue={canCreateIssue}
           onCreateIssue={onCreateIssue}
         />
@@ -1640,14 +1633,12 @@ function TicketActivity({
   comments,
   run,
   runRecord,
-  onOpenWorkflows,
   canCreateIssue = false,
   onCreateIssue,
 }: {
   comments: Comment[];
   run?: RunStatus;
   runRecord?: AgentRunRecord | null;
-  onOpenWorkflows?: () => void;
   canCreateIssue?: boolean;
   onCreateIssue?: (commentId: string, issue: IssueDraft) => Promise<unknown>;
 }) {
@@ -1698,7 +1689,6 @@ function TicketActivity({
               <CommentPreview comment={comment} compact={false} />
               <ManagerCommentActions
                 comment={comment}
-                onOpenWorkflows={onOpenWorkflows}
                 canCreateIssue={canCreateIssue}
                 onCreateIssue={onCreateIssue}
               />
@@ -1713,27 +1703,21 @@ function TicketActivity({
 export type IssueDraft = { title: string; body: string };
 
 /**
- * The buttons a manager comment offers beyond its text. "View in Workflows"
- * also keeps the old text-prefix match for comments written before `actions`.
+ * The buttons a manager comment offers beyond its text: a fix prompt to copy
+ * and an issue draft to file.
  */
 function ManagerCommentActions({
   comment,
-  onOpenWorkflows,
   canCreateIssue,
   onCreateIssue,
 }: {
   comment: Comment;
-  onOpenWorkflows?: () => void;
   canCreateIssue: boolean;
   onCreateIssue?: (commentId: string, issue: IssueDraft) => Promise<unknown>;
 }) {
   const actions = comment.actions;
   const fixPrompt = actions?.fixPrompt;
   const issue = actions?.issue;
-  const showWorkflows =
-    Boolean(onOpenWorkflows) &&
-    (actions?.workflows === true ||
-      (comment.author === "manager" && comment.text.startsWith("Workflow suggestion")));
   const canFile = Boolean(issue && !issue.url && canCreateIssue && onCreateIssue);
 
   const [promptShown, setPromptShown] = useState(false);
@@ -1744,7 +1728,7 @@ function ManagerCommentActions({
   // A second click before the first answer is the same issue, not another one.
   const filingRef = useRef(false);
 
-  if (!showWorkflows && !fixPrompt && !issue) return null;
+  if (!fixPrompt && !issue) return null;
 
   async function copyPrompt() {
     if (!fixPrompt) return;
@@ -1790,11 +1774,6 @@ function ManagerCommentActions({
   return (
     <div className="mt-2 ml-8 space-y-2">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        {showWorkflows && (
-          <button type="button" onClick={onOpenWorkflows} className={buttonClass}>
-            View in Workflows
-          </button>
-        )}
         {fixPrompt && (
           <button type="button" onClick={() => void copyPrompt()} className={buttonClass}>
             Copy fix prompt

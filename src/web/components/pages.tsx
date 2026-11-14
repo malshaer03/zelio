@@ -18,7 +18,6 @@ import {
   Search,
   ShieldCheck,
   Smartphone,
-  Sparkles,
   Star,
   Zap,
   Sun,
@@ -41,7 +40,6 @@ import type {
   ProfilePatch,
   RepoEntry,
   RepoStatus,
-  WorkflowSuggestion,
   createApi,
 } from "../lib/api";
 import { THINKING_LEVELS } from "../../run/thinking.js";
@@ -978,119 +976,17 @@ export function ProfilePage() {
 
 export function WorkflowsPage({
   workflows,
-  suggestions,
-  onApply,
-  onDismiss,
   onEdit,
 }: {
   workflows: Partial<Record<WorkflowStage, StageWorkflow>>;
-  suggestions: WorkflowSuggestion[];
-  onApply: (suggestion: WorkflowSuggestion) => Promise<void>;
-  onDismiss: (suggestion: WorkflowSuggestion) => Promise<void>;
   onEdit: (stage: WorkflowStage) => void;
 }) {
-  // Suggestions are written from developer runs, so they read and edit the In
-  // Progress notes only.
-  const inProgress = workflows.in_progress ?? emptyWorkflow();
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const act = async (
-    suggestion: WorkflowSuggestion,
-    action: (suggestion: WorkflowSuggestion) => Promise<void>,
-  ) => {
-    setBusy(suggestion.id);
-    setError(null);
-    try {
-      await action(suggestion);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "could not update that suggestion");
-    } finally {
-      setBusy(null);
-    }
-  };
-
   return (
     <PageShell
       eyebrow="Workflows"
       title="Agent workflows"
       description="Standing instructions the board gives a run before it starts. The ticket still carries the work; this is how you expect it done."
     >
-      {suggestions.length > 0 && (
-        <section className="mb-4 rounded-2xl border border-line bg-surface p-5" data-suggestions="">
-          <h2 className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
-            <Sparkles className="size-4 text-ink-soft" strokeWidth={1.8} />
-            Manager suggestions
-          </h2>
-          <p className="mt-1.5 text-[12px] leading-relaxed text-ink-soft">
-            Read from finished runs that showed waste. Nothing changes until you apply one; the
-            checks and stop-and-ask rules are untouched.
-          </p>
-
-          {suggestions.map((suggestion) => (
-            <article
-              key={suggestion.id}
-              className="mt-4 rounded-xl border border-line bg-sunken p-4"
-              data-suggestion={suggestion.id}
-            >
-              <p className="text-[11px] font-medium text-ink-faint">
-                From {suggestion.ticket_id} · {new Date(suggestion.created_at).toLocaleString()}
-              </p>
-              {suggestion.evidence.length > 0 && (
-                <ul className="mt-2 space-y-1">
-                  {suggestion.evidence.map((line, index) => (
-                    <li
-                      key={`${suggestion.id}-${index}`}
-                      className="text-[11.5px] leading-snug text-ink-faint"
-                    >
-                      · {line}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <div className="mt-3 grid gap-3 lg:grid-cols-2">
-                <div>
-                  <p className="text-[10.5px] font-bold tracking-[0.08em] text-ink-faint uppercase">
-                    Current notes
-                  </p>
-                  <p className="mt-1 whitespace-pre-wrap text-[12px] leading-relaxed text-ink-faint">
-                    {inProgress.notes.trim() || "Empty."}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[10.5px] font-bold tracking-[0.08em] text-ink-faint uppercase">
-                    Proposed
-                  </p>
-                  <p className="mt-1 whitespace-pre-wrap text-[12px] leading-relaxed text-ink">
-                    {suggestion.notes}
-                  </p>
-                </div>
-              </div>
-              <div className="mt-3 flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={busy !== null}
-                  onClick={() => void act(suggestion, onApply)}
-                  className="rounded-lg bg-ink px-3 py-1.5 text-[12.5px] font-medium text-white disabled:opacity-40"
-                >
-                  {busy === suggestion.id ? "Applying…" : "Apply notes"}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy !== null}
-                  onClick={() => void act(suggestion, onDismiss)}
-                  className="rounded-lg border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium text-ink-soft hover:bg-muted disabled:opacity-40"
-                >
-                  Dismiss
-                </button>
-              </div>
-            </article>
-          ))}
-
-          {error && <p className="mt-3 text-[12px] text-red-700">{error}</p>}
-        </section>
-      )}
-
       <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
         <div className="space-y-4">
           {(Object.keys(WORKFLOW_STAGES) as WorkflowStage[]).map((stage) => {

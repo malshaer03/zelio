@@ -133,7 +133,7 @@ function finishedStatus(): { promise: Promise<RunStatus>; publish: (status: RunS
 }
 
 describe("the manager pass after a run", () => {
-  it("proposes notes when the run shows a loop, and stores them for a person", async () => {
+  it("posts its notes on the ticket the run belongs to", async () => {
     const root = repo();
     const db = new ZelioDb(":memory:");
     const { card, worktree } = await startable(db, root);
@@ -148,28 +148,33 @@ describe("the manager pass after a run", () => {
     runs.start(card, worktree);
     await finished.promise;
     await vi.waitFor(() => expect(calls.length).toBe(1), { timeout: 15_000 });
-    await vi.waitFor(() => expect(db.listWorkflowSuggestions("in_progress")).toHaveLength(1), {
-      timeout: 15_000,
-    });
-
-    expect(calls[0]?.signals).toContain("3 commands failed");
-    const [suggestion] = db.listWorkflowSuggestions("in_progress");
-    expect(suggestion?.ticket_id).toBe(card.id);
-    expect(suggestion?.notes).toBe("Run pnpm fmt once, before lint.");
-    expect(suggestion?.evidence).toEqual(["oxfmt failed 3 times"]);
-
-    // The person meets it in the ticket's own timeline too, not only in config.
     await vi.waitFor(
-      () =>
-        expect(
-          db
-            .listComments(card.id)
-            .some(
-              (comment) => comment.author === "manager" && comment.text.includes("pnpm fmt once"),
-            ),
-        ).toBe(true),
+      () => expect(db.listComments(card.id).some((c) => c.author === "manager")).toBe(true),
       { timeout: 15_000 },
     );
+
+    expect(calls[0]?.signals).toContain("3 commands failed");
+    const comment = db.listComments(card.id).find((c) => c.author === "manager")!;
+    expect(comment.type).toBe("system");
+    expect(comment.run_id).toBe(db.latestAgentRun(card.id)?.id);
+    expect(comment.text).toBe(
+      [
+        "Manager notes on this run",
+        "",
+        "In Progress notes that would have avoided the waste:",
+        "",
+        "Run pnpm fmt once, before lint.",
+        "",
+        "Why:",
+        "- oxfmt failed 3 times",
+      ].join("\n"),
+    );
+    // The waste came from the repo's own commands, so the ticket offers the
+    // template fix prompt; nothing points at the Workflows page.
+    expect(Object.keys(comment.actions ?? {})).toEqual(["fixPrompt"]);
+    expect(comment.actions?.fixPrompt).toContain("format check failed 3 times");
+    // The notes are only advice; the workflow is the person's.
+    expect(db.getStageWorkflow("in_progress").notes).not.toContain("pnpm fmt once");
   });
 
   it("does not call the manager for a clean run", async () => {
@@ -185,7 +190,7 @@ describe("the manager pass after a run", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(retro).not.toHaveBeenCalled();
-    expect(db.listWorkflowSuggestions("in_progress")).toHaveLength(0);
+    expect(db.listComments(card.id).some((c) => c.author === "manager")).toBe(false);
   });
 });
 
@@ -225,7 +230,7 @@ function rereadingAndRefused(): AgentRuntime {
 }
 
 describe("the manager comment's actions", () => {
-  it("offers the workflow, a fix prompt and an issue, and posts once for the same notes", async () => {
+  it("offers a fix prompt and an issue, on every ticket whose run showed waste", async () => {
     const root = repo();
     const db = new ZelioDb(":memory:");
     const retro = vi.fn(async (_input: RetroInput) => ({
@@ -242,9 +247,6 @@ describe("the manager comment's actions", () => {
     publish = firstDone.publish;
     runs.start(first.card, first.worktree);
     await firstDone.promise;
-    await vi.waitFor(() => expect(db.listWorkflowSuggestions("in_progress")).toHaveLength(1), {
-      timeout: 15_000,
-    });
     await vi.waitFor(
       () => expect(db.listComments(first.card.id).some((c) => c.author === "manager")).toBe(true),
       { timeout: 15_000 },
@@ -258,21 +260,21 @@ describe("the manager comment's actions", () => {
 
     const comment = db.listComments(first.card.id).find((c) => c.author === "manager");
     expect(comment?.actions).toEqual({
-      workflows: true,
       fixPrompt: "Add to AGENTS.md: read each file once and use the read tool.",
       issue: { title: "Guard blocks cat", body: "1 shell read blocked by the guard" },
     });
 
-    // The same notes from a second run are the same decision: no row, no comment.
+    // The notes belong to the ticket, so the same notes on another ticket are
+    // that ticket's own comment, not a duplicate of a queued one.
     const second = await startable(db, root);
     const secondDone = finishedStatus();
     publish = secondDone.publish;
     runs.start(second.card, second.worktree);
     await secondDone.promise;
-    await vi.waitFor(() => expect(retro).toHaveBeenCalledTimes(2), { timeout: 15_000 });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
-    expect(db.listWorkflowSuggestions("in_progress")).toHaveLength(1);
-    expect(db.listComments(second.card.id).some((c) => c.author === "manager")).toBe(false);
+    await vi.waitFor(
+      () => expect(db.listComments(second.card.id).some((c) => c.author === "manager")).toBe(true),
+      { timeout: 15_000 },
+    );
+    expect(db.listComments(first.card.id).filter((c) => c.author === "manager")).toHaveLength(1);
   });
 });
