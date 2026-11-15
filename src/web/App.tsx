@@ -634,9 +634,9 @@ export function App() {
   const savedPlannerModel = setup && setup.harness === boardHarness ? setup.plannerModel : "";
   const runHarness = developerProfile?.harness.trim() || boardHarness;
   const [modelLists, setModelLists] = useState<Record<string, string[]>>({});
-  // The harness the new-task dialog's selector is on, when it is not the board's.
-  // Cleared when the dialog closes, so the next dialog starts on the board's.
+  // Capture choices persist while the board remains mounted, even if no turn starts.
   const [plannerPick, setPlannerPick] = useState<string | null>(null);
+  const [plannerModelPick, setPlannerModelPick] = useState<string | null>(null);
   // Asked once per harness per page load: `--list-models` spawns a process, and
   // the list does not change while the dialog is open and closed again.
   const listed = useRef(new Set<string>());
@@ -1081,10 +1081,14 @@ export function App() {
               homeRepoName={homeName}
               workflow={stageWorkflow("in_progress")}
               defaultThinking={settings?.plannerThinking ?? "high"}
-              plannerModel={savedPlannerModel}
-              plannerHarness={boardHarness}
+              plannerModel={plannerModelPick ?? savedPlannerModel}
+              plannerHarness={plannerPick ?? boardHarness}
               plannerModelsFor={(harness) => modelLists[harness] ?? []}
-              onPlannerHarness={setPlannerPick}
+              onPlannerHarness={(harness) => {
+                setPlannerPick(harness);
+                setPlannerModelPick(harness === boardHarness ? savedPlannerModel : "");
+              }}
+              onPlannerModel={setPlannerModelPick}
               run={runDefaults}
               onStart={startTask}
               onAnswer={answerTask}
@@ -1102,7 +1106,6 @@ export function App() {
               onDiscard={discardTask}
               onClose={() => {
                 setNewTaskOpen(false);
-                setPlannerPick(null);
               }}
               dictation={dictation}
             />
