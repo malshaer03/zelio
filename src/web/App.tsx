@@ -735,6 +735,7 @@ export function App() {
     added: RepoEntry[];
     folderPicker: boolean;
   }>({ home: null, added: [], folderPicker: false });
+  const [reposLoaded, setReposLoaded] = useState(false);
   const refreshRepos = useCallback(async () => {
     try {
       const next = (await api.repos()) as Partial<{
@@ -747,14 +748,18 @@ export function App() {
         added: Array.isArray(next.repos) ? next.repos : [],
         folderPicker: next.folderPicker === true,
       });
+      setReposLoaded(true);
     } catch {
-      setRepoList({ home: null, added: [], folderPicker: false });
+      // A failed read is not confirmation that the launch folder lacks a repo.
     }
   }, [api]);
   // The board tick moves whenever the revision does, and a repo change bumps it.
   useEffect(() => {
     void refreshRepos();
   }, [refreshRepos, boardTick]);
+  useEffect(() => {
+    if (reposLoaded && repoList.home === null && page === "board") navigate("projects");
+  }, [reposLoaded, repoList.home, page, navigate]);
   const addRepo = useCallback(
     async (path: string) => {
       await api.addRepo(path);
@@ -1034,7 +1039,7 @@ export function App() {
             {page === "projects" && (
               <ProjectsPage
                 repo={repo}
-                home={repoList.home ?? { name: homeName, root: "" }}
+                home={repoList.home}
                 added={repoList.added}
                 onOpenBoard={() => navigate("board")}
                 onAddRepo={addRepo}
