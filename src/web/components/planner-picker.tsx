@@ -1,6 +1,7 @@
 import { ChevronDown } from "lucide-react";
 
 import { THINKING_LEVELS, type ThinkingLevel } from "../../run/thinking.js";
+import { HarnessIcon } from "./harness-icon";
 import { modelLabel } from "./model-picker";
 import {
   DropdownMenu,
@@ -63,6 +64,7 @@ export function PlannerPicker({
         data-model={model}
         className="flex max-w-[16rem] shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] font-medium text-ink-soft hover:bg-picked disabled:opacity-30"
       >
+        <HarnessIcon harness={harness} className="size-3.5 shrink-0" />
         <span className="truncate">{harnessName}</span>
         <span className="truncate text-ink-faint">{`· ${modelName}`}</span>
         <span className="text-ink-faint">{`· ${effort}`}</span>
