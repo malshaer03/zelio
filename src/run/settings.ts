@@ -5,8 +5,8 @@ import { parseThinkingLevel, type ThinkingLevel } from "./thinking.js";
  *
  * They live in the database, not in the browser: concurrency is the allocator's
  * limit for every tab and phone, planner thinking is read before a turn starts,
- * and tests-first is read when a verified ticket run starts. A reload must not
- * change them.
+ * tests-first and the planner's agent choice are read when a ticket run starts.
+ * A reload must not change them.
  */
 
 export const DEFAULT_MAX_AGENTS = 2;
@@ -16,6 +16,7 @@ export const MAX_MAX_AGENTS = 6;
 
 export const DEFAULT_PLANNER_THINKING: ThinkingLevel = "high";
 export const DEFAULT_TESTS_FIRST_ENABLED = false;
+export const DEFAULT_PLANNER_CHOICE_ENABLED = false;
 
 export interface BoardSettings {
   /** Ticket runs the allocator may have in flight at once, board-wide. */
@@ -24,6 +25,11 @@ export interface BoardSettings {
   plannerThinking: ThinkingLevel;
   /** Write and review verified tickets' tests before implementation. */
   testsFirstEnabled: boolean;
+  /**
+   * New developer runs use the model the planner chose for their ticket. Off,
+   * every run uses the developer agent's own model.
+   */
+  plannerChoiceEnabled: boolean;
   /** Runtime-only signal that an environment or app option forces this off. */
   testsFirstForcedOff?: boolean;
 }

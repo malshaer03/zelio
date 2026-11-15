@@ -523,6 +523,11 @@ export class RunManager {
      * Absent, a run is only looked at once it has stopped.
      */
     private readonly watchdog?: WatchdogOptions,
+    /**
+     * Read when a developer run starts. On, the run uses the model the planner
+     * chose for its ticket; off, it uses the developer agent's own model.
+     */
+    private readonly plannerChoiceEnabled: () => boolean = () => false,
   ) {
     this.retry = { ...DEFAULT_RETRY, ...retry };
   }
@@ -747,7 +752,10 @@ export class RunManager {
     const command = job?.command?.trim() || profile.harness.trim() || defaults.harness;
     const profileHarness = profile.harness.trim() || defaults.harness;
     const cardOnHarness =
-      profileName === "developer" && command === profileHarness && Boolean(ticket.model?.trim());
+      this.plannerChoiceEnabled() &&
+      profileName === "developer" &&
+      command === profileHarness &&
+      Boolean(ticket.model?.trim());
     const models = cardOnHarness ? await this.modelsOf(command) : undefined;
     return this.start(ticket, worktree, attempt, job, models);
   }
@@ -799,8 +807,10 @@ export class RunManager {
     const profileHarness = profile.harness.trim() || defaults.harness;
     // A card's model is named by the developer harness, so it applies only to a
     // developer run on that harness, and only if that harness lists it. Anything
-    // else runs on the default model, which is the one the board records.
+    // else runs on the default model, which is the one the board records. The
+    // person's switch decides whether the planner's choice applies at all.
     const cardModel =
+      this.plannerChoiceEnabled() &&
       resolvedJob.profile === "developer" &&
       command === profileHarness &&
       models?.includes(ticket.model?.trim() ?? "")
