@@ -380,6 +380,73 @@ describe("New Task model and effort through App", () => {
     expect(setups).toEqual([]);
   });
 
+  it("keeps a remembered harness and model paired across closing and reopening", async () => {
+    await open();
+    await pickHarness("pi");
+    await pickModel("pi-deep");
+    click(button('button[aria-label="Close new task"]')!);
+    await vi.waitFor(() => expect(chip()).toBeNull(), { timeout: 15_000 });
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+    });
+    await vi.waitFor(
+      () =>
+        expect(button('button[aria-label="Planner: Pi, pi-deep model, high effort"]')).toBeTruthy(),
+      { timeout: 15_000 },
+    );
+    await describeTask("Rework the lock");
+
+    expect(intents).toEqual([
+      expect.objectContaining({ harness: "pi", model: "pi-deep", thinking: "high" }),
+    ]);
+
+    click(button('button[aria-label="Add a comment to the draft"]')!);
+    const comment = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Comment on the draft"]',
+    )!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(comment, "Keep the lock local");
+      comment.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      comment
+        .closest("form")!
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await vi.waitFor(() => expect(turns).toHaveLength(1), { timeout: 15_000 });
+    expect(turns[0]).toMatchObject({ harness: "pi", model: "pi-deep" });
+  });
+
+  it("restores the board model when switching back after reopening", async () => {
+    await open();
+    await pickHarness("pi");
+    await pickModel("pi-deep");
+    click(button('button[aria-label="Close new task"]')!);
+    await vi.waitFor(() => expect(chip()).toBeNull(), { timeout: 15_000 });
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+    });
+    await vi.waitFor(
+      () =>
+        expect(button('button[aria-label="Planner: Pi, pi-deep model, high effort"]')).toBeTruthy(),
+      { timeout: 15_000 },
+    );
+    await pickHarness("codex");
+    expect(chip()?.getAttribute("aria-label")).toBe(
+      "Planner: Codex, codex-small model, high effort",
+    );
+    await describeTask("Rework the lock");
+
+    expect(intents).toEqual([expect.objectContaining({ model: "codex-small", thinking: "high" })]);
+    expect(intents[0]).not.toHaveProperty("harness");
+    // The board model is already saved, so switching back must not persist the
+    // remembered Pi model over it.
+    expect(setups).toEqual([]);
+  });
+
   it("sends the picked harness and model with a rework comment on the draft", async () => {
     await open();
     await pickHarness("pi");

@@ -1083,6 +1083,8 @@ export function App() {
               defaultThinking={settings?.plannerThinking ?? "high"}
               plannerModel={plannerModelPick ?? savedPlannerModel}
               plannerHarness={plannerPick ?? boardHarness}
+              plannerDefaultHarness={boardHarness}
+              plannerDefaultModel={savedPlannerModel}
               plannerModelsFor={(harness) => modelLists[harness] ?? []}
               onPlannerHarness={(harness) => {
                 setPlannerPick(harness);
