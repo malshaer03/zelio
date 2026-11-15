@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { randomBytes } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -2469,13 +2471,21 @@ export function createApp({
   });
 
   /** The home repo and the repos attached to this board. */
-  app.get("/api/repos", (c) =>
-    c.json({
-      home: { name: basename(root), root },
+  const execFileAsync = promisify(execFile);
+  app.get("/api/repos", async (c) => {
+    let home: { name: string; root: string } | null = null;
+    try {
+      await execFileAsync("git", ["-C", root, "rev-parse", "--show-toplevel"], { timeout: 3000 });
+      home = { name: basename(root), root };
+    } catch {
+      // An ordinary folder is not the board's home repository.
+    }
+    return c.json({
+      home,
       repos: db.listRepos(),
       folderPicker: repoPicker.available && c.get("principal").kind === "local",
-    }),
-  );
+    });
+  });
 
   app.post("/api/repos/pick-folder", async (c) => {
     if (c.get("principal").kind !== "local") {

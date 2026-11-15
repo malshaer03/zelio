@@ -400,7 +400,7 @@ export function ProjectsPage({
 }: {
   repo: RepoStatus | null;
   /** The board's own folder. */
-  home: { name: string; root: string };
+  home: { name: string; root: string } | null;
   /** Repos added to this board, in the order the server lists them. */
   added: RepoEntry[];
   onOpenBoard: () => void;
@@ -452,6 +452,12 @@ export function ProjectsPage({
             />
           </label>
         </div>
+
+        {!home && (
+          <p className="mt-5 rounded-lg border border-line bg-surface px-4 py-3 text-[13px] text-ink-soft">
+            This folder is not a Git repository. Add a local repository below to get started.
+          </p>
+        )}
 
         <div className="mt-9 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 text-[12.5px] text-ink-faint">
@@ -506,69 +512,71 @@ export function ProjectsPage({
           </div>
         ) : view === "grid" ? (
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
-            <article
-              role="button"
-              tabIndex={0}
-              aria-label={`Open ${project} board`}
-              onClick={onOpenBoard}
-              onKeyDown={(event) => {
-                if (event.target !== event.currentTarget) return;
-                if (event.key !== "Enter" && event.key !== " ") return;
-                event.preventDefault();
-                onOpenBoard();
-              }}
-              className="group flex cursor-pointer flex-col rounded-xl border border-line bg-surface p-4 transition-shadow hover:shadow-[0_6px_18px_-12px_rgb(0_0_0_/_0.25)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <span className="min-w-0 truncate text-left text-[15px] font-semibold text-ink group-hover:underline">
-                  {project}
-                </span>
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setStarred((current) => !current);
-                  }}
-                  aria-pressed={starred}
-                  aria-label={starred ? "Unstar repo" : "Star repo"}
-                  title={starred ? "Unstar repo" : "Star repo"}
-                  className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-ink-faint transition-colors hover:bg-muted hover:text-ink-soft"
-                >
-                  <Star
-                    className={`size-4 ${starred ? "fill-amber-400 text-amber-500" : ""}`}
-                    strokeWidth={1.8}
-                  />
-                </button>
-              </div>
-
-              <div
-                className="mt-4 flex h-[190px] items-center justify-center rounded-lg border border-line bg-sunken"
-                aria-hidden
-                style={{
-                  backgroundImage: "radial-gradient(circle, #dcdcdc 1px, transparent 1.1px)",
-                  backgroundSize: "14px 14px",
+            {home && (
+              <article
+                role="button"
+                tabIndex={0}
+                aria-label={`Open ${project} board`}
+                onClick={onOpenBoard}
+                onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key !== "Enter" && event.key !== " ") return;
+                  event.preventDefault();
+                  onOpenBoard();
                 }}
+                className="group flex cursor-pointer flex-col rounded-xl border border-line bg-surface p-4 transition-shadow hover:shadow-[0_6px_18px_-12px_rgb(0_0_0_/_0.25)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
               >
-                <span className="grid size-12 place-items-center rounded-xl border border-line bg-surface text-ink shadow-sm">
-                  <FolderGit2 className="size-5" strokeWidth={1.8} />
-                </span>
-              </div>
+                <div className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 truncate text-left text-[15px] font-semibold text-ink group-hover:underline">
+                    {project}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setStarred((current) => !current);
+                    }}
+                    aria-pressed={starred}
+                    aria-label={starred ? "Unstar repo" : "Star repo"}
+                    title={starred ? "Unstar repo" : "Star repo"}
+                    className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-ink-faint transition-colors hover:bg-muted hover:text-ink-soft"
+                  >
+                    <Star
+                      className={`size-4 ${starred ? "fill-amber-400 text-amber-500" : ""}`}
+                      strokeWidth={1.8}
+                    />
+                  </button>
+                </div>
 
-              <div className="mt-4 flex flex-wrap items-center gap-1.5 text-[11.5px] text-ink-faint">
-                <span className="flex items-center gap-1.5">
-                  <span className="size-1.5 rounded-full bg-emerald-500" />
-                  Local
-                </span>
-                <span>·</span>
-                <span>{indexed}</span>
-                {index?.head && (
-                  <>
-                    <span>·</span>
-                    <span className="font-mono">{index.head.slice(0, 7)}</span>
-                  </>
-                )}
-              </div>
-            </article>
+                <div
+                  className="mt-4 flex h-[190px] items-center justify-center rounded-lg border border-line bg-sunken"
+                  aria-hidden
+                  style={{
+                    backgroundImage: "radial-gradient(circle, #dcdcdc 1px, transparent 1.1px)",
+                    backgroundSize: "14px 14px",
+                  }}
+                >
+                  <span className="grid size-12 place-items-center rounded-xl border border-line bg-surface text-ink shadow-sm">
+                    <FolderGit2 className="size-5" strokeWidth={1.8} />
+                  </span>
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center gap-1.5 text-[11.5px] text-ink-faint">
+                  <span className="flex items-center gap-1.5">
+                    <span className="size-1.5 rounded-full bg-emerald-500" />
+                    Local
+                  </span>
+                  <span>·</span>
+                  <span>{indexed}</span>
+                  {index?.head && (
+                    <>
+                      <span>·</span>
+                      <span className="font-mono">{index.head.slice(0, 7)}</span>
+                    </>
+                  )}
+                </div>
+              </article>
+            )}
 
             <button
               type="button"
@@ -587,28 +595,30 @@ export function ProjectsPage({
           </div>
         ) : (
           <div className="mt-5 overflow-hidden rounded-xl border border-line bg-surface">
-            <button
-              type="button"
-              onClick={onOpenBoard}
-              className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-muted"
-            >
-              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand-soft-ink">
-                <FolderGit2 className="size-4" strokeWidth={1.8} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13.5px] font-semibold text-ink">
-                  {project}
+            {home && (
+              <button
+                type="button"
+                onClick={onOpenBoard}
+                className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-muted"
+              >
+                <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand-soft-ink">
+                  <FolderGit2 className="size-4" strokeWidth={1.8} />
                 </span>
-                <span className="mt-0.5 block truncate text-[11.5px] text-ink-faint">
-                  {indexed}
-                  {index?.head ? ` · ${index.head.slice(0, 7)}` : ""}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13.5px] font-semibold text-ink">
+                    {project}
+                  </span>
+                  <span className="mt-0.5 block truncate text-[11.5px] text-ink-faint">
+                    {indexed}
+                    {index?.head ? ` · ${index.head.slice(0, 7)}` : ""}
+                  </span>
                 </span>
-              </span>
-              <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-ink-faint">
-                <span className="size-1.5 rounded-full bg-emerald-500" />
-                Local
-              </span>
-            </button>
+                <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-ink-faint">
+                  <span className="size-1.5 rounded-full bg-emerald-500" />
+                  Local
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={addRepo}
@@ -652,7 +662,7 @@ function RepositoriesSection({
   onPickRepo,
   onRemoveRepo,
 }: {
-  home: { name: string; root: string };
+  home: { name: string; root: string } | null;
   added: RepoEntry[];
   canWrite: boolean;
   formRef: RefObject<HTMLFormElement | null>;
@@ -712,22 +722,26 @@ function RepositoriesSection({
       </p>
 
       <ul className="mt-4 divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
-        <li className={rowClass}>
-          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand-soft-ink">
-            <FolderGit2 className="size-4" strokeWidth={1.8} />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-[13.5px] font-semibold text-ink">{home.name}</span>
-            {home.root && (
-              <span className="mt-0.5 block truncate font-mono text-[11.5px] text-ink-faint">
-                {home.root}
+        {home && (
+          <li className={rowClass}>
+            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand-soft-ink">
+              <FolderGit2 className="size-4" strokeWidth={1.8} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13.5px] font-semibold text-ink">
+                {home.name}
               </span>
-            )}
-          </span>
-          <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-ink-soft">
-            Home
-          </span>
-        </li>
+              {home.root && (
+                <span className="mt-0.5 block truncate font-mono text-[11.5px] text-ink-faint">
+                  {home.root}
+                </span>
+              )}
+            </span>
+            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-ink-soft">
+              Home
+            </span>
+          </li>
+        )}
         {added.map((item) => (
           <li key={item.name} className={rowClass}>
             <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-ink-soft">
