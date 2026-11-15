@@ -95,6 +95,10 @@ describe("Auto task mode", () => {
     expect(primary().disabled).toBe(false);
     expect(skip().disabled).toBe(false);
     expect(skip().title).toBe("Skip planning");
+    // The bolt fills on hover only while the button is enabled.
+    expect(skip().querySelector("svg")!.getAttribute("class")).toContain(
+      "group-enabled:group-hover:fill-current",
+    );
     // No await: the close is part of the click, not of anything it started.
     act(() => skip().click());
     expect(onQuick).toHaveBeenCalledWith(

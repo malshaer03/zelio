@@ -1118,9 +1118,12 @@ export function NewTaskDialog({
                   title="Skip planning"
                   disabled={blocked}
                   onClick={() => auto()}
-                  className="grid h-8 w-8 place-items-center border-l border-canvas/25 hover:bg-ink/85 disabled:opacity-30"
+                  className="group grid h-8 w-8 place-items-center border-l border-canvas/25 hover:bg-ink/85 disabled:opacity-30"
                 >
-                  <Zap className="size-3.5" aria-hidden="true" />
+                  <Zap
+                    className="size-3.5 group-enabled:group-hover:fill-current"
+                    aria-hidden="true"
+                  />
                 </button>
               </div>
             </div>
