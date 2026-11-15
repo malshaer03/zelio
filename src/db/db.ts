@@ -20,6 +20,7 @@ import {
   asMaxAgents,
   asPlannerThinking,
   DEFAULT_MAX_AGENTS,
+  DEFAULT_PLANNER_CHOICE_ENABLED,
   DEFAULT_TESTS_FIRST_ENABLED,
   DEFAULT_PLANNER_THINKING,
   type BoardSettings,
@@ -2381,6 +2382,7 @@ export class ZelioDb {
     const maxAgents = this.metaValue("max_agents");
     const plannerThinking = this.metaValue("planner_thinking");
     const testsFirstEnabled = this.metaValue("tests_first_enabled");
+    const plannerChoiceEnabled = this.metaValue("planner_choice_enabled");
     return {
       maxAgents: asMaxAgents(maxAgents) ?? DEFAULT_MAX_AGENTS,
       plannerThinking: asPlannerThinking(plannerThinking) ?? DEFAULT_PLANNER_THINKING,
@@ -2390,6 +2392,12 @@ export class ZelioDb {
           : testsFirstEnabled === "false"
             ? false
             : DEFAULT_TESTS_FIRST_ENABLED,
+      plannerChoiceEnabled:
+        plannerChoiceEnabled === "true"
+          ? true
+          : plannerChoiceEnabled === "false"
+            ? false
+            : DEFAULT_PLANNER_CHOICE_ENABLED,
     };
   }
 
@@ -2402,6 +2410,9 @@ export class ZelioDb {
     }
     if (patch.testsFirstEnabled !== undefined) {
       this.writeMeta("tests_first_enabled", String(patch.testsFirstEnabled));
+    }
+    if (patch.plannerChoiceEnabled !== undefined) {
+      this.writeMeta("planner_choice_enabled", String(patch.plannerChoiceEnabled));
     }
     return this.getBoardSettings();
   }

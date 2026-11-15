@@ -269,6 +269,8 @@ ${records
   })
   .join("\n")}
   emit({ type: "agent_settled" });
+  // Answered: exit shortly after, rather than idling until the guard below.
+  setTimeout(() => process.exit(0), 200);
 });
 process.stdin.on("end", () => process.exit(0));
 setTimeout(() => process.exit(0), 5000);
@@ -1695,7 +1697,34 @@ describe("per-profile harnesses", () => {
     expect(calls[0]?.options?.thinking).toBe("high");
   });
 
-  it("runs on the model the card chose, over the profile's own", async () => {
+  it("runs on the model the card chose, over the profile's own, when the planner choice is on", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    db.updateProfile("developer", { model: "profile-model" });
+    db.setBoardSettings({ plannerChoiceEnabled: true });
+    const token = generateToken();
+    const { calls, runtime } = capturingRuntime();
+    const ticket = db.createTicket({
+      title: "Reconnect the socket after a drop",
+      goal: "The board comes back without a reload",
+      out_of_scope: "Offline writes",
+      acceptance: "Killing the socket reconnects within a second",
+      likely_files: ["src/web/lib/api.ts"],
+      model: "card-model",
+    });
+    db.confirmTicket(ticket.id);
+    db.transition(ticket.id, "queued", { profile: "developer" });
+    const listModels = async () => ({ models: ["card-model"], error: null });
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime, listModels });
+
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+    await waitFor(() => calls.length > 0, "the run to spawn");
+
+    expect(calls[0]?.options?.model).toBe("card-model");
+    expect(db.latestAgentRun(ticket.id)?.model).toBe("card-model");
+  });
+
+  it("runs on the developer agent's model, not the card's, when the planner choice is off", async () => {
     const repoRoot = repo();
     const db = new ZelioDb(":memory:");
     db.updateProfile("developer", { model: "profile-model" });
@@ -1717,8 +1746,34 @@ describe("per-profile harnesses", () => {
     await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
     await waitFor(() => calls.length > 0, "the run to spawn");
 
-    expect(calls[0]?.options?.model).toBe("card-model");
-    expect(db.latestAgentRun(ticket.id)?.model).toBe("card-model");
+    expect(calls[0]?.options?.model).toBe("profile-model");
+    expect(db.latestAgentRun(ticket.id)?.model).toBe("profile-model");
+  });
+
+  it("falls back to the developer agent's model when the planner choice is on and the card has none", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    db.updateProfile("developer", { model: "profile-model" });
+    db.setBoardSettings({ plannerChoiceEnabled: true });
+    const token = generateToken();
+    const { calls, runtime } = capturingRuntime();
+    const ticket = db.createTicket({
+      title: "Reconnect the socket after a drop",
+      goal: "The board comes back without a reload",
+      out_of_scope: "Offline writes",
+      acceptance: "Killing the socket reconnects within a second",
+      likely_files: ["src/web/lib/api.ts"],
+    });
+    db.confirmTicket(ticket.id);
+    db.transition(ticket.id, "queued", { profile: "developer" });
+    const listModels = async () => ({ models: ["card-model"], error: null });
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime, listModels });
+
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+    await waitFor(() => calls.length > 0, "the run to spawn");
+
+    expect(calls[0]?.options?.model).toBe("profile-model");
+    expect(db.latestAgentRun(ticket.id)?.model).toBe("profile-model");
   });
 
   it("starts on the default model, and records it, when the harness does not list the card's model", async () => {

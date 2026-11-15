@@ -1105,14 +1105,16 @@ export function NewTaskDialog({
           {stage === "describe" && (
             <div className="flex shrink-0 items-center" data-start-split="">
               <div className="inline-flex overflow-hidden rounded-md bg-ink text-canvas shadow-sm">
-                <button
-                  type="button"
-                  disabled={blocked}
-                  onClick={() => void start()}
-                  className="inline-flex h-8 items-center px-3 text-[13px] font-medium hover:bg-ink/85 disabled:opacity-30"
-                >
-                  Plan
-                </button>
+                {text.trim() && (
+                  <button
+                    type="button"
+                    disabled={stuck}
+                    onClick={() => void start()}
+                    className="inline-flex h-8 items-center px-3 text-[13px] font-medium hover:bg-ink/85 disabled:opacity-30"
+                  >
+                    Plan
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-label="Skip planning"

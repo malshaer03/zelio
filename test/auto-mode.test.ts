@@ -80,7 +80,7 @@ const skip = () =>
   container.querySelector<HTMLButtonElement>('button[aria-label="Skip planning"]')!;
 
 describe("Auto task mode", () => {
-  it("is disabled without a description and closes before the board has answered", () => {
+  it("hides Plan without a description and closes before the board has answered", () => {
     const onConfirm = vi.fn(async () => undefined);
     const onStart = vi.fn(async () => new Promise<never>(() => undefined));
     const onAnswer = vi.fn(async () => new Promise<never>(() => undefined));
@@ -88,9 +88,22 @@ describe("Auto task mode", () => {
     const onQuick = vi.fn(() => new Promise<never>(() => undefined) as unknown as void);
     const onClose = vi.fn();
     mount(dialog({ onStart, onAnswer, onConfirm, onQuick, onClose }));
-    expect(primary().textContent).toBe("Plan");
-    expect(primary().disabled).toBe(true);
+    expect(
+      container.querySelector('[data-start-split] button:not([aria-label="Skip planning"])'),
+    ).toBeNull();
+    expect(skip()).toBeTruthy();
     expect(skip().disabled).toBe(true);
+    type("   ");
+    expect(
+      container.querySelector('[data-start-split] button:not([aria-label="Skip planning"])'),
+    ).toBeNull();
+    type("Ship the widget");
+    expect(primary().textContent).toBe("Plan");
+    expect(primary().disabled).toBe(false);
+    type("");
+    expect(
+      container.querySelector('[data-start-split] button:not([aria-label="Skip planning"])'),
+    ).toBeNull();
     type("Ship the widget");
     expect(primary().disabled).toBe(false);
     expect(skip().disabled).toBe(false);

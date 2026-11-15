@@ -1130,6 +1130,8 @@ export function App() {
             <AgentEditor
               api={api}
               profiles={profiles}
+              settings={settings}
+              onSettings={setSettings}
               effectiveHarness={setup?.effectiveHarness ?? setup?.harness ?? "pi"}
               effectiveDeveloperModel={
                 setup?.effectiveDeveloperModel ?? setup?.developerModel ?? ""
