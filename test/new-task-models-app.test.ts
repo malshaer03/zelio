@@ -41,6 +41,7 @@ describe("New Task model and effort through App", () => {
   let turns: Array<Record<string, unknown>>;
   let listed: string[];
   let developerModel: string;
+  let setup: Record<string, unknown>;
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -54,7 +55,7 @@ describe("New Task model and effort through App", () => {
     developerModel = "";
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
-    const setup = {
+    setup = {
       version: 1,
       harness: "codex",
       model: "",
@@ -294,6 +295,54 @@ describe("New Task model and effort through App", () => {
     await describeTask("Rework the lock");
 
     expect(intents).toEqual([expect.objectContaining({ thinking: "low" })]);
+  });
+
+  it("shows the Codex logo right before the harness name on the chip", async () => {
+    await open();
+
+    const icon = chip()!.firstElementChild!;
+    expect(icon.getAttribute("data-brand")).toBe("codex");
+    expect(icon.nextElementSibling?.textContent).toBe("Codex");
+    expect(chip()?.getAttribute("aria-label")).toBe(
+      "Planner: Codex, codex-small model, high effort",
+    );
+  });
+
+  it("swaps the chip's logo and name for Claude's, keeping the model and effort", async () => {
+    await open();
+    await pickHarness("claude");
+
+    const icon = chip()!.firstElementChild!;
+    expect(icon.getAttribute("data-brand")).toBe("claude");
+    expect(chip()!.querySelector('[data-brand="codex"]')).toBeNull();
+    expect(icon.nextElementSibling?.textContent).toBe("Claude Code");
+    expect(chip()?.textContent).toContain("Default");
+    expect(chip()?.textContent).toContain("high");
+  });
+
+  it("shows the generic code icon and the name for a harness with no logo", async () => {
+    setup.harness = "aider";
+    setup.effectiveHarness = "aider";
+    setup.plannerModel = "";
+    await act(async () => {
+      root.render(createElement(App));
+    });
+    await vi.waitFor(() => expect(container.textContent).toContain("To Do"), { timeout: 15_000 });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+    });
+    await vi.waitFor(
+      () =>
+        expect(
+          button('button[aria-label="Planner: aider, default model, high effort"]'),
+        ).toBeTruthy(),
+      { timeout: 15_000 },
+    );
+
+    const icon = chip()!.firstElementChild!;
+    expect(icon.tagName.toLowerCase()).toBe("svg");
+    expect(chip()!.querySelector("img")).toBeNull();
+    expect(icon.nextElementSibling?.textContent).toBe("aider");
   });
 
   it("says so when the harness lists no models", async () => {
