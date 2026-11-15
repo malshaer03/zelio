@@ -644,6 +644,7 @@ export function createApp({
   const testsFirstForcedOff = () =>
     testsFirstEnabled === false || process.env.ZELIO_TESTS_FIRST === "off";
   const testsFirstForRun = () => !testsFirstForcedOff() && db.getBoardSettings().testsFirstEnabled;
+  const plannerChoiceForRun = () => db.getBoardSettings().plannerChoiceEnabled;
   const prepareOverride = prepare ?? prepareTicket;
 
   // One planning run at a time. Two in flight would cost twice and race on
@@ -1063,6 +1064,7 @@ export function createApp({
           ...(watchdogBackstopMs ? { backstopMs: watchdogBackstopMs } : {}),
         }
       : undefined,
+    plannerChoiceForRun,
   );
 
   /**
@@ -1806,10 +1808,20 @@ export function createApp({
 
   app.put("/api/settings", async (c) => {
     const body = await c.req
-      .json<{ maxAgents?: unknown; plannerThinking?: unknown; testsFirstEnabled?: unknown }>()
+      .json<{
+        maxAgents?: unknown;
+        plannerThinking?: unknown;
+        testsFirstEnabled?: unknown;
+        plannerChoiceEnabled?: unknown;
+      }>()
       .catch(
         () =>
-          ({}) as { maxAgents?: unknown; plannerThinking?: unknown; testsFirstEnabled?: unknown },
+          ({}) as {
+            maxAgents?: unknown;
+            plannerThinking?: unknown;
+            testsFirstEnabled?: unknown;
+            plannerChoiceEnabled?: unknown;
+          },
       );
 
     const patch: Partial<BoardSettings> = {};
@@ -1827,6 +1839,11 @@ export function createApp({
       if (typeof body.testsFirstEnabled !== "boolean")
         return c.json({ error: "testsFirstEnabled must be a boolean" }, 400);
       patch.testsFirstEnabled = body.testsFirstEnabled;
+    }
+    if (body.plannerChoiceEnabled !== undefined) {
+      if (typeof body.plannerChoiceEnabled !== "boolean")
+        return c.json({ error: "plannerChoiceEnabled must be a boolean" }, 400);
+      patch.plannerChoiceEnabled = body.plannerChoiceEnabled;
     }
     if (Object.keys(patch).length === 0) return c.json({ error: "nothing to save" }, 400);
 

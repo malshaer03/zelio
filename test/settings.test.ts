@@ -42,6 +42,7 @@ describe("board settings", () => {
       maxAgents: 2,
       plannerThinking: "high",
       testsFirstEnabled: false,
+      plannerChoiceEnabled: false,
     });
   });
 
@@ -52,13 +53,70 @@ describe("board settings", () => {
       maxAgents: 4,
       plannerThinking: "high",
       testsFirstEnabled: false,
+      plannerChoiceEnabled: false,
     });
     db.setBoardSettings({ plannerThinking: "low", testsFirstEnabled: false });
     expect(db.getBoardSettings()).toEqual({
       maxAgents: 4,
       plannerThinking: "low",
       testsFirstEnabled: false,
+      plannerChoiceEnabled: false,
     });
+  });
+
+  it("persists the planner-choice switch across a board restart", () => {
+    const directory = mkdtempSync(join(tmpdir(), "zelio-settings-"));
+    const file = join(directory, "board.sqlite");
+    try {
+      const db = new ZelioDb(file);
+      try {
+        db.setBoardSettings({ plannerChoiceEnabled: true });
+      } finally {
+        db.close();
+      }
+
+      const restarted = new ZelioDb(file);
+      try {
+        expect(restarted.getBoardSettings().plannerChoiceEnabled).toBe(true);
+        restarted.setBoardSettings({ plannerChoiceEnabled: false });
+      } finally {
+        restarted.close();
+      }
+
+      const again = new ZelioDb(file);
+      try {
+        expect(again.getBoardSettings().plannerChoiceEnabled).toBe(false);
+      } finally {
+        again.close();
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("saves the planner-choice switch through the API and refuses a non-boolean", async () => {
+    const { app, token, db } = setup();
+    const initial = await request(app, "/api/settings", token);
+    expect(
+      ((await initial.json()) as { settings: { plannerChoiceEnabled: boolean } }).settings
+        .plannerChoiceEnabled,
+    ).toBe(false);
+
+    const turnedOn = await request(app, "/api/settings", token, "PUT", {
+      plannerChoiceEnabled: true,
+    });
+    expect(turnedOn.status).toBe(200);
+    expect(
+      ((await turnedOn.json()) as { settings: { plannerChoiceEnabled: boolean } }).settings
+        .plannerChoiceEnabled,
+    ).toBe(true);
+    expect(db.getBoardSettings().plannerChoiceEnabled).toBe(true);
+
+    const refused = await request(app, "/api/settings", token, "PUT", {
+      plannerChoiceEnabled: "true",
+    });
+    expect(refused.status).toBe(400);
+    expect(db.getBoardSettings().plannerChoiceEnabled).toBe(true);
   });
 
   it("persists the tests-first choice across a board restart", () => {
@@ -91,6 +149,7 @@ describe("board settings", () => {
       maxAgents: 2,
       plannerThinking: "high",
       testsFirstEnabled: false,
+      plannerChoiceEnabled: false,
       testsFirstForcedOff: false,
     });
 
