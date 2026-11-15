@@ -148,6 +148,7 @@ export function NewTaskDialog({
   plannerHarness = "pi",
   plannerModelsFor = () => [],
   onPlannerHarness,
+  onPlannerModel,
   runFor,
   onStart,
   onAnswer,
@@ -181,6 +182,7 @@ export function NewTaskDialog({
   plannerModelsFor?: (harness: string) => readonly string[];
   /** Told when the selector moves, so the models of that harness get asked for. */
   onPlannerHarness?: (harness: string) => void;
+  onPlannerModel?: (model: string) => void;
   /**
    * What a card's developer run would use on a harness, and the models that
    * harness listed. A card passes the harness it was drafted on; absent hides
@@ -970,7 +972,10 @@ export function NewTaskDialog({
                 onHarnessChange={chooseHarness}
                 model={model}
                 models={plannerModelsFor(harness)}
-                onModelChange={setModel}
+                onModelChange={(next) => {
+                  setModel(next);
+                  onPlannerModel?.(next);
+                }}
                 effort={thinking}
                 defaultEffort={defaultThinking}
                 onEffortChange={setThinking}
