@@ -825,9 +825,12 @@ export function createApi(token: string) {
         headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify({ data }),
       });
-      // A shell that ended mid-keystroke is a race, not an error worth a line.
-      if (!response.ok && response.status !== 404 && response.status !== 409) {
-        throw new BoardError(`the shell refused that (${response.status})`, response.status);
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `the shell refused that (${response.status})`,
+          response.status,
+        );
       }
     },
 

@@ -136,6 +136,7 @@ export function TerminalPanel({ open, onClose, api, screen }: TerminalPanelProps
         session={session}
         api={api}
         onExit={(exitCode) => exited(session.id, exitCode)}
+        onError={setError}
       />
     ));
 
@@ -257,10 +258,12 @@ function TerminalScreen({
   session,
   api,
   onExit,
+  onError,
 }: {
   session: TerminalSession;
   api: TerminalApi;
   onExit(exitCode: number | null): void;
+  onError(message: string): void;
 }) {
   const host = useRef<HTMLDivElement | null>(null);
   const term = useRef<Xterm | null>(null);
@@ -298,7 +301,9 @@ function TerminalScreen({
     fit.current = fitAddon;
 
     const typed = screen.onData((data) => {
-      void api.terminalInput(session.id, data).catch(() => undefined);
+      void api.terminalInput(session.id, data).catch((cause: unknown) => {
+        onError(cause instanceof Error ? cause.message : "could not send input to the shell");
+      });
     });
 
     // Typing should work as soon as the panel appears, without a click.
@@ -359,15 +364,21 @@ function TerminalScreen({
       ended.current(exitCode);
     };
 
+    const handleOpen = () => onError("");
+    const handleError = () => onError("Terminal connection lost; reconnecting…");
     source.addEventListener("data", handleData as EventListener);
     source.addEventListener("exit", handleExit as EventListener);
+    source.addEventListener("open", handleOpen);
+    source.addEventListener("error", handleError);
 
     return () => {
       source.removeEventListener("data", handleData as EventListener);
       source.removeEventListener("exit", handleExit as EventListener);
+      source.removeEventListener("open", handleOpen);
+      source.removeEventListener("error", handleError);
       source.close();
     };
-  }, [api, session.id]);
+  }, [api, onError, session.id]);
 
   return <div ref={host} className="terminal-screen h-full w-full" data-session={session.id} />;
 }

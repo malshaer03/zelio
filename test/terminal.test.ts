@@ -193,6 +193,20 @@ describe("the terminal panel's shells", () => {
     await output.waitFor(root, "pwd reporting the repo root");
   });
 
+  it("replays a session's output after reconnect and accepts another command", async () => {
+    const session = await createSession(app, token);
+    const first = await attach(session.id);
+    await type(app, token, session.id, "stty -echo\r");
+    await type(app, token, session.id, "printf FIRST-REPLAY-MARKER\r");
+    await first.waitFor("FIRST-REPLAY-MARKER", "the first command output");
+    await first.close();
+
+    const reopened = await attach(session.id);
+    await reopened.waitFor("FIRST-REPLAY-MARKER", "replayed output after reconnect");
+    await type(app, token, session.id, "printf SECOND-COMMAND-MARKER\r");
+    await reopened.waitFor("SECOND-COMMAND-MARKER", "the next command after reconnect");
+  });
+
   it("delivers one session's output to that session only", async () => {
     const first = await createSession(app, token);
     const second = await createSession(app, token);

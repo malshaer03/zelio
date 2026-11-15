@@ -3,6 +3,42 @@ import { act, createElement, useState, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const terminalMocks = vi.hoisted(() => ({
+  instances: [] as Array<{
+    data: ((value: string) => void) | null;
+    writes: string[];
+  }>,
+}));
+
+vi.mock("@xterm/xterm", () => ({
+  Terminal: class {
+    data: ((value: string) => void) | null = null;
+    writes: string[] = [];
+    cols = 80;
+    rows = 24;
+    constructor() {
+      terminalMocks.instances.push(this);
+    }
+    loadAddon() {}
+    open() {}
+    fit() {}
+    focus() {}
+    onData(callback: (value: string) => void) {
+      this.data = callback;
+      return { dispose() {} };
+    }
+    write(value: string) {
+      this.writes.push(value);
+    }
+    dispose() {}
+  },
+}));
+vi.mock("@xterm/addon-fit", () => ({
+  FitAddon: class {
+    fit() {}
+  },
+}));
+
 import type { TerminalSession } from "../src/server/terminal.js";
 import {
   TerminalPanel,
@@ -56,6 +92,7 @@ const containers: HTMLElement[] = [];
 let root: Root | undefined;
 
 beforeEach(() => {
+  terminalMocks.instances.length = 0;
   const container = document.createElement("div");
   document.body.append(container);
   containers.push(container);
@@ -119,6 +156,20 @@ describe("the bottom terminal panel", () => {
     expect(railLabels()).toEqual(["zsh zelio", "zsh zelio"]);
   });
 
+  it("shows an error when a shell cannot start", async () => {
+    const api = fakeApi([]);
+    api.createTerminalSession = async () => {
+      throw new Error("node-pty could not start");
+    };
+    render(createElement(TerminalPanel, { open: true, onClose: () => undefined, api }));
+
+    await act(async () => undefined);
+    expect(byLabel("Terminal")?.textContent).toContain("node-pty could not start");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "node-pty could not start",
+    );
+  });
+
   it("starts one shell when the board has none, rather than an empty panel", async () => {
     const api = fakeApi([]);
     render(
@@ -133,6 +184,53 @@ describe("the bottom terminal panel", () => {
     await act(async () => undefined);
     expect(api.created).toHaveLength(1);
     expect(railLabels()).toHaveLength(1);
+  });
+
+  it("displays streamed shell output and reports a lost connection", async () => {
+    const api = fakeApi([session()]);
+    let errorListener: EventListener | undefined;
+    let dataListener: EventListener | undefined;
+    const source = {
+      addEventListener: vi.fn((name: string, listener: EventListener) => {
+        if (name === "error") errorListener = listener;
+        if (name === "data") dataListener = listener;
+      }),
+      removeEventListener: vi.fn(),
+      close: vi.fn(),
+    } as unknown as EventSource;
+    api.terminalOutput = () => source;
+    render(createElement(TerminalPanel, { open: true, onClose: () => undefined, api }));
+    await act(async () => undefined);
+
+    expect(terminalMocks.instances).toHaveLength(1);
+    act(() =>
+      dataListener?.(
+        new MessageEvent("data", {
+          data: JSON.stringify({
+            type: "data",
+            data: "UNIQUE-TERMINAL-OUTPUT",
+          }),
+        }),
+      ),
+    );
+    expect(terminalMocks.instances[0]?.writes).toContain("UNIQUE-TERMINAL-OUTPUT");
+    act(() => errorListener?.(new Event("error")));
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("connection lost");
+  });
+
+  it("shows input failures instead of ignoring them", async () => {
+    const api = fakeApi([session()]);
+    api.terminalInput = async () => {
+      throw new Error("session disappeared");
+    };
+    render(createElement(TerminalPanel, { open: true, onClose: () => undefined, api }));
+    await act(async () => undefined);
+
+    await act(async () => {
+      terminalMocks.instances[0]?.data?.("x");
+      await Promise.resolve();
+    });
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("session disappeared");
   });
 
   it("lists a shell that ended as exited instead of pretending it reconnects", async () => {
