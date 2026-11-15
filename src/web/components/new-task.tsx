@@ -146,6 +146,8 @@ export function NewTaskDialog({
   defaultThinking = "high",
   plannerModel = "",
   plannerHarness = "pi",
+  plannerDefaultHarness = plannerHarness,
+  plannerDefaultModel = plannerModel,
   plannerModelsFor = () => [],
   onPlannerHarness,
   onPlannerModel,
@@ -176,8 +178,12 @@ export function NewTaskDialog({
   defaultThinking?: ThinkingLevel;
   /** The saved planner model, used as this capture's starting point; empty is the harness default. */
   plannerModel?: string;
-  /** The board's planner harness: where the harness selector starts. */
+  /** The selected planner harness, including a remembered capture choice. */
   plannerHarness?: string;
+  /** The board harness, which remains the default for remembered capture choices. */
+  plannerDefaultHarness?: string;
+  /** The model saved for the board harness, independent of a remembered selection. */
+  plannerDefaultModel?: string;
   /** What a harness listed, for the harness the selector is on. */
   plannerModelsFor?: (harness: string) => readonly string[];
   /** Told when the selector moves, so the models of that harness get asked for. */
@@ -243,12 +249,12 @@ export function NewTaskDialog({
   // The harness the planner runs on for this capture. Left on the board's, it
   // is not sent at all: the server then uses the board's harness as it always has.
   const [harness, setHarness] = useState(plannerHarness);
-  const turnHarness = harness === plannerHarness ? undefined : harness;
+  const turnHarness = harness === plannerDefaultHarness ? undefined : harness;
   const chooseHarness = (next: string) => {
     setHarness(next);
     // A model belongs to one harness: back on the board's, the saved model
     // returns; on any other, the chip shows that harness's default.
-    setModel(next === plannerHarness ? plannerModel : "");
+    setModel(next === plannerDefaultHarness ? plannerDefaultModel : "");
     onPlannerHarness?.(next);
   };
   /**
