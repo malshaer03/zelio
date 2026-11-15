@@ -481,7 +481,7 @@ export function renderResearch(findings: ResearchFinding[]): string {
   });
 
   return `<research>
-Before this turn the repository was read for this task: a code search of this repo, and scouts for any linked repo. Below are the files that matched, the lines that matched in them with path:line, what imports them, and the tests that cover them. A quoted line is read: do not reopen a file only to see a line already quoted. Open a file when you need what surrounds a match, when a section failed, or when the card needs a fact none covers.
+Before this turn the repository was read for this task: a code search of this repo, and scouts for any linked repo. Below are the files that matched, the lines that matched in them with path:line, what imports them, and the tests that cover them. A quoted line is evidence for that line only. When a changed value or setting needs tracing, open the source at each handoff on the affected path from its source through storage or transport to each consumer and runtime effect, including in a linked repo; do not infer the path from citations or read unrelated files. Otherwise open a file only for surrounding code, a failed section, or a fact none covers.
 
 The search ranks matches; it does not decide which of two paths wins. When the task reports behaviour that more than one place can set or read — the UI, an API route, a CLI command, a stored row, a config file — open each one that matched before you write the card, and never scope out one that could cause what the person reported.
 
@@ -597,7 +597,7 @@ ${lines.join("\n")}
 - Write the part that lives in one of them as its own card with \`"board": "<name>"\`. Its \`likely_files\`, \`context\` and \`verify\` are paths and commands relative to that repository's root, and follow its own AGENTS.md.
 - A card without \`board\` runs in the home repository. One card never spans two repositories.
 - Name the other card's change in \`context\` as a dependency. Each card stands alone: stub that change in this card's tests, and say in one card's acceptance who checks the whole flow end to end once both have landed.
-- Findings labelled with a repository's name were read in that repository. Open a file there by its absolute path only when a finding is missing a fact.
+- Findings labelled with a repository's name were read in that repository. For changed-value tracing, open files there by absolute path at each handoff on the affected path; otherwise open one only when a finding is missing a fact.
 - If that repository turns out not to need a change, write no card for it and say so in \`reply\`.
 </project-repos>`;
 }
@@ -617,7 +617,7 @@ The person described the work in one box and has not left it. That description i
   return `<new-task>
 The person described the work in one box and has not left it. That description is the whole context: there is no earlier conversation, no goal, no scope and no acceptance criteria behind it.
 
-- Do not send them away to write a better description. Use the research findings; read only missing facts, what surrounds a quoted line, or when findings are unavailable.
+- Do not send them away to write a better description. Use the research findings; trace changed values through the affected path by opening the source at each handoff, including linked repos. For other questions, read only missing facts, what surrounds a quoted line, or when findings are unavailable.
 - Ask at most three questions, and only where the repo cannot answer. Everything else is a draft plus an \`assumed\` line.
 - Draft in this same turn. The cards are shown to the person in the same dialog they typed into, with every field editable, and they confirm or discard them there. An unanswered question is what the person is about to decide, not a reason to withhold the card.
 - A guess with a flag is better here than a question, because the person can edit a card and cannot edit a conversation.

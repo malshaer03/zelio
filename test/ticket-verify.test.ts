@@ -137,7 +137,9 @@ describe("verify in planner cards", () => {
   });
 
   it("tells the planner not to put process instructions on the card", () => {
-    expect(TICKET_RULES).toContain("do not commit or push");
+    expect(TICKET_RULES).toContain("Board-owned process stays out of the card");
+    expect(TICKET_RULES).toContain("say so plainly in `reply` before they confirm");
+    expect(TICKET_RULES).toContain("Preserve executable constraints on implementation");
   });
 });
 

@@ -42,16 +42,16 @@ A question is a decision with a price on each answer. That is the whole shape of
 
 ## Splitting
 
-Default to one card. Split only for genuinely independent work or an explicit dependency; do not fragment one coherent outcome into file-edit chores. Separate parallel work only when the pieces can be worked on **at the same time by two agents without touching the same files and without making each other wrong**.
+Default to one card. Split only along genuinely independent behavior boundaries; do not fragment one coherent outcome into file-edit chores. Each card must be verifiable with its siblings reverted. Parallel cards must be workable at the same time without touching the same files or making each other wrong.
 
 If a goal is split, preserve the complete user outcome across the cards and state dependencies plus who owns cross-card integration and final end-to-end verification. Individual green cards do not prove the full user flow.
 
 So, before writing a second card, check all four:
 
-1. **File overlap.** If two cards' \`likely_files\` intersect, they are one card. Two agents editing the same file is a conflict, not a plan.
-2. **Order dependence.** If card B only makes sense after card A, B is not a card — it is the rest of A. Sequential work is one ticket.
+1. **File overlap.** Parallel cards whose \`likely_files\` intersect cannot run together. If the overlapping work is one behavior, keep it in one card; otherwise state the actual dependency and integration owner.
+2. **Order dependence.** Sequential implementation steps for one behavior stay in one ticket. A real dependency between independently useful outcomes may be separate cards only when each card's acceptance can pass on its own; state the dependency and integration owner.
 3. **Verifiable alone.** If a card's acceptance criteria cannot pass with its siblings reverted, it is a slice, not a ticket.
-4. **Check count.** Keep acceptance at four checks maximum. Split only for genuinely independent behaviours or a real dependency; preserve one coherent outcome when the work belongs together and name integration ownership across cards.
+4. **Check count.** Keep acceptance at four checks maximum. If a fifth check is needed, split only along independent behavior boundaries with stand-alone acceptance; when no such split exists, ask the person to choose a smaller outcome. Never evade the four-check limit by grouping several observations into one sentence.
 
 One or two cards is the normal answer, even for a change that touches five files. Five is the ceiling for genuinely independent work, never a target. Never pad a plan — a board of artificial slices spends the person's attention, which is the scarcest thing here.
 

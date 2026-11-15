@@ -105,12 +105,25 @@ describe("verified ticket prompts", () => {
     expect(prompt).toContain("## Destructive changes");
     expect(prompt).toContain("Never switch branches.");
     expect(prompt).toContain("Put independent tool calls in one turn.");
+    expect(prompt).toContain("outcome the acceptance describes");
+    expect(prompt).toContain("user-visible outcome");
+    expect(prompt).toContain("Passing commands are required evidence");
+    expect(prompt).toContain("name any requirement that remains unverified");
   });
 
   it("keeps the plain developer prompt's sections and publishing rules", () => {
     expect(CODING_AGENT_PROMPT).toContain("## Destructive changes\n\nBefore deleting, moving");
     expect(CODING_AGENT_PROMPT).toContain("## Branch and pull request");
     expect(CODING_AGENT_PROMPT).toContain("git push -u origin HEAD");
+  });
+
+  it("traces changed settings to runtime behavior in both developer prompts", () => {
+    for (const prompt of [CODING_AGENT_PROMPT, VERIFIED_CODING_AGENT_PROMPT]) {
+      expect(prompt).toContain("start at the user action or source that sets it");
+      expect(prompt).toContain("trace only the affected path through storage or transport");
+      expect(prompt).toContain("Verification must exercise that actual path");
+      expect(prompt).toContain("does not prove the requested behavior");
+    }
   });
 
   it("renders verified developer rules only when asked", () => {
