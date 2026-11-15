@@ -165,7 +165,7 @@ function defaultShell(): string {
 }
 
 /** The env a pty gets: this process's own, with TERM set rather than guessed. */
-function ptyEnv(): Record<string, string> {
+export function ptyEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (typeof value === "string") env[key] = value;
@@ -176,7 +176,7 @@ function ptyEnv(): Record<string, string> {
 }
 
 /** The default pty: node-pty under a real pseudoterminal. */
-function spawnPty(options: PtySpawnOptions): PtyProcess {
+export function spawnPty(options: PtySpawnOptions): PtyProcess {
   repairSpawnHelper();
   const pty = loadNodePty();
   return pty.spawn(options.shell, options.args, {

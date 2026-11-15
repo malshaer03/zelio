@@ -9,6 +9,7 @@ import type { BoardSettings } from "../../run/settings.js";
 import type { ThinkingLevel } from "../../run/thinking.js";
 import type { TerminalSession } from "../../server/terminal.js";
 import type { VoiceStatus } from "../../voice/whisper.js";
+import type { KeyId as ProviderKeyId, SignInId, SignInState } from "../../server/provider-auth.js";
 
 export type {
   ActionState,
@@ -24,6 +25,9 @@ export type {
   StageWorkflow,
   WorkflowStage,
   VoiceStatus,
+  ProviderKeyId,
+  SignInId,
+  SignInState,
 };
 
 /** The editable half of a profile. Permissions are not a form field. */
@@ -77,6 +81,8 @@ export interface ProviderAuthStatus {
 
 export interface ProviderStatuses {
   installed: Record<string, boolean>;
+  /** Whether each CLI sign-in is running, idle, or ended without signing in. */
+  signIns: Record<SignInId, SignInState>;
   claude: ProviderAuthStatus;
   openai: ProviderAuthStatus;
   piOpenAISubscription: ProviderAuthStatus;
@@ -949,6 +955,37 @@ export function createApi(token: string) {
       if (!response.ok)
         throw new BoardError(`could not check providers (${response.status})`, response.status);
       return ((await response.json()) as { providers: ProviderStatuses }).providers;
+    },
+
+    /** Starts the CLI's own login on the board machine. The status refresh shows the outcome. */
+    async signIn(provider: SignInId): Promise<void> {
+      const response = await write(`/api/providers/${provider}/sign-in`, {
+        method: "POST",
+        headers,
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not start sign-in (${response.status})`,
+          response.status,
+        );
+      }
+    },
+
+    /** Saves a key where the provider's own check reads it. The key is never sent back. */
+    async saveProviderKey(provider: ProviderKeyId, key: string): Promise<void> {
+      const response = await write(`/api/providers/${provider}/key`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ key }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not save the key (${response.status})`,
+          response.status,
+        );
+      }
     },
 
     async installPi(): Promise<void> {
