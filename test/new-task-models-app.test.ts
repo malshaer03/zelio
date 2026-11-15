@@ -406,26 +406,27 @@ describe("New Task model and effort through App", () => {
     expect(String(turns[0]!.text)).toContain("Comment: Shorter goal");
   });
 
-  it("hides Plan and keeps the skip lightning disabled for an empty description", async () => {
+  it("hides Plan and the skip lightning for an empty description", async () => {
     await open();
 
     expect(
       document.querySelector('[data-start-split] button:not([aria-label="Skip planning"])'),
     ).toBeNull();
-    expect(skip()).toBeTruthy();
-    expect(skip().disabled).toBe(true);
+    expect(skip()).toBeNull();
     typeTask("Rework the lock");
     expect(primary().textContent).toBe("Plan");
     expect(primary().disabled).toBe(false);
+    expect(skip().disabled).toBe(false);
     typeTask("");
     expect(
       document.querySelector('[data-start-split] button:not([aria-label="Skip planning"])'),
     ).toBeNull();
+    expect(skip()).toBeNull();
     typeTask("   ");
     expect(
       document.querySelector('[data-start-split] button:not([aria-label="Skip planning"])'),
     ).toBeNull();
-    click(skip());
+    expect(skip()).toBeNull();
     expect(intents).toEqual([]);
     expect(created).toEqual([]);
   });

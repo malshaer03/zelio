@@ -1103,8 +1103,8 @@ export function NewTaskDialog({
           {/* Outside the scrolling strip so it stays at the footer's right edge on mobile. */}
           {stage === "describe" && (
             <div className="flex shrink-0 items-center" data-start-split="">
-              <div className="inline-flex overflow-hidden rounded-md bg-ink text-canvas shadow-sm">
-                {text.trim() && (
+              {text.trim() && (
+                <div className="inline-flex overflow-hidden rounded-md bg-ink text-canvas shadow-sm">
                   <button
                     type="button"
                     disabled={stuck}
@@ -1113,21 +1113,21 @@ export function NewTaskDialog({
                   >
                     Plan
                   </button>
-                )}
-                <button
-                  type="button"
-                  aria-label="Skip planning"
-                  title="Skip planning"
-                  disabled={blocked}
-                  onClick={() => auto()}
-                  className="group grid h-8 w-8 place-items-center border-l border-canvas/25 hover:bg-ink/85 disabled:opacity-30"
-                >
-                  <Zap
-                    className="size-3.5 group-enabled:group-hover:fill-current"
-                    aria-hidden="true"
-                  />
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    aria-label="Skip planning"
+                    title="Skip planning"
+                    disabled={blocked}
+                    onClick={() => auto()}
+                    className="group grid h-8 w-8 place-items-center border-l border-canvas/25 hover:bg-ink/85 disabled:opacity-30"
+                  >
+                    <Zap
+                      className="size-3.5 group-enabled:group-hover:fill-current"
+                      aria-hidden="true"
+                    />
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </footer>
