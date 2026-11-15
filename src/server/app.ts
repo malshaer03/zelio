@@ -30,6 +30,16 @@ import {
 import { MAX_IMAGE_BYTES, MAX_MESSAGE_CHARS, PLAN_TURN_DEADLINE_MS } from "../limits.js";
 import { newTaskTurns, summariseTurns } from "../metrics.js";
 import {
+  ProviderKeyError,
+  ProviderSignIns,
+  SignInBusyError,
+  isKeyId,
+  isSignInId,
+  saveProviderKey,
+  type KeyDeps,
+  type SignInDeps,
+} from "./provider-auth.js";
+import {
   TransitionError,
   canTransition,
   checkSpec,
@@ -224,6 +234,8 @@ export interface AppOptions {
   repoRegistryFile?: string;
   /** Native picker boundary, injectable without opening a desktop dialog in tests. */
   repoPicker?: { available: boolean; pick: () => Promise<string | null> };
+  /** Injected in tests so no real CLI login starts and no real pi auth file is written. */
+  providerAuth?: { signIn?: SignInDeps; keys?: KeyDeps };
   /** Injected in tests so no subprocess is spawned. */
   plan?: (
     messages: ChatMessage[],
@@ -552,6 +564,7 @@ export function createApp({
   webRoot,
   repoRoot,
   accountAvatarUrl,
+  providerAuth,
   plan,
   summarize,
   harness,
@@ -1711,6 +1724,9 @@ export function createApp({
   });
   app.get("/api/setup", (c) => c.json({ setup: setupResponse() }));
 
+  const providerSignIns = new ProviderSignIns(providerAuth?.signIn);
+  const keyDeps = providerAuth?.keys ?? {};
+
   app.get("/api/providers", async (c) => {
     const detected = await detectHarnesses();
     const installed = Object.fromEntries(detected.map((item) => [item.id, item.installed]));
@@ -1734,6 +1750,7 @@ export function createApp({
     return c.json({
       providers: {
         installed,
+        signIns: providerSignIns.snapshot(),
         claude,
         openai,
         piOpenAISubscription,
@@ -2038,6 +2055,48 @@ export function createApp({
   });
 
   app.use("/api/*", auth, idempotency);
+
+  /**
+   * Sign-in and key saves change this machine's credentials, so both are local
+   * only. They sit below the auth registration on purpose: Hono runs handlers in
+   * registration order, so a route above it would never see the principal.
+   */
+  app.post("/api/providers/:provider/sign-in", async (c) => {
+    if (c.get("principal").kind !== "local") {
+      return c.json({ error: "Sign-in is available from the local board only" }, 403);
+    }
+    const provider = c.req.param("provider");
+    if (!isSignInId(provider)) return c.json({ error: "This provider has no sign-in" }, 404);
+    try {
+      return c.json({ signIn: await providerSignIns.start(provider) });
+    } catch (cause) {
+      if (cause instanceof SignInBusyError) {
+        return c.json({ error: cause.message, code: "busy" }, 409);
+      }
+      throw cause;
+    }
+  });
+
+  app.post("/api/providers/:provider/key", async (c) => {
+    if (c.get("principal").kind !== "local") {
+      return c.json({ error: "API keys are saved from the local board only" }, 403);
+    }
+    const provider = c.req.param("provider");
+    if (!isKeyId(provider)) return c.json({ error: "This provider does not take a key" }, 404);
+    const body = await c.req.json<{ key?: unknown }>().catch(() => ({}) as { key?: unknown });
+    const key = typeof body.key === "string" ? body.key.trim() : "";
+    if (!key) return c.json({ error: "Enter an API key" }, 400);
+    if (key.length > 500 || /\s/.test(key)) {
+      return c.json({ error: "That does not look like an API key. Paste the whole key." }, 400);
+    }
+    try {
+      await saveProviderKey(provider, key, keyDeps);
+      return c.json({ saved: true });
+    } catch (cause) {
+      if (cause instanceof ProviderKeyError) return c.json({ error: cause.message }, cause.status);
+      return c.json({ error: "Could not save the key" }, 500);
+    }
+  });
 
   /**
    * Who the caller is and what it may do. The phone uses this to hide controls

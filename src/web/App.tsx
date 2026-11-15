@@ -1043,7 +1043,9 @@ export function App() {
               />
             )}
             {page === "insights" && <InsightsPage api={api} />}
-            {page === "integrations" && <IntegrationsPage api={api} />}
+            {page === "integrations" && (
+              <IntegrationsPage api={api} canManage={capabilities.includes("config:write")} />
+            )}
             {page === "skills" && <SkillsPage api={api} />}
             {page === "profile" && <ProfilePage avatarUrl={avatarUrl} />}
             {page === "settings" && (

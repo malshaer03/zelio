@@ -35,8 +35,11 @@ import type {
   BoardSettings,
   ProfilePatch,
   ProviderAuthStatus,
+  ProviderKeyId,
   ProviderStatuses,
   RepoEntry,
+  SignInId,
+  SignInState,
   RepoStatus,
   createApi,
 } from "../lib/api";
@@ -882,7 +885,14 @@ export function InsightsPage({ api }: { api: ReturnType<typeof createApi> }) {
   );
 }
 
-export function IntegrationsPage({ api }: { api: ReturnType<typeof createApi> }) {
+export function IntegrationsPage({
+  api,
+  canManage,
+}: {
+  api: ReturnType<typeof createApi>;
+  /** Sign-in and key controls exist only where the local board is the user. */
+  canManage: boolean;
+}) {
   const [providers, setProviders] = useState<ProviderStatuses | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [installing, setInstalling] = useState(false);
@@ -903,6 +913,31 @@ export function IntegrationsPage({ api }: { api: ReturnType<typeof createApi> })
   useEffect(() => {
     void refresh();
   }, []);
+
+  // A running login is polled, so its row flips to signed in as soon as the CLI's check passes.
+  const signingIn = providers
+    ? Object.values(providers.signIns).some((run) => run.state === "running")
+    : false;
+  useEffect(() => {
+    if (!signingIn) return;
+    const timer = window.setInterval(() => void refresh(), 2000);
+    return () => window.clearInterval(timer);
+  }, [signingIn]);
+
+  const signIn = async (provider: SignInId) => {
+    setError(null);
+    try {
+      await api.signIn(provider);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not start sign-in");
+    }
+    await refresh();
+  };
+
+  const saveKey = async (provider: ProviderKeyId, key: string) => {
+    await api.saveProviderKey(provider, key);
+    await refresh();
+  };
 
   const installPi = async () => {
     setInstalling(true);
@@ -944,6 +979,15 @@ export function IntegrationsPage({ api }: { api: ReturnType<typeof createApi> })
             status={methodLabel(providers?.claude, "claude.ai")}
             instruction="Run `claude auth login` in a terminal on the board machine."
             onCopy={copy}
+            control={
+              canManage ? (
+                <SignInControl
+                  run={providers?.signIns.claude}
+                  signedIn={providers?.claude.ok === true}
+                  onStart={() => void signIn("claude")}
+                />
+              ) : undefined
+            }
           />
           <ProviderMethod
             label="Anthropic API key"
@@ -964,12 +1008,29 @@ export function IntegrationsPage({ api }: { api: ReturnType<typeof createApi> })
             status={methodLabel(providers?.openai, "chatgpt")}
             instruction="Run `codex login` in a terminal on the board machine."
             onCopy={copy}
+            control={
+              canManage ? (
+                <SignInControl
+                  run={providers?.signIns.codex}
+                  signedIn={providers?.openai.ok === true}
+                  onStart={() => void signIn("codex")}
+                />
+              ) : undefined
+            }
           />
           <ProviderMethod
             label="OpenAI API key"
             status={methodLabel(providers?.openai, "api-key")}
             instruction="Set `OPENAI_API_KEY`, then run `printenv OPENAI_API_KEY | codex login --with-api-key`."
             onCopy={copy}
+            control={
+              canManage ? (
+                <ApiKeyControl
+                  label="OpenAI API key for Codex"
+                  onSave={(key) => saveKey("openai", key)}
+                />
+              ) : undefined
+            }
           />
         </ProviderRow>
         <ProviderRow
@@ -1002,12 +1063,28 @@ export function IntegrationsPage({ api }: { api: ReturnType<typeof createApi> })
             status={piAuthLabel(providers?.piOpenAIKey)}
             instruction="Set `OPENAI_API_KEY` in the environment used to launch Zelio."
             onCopy={copy}
+            control={
+              canManage ? (
+                <ApiKeyControl
+                  label="OpenAI API key for Pi"
+                  onSave={(key) => saveKey("piOpenAIKey", key)}
+                />
+              ) : undefined
+            }
           />
           <ProviderMethod
             label="DeepSeek API key"
             status={authLabel(providers?.deepseek)}
             instruction="Set `DEEPSEEK_API_KEY` in the environment used to launch Zelio."
             onCopy={copy}
+            control={
+              canManage ? (
+                <ApiKeyControl
+                  label="DeepSeek API key"
+                  onSave={(key) => saveKey("deepseek", key)}
+                />
+              ) : undefined
+            }
           />
           <ProviderMethod
             label="Google subscription (Gemini CLI)"
@@ -1020,6 +1097,14 @@ export function IntegrationsPage({ api }: { api: ReturnType<typeof createApi> })
             status={piAuthLabel(providers?.googleApiKey)}
             instruction="Set `GEMINI_API_KEY` in the environment used to launch Zelio."
             onCopy={copy}
+            control={
+              canManage ? (
+                <ApiKeyControl
+                  label="Google API key"
+                  onSave={(key) => saveKey("googleApiKey", key)}
+                />
+              ) : undefined
+            }
           />
         </ProviderRow>
       </div>
@@ -1124,25 +1209,128 @@ function ProviderMethod({
   status,
   instruction,
   onCopy,
+  control,
 }: {
   label: string;
   status: string;
   instruction: string;
   onCopy: (command: string) => void;
+  /** Replaces the instruction and Copy button on a row that can sign in or save a key. */
+  control?: ReactNode;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-3 py-3">
       <span className="min-w-48 flex-1 text-[12.5px] font-medium text-ink">{label}</span>
       <span className="text-[11px] text-ink-faint">{status}</span>
-      <p className="basis-full text-[11px] leading-relaxed text-ink-faint">{instruction}</p>
+      {control ?? (
+        <>
+          <p className="basis-full text-[11px] leading-relaxed text-ink-faint">{instruction}</p>
+          <button
+            type="button"
+            onClick={() => onCopy(instruction)}
+            className="rounded-md border border-line px-2.5 py-1.5 text-[11px] font-medium text-ink-soft hover:bg-muted"
+          >
+            Copy instructions
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Starts the CLI's own login. The row waits until the status refresh reports it
+ * signed in; a login that ended without a sign-in shows the CLI's message.
+ */
+function SignInControl({
+  run,
+  signedIn,
+  onStart,
+}: {
+  run: SignInState | undefined;
+  signedIn: boolean;
+  onStart: () => void;
+}) {
+  if (run?.state === "running" && !signedIn) {
+    return (
+      <span role="status" className="text-[11px] font-medium text-ink-soft">
+        Waiting for sign-in
+      </span>
+    );
+  }
+  const failed = run?.state === "failed" && !signedIn;
+  return (
+    <>
+      {failed && (
+        <p role="alert" className="basis-full text-[11px] leading-relaxed text-danger-ink">
+          {run?.message}
+        </p>
+      )}
       <button
         type="button"
-        onClick={() => onCopy(instruction)}
+        onClick={onStart}
         className="rounded-md border border-line px-2.5 py-1.5 text-[11px] font-medium text-ink-soft hover:bg-muted"
       >
-        Copy instructions
+        {failed ? "Try again" : "Sign in"}
       </button>
-    </div>
+    </>
+  );
+}
+
+/**
+ * Saves a key into the store the provider's own check reads. The field clears
+ * once the key is saved, and the page never shows the key again.
+ */
+function ApiKeyControl({
+  label,
+  onSave,
+}: {
+  label: string;
+  onSave: (key: string) => Promise<void>;
+}) {
+  const [key, setKey] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    try {
+      await onSave(key.trim());
+      setKey("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save the key");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form onSubmit={save} className="flex min-w-64 flex-1 flex-wrap items-center gap-2">
+      <input
+        type="password"
+        aria-label={label}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder="Paste API key"
+        value={key}
+        onChange={(event) => setKey(event.target.value)}
+        className="min-w-0 flex-1 rounded-md border border-line bg-surface px-2.5 py-1.5 text-[11px] text-ink"
+      />
+      <button
+        type="submit"
+        disabled={saving || !key.trim()}
+        className="rounded-md border border-line px-2.5 py-1.5 text-[11px] font-medium text-ink-soft hover:bg-muted disabled:opacity-50"
+      >
+        {saving ? "Saving…" : "Save"}
+      </button>
+      {error && (
+        <p role="alert" className="basis-full text-[11px] leading-relaxed text-danger-ink">
+          {error}
+        </p>
+      )}
+    </form>
   );
 }
 
