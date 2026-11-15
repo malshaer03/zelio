@@ -1691,6 +1691,8 @@ function harnessLabel(harness: string) {
 export function AgentEditor({
   api,
   profiles,
+  settings,
+  onSettings,
   effectiveHarness,
   effectiveDeveloperModel,
   onSave,
@@ -1698,6 +1700,8 @@ export function AgentEditor({
 }: {
   api: ReturnType<typeof createApi>;
   profiles: AgentProfile[];
+  settings: BoardSettings | null;
+  onSettings: (settings: BoardSettings) => void;
   effectiveHarness: string;
   effectiveDeveloperModel: string;
   onSave: (name: string, patch: ProfilePatch) => Promise<AgentProfile>;
@@ -1706,6 +1710,26 @@ export function AgentEditor({
   const roles = profiles.filter(
     (profile) => profile.name === "developer" || profile.name === "reviewer",
   );
+  const [plannerChoiceSaving, setPlannerChoiceSaving] = useState(false);
+  const [plannerChoiceError, setPlannerChoiceError] = useState<string | null>(null);
+  const plannerChoiceEnabled = settings?.plannerChoiceEnabled ?? false;
+
+  // The switch saves on its own, like Tests first. It shows the board's value,
+  // so a failed save leaves it where the board says it is.
+  const togglePlannerChoice = async () => {
+    if (plannerChoiceSaving || settings === null) return;
+    setPlannerChoiceSaving(true);
+    setPlannerChoiceError(null);
+    try {
+      onSettings(await api.saveSettings({ plannerChoiceEnabled: !plannerChoiceEnabled }));
+    } catch (cause) {
+      setPlannerChoiceError(
+        cause instanceof Error ? cause.message : "Could not save the planner choice",
+      );
+    } finally {
+      setPlannerChoiceSaving(false);
+    }
+  };
   const [drafts, setDrafts] = useState(
     () =>
       Object.fromEntries(
@@ -1795,6 +1819,43 @@ export function AgentEditor({
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
             <div className="space-y-4">
+              <section
+                className="rounded-2xl border border-line bg-surface p-5"
+                data-agents-planner-choice=""
+              >
+                <h2 className="text-[14px] font-semibold text-ink">Planner choice</h2>
+                <p className="mt-1 text-[12.5px] text-ink-soft">
+                  New developer runs use the model the planner picked for each ticket. Off, every
+                  run uses the developer agent below.
+                </p>
+                <label className="mt-4 flex items-center justify-between gap-4">
+                  <span className="text-[12.5px] text-ink-soft">Use the planner's choice</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={plannerChoiceEnabled}
+                    aria-label="Planner choice"
+                    disabled={plannerChoiceSaving || settings === null}
+                    onClick={() => void togglePlannerChoice()}
+                    className={cn(
+                      "relative h-6 w-10 shrink-0 rounded-full transition-colors disabled:opacity-40",
+                      plannerChoiceEnabled ? "bg-ink" : "bg-line-strong",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "absolute top-0.5 left-0.5 size-5 rounded-full bg-canvas shadow-sm transition-transform",
+                        plannerChoiceEnabled && "translate-x-4",
+                      )}
+                    />
+                  </button>
+                </label>
+                {plannerChoiceError && (
+                  <p role="alert" className="mt-2 text-[12px] text-danger-ink">
+                    {plannerChoiceError}
+                  </p>
+                )}
+              </section>
               {roles.map((profile) => (
                 <AgentRoleForm
                   key={profile.name}
