@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ZelioDb } from "../src/db/db.js";
+import { ZelioDb, type NewTicket } from "../src/db/db.js";
 import { RunManager } from "../src/run/manager.js";
 import type { AgentEvent, AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
 
@@ -34,13 +34,14 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function startable(db: ZelioDb) {
+function startable(db: ZelioDb, extra: Partial<NewTicket> = {}) {
   const ticket = db.createTicket({
     title: "Harness wiring",
     goal: "Run on the chosen harness",
     out_of_scope: "Other harnesses",
     acceptance: "Uses the saved defaults",
     likely_files: ["README.md"],
+    ...extra,
   });
   db.confirmTicket(ticket.id);
   db.transition(ticket.id, "queued", { profile: "developer" });
@@ -121,6 +122,52 @@ describe("harness wiring", () => {
       timeout: 15_000,
     });
     expect(seen?.command).toBe("pi");
+    expect(seen?.model).toBeUndefined();
+    db.close();
+  });
+
+  it("starts a card on the harness it was drafted for, with the model that harness lists", async () => {
+    const root = repo();
+    const db = new ZelioDb(":memory:");
+    db.updateProfile("developer", { harness: "pi", model: "" });
+    const card = startable(db, { harness: "codex", model: "gpt-6-astra" });
+    let seen: AgentSpawnOptions | undefined;
+    const manager = runningManager(
+      db,
+      root,
+      () => ({ harness: "pi", model: "" }),
+      (options) => (seen = options),
+    );
+    manager.start(card, { path: root, branch: "main", created: false }, 1, undefined, [
+      "gpt-6-astra",
+    ]);
+    await vi.waitFor(() => expect(db.latestAgentRun(card.id)?.state).not.toBe("running"), {
+      timeout: 15_000,
+    });
+    expect(seen).toMatchObject({ command: "codex", model: "gpt-6-astra" });
+    expect(db.latestAgentRun(card.id)?.harness).toBe("codex");
+    db.close();
+  });
+
+  it("drops a card's model that its harness does not list, and runs that harness's default", async () => {
+    const root = repo();
+    const db = new ZelioDb(":memory:");
+    db.updateProfile("developer", { harness: "pi", model: "" });
+    const card = startable(db, { harness: "codex", model: "gpt-6-imaginary" });
+    let seen: AgentSpawnOptions | undefined;
+    const manager = runningManager(
+      db,
+      root,
+      () => ({ harness: "pi", model: "" }),
+      (options) => (seen = options),
+    );
+    manager.start(card, { path: root, branch: "main", created: false }, 1, undefined, [
+      "gpt-6-astra",
+    ]);
+    await vi.waitFor(() => expect(db.latestAgentRun(card.id)?.state).not.toBe("running"), {
+      timeout: 15_000,
+    });
+    expect(seen?.command).toBe("codex");
     expect(seen?.model).toBeUndefined();
     db.close();
   });

@@ -1494,10 +1494,10 @@ export function createApp({
   }
 
   /**
-   * What a card's developer run is: the developer profile's harness, the models
-   * that harness lists, and its own model and effort. Listing spawns the
-   * harness, so a list is kept for a few minutes per harness; a list that
-   * failed is kept too, as empty, so a broken harness is not asked every turn.
+   * What a developer run on one harness is: that harness, the models it lists,
+   * and its own model and effort. Listing spawns the harness, so a list is kept
+   * for a few minutes per harness; a list that failed is kept too, as empty, so
+   * a broken harness is not asked every turn.
    */
   const discover =
     listModels ?? ((value: string) => listHarnessModels(value, { listCodex: listCodexModels }));
@@ -1511,14 +1511,20 @@ export function createApp({
     listedModels.set(command, { at: Date.now(), models });
     return models;
   };
-  const developerBrief = async (): Promise<DeveloperBrief> => {
+  /**
+   * The developer brief for `command`, or the developer profile's harness when
+   * none is named. The profile's own model belongs to its harness only.
+   */
+  const developerBrief = async (command?: string): Promise<DeveloperBrief> => {
     const profile = db.getProfile("developer") ?? profileFor("developer");
-    const command = profile.harness.trim() || effectiveHarness();
+    const profileHarness = profile.harness.trim() || effectiveHarness();
+    const target = command || profileHarness;
     return {
-      harness: command,
-      models: await harnessModels(command),
+      harness: target,
+      models: await harnessModels(target),
       model:
-        profile.model.trim() || (command === effectiveHarness() ? effectiveDeveloperModel() : ""),
+        (target === profileHarness ? profile.model.trim() : "") ||
+        (target === effectiveHarness() ? effectiveDeveloperModel() : ""),
       thinking: profile.thinking,
       skills: skillBriefs(readSkills(skills)),
     };
@@ -1580,8 +1586,9 @@ export function createApp({
         research: findings,
         timeoutMs,
         linkedBoards: linked,
-        // The intake drafts no run, so it does not wait on a model list.
-        developer: mode === "intake" ? null : await developerBrief(),
+        // The intake drafts no run, so it does not wait on a model list. The cards
+        // run on the harness this turn plans on, so its list is the one briefed.
+        developer: mode === "intake" ? null : await developerBrief(choice.command),
       });
     });
 
@@ -2717,6 +2724,7 @@ export function createApp({
     if (!body.title?.trim()) return c.json({ error: "title is required" }, 400);
     const attachments = attachmentPaths(body.attachments);
     if (!attachments) return c.json({ error: "those screenshots are not the board's" }, 400);
+    if (unknownHarness(body.harness)) return c.json({ error: "unknown harness" }, 400);
     const draft = body as Partial<NewTicket> & Record<string, unknown>;
     // A card for a project repo runs in that repo's checkout. A name this board
     // does not have is refused: the card would have nowhere to run.
@@ -2771,6 +2779,7 @@ export function createApp({
       quick: body.quick === true,
       thinking: asThinking(body.thinking) ?? null,
       model: typeof body.model === "string" ? body.model.trim().slice(0, 200) || null : null,
+      harness: typeof body.harness === "string" ? body.harness.trim() || null : null,
       skills: body.skills,
     });
     return c.json({ ticket }, 201);
@@ -3438,11 +3447,21 @@ export function createApp({
       return c.json({ error: "a card lost its id" }, 409);
     }
 
-    // A model the developer harness does not list is cleared, as a planner turn
+    // A card keeps the harness it was drafted for: the server owns it, not the
+    // body. A model that harness does not list is cleared, as a planner turn
     // clears it, so the card shows the default instead of a model it cannot run.
-    const plan = keepListedModels({ ...conversation.plan, cards }, await developerBrief());
+    const stored = conversation.plan;
+    const drafted = new Map(stored.cards.map((card) => [card.id, card.harness]));
+    const checked = await Promise.all(
+      cards.map(async (card) => {
+        const cardHarness = drafted.get(card.id);
+        const kept = cardHarness ? { ...card, harness: cardHarness } : card;
+        const brief = await developerBrief(cardHarness);
+        return keepListedModels({ ...stored, cards: [kept] }, brief).cards[0] ?? kept;
+      }),
+    );
     return c.json({
-      conversation: db.setPlan(plan, conversation.id),
+      conversation: db.setPlan({ ...stored, cards: checked }, conversation.id),
     });
   });
 

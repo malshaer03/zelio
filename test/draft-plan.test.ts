@@ -250,6 +250,31 @@ describe("edits made in the review sheet", () => {
     expect(body.conversation.messages).toHaveLength(2);
   });
 
+  it("clear a model the card's own harness does not list, and keep that harness", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      plan: async () => plan([card({ harness: "claude", model: "haiku" })], { reply: "One card." }),
+      listModels: async (command) => ({
+        models: command === "claude" ? ["haiku"] : ["gpt-a"],
+        error: null,
+      }),
+    });
+    await post(app, "/api/orchestrator/messages", token, { text: "the board is cramped" });
+
+    const response = await put(app, "/api/orchestrator/plan", token, {
+      cards: [card({ id: "c1", model: "gpt-a" })],
+    });
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { conversation: { plan: Plan } };
+    expect(body.conversation.plan.cards[0]).toMatchObject({ harness: "claude" });
+    expect(body.conversation.plan.cards[0]).not.toHaveProperty("model");
+  });
+
   it("refuse a card that lost its id, rather than minting a new one", async () => {
     const { app, token } = await draftOnTheTable();
     const response = await put(app, "/api/orchestrator/plan", token, {

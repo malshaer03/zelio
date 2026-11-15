@@ -652,12 +652,20 @@ export function App() {
         .catch(() => undefined);
     }
   }, [api, newTaskOpen, boardHarness, runHarness, plannerPick]);
-  const runDefaults: RunDefaults = {
-    model:
-      developerProfile?.model.trim() ||
-      (runHarness === boardHarness ? (setup?.effectiveDeveloperModel ?? "") : ""),
-    thinking: developerProfile?.thinking ?? "low",
-    models: modelLists[runHarness] ?? [],
+  /*
+   * A card's run on the harness it was drafted on, else the profile's. The
+   * profile's model belongs to its harness, the board's saved one to the board's,
+   * the same rule the server applies to the brief.
+   */
+  const runDefaultsFor = (harness?: string): RunDefaults => {
+    const pick = harness || runHarness;
+    return {
+      model:
+        (pick === runHarness ? (developerProfile?.model.trim() ?? "") : "") ||
+        (pick === boardHarness ? (setup?.effectiveDeveloperModel ?? "") : ""),
+      thinking: developerProfile?.thinking ?? "low",
+      models: modelLists[pick] ?? [],
+    };
   };
 
   /**
@@ -1085,7 +1093,7 @@ export function App() {
               plannerHarness={boardHarness}
               plannerModelsFor={(harness) => modelLists[harness] ?? []}
               onPlannerHarness={setPlannerPick}
-              run={runDefaults}
+              runFor={runDefaultsFor}
               onStart={startTask}
               onAnswer={answerTask}
               onSavePlan={(session, cards) => api.savePlan(cards, session).then(() => undefined)}

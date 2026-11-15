@@ -33,10 +33,16 @@ export interface DraftCard {
    */
   thinking?: ThinkingLevel;
   /**
-   * The model the developer run should use for this card, as the developer
-   * harness names it. Absent means the developer profile's own model.
+   * The model the developer run should use for this card, as `harness` names
+   * it. Absent means that harness's default model.
    */
   model?: string;
+  /**
+   * The developer harness this card runs on: the harness the planner ran on
+   * when it drafted the card, and the list its `model` was checked against. The
+   * server sets it, never the model. Absent means the developer profile's harness.
+   */
+  harness?: string;
   /**
    * The skills the developer run reads for this card, chosen by the planner from
    * the enabled ones in `<developer-run>`. The id is stored on the ticket; the

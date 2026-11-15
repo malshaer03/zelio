@@ -1211,10 +1211,14 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
   });
 
   const plan = parsePlan(text);
-  return keepKnownSkills(
+  const checked = keepKnownSkills(
     keepListedModels(validatePlan(assignIds(plan, options.plan ?? null)), options.developer),
     options.developer,
   );
+  // A card's model was checked against this harness's list, so the card runs on it.
+  const harness = options.developer?.harness;
+  if (!harness) return checked;
+  return { ...checked, cards: checked.cards.map((card) => ({ ...card, harness })) };
 }
 
 /**

@@ -98,6 +98,33 @@ describe("the planner picks each card's run model and effort", () => {
     expect(plan.cards[0]).not.toHaveProperty("model");
   });
 
+  it("runs each card on the harness the planner ran on, and checks its model against that harness", async () => {
+    const onPlannerHarness: DeveloperBrief = {
+      harness: "claude",
+      models: ["haiku"],
+      model: "",
+      thinking: "low",
+    };
+    const { plan, prompt } = await draft(
+      [
+        card("Rework the lock", { model: "codex-big" }),
+        card("Rename the flag", { model: "haiku" }),
+      ],
+      onPlannerHarness,
+    );
+
+    expect(prompt).toContain("`claude` harness");
+    expect(plan.cards[0]).not.toHaveProperty("model");
+    expect(plan.cards[0]?.harness).toBe("claude");
+    expect(plan.cards[1]).toMatchObject({ model: "haiku", harness: "claude" });
+  });
+
+  it("names no harness on a card when the planner was given no developer brief", async () => {
+    const { plan } = await draft([card("Rename the flag", {})], null);
+
+    expect(plan.cards[0]).not.toHaveProperty("harness");
+  });
+
   it("tells the intake nothing, since it does not size a run", async () => {
     expect(renderDeveloperRun("intake", developer)).toBe("");
     expect(renderDeveloperRun("new-task", null)).toBe("");

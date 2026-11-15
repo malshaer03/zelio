@@ -111,6 +111,12 @@ export interface Ticket extends SpecFields {
    */
   model?: string | null;
   /**
+   * The developer harness the planner drafted this ticket's card on, or null
+   * for the developer profile's. Its run starts on this harness, and `model` is
+   * a model it lists.
+   */
+  harness?: string | null;
+  /**
    * The ids of the skills the planner chose for this ticket's developer run.
    * Read against the skill store when a run starts, so one disabled or deleted
    * since is left out.
@@ -657,6 +663,7 @@ function toTicket(row: Row): Ticket {
     profile: row.profile === null ? null : String(row.profile),
     thinking: parseThinkingLevel(row.thinking === null ? null : String(row.thinking)) ?? null,
     model: typeof row.model === "string" && row.model.trim() ? row.model : null,
+    harness: typeof row.harness === "string" && row.harness.trim() ? row.harness : null,
     skills: parseSkills(row.skills),
     blocker_kind: (row.blocker_kind ?? null) as Ticket["blocker_kind"],
     blocker_reason: row.blocker_reason === null ? null : String(row.blocker_reason),
@@ -867,6 +874,8 @@ export interface NewTicket {
   profile?: string | null;
   thinking?: ThinkingLevel | null;
   model?: string | null;
+  /** The developer harness the card was drafted on; null or absent is the profile's. */
+  harness?: string | null;
   /** Skill ids, or the card's `{ id, name }` pairs. */
   skills?: unknown;
   /** A quick ticket may be parked in Todo until its spec is complete. */
@@ -916,6 +925,7 @@ export class ZelioDb {
     this.ensureColumn("tickets", "quick", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("tickets", "thinking", "TEXT");
     this.ensureColumn("tickets", "model", "TEXT");
+    this.ensureColumn("tickets", "harness", "TEXT");
     this.ensureColumn("tickets", "skills", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("tickets", "prepare_error", "TEXT");
     this.ensureColumn("tickets", "pr_url", "TEXT");
@@ -1199,6 +1209,7 @@ export class ZelioDb {
     const state = input.state ?? "proposed";
     const thinking = parseThinkingLevel(input.thinking ?? null) ?? null;
     const model = input.model?.trim() || null;
+    const harness = input.harness?.trim() || null;
     const skills = skillIds(input.skills);
     const ticket: Ticket = {
       id: `T-${randomUUID().slice(0, 8)}`,
@@ -1214,6 +1225,7 @@ export class ZelioDb {
       profile: input.profile ?? null,
       thinking,
       model,
+      harness,
       skills,
       blocker_kind: null,
       blocker_reason: null,
@@ -1232,9 +1244,9 @@ export class ZelioDb {
     this.db
       .prepare(
         `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, context, attachments,
-           verify, state, profile, thinking, model, skills, blocker_kind, blocker_reason, blocker_unblock,
+           verify, state, profile, thinking, model, harness, skills, blocker_kind, blocker_reason, blocker_unblock,
            quick, prepare_error, repo, created_at, updated_at, confirmed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         ticket.id,
@@ -1250,6 +1262,7 @@ export class ZelioDb {
         ticket.profile,
         thinking,
         model,
+        harness,
         JSON.stringify(skills),
         null,
         null,

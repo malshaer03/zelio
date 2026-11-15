@@ -148,7 +148,7 @@ export function NewTaskDialog({
   plannerHarness = "pi",
   plannerModelsFor = () => [],
   onPlannerHarness,
-  run,
+  runFor,
   onStart,
   onAnswer,
   onSavePlan,
@@ -182,10 +182,11 @@ export function NewTaskDialog({
   /** Told when the selector moves, so the models of that harness get asked for. */
   onPlannerHarness?: (harness: string) => void;
   /**
-   * What a card's developer run would use unless the card says otherwise, and
-   * the models its harness listed. Absent hides the per-card run controls.
+   * What a card's developer run would use on a harness, and the models that
+   * harness listed. A card passes the harness it was drafted on; absent hides
+   * the per-card run controls.
    */
-  run?: RunDefaults;
+  runFor?: (harness?: string) => RunDefaults;
   /** One description in; the planner's first turn back, in its own session. */
   onStart: (
     text: string,
@@ -885,7 +886,7 @@ export function NewTaskDialog({
                   index={index}
                   total={cards.length}
                   homeRepoName={homeRepoName}
-                  run={run}
+                  run={runFor?.(card.harness)}
                   onChange={(patch) =>
                     setCards((current) =>
                       current.map((item, i) => (i === index ? { ...item, ...patch } : item)),
