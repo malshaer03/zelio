@@ -252,6 +252,7 @@ export class CodexRuntime implements AgentRuntime {
       this.fixedCommand || options.command?.trim() || this.command,
       cwd,
       options.env ? { ...process.env, ...options.env } : process.env,
+      options.shellGuard === true,
     );
     let threadId: string | null = options.sessionId?.trim() || null;
     let turnId: string | null = null;

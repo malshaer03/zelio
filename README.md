@@ -128,6 +128,8 @@ A comment with no mention is just recorded. On a ticket that has not started yet
 
 Agents finish through a run-scoped result reporter, not a sequence of manual API calls. Zelio validates observed command evidence against the current worktree, records the report, and moves the ticket to Review or Blocked. Review reports retain the evidence, its limitations, and owners of any explicitly agreed later assurance gates. Passing tests is not a security guarantee, and Review never authorizes deployment. A required proof cannot be deferred as a later audit. A run that exhausts recovery without reporting is an execution that needs attention, not an inferred human blocker; its session and worktree remain available.
 
+Developer agents are **not OS-sandboxed by default**. An experimental, opt-in macOS sandbox is available with substantial limitations, including unavailable local board reporting. It does not resolve the default security exposure. See [the sandbox evaluation](docs/agent-sandbox-evaluation.md) before enabling it.
+
 ## Dictation
 
 The new-task box takes a microphone, and the words follow you as you speak —

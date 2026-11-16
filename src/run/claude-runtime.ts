@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { developerSandbox } from "./developer-sandbox.js";
 
 import {
   ClaudeStreamMapper,
@@ -126,11 +127,16 @@ export class ClaudeRuntime implements AgentRuntime {
     let killTimer: NodeJS.Timeout | undefined;
     let timer: NodeJS.Timeout | undefined;
 
-    const child = spawn(command, args, {
+    const sandbox = developerSandbox(cwd, options.shellGuard === true);
+    const launch = sandbox?.wrap(command, args) ?? { command, args };
+    const child = spawn(launch.command, launch.args, {
       cwd,
+      detached: !!sandbox,
       stdio: "pipe",
       env: { ...process.env, ...options.env },
     });
+    child.once("exit", () => sandbox?.signal(child, "SIGKILL"));
+    child.once("close", () => sandbox?.cleanup());
 
     const finish = (event: AgentEvent): void => {
       if (finished) return;
@@ -147,13 +153,17 @@ export class ClaudeRuntime implements AgentRuntime {
       child.stdin.end();
       // A child that ignores a closed stdin must not outlive the run until the
       // 30-minute timeout; close() clears this when it exits on its own.
-      killTimer ??= setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS);
+      killTimer ??= setTimeout(() => {
+        if (sandbox) sandbox.signal(child, "SIGKILL");
+        else child.kill("SIGKILL");
+      }, KILL_GRACE_MS);
     };
 
     // SIGINT first; SIGKILL only if the child is still alive after the grace.
     const terminate = (): void => {
       endInput();
-      child.kill("SIGINT");
+      if (sandbox) sandbox.signal(child, "SIGINT");
+      else child.kill("SIGINT");
     };
 
     const interrupt = (): void => {

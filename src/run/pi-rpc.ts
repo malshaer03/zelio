@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { developerSandbox } from "./developer-sandbox.js";
 
 import { clip, stripWorktreeCd, toolResultText } from "./actions.js";
 import { BASH_GUARD_EXTENSION } from "./bash-guard.js";
@@ -172,33 +173,35 @@ export class PiRpcRuntime implements AgentRuntime {
           ...(options.sessionDir ? ["--session-dir", options.sessionDir] : []),
         ]
       : ["--no-session"];
-    const child = spawn(
-      command,
-      [
-        "--mode",
-        "rpc",
-        ...sessionArgs,
-        "--no-mcp",
-        "--no-extensions",
-        // RunManager already supplies repository instructions and the resolved workflow.
-        ...(reporting ? ["--no-context-files"] : []),
-        ...(options.shellGuard ? ["--extension", BASH_GUARD_EXTENSION.href] : []),
-        ...(reporting ? ["--extension", RESULT_TOOL_EXTENSION.href] : []),
-        "--tools",
-        [...(options.tools ?? DEVELOPER_TOOLS), ...(reporting ? ["report_result"] : [])].join(","),
-        "--no-skills",
-        "--no-prompt-templates",
-        "--system-prompt",
-        options.systemPrompt ?? CODING_AGENT_PROMPT,
-        ...(options.model?.trim() ? ["--model", options.model.trim()] : []),
-        ...thinkingArgs(thinking),
-      ],
-      {
-        cwd,
-        stdio: ["pipe", "pipe", "pipe"],
-        env: options.env ? { ...process.env, ...options.env } : process.env,
-      },
-    );
+    const sandbox = developerSandbox(cwd, options.shellGuard === true);
+    const args = [
+      "--mode",
+      "rpc",
+      ...sessionArgs,
+      "--no-mcp",
+      "--no-extensions",
+      // RunManager already supplies repository instructions and the resolved workflow.
+      ...(reporting ? ["--no-context-files"] : []),
+      ...(options.shellGuard ? ["--extension", BASH_GUARD_EXTENSION.href] : []),
+      ...(reporting ? ["--extension", RESULT_TOOL_EXTENSION.href] : []),
+      "--tools",
+      [...(options.tools ?? DEVELOPER_TOOLS), ...(reporting ? ["report_result"] : [])].join(","),
+      "--no-skills",
+      "--no-prompt-templates",
+      "--system-prompt",
+      options.systemPrompt ?? CODING_AGENT_PROMPT,
+      ...(options.model?.trim() ? ["--model", options.model.trim()] : []),
+      ...thinkingArgs(thinking),
+    ];
+    const launch = sandbox?.wrap(command, args) ?? { command, args };
+    const child = spawn(launch.command, launch.args, {
+      cwd,
+      detached: !!sandbox,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: options.env ? { ...process.env, ...options.env } : process.env,
+    });
+    child.once("exit", () => sandbox?.signal(child, "SIGKILL"));
+    child.once("close", () => sandbox?.cleanup());
 
     const events: AgentEvent[] = [];
     let finished = false;
@@ -279,7 +282,8 @@ export class PiRpcRuntime implements AgentRuntime {
       clearTimeout(timer);
       timer = setTimeout(() => {
         timedOut = true;
-        child.kill("SIGKILL");
+        if (sandbox) sandbox.signal(child, "SIGKILL");
+        else child.kill("SIGKILL");
       }, this.timeoutMs);
     };
     const pauseClock = () => {
@@ -456,8 +460,12 @@ export class PiRpcRuntime implements AgentRuntime {
       if (finished || aborted) return;
       aborted = true;
       settleMessages(false);
-      child.kill("SIGTERM");
-      killTimer = setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS);
+      if (sandbox) sandbox.signal(child, "SIGTERM");
+      else child.kill("SIGTERM");
+      killTimer = setTimeout(() => {
+        if (sandbox) sandbox.signal(child, "SIGKILL");
+        else child.kill("SIGKILL");
+      }, KILL_GRACE_MS);
     };
 
     const iterator = (async function* iterate(): AsyncGenerator<AgentEvent> {
