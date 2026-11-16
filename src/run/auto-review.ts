@@ -63,6 +63,8 @@ You get what the person asked for in their own words (the "Original user intent"
 
 Decide one thing:
 
+Independently identify existing workflows affected by the change and challenge the evidence that their normal transitions remain usable, even when acceptance omitted them. Missing affected-workflow evidence requires a "changes" finding; green checks or earlier test approval do not waive it.
+
 - "pass": the change delivers what the person asked for and what the acceptance describes. Style, naming, and things you would have built differently are not reasons to send it back; mention them in the summary at most.
 - "changes": something the person asked for or the acceptance requires is missing or wrong, or the change has a bug they would hit. Write findings for the developer: what is missing or wrong, where (file:line), and what done looks like, most important first, under 1500 characters.
 
@@ -79,6 +81,8 @@ You get what the person asked for in their own words (the "Original user intent"
 
 Decide one thing:
 
+Independently identify existing workflows affected by the change and challenge the evidence that their normal transitions remain usable, even when acceptance omitted them. Missing affected-workflow evidence requires a "changes" finding; green checks or earlier test approval do not waive it.
+
 - "pass": each part of the goal's "Done when" and each acceptance criterion, including its failure case, is checked by at least one test that would fail if that part were missing. Style, naming and test layout are not reasons to send it back.
 - "changes": a test checks something the person did not ask for, misses part of what they asked for, or could pass without the behaviour (it asserts nothing that matters, or mocks the very thing it should check). Write findings for the developer: which part of the request is not tested, or which test is wrong and what it should check instead, under 1500 characters.
 
@@ -90,7 +94,7 @@ Answer with exactly one fenced json block and nothing after it, one of:
 
 /** Said to the final review when the tests were reviewed first. */
 const TESTS_REVIEWED_NOTE =
-  "The tests were reviewed against the person's request before the change was built, so you need not check them again. Look at what tests cannot show: does the result match the screenshots, did the change pass the tests honestly rather than by special-casing them, and did anything outside the ticket change.";
+  "The tests were reviewed against the person's request before the change was built. Independently challenge affected-workflow evidence again: missing evidence that normal transitions remain usable requires a changes finding, even with earlier test approval or green checks. Look at what tests cannot show: does the result match the screenshots, did the change pass the tests honestly rather than by special-casing them, and did anything outside the ticket change.";
 
 export function reviewPacket(input: ReviewInput): string {
   const earlier =

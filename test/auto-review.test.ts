@@ -133,10 +133,18 @@ describe("the test review and the narrowed final review", () => {
     const packet = reviewPacket({ ...input, testsReviewed: true });
     expect(packet).toContain("The tests were reviewed against the person's request");
     expect(packet).toContain("did the change pass the tests honestly");
+    expect(packet).toContain(
+      "missing evidence that normal transitions remain usable requires a changes finding",
+    );
     expect(reviewPacket(input)).not.toContain("The tests were reviewed");
   });
 
   it("asks the test reviewer whether each part of the request is tested", () => {
+    for (const prompt of [TEST_REVIEW_PROMPT, AUTO_REVIEW_PROMPT]) {
+      expect(prompt).toContain("Independently identify existing workflows affected by the change");
+      expect(prompt).toContain('Missing affected-workflow evidence requires a "changes" finding');
+      expect(prompt).toContain("green checks or earlier test approval do not waive it");
+    }
     expect(TEST_REVIEW_PROMPT).toContain("The developer has written only the tests");
     expect(TEST_REVIEW_PROMPT).toContain('each part of the goal\'s "Done when"');
     expect(TEST_REVIEW_PROMPT).toContain("could pass without the behaviour");

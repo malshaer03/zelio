@@ -40,6 +40,13 @@ const comment = {
 } as unknown as Comment;
 
 describe("verified ticket prompts", () => {
+  it("requires both developers to investigate and verify affected workflow regressions", () => {
+    for (const prompt of [CODING_AGENT_PROMPT, VERIFIED_CODING_AGENT_PROMPT]) {
+      expect(prompt).toContain("verify their normal transitions remain usable");
+      expect(prompt).toContain("even when written acceptance omitted them");
+      expect(prompt).toContain("one ticket in one git worktree");
+    }
+  });
   it("ends the developer turn instead of asking for publishing", () => {
     const prompt = buildTicketPrompt(ticketWith([check]));
 
