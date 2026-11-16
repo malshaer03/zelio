@@ -52,6 +52,12 @@ describe("the ticket view's spec fields", () => {
     expect(html.match(/data-ticket-field=/g)).toHaveLength(5);
   });
 
+  it("shows a planner handoff when the ticket has one", () => {
+    const html = fields({ plan: "## User journey\nThe operator retries the request." });
+    expect(html).toContain('data-ticket-field="Planner handoff"');
+    expect(html).toContain("The operator retries the request.");
+  });
+
   it("keeps the stored line breaks of a field", () => {
     const html = fields({ goal: "First line\nSecond line\n\nFourth line" });
 

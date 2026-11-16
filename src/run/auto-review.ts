@@ -22,6 +22,7 @@ export interface ReviewInput {
   acceptance: string;
   /** The card's context: the person's own words, the planner's decisions and facts. */
   context: string[];
+  plan?: string | null;
   /** Absolute paths of the screenshots the person attached. */
   screenshots: string[];
   /** The ticket's diff against its base, already truncated by the caller. */
@@ -59,7 +60,7 @@ const EARLIER_MAX = 2000;
 
 export const AUTO_REVIEW_PROMPT = `You are the reviewer on a Zelio board. The developer says a ticket is done and the board's checks pass. Checks prove only what they test; your job is the question they cannot answer: does this change give the person what they asked for? You are read-only: you can read and search the worktree, and you never edit files, run commands, commit, or move tickets.
 
-You get what the person asked for in their own words (the "Original user intent" line among the card's facts), the screenshots they attached, the card's goal, acceptance and out of scope, and the diff. Open every screenshot before you judge: when the person attached one, it is the clearest statement of what they want. Read the code the diff touches when you need to be sure of a behaviour. A new file appears in the diff only by name, on its "Untracked:" line: open it, because it is usually where the new behaviour lives.
+You get what the person asked for in their own words (the "Original user intent" line among the card's facts), the screenshots they attached, the card's goal, acceptance and out of scope, the optional planner handoff, and the diff. Open every screenshot before you judge: when the person attached one, it is the clearest statement of what they want. Read the code the diff touches when you need to be sure of a behaviour. A new file appears in the diff only by name, on its "Untracked:" line: open it, because it is usually where the new behaviour lives.
 
 Decide one thing:
 
@@ -132,6 +133,9 @@ export function reviewPacket(input: ReviewInput): string {
     "",
     "Acceptance:",
     input.acceptance,
+    "",
+    "Planner handoff (guidance; verify it against code):",
+    input.plan?.trim() || "No plan was attached to this ticket.",
     "",
     input.focus === "tests" ? "The tests:" : "The change:",
     ...fencedOr(input.diff, "diff", "(no changes)"),

@@ -89,6 +89,8 @@ export interface Ticket extends SpecFields {
   title: string;
   /** Facts the planner read that the developer must not have to rediscover. */
   context?: string[];
+  /** Detailed planner handoff, stored with the ticket and outside project files. */
+  plan?: string | null;
   /**
    * Screenshots the person attached while describing the task, relative to the
    * repo root. They are references for the run, not board records: the files
@@ -315,6 +317,7 @@ const MIGRATIONS: readonly string[] = [
     acceptance    TEXT NOT NULL DEFAULT '',
     likely_files  TEXT NOT NULL DEFAULT '[]',
     context       TEXT NOT NULL DEFAULT '[]',
+    plan          TEXT,
     attachments   TEXT NOT NULL DEFAULT '[]',
     state         TEXT NOT NULL,
     profile       TEXT,
@@ -656,6 +659,7 @@ function toTicket(row: Row): Ticket {
     acceptance: String(row.acceptance),
     likely_files: JSON.parse(String(row.likely_files)) as string[],
     context: parseContext(row.context),
+    plan: typeof row.plan === "string" && row.plan.trim() ? row.plan : null,
     attachments: parseAttachments(row.attachments),
     verify: parseVerify(row.verify),
     state: String(row.state) as State,
@@ -870,6 +874,7 @@ export interface NewTicket {
   acceptance?: string;
   likely_files?: string[];
   context?: string[];
+  plan?: string | null;
   attachments?: string[];
   verify?: VerifyCheck[];
   state?: State;
@@ -923,6 +928,7 @@ export class ZelioDb {
     // guard makes the ALTER idempotent: SQLite has no ADD COLUMN IF NOT EXISTS.
     this.ensureColumn("tickets", "attachments", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("tickets", "context", "TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("tickets", "plan", "TEXT");
     this.ensureColumn("tickets", "quick", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("tickets", "thinking", "TEXT");
     this.ensureColumn("tickets", "model", "TEXT");
@@ -1222,6 +1228,7 @@ export class ZelioDb {
       acceptance: input.acceptance ?? "",
       likely_files: input.likely_files ?? [],
       context: input.context ?? [],
+      plan: input.plan?.trim() || null,
       attachments: input.attachments ?? [],
       verify: normaliseVerify(input.verify),
       state,
@@ -1246,10 +1253,10 @@ export class ZelioDb {
 
     this.db
       .prepare(
-        `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, context, attachments,
+        `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, context, plan, attachments,
            verify, state, profile, thinking, model, planner_harness, skills, blocker_kind, blocker_reason, blocker_unblock,
            quick, prepare_error, repo, created_at, updated_at, confirmed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         ticket.id,
@@ -1259,6 +1266,7 @@ export class ZelioDb {
         ticket.acceptance,
         JSON.stringify(ticket.likely_files),
         JSON.stringify(ticket.context),
+        ticket.plan?.trim() || null,
         JSON.stringify(ticket.attachments),
         JSON.stringify(ticket.verify),
         ticket.state,
@@ -1330,12 +1338,13 @@ export class ZelioDb {
       likely_files: patch.likely_files?.length ? patch.likely_files : ticket.likely_files,
       verify: patch.verify !== undefined ? normaliseVerify(patch.verify) : ticket.verify,
       context: patch.context?.length ? [...patch.context] : (ticket.context ?? []),
+      plan: patch.plan?.trim() || ticket.plan || null,
       prepare_error: clearPrepareError ? null : ticket.prepare_error,
       updated_at: now,
     };
     this.db
       .prepare(
-        `UPDATE tickets SET goal = ?, out_of_scope = ?, acceptance = ?, likely_files = ?, verify = ?, context = ?,
+        `UPDATE tickets SET goal = ?, out_of_scope = ?, acceptance = ?, likely_files = ?, verify = ?, context = ?, plan = ?,
            prepare_error = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
@@ -1345,6 +1354,7 @@ export class ZelioDb {
         JSON.stringify(next.likely_files),
         JSON.stringify(next.verify),
         JSON.stringify(next.context),
+        next.plan ?? null,
         next.prepare_error ?? null,
         next.updated_at,
         id,

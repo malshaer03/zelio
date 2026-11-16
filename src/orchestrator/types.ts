@@ -22,6 +22,8 @@ export interface DraftCard {
    * the planner's understanding has into the run.
    */
   context?: string[];
+  /** Detailed, disposable implementation handoff produced by the planner. */
+  plan?: string;
   /** Commands the board runs after the developer's turn to decide the card is done. */
   verify?: VerifyCheck[];
   rationale: string;

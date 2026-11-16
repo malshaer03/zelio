@@ -55,6 +55,8 @@ export interface SpecFields {
    * rediscover. Optional: a card can be complete without any surprising facts.
    */
   context?: readonly string[];
+  /** Optional detailed planner handoff, separate from the ticket summary. */
+  plan?: string | null;
   /** Commands the board runs after the developer's turn; optional, like context. */
   verify?: readonly VerifyCheck[];
 }

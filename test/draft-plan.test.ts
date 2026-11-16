@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
-import { assignIds, buildPrompt, validatePlan } from "../src/orchestrator/runtime.js";
+import { assignIds, buildPrompt, renderDraft, validatePlan } from "../src/orchestrator/runtime.js";
 import type { DraftCard, Plan } from "../src/orchestrator/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
@@ -151,6 +151,13 @@ describe("the board the planner is shown", () => {
     expect(buildPrompt([{ role: "user", content: "hello" }], "", null, [])).not.toContain(
       "<board>",
     );
+  });
+});
+
+describe("draft plan handoff", () => {
+  it("shows the prior plan on rework turns", () => {
+    const existing = plan([card({ id: "c1", plan: "## Invariants\nKeep requests idempotent." })]);
+    expect(renderDraft(existing)).toContain("Keep requests idempotent.");
   });
 });
 

@@ -8,6 +8,31 @@ const ticket = (thinking?: unknown) => ({
 });
 
 describe("the effort stored on a ticket", () => {
+  it("persists a planner handoff on its ticket", () => {
+    const db = new ZelioDb(":memory:");
+    const made = db.createTicket({
+      title: "Hand off implementation",
+      plan: "## Invariants\nKeep retry behavior.",
+    });
+    expect(db.getTicket(made.id)?.plan).toBe("## Invariants\nKeep retry behavior.");
+    db.close();
+  });
+
+  it("fills a parked ticket plan during planner preparation", () => {
+    const db = new ZelioDb(":memory:");
+    const made = db.createTicket({ title: "Prepared ticket", state: "todo" });
+    const updated = db.updateSpec(made.id, { plan: "## Risks\nUnknowns remain." });
+    expect(updated?.plan).toBe("## Risks\nUnknowns remain.");
+    expect(db.getTicket(made.id)?.plan).toBe("## Risks\nUnknowns remain.");
+    db.close();
+  });
+
+  it("reads old tickets without a plan as empty", () => {
+    const db = new ZelioDb(":memory:");
+    expect(db.createTicket({ title: "Old ticket" }).plan).toBeNull();
+    db.close();
+  });
+
   it("keeps the level the planner chose", () => {
     const db = new ZelioDb(":memory:");
     const made = db.createTicket(ticket("high"));

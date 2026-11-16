@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Ticket } from "../src/db/db.js";
 import { buildDeveloperContextPack } from "../src/run/context.js";
 import { phaseForTool } from "../src/run/phases.js";
-import { CODING_AGENT_PROMPT } from "../src/run/prompt.js";
+import { CODING_AGENT_PROMPT, VERIFIED_CODING_AGENT_PROMPT } from "../src/run/prompt.js";
 import { DEVELOPER_TOOLS, PiRpcRuntime } from "../src/run/pi-rpc.js";
 
 const roots: string[] = [];
@@ -78,6 +78,8 @@ describe("developer runtime support", () => {
   it("documents efficient execution and explicitly selects read/search tools", () => {
     expect(CODING_AGENT_PROMPT).toContain("Put independent tool calls in one turn.");
     expect(CODING_AGENT_PROMPT).toContain("Do not reread a file");
+    expect(CODING_AGENT_PROMPT).toContain("If the ticket includes a planner handoff");
+    expect(VERIFIED_CODING_AGENT_PROMPT).toContain("If the ticket includes a planner handoff");
     expect(CODING_AGENT_PROMPT).toContain("Acceptance is the contract for behaviour");
     expect(CODING_AGENT_PROMPT).toContain("## The smallest change that works");
     expect(CODING_AGENT_PROMPT).toContain("## Prove it before you report it");

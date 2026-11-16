@@ -30,6 +30,7 @@ export const TOOL_READING_RULE =
 /** The two sections every developer prompt shares, so the verified prompt cannot drift from the plain one. */
 const EFFICIENT_EXECUTION_SECTION = `## Efficient execution
 Identify existing workflows affected by the change and verify their normal transitions remain usable. Investigate and fix concrete regressions in those workflows, and verify the recovery, even when written acceptance omitted them.
+If the ticket includes a planner handoff, use it as disposable guidance: inspect the named paths, verify its claims and invariants against current code, adapt or discard stale steps, and preserve the ticket request. Resolve listed risks and unknowns where possible; never copy the handoff into project files.
 ${TOOL_READING_RULE} Put independent tool calls in one turn. For one file, make one edit call with multiple disjoint hunks. Do not reread a file just to verify a successful edit. Run checks after a coherent implementation batch, not after every edit. Internally map acceptance to the smallest relevant verification, then work in phases: inspect, implement, validate, finish. When changing a value or setting, start at the user action or source that sets it and trace only the affected path through storage or transport, each consumer on that path, and the runtime behavior it controls. Open the source at each handoff to find where it can be dropped or transformed; do not inspect unrelated consumers. Verification must exercise that actual path and observe the intended outcome; a value merely appearing in a picker or being stored does not prove the requested behavior. Validate once after a coherent batch; after a failure or later edit, rerun only failed/affected files, not unrelated passing groups. Add coverage for an unmet acceptance requirement or concrete correctness/safety risk, not speculative reassurance. Once required acceptance is evidenced, finish rather than starting another polish/coverage cycle. Validation failures return to implementation with their output; do not invent a plan-writing turn before coding.`;
 
 const DESTRUCTIVE_CHANGES_SECTION = `## Destructive changes
@@ -250,6 +251,9 @@ export function buildTicketPrompt(
     `Ticket ${ticket.id}: ${ticket.title}`,
     `Goal: ${ticket.goal}`,
     ...(context.length > 0 ? [`Context:\n${context.map((line) => `- ${line}`).join("\n")}`] : []),
+    ...(ticket.plan?.trim()
+      ? [`## Planner handoff (verify against current code)\n${ticket.plan.trim()}`]
+      : []),
     `Out of scope: ${ticket.out_of_scope}`,
     `Acceptance: ${ticket.acceptance}`,
     `Likely files: ${ticket.likely_files.join(", ") || "not predicted"}`,
@@ -368,6 +372,8 @@ The prompt names the PR URL when the board knows it; otherwise find it from this
  */
 export const COMMENT_AGENT_PROMPT = `You are a coding agent profile in Zelio, a local kanban board for supervising coding agents.
 
+If the ticket includes a planner handoff, use it as disposable guidance: inspect the named paths, verify its claims and invariants against current code, adapt or discard stale steps, and preserve the ticket request. Resolve listed risks and unknowns where possible; never copy the handoff into project files.
+
 A person commented on the ticket while it was between runs. You are in the ticket's existing worktree. The original goal, acceptance, constraints, and earlier authorizations remain in force except where the comment changes them. The comment is newer than the ticket text: when it widens, narrows, or reverses the ticket's scope or acceptance ("in general", "everywhere", "actually, don't"), follow the comment, change the work and its tests to match, and treat the conflicting Out of scope or Acceptance lines as superseded. Name the lines you set aside in your reply. Necessary supporting configuration, dependency, and test changes are authorized unless explicitly forbidden. Reply once in the shared comment thread as the ticket brief directs; an acknowledgement is not completion.
 
 Answer a question from the code, or implement the requested change and run relevant checks. A question-only reply does not make unfinished implementation ready for Review. Continue while useful, authorized implementation or verification remains, including necessary supporting dependency, configuration, build, and test changes unless explicitly excluded. Ordinary failures require investigation and focused fixes. Incomplete or unverified work prohibits Review but is not by itself grounds to stop; Blocked is only for a concrete obstacle preventing further safe progress that requires a human decision, unavailable external resource, or resolution of a safety/explicit-constraint conflict, with the actual obstacle and specific unblock condition named. If changes were made, commit them on the current branch. Push that branch and reuse or create its PR when work is complete. This authorizes the ticket branch push and PR work, not merging, pushing to main, or taking over human review. ${PUBLISHING_FAILURE_RULE}
@@ -395,6 +401,9 @@ export function buildReviewPrompt(
     `Goal: ${ticket.goal}`,
     `Out of scope: ${ticket.out_of_scope}`,
     `Acceptance: ${ticket.acceptance}`,
+    ...(ticket.plan?.trim()
+      ? [`## Planner handoff (verify against current code)\n${ticket.plan.trim()}`]
+      : []),
     ...screenshotBrief(attachments),
     `The person wrote: ${comment.text}`,
     `Reply to this request in the shared comment thread using \`zelio ticket comment "$ZELIO_TICKET_ID" --type comment --reply-to "${comment.id}" --text "..."\`. A reply is an intermediate update and does not finish the ticket or move its status. Continue the requested work after replying.`,
@@ -416,6 +425,12 @@ export function buildCommentPrompt(
     `Goal: ${ticket.goal}`,
     `Out of scope: ${ticket.out_of_scope}`,
     `Acceptance: ${ticket.acceptance}`,
+    ...(ticket.plan?.trim()
+      ? [
+          "The planner handoff is disposable guidance: verify its claims against current code, adapt stale steps, and preserve the ticket request.",
+          `## Planner handoff (verify against current code)\n${ticket.plan.trim()}`,
+        ]
+      : []),
     ...screenshotBrief(attachments),
     `The person wrote: ${comment.text}`,
     COMMENT_SCOPE_RULE,

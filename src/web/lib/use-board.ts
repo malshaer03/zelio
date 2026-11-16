@@ -468,6 +468,7 @@ export function useBoard(token: string) {
         acceptance: card.acceptance,
         likely_files: card.likely_files,
         context: card.context ?? [],
+        plan: card.plan ?? null,
         verify: card.verify ?? [],
         attachments,
         state: "proposed",
