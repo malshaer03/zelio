@@ -238,6 +238,59 @@ describe("consultLead", () => {
     expect(spawn!.options?.model).toBeUndefined();
   });
 
+  it("captures a bounded unparseable answer for the blocker", async () => {
+    const fake = fakeRuntime("answer", `${"x".repeat(4000)}tail`);
+    let attempt = "";
+    const result = await consultLead(
+      {
+        ...input,
+        onAttempt: (text) => {
+          attempt = text;
+        },
+      },
+      { runtime: fake.runtime },
+    );
+    expect(result).toBeNull();
+    expect(attempt).toHaveLength(3000);
+    expect(attempt.endsWith("tail")).toBe(true);
+  });
+
+  it("captures investigation tools and partial output when the lead times out", async () => {
+    let aborted = false;
+    let attempt = "";
+    const runtime: AgentRuntime = {
+      spawn() {
+        return {
+          get aborted() {
+            return aborted;
+          },
+          abort() {
+            aborted = true;
+          },
+          events: (async function* (): AsyncGenerator<AgentEvent> {
+            yield { type: "tool_start", tool: "read", args: {}, label: "test/fixture.ts" };
+            yield { type: "text", text: "Looking at the fixture" };
+            await new Promise<void>(() => {});
+          })(),
+        };
+      },
+    };
+    expect(
+      await consultLead(
+        {
+          ...input,
+          onAttempt: (text) => {
+            attempt = text;
+          },
+        },
+        { runtime, timeoutMs: 50 },
+      ),
+    ).toBeNull();
+    expect(aborted).toBe(true);
+    expect(attempt).toContain("read: test/fixture.ts");
+    expect(attempt).toContain("Looking at the fixture");
+  });
+
   it("aborts and returns null when the run never exits", async () => {
     const fake = fakeRuntime("hang");
     const result = await consultLead(input, { runtime: fake.runtime, timeoutMs: 50 });

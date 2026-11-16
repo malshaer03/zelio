@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
 import type { LeadConsultant, LeadDecision, LeadInput } from "../src/run/lead.js";
-import { MAX_LEAD_CONSULTS, MAX_VERIFY_ROUNDS } from "../src/run/manager.js";
+import { MAX_LEAD_CONSULTS, MAX_VERIFY_ROUNDS, repeatedVerifyFailure } from "../src/run/manager.js";
 import { PiRpcRuntime } from "../src/run/pi-rpc.js";
 import type { AgentEvent, AgentRun, AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
 import { createApp } from "../src/server/app.js";
@@ -53,6 +53,8 @@ function setup(options: {
   verify: Check[];
   decisions?: (LeadDecision | null)[];
   mode?: string;
+  selfVerifyFirst?: string;
+  leadAttempt?: string;
   context?: string[];
 }) {
   const root = mkdtempSync(join(tmpdir(), "zelio-run-lead-"));
@@ -91,6 +93,7 @@ function setup(options: {
         env: {
           ...spawnOptions.env,
           PI_CONTINUATION_MODE: options.mode ?? "repeat",
+          PI_GATE_SELF_VERIFY: spawns.length === 1 ? (options.selfVerifyFirst ?? "pass") : "pass",
           PI_CONTINUATION_CAPTURE: capture,
           PI_GATE_WRITES: JSON.stringify(writes),
           PI_GATE_VERIFY_COMMAND: db.getTicket(ticket.id)?.verify[0]?.command ?? "pnpm check",
@@ -117,6 +120,7 @@ function setup(options: {
   const decisions = [...(options.decisions ?? [])];
   const lead: LeadConsultant = async (input) => {
     leadCalls.push(input);
+    if (options.leadAttempt) input.onAttempt?.(options.leadAttempt);
     return decisions.shift() ?? null;
   };
 
@@ -175,6 +179,19 @@ async function waitFor(check: () => boolean): Promise<void> {
   await vi.waitFor(() => expect(check()).toBe(true), { timeout: 15_000, interval: 10 });
 }
 
+describe("repeated Verify evidence", () => {
+  it("requires two failed runs of the same check on known unchanged work", () => {
+    const check = [{ label: "test", command: "pnpm test" }];
+    const first = { id: "1", command: "pnpm test", outcome: "failed" as const, revision: "same" };
+    const other = { id: "2", command: "pnpm check", outcome: "passed" as const, revision: "same" };
+    const last = { ...first, id: "3" };
+    expect(repeatedVerifyFailure(check, [first, other, last])).toEqual(last);
+    expect(repeatedVerifyFailure(check, [first, { ...last, revision: "changed" }])).toBeUndefined();
+    expect(repeatedVerifyFailure(check, [first, { ...last, revision: null }])).toBeUndefined();
+    expect(repeatedVerifyFailure(check, [first, { ...last, outcome: "passed" }])).toBeUndefined();
+  });
+});
+
 describe("the lead is consulted before a verified ticket is blocked", () => {
   it("applies guidance and restarts the developer with it", async () => {
     const { db, ticket, post, prompts, leadCalls } = setup({
@@ -203,6 +220,43 @@ describe("the lead is consulted before a verified ticket is blocked", () => {
     expect(restarted).toContain("## Guidance from the lead");
     expect(restarted).toContain("Write the word ready into state.txt");
     expect(prompts()).toHaveLength(1 + MAX_VERIFY_ROUNDS + 1);
+  }, 45_000);
+
+  it("carries a handoff failure to the lead and restarts on its guidance without revising", async () => {
+    const { db, ticket, post, prompts, leadCalls } = setup({
+      writesFor: (spawn) =>
+        spawn === 0 ? draft : [{ prompt: 1, path: "state.txt", content: "ready\n" }],
+      verify: [stateCheck],
+      selfVerifyFirst: "piped-fail",
+      decisions: [{ decision: "guide", guidance: "Inspect the fixture and write ready." }],
+    });
+    expect((await post(`/api/tickets/${ticket.id}/transition`, { to: "in_progress" })).status).toBe(
+      200,
+    );
+    await waitFor(() => db.getTicket(ticket.id)?.state === "review");
+    expect(leadCalls[0]?.failure).toContain("Tests  1 failed | 3 passed");
+    expect(prompts().some((prompt) => prompt.message.includes("Do not simply rerun it"))).toBe(
+      true,
+    );
+    expect(prompts().at(-1)?.message).toContain("Inspect the fixture and write ready.");
+    expect(db.getTicket(ticket.id)?.verify).toEqual([stateCheck]);
+  }, 45_000);
+
+  it("includes the lead's unsuccessful attempt and captured failure in the blocker", async () => {
+    const { db, ticket, post } = setup({
+      writesFor: () => draft,
+      verify: [stateCheck],
+      selfVerifyFirst: "piped-fail",
+      leadAttempt: "I inspected the fixture but could not decide.",
+      decisions: [null],
+    });
+    expect((await post(`/api/tickets/${ticket.id}/transition`, { to: "in_progress" })).status).toBe(
+      200,
+    );
+    await waitFor(() => db.getTicket(ticket.id)?.state === "blocked");
+    const blocker = db.listComments(ticket.id).find((comment) => comment.type === "blocker");
+    expect(blocker?.text).toContain("Tests  1 failed | 3 passed");
+    expect(blocker?.text).toContain("I inspected the fixture but could not decide.");
   }, 45_000);
 
   it("consults the lead after the second failure when the same check fails on unchanged work", async () => {

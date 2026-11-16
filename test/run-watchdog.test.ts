@@ -57,7 +57,7 @@ async function waitFor(check: () => boolean, label: string): Promise<void> {
  * without hashing the worktree, so the loop is in the history long before the
  * backstop's first look.
  */
-function looping() {
+function looping(failedVerify = false) {
   let release: (() => void) | undefined;
   let aborted = false;
   const messages: string[] = [];
@@ -76,7 +76,26 @@ function looping() {
           return true;
         },
         events: (async function* (): AsyncGenerator<AgentEvent> {
-          for (let index = 0; index < 3; index += 1) {
+          if (failedVerify) {
+            for (let index = 0; index < 2; index += 1) {
+              const callId = `verify-${index}`;
+              yield {
+                type: "tool_start",
+                tool: "bash",
+                args: { command: "true" },
+                label: "Running Verify",
+                callId,
+              };
+              yield {
+                type: "tool_output",
+                tool: "bash",
+                text: `failure ${index}: missing repo fixture`,
+                callId,
+              };
+              yield { type: "tool_end", tool: "bash", isError: true, callId };
+            }
+          }
+          for (let index = 0; index < (failedVerify ? 0 : 3); index += 1) {
             const callId = `call-${index}`;
             yield {
               type: "tool_start",
@@ -105,11 +124,11 @@ function looping() {
 }
 
 /** The fake watchdog answers from what it was shown, so a look's timing cannot change the test. */
-function setup(answer: (input: WatchdogInput) => WatchdogDecision) {
+function setup(answer: (input: WatchdogInput) => WatchdogDecision, failedVerify = false) {
   const root = repo();
   const db = new ZelioDb(":memory:");
   const token = generateToken();
-  const agent = looping();
+  const agent = looping(failedVerify);
   const looks: WatchdogInput[] = [];
   const leadCalls: LeadInput[] = [];
   const lead: LeadConsultant = async (input) => {
@@ -225,6 +244,34 @@ describe("the run watchdog", () => {
     const later = looks.find((look) => look.earlierSteers.length === 1)!;
     expect(later.reasons).toEqual(["routine look: nothing has looked at this run for a while"]);
     expect(agent.messages).toHaveLength(1);
+  });
+
+  it("steers repeated failed Verify and sends its evidence to the lead on escalation", async () => {
+    const { db, agent, looks, leadCalls, card, start } = setup(
+      (input) =>
+        input.earlierSteers.length
+          ? { decision: "escalate", reason: "Still stuck after investigation" }
+          : {
+              decision: "steer",
+              message: "Inspect the failing test and fixture before rerunning.",
+            },
+      true,
+    );
+    expect((await start()).status).toBe(200);
+    await waitFor(() => leadCalls.length === 1, "the lead consult");
+    expect(looks[0]?.reasons.join(" ")).toContain("failed twice on unchanged work");
+    expect(agent.messages[0]).toContain("Inspect the failing test and fixture before rerunning");
+    expect(leadCalls[0]?.failure).toContain("failure 1: missing repo fixture");
+    expect(leadCalls[0]?.actions.join("\n")).toContain("worktree unchanged since previous command");
+    expect(leadCalls[0]?.watchdog?.[0]).toContain("Inspect the failing test");
+    await waitFor(() => db.getTicket(card.id)?.state === "blocked", "the block");
+    expect(
+      db
+        .listComments(card.id)
+        .some(
+          (comment) => comment.type === "blocker" && comment.text.includes("missing repo fixture"),
+        ),
+    ).toBe(true);
   });
 
   it("stops the run for the lead, which sees the watchdog's steers", async () => {

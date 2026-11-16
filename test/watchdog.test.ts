@@ -4,6 +4,7 @@ import type { AgentEvent, AgentRuntime, RunToolCall } from "../src/run/types.js"
 import {
   STALL_TICKS,
   WATCHDOG_PROMPT,
+  callLines,
   consultWatchdog,
   lookLabel,
   onPlan,
@@ -178,6 +179,19 @@ const input: WatchdogInput = {
 };
 
 describe("watchdogPacket", () => {
+  it("includes only the latest captured failure output, bounded to its tail", () => {
+    const calls = [
+      call("bash", "old check", { state: "failed", output: "old failure" }),
+      call("bash", "new check", { state: "failed", output: `${"x".repeat(3_100)}\nexpected card` }),
+      call("read", "test/route.test.ts"),
+    ];
+    const lines = callLines(calls).join("\n");
+    expect(lines).toContain("expected card");
+    expect(lines).toContain("Captured failure output (tail):");
+    expect(lines).not.toContain("old failure");
+    expect(lines).not.toContain("x".repeat(3_100));
+  });
+
   it("carries the ticket, the reason, earlier steers and the diff", () => {
     const packet = watchdogPacket(input);
     expect(packet).toContain("Ticket t1: Retry the sync");

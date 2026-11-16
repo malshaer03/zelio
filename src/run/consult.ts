@@ -17,6 +17,10 @@ export interface ReadOnlyConsultOptions {
   timeoutMs: number;
   command?: string;
   model?: string;
+  /** Observe the bounded answer so far, including on timeout or stream failure. */
+  onText?: (text: string) => void;
+  /** Observe consult tool calls without recording their potentially large output. */
+  onTool?: (tool: string, label: string) => void;
 }
 
 /** A fence longer than any backtick run in the text, so the text cannot close it early. */
@@ -91,7 +95,11 @@ export async function readOnlyAnswer(
   const reading = (async (): Promise<"done" | "failed"> => {
     try {
       for await (const event of run.events) {
-        if (event.type === "text") text += event.text;
+        if (event.type === "text") {
+          text += event.text;
+          options.onText?.(text.slice(-3000));
+        }
+        if (event.type === "tool_start") options.onTool?.(event.tool, event.label);
         if (event.type === "exit") break;
       }
       return "done";

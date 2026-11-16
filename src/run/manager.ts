@@ -139,6 +139,27 @@ export function developerCheckPassed(
   return latest?.outcome === "passed" && latest.revision === currentRevision;
 }
 
+/** Two consecutive failures of the same Verify command on known identical work. */
+export function repeatedVerifyFailure(
+  verify: readonly VerifyCheck[],
+  evidence: readonly CommandEvidence[],
+): CommandEvidence | undefined {
+  const commands = new Set(verify.map((check) => stripWorktreeCd(check.command)));
+  for (const command of commands) {
+    const matching = evidence.filter((item) => item.command === command);
+    const last = matching.at(-1);
+    const previous = matching.at(-2);
+    if (
+      last?.outcome === "failed" &&
+      previous?.outcome === "failed" &&
+      last.revision !== null &&
+      last.revision === previous.revision
+    )
+      return last;
+  }
+  return undefined;
+}
+
 export class RunAlreadyActiveError extends Error {
   constructor(ticketId: string) {
     super(`${ticketId} is already running`);
@@ -209,6 +230,8 @@ interface WatchdogRunState {
   quietUntil: number;
   lastCheckAt: number;
   lastSeq: number;
+  /** Most recent repeated Verify failure already brought to a watchdog look. */
+  repeatFailureId?: string;
   edited: boolean;
   fingerprint: string | null;
   unchangedTicks: number;
@@ -1264,9 +1287,15 @@ export class RunManager {
     );
     if (missingDeveloperChecks.length) {
       const commands = missingDeveloperChecks.map((check) => `\`${check.command}\``).join(", ");
+      const repeated = repeatedVerifyFailure(
+        missingDeveloperChecks,
+        active.developerCommandEvidence,
+      );
       return this.failRound(ticketId, runId, active, final, {
         handoffOnly: true,
-        prompt: `Before handing this ticket to the board, run and finish these Verify commands yourself, each in its own shell call and exactly as written, without piping the output through tail, head or grep: ${commands}. The board will wait for your checks before its next verification. A command that is still running, failed, or passed before your latest edits does not count. If the shell returns a session id, keep reading that same session until it exits, then fix any failure and run the command again.`,
+        prompt: repeated
+          ? `The Verify command \`${repeated.command}\` failed twice on unchanged work. Do not simply rerun it. Inspect the failure output, failing test, setup and relevant code; identify the cause or missing evidence first. Stay within the ticket's authorization. Before handing this ticket to the board, finish these Verify commands yourself, each in its own shell call and exactly as written: ${commands}.`
+          : `Before handing this ticket to the board, run and finish these Verify commands yourself, each in its own shell call and exactly as written, without piping the output through tail, head or grep: ${commands}. The board will wait for your checks before its next verification. A command that is still running, failed, or passed before your latest edits does not count. If the shell returns a session id, keep reading that same session until it exits, then fix any failure and run the command again.`,
         summary: `the developer did not finish Verify: ${missingDeveloperChecks.map((check) => check.label).join(", ")}`,
         blocked: {
           summary: `The developer did not finish the ticket's Verify command after ${MAX_VERIFY_ROUNDS} handoff attempts.`,
@@ -1902,6 +1931,14 @@ export class RunManager {
       likelyFiles: ticket.likely_files,
       worktreePath: worktree.path,
     });
+    const repeated = repeatedVerifyFailure(ticket.verify, active.developerCommandEvidence);
+    if (repeated && repeated.id !== dog.repeatFailureId) {
+      signals.push({
+        kind: "repeating",
+        text: `Verify command "${repeated.command}" failed twice on unchanged work; investigate before rerunning`,
+      });
+      dog.repeatFailureId = repeated.id;
+    }
     const now = Date.now();
     const due = now - dog.lastCheckAt >= (watchdog.backstopMs ?? WATCHDOG_BACKSTOP_MS);
     if (signals.length === 0 && !due) return;
@@ -2584,7 +2621,11 @@ export class RunManager {
               outcome: callFailed ? "failed" : "passed",
               revision: null,
             };
-            if (!callFailed && canUseAgentEvidence) {
+            const isVerify = currentTicket?.verify.some((check) => {
+              const command = stripWorktreeCd(check.command);
+              return command === stripWorktreeCd(call.command!) || command === piped?.command;
+            });
+            if (canUseAgentEvidence && (!callFailed || isVerify)) {
               const pending = evidenceRevision(worktree.path);
               active.evidencePending = pending;
               try {
@@ -2956,6 +2997,14 @@ export class RunManager {
     const current = this.db.getTicket(ticketId);
     if (!lead || !current || current.state !== "in_progress" || this.active.has(ticketId)) return;
     try {
+      const failedCall = this.db
+        .listToolCalls(active.status.runId)
+        .findLast((call) => call.tool === "bash" && call.state === "failed" && call.output?.trim());
+      const captured = failedCall?.output
+        ? `Latest failed developer command: ${failedCall.detail}\nCaptured output (tail):\n${failedCall.output.slice(-3000)}`
+        : "";
+      const failure = [request.failure.slice(-3000), captured].filter(Boolean).join("\n\n");
+      const enrichedRequest = { ...request, failure };
       const consult = this.leadConsults(ticketId) + 1;
       this.db.addComment({
         ticket_id: ticketId,
@@ -2966,6 +3015,7 @@ export class RunManager {
 
       let decision: LeadDecision | null = null;
       let problem: string | null = null;
+      let attempt = "";
       try {
         const input: LeadInput = {
           ticketId,
@@ -2978,14 +3028,29 @@ export class RunManager {
           verify: current.verify,
           trigger: request.trigger,
           reason: request.reason,
-          failure: request.failure,
+          failure,
+          onAttempt: (text) => {
+            attempt = text.slice(-3000);
+          },
           diff: await ticketDiff(worktree.path),
-          actions: active.actions
-            .slice(-25)
-            .map(
-              (action) =>
-                `[${action.state === "failed" ? "FAILED" : action.state}] ${action.detail}`,
-            ),
+          actions: [
+            ...active.actions
+              .slice(-25)
+              .map(
+                (action) =>
+                  `[${action.state === "failed" ? "FAILED" : action.state}] ${action.detail}`,
+              ),
+            ...active.developerCommandEvidence.slice(-10).map((item, index, items) => {
+              const previous = items[index - 1];
+              const change =
+                !item.revision || !previous?.revision
+                  ? "worktree comparison unavailable"
+                  : item.revision === previous.revision
+                    ? "worktree unchanged since previous command"
+                    : "worktree changed since previous command";
+              return `[developer ${item.outcome}; ${change}] ${item.command}`;
+            }),
+          ],
           consult,
           earlier: this.db
             .listComments(ticketId)
@@ -2994,7 +3059,7 @@ export class RunManager {
           watchdog: this.watchdogSteers(ticketId),
           worktreePath: worktree.path,
         };
-        decision = await lead(input).catch(() => null);
+        decision = await lead(input);
       } catch (cause) {
         problem = cause instanceof Error ? cause.message : String(cause);
       }
@@ -3013,8 +3078,13 @@ export class RunManager {
       if (!decision) {
         this.blockForLead(
           ticketId,
-          request,
-          problem === null ? null : `The lead failed: ${problem}`,
+          enrichedRequest,
+          [
+            problem === null ? null : `The lead failed: ${problem}`,
+            attempt ? `Lead attempt (tail):\n${attempt}` : "",
+          ]
+            .filter(Boolean)
+            .join("\n\n") || null,
         );
         return;
       }
@@ -3022,7 +3092,11 @@ export class RunManager {
         await this.applyLead(ticketId, worktree, decision);
       } catch (cause) {
         const message = cause instanceof Error ? cause.message : String(cause);
-        this.blockForLead(ticketId, request, `The lead's answer could not be applied: ${message}`);
+        this.blockForLead(
+          ticketId,
+          enrichedRequest,
+          `The lead's answer could not be applied: ${message}`,
+        );
       }
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
