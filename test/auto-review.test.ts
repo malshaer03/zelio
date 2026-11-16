@@ -148,6 +148,10 @@ describe("the test review and the narrowed final review", () => {
     expect(TEST_REVIEW_PROMPT).toContain("The developer has written only the tests");
     expect(TEST_REVIEW_PROMPT).toContain('each part of the goal\'s "Done when"');
     expect(TEST_REVIEW_PROMPT).toContain("could pass without the behaviour");
+    expect(TEST_REVIEW_PROMPT).toContain(
+      "Tests protecting existing behavior affected by the change are valid and may be required",
+    );
+    expect(TEST_REVIEW_PROMPT).toContain("a test imposes unrelated behavior");
   });
 
   it("uses the test reviewer's prompt for a tests-only review", async () => {

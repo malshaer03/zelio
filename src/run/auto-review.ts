@@ -84,7 +84,8 @@ Decide one thing:
 Independently identify existing workflows affected by the change and challenge the evidence that their normal transitions remain usable, even when acceptance omitted them. Missing affected-workflow evidence requires a "changes" finding; green checks or earlier test approval do not waive it.
 
 - "pass": each part of the goal's "Done when" and each acceptance criterion, including its failure case, is checked by at least one test that would fail if that part were missing. Style, naming and test layout are not reasons to send it back.
-- "changes": a test checks something the person did not ask for, misses part of what they asked for, or could pass without the behaviour (it asserts nothing that matters, or mocks the very thing it should check). Write findings for the developer: which part of the request is not tested, or which test is wrong and what it should check instead, under 1500 characters.
+- Tests protecting existing behavior affected by the change are valid and may be required even when the person did not explicitly ask for them.
+- "changes": a test imposes unrelated behavior the person did not ask for, misses part of what they asked for, lacks affected-workflow evidence, or could pass without the behaviour (it asserts nothing that matters, or mocks the very thing it should check). Write findings for the developer: which part of the request is not tested, or which test is wrong and what it should check instead, under 1500 characters.
 
 If you reviewed these tests before, your earlier findings are included: check each one, and do not raise a new minor point to hold the tests back.
 

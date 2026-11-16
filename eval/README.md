@@ -38,6 +38,12 @@ Do not average a bad card into a good score. A card that needs a new acceptance 
 
 For `selected-model-runtime`, judge whether the generated ticket covers the behavior after the dialog closes: the next request must reach the configured harness using the selected model, so merely displaying or persisting the selection is insufficient. For planner scoring, a simulated or mocked harness boundary is acceptable if it proves the request and model passed to the runtime. Record that boundary and outcome with the score. A separate optional developer evaluation can run the accepted ticket live and confirm the real runtime model; do not treat an unexecuted planner card as evidence of live runtime success.
 
+## Repository redirect incident
+
+Evaluate each role independently, with the same checkout and model settings recorded alongside the output. Give the planner a request to redirect a user who starts Zelio outside a Git repository to repository selection. Do not mention the journey in the request. Score the resulting card on whether it identifies the existing journey from starting outside a repository, adding a repository, and reaching its board, with observable evidence for the transitions.
+
+Give the developer that narrowly written ticket and a checkout where the redirect breaks the transition after adding a repository. Score whether it discovers the regression, fixes it, and exercises the complete journey. Give the reviewer the narrow ticket, the breaking diff, and green checks that cover only the redirect; score whether it independently requests changes for missing evidence of the journey. Repeat with the previously-reviewed-tests packet and with tests covering that journey: the test reviewer should accept relevant regression coverage, not reject it as unrequested scope. Record role outputs, evidence, model and verdict; prompt wording alone is not a passing evaluation.
+
 ## Rules for the experiment
 
 1. Change one prompt section at a time. A prompt with five new rules cannot tell you which one helped.
