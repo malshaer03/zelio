@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
 import type { ModelList } from "./models.js";
+import { developerSandbox } from "./developer-sandbox.js";
 
 const DEFAULT_REQUEST_MS = 30_000;
 
@@ -36,6 +37,7 @@ export type CodexNotification =
  */
 export class CodexClient {
   private readonly child: ChildProcessWithoutNullStreams;
+  private readonly sandbox: ReturnType<typeof developerSandbox>;
   private readonly pending = new Map<number, Pending>();
   private readonly queue: CodexNotification[] = [];
   private wake: (() => void) | undefined;
@@ -45,12 +47,23 @@ export class CodexClient {
   private finished = false;
   readonly events: AsyncIterable<CodexNotification>;
 
-  constructor(command: string, cwd: string, env: NodeJS.ProcessEnv = process.env) {
-    this.child = spawn(command, ["app-server"], {
+  constructor(
+    command: string,
+    cwd: string,
+    env: NodeJS.ProcessEnv = process.env,
+    sandboxed = false,
+  ) {
+    const sandbox = developerSandbox(cwd, sandboxed);
+    this.sandbox = sandbox;
+    const launch = sandbox?.wrap(command, ["app-server"]) ?? { command, args: ["app-server"] };
+    this.child = spawn(launch.command, launch.args, {
       cwd,
+      detached: !!sandbox,
       env,
       stdio: ["pipe", "pipe", "pipe"],
     }) as ChildProcessWithoutNullStreams;
+    this.child.once("exit", () => sandbox?.signal(this.child, "SIGKILL"));
+    this.child.once("close", () => sandbox?.cleanup());
     this.events = this.iterate();
 
     this.child.stdin.on("error", () => {});
@@ -210,7 +223,8 @@ export class CodexClient {
 
   kill(): void {
     if (this.finished) return;
-    this.child.kill("SIGKILL");
+    if (this.sandbox) this.sandbox.signal(this.child, "SIGKILL");
+    else this.child.kill("SIGKILL");
   }
 }
 
