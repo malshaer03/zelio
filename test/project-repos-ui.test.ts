@@ -204,6 +204,18 @@ describe("added repos, through App", () => {
     expect(window.location.hash).toBe("#/projects");
   });
 
+  it("keeps a local board with attached repos when its launch folder is not a repository", async () => {
+    fixture.home = null;
+    fixture.repos = [addedApi];
+    await mount("#/board");
+
+    await vi.waitFor(() => expect(container.textContent).toContain("New Task"), {
+      timeout: 15_000,
+    });
+    expect(window.location.hash).toBe("#/board");
+    expect(container.textContent).not.toContain("This folder is not a Git repository");
+  });
+
   it("does not treat a failed repos request as confirmation of no home repository", async () => {
     fixture.reposError = true;
     await mount("#/board");
@@ -211,6 +223,19 @@ describe("added repos, through App", () => {
 
     expect(window.location.hash).toBe("#/board");
     expect(container.textContent).not.toContain("This folder is not a Git repository");
+  });
+
+  it("returns to the board after adding the first repo to a non-git launch folder", async () => {
+    fixture.home = null;
+    await mount("#/projects");
+    typeInto(container.querySelector<HTMLInputElement>("#add-repo-path")!, "/work/api");
+
+    await act(async () => buttonNamed("Add repo")!.click());
+
+    await vi.waitFor(() => expect(window.location.hash).toBe("#/board"), { timeout: 15_000 });
+    expect(container.textContent).toContain("To Do");
+    expect(container.textContent).not.toContain("This folder is not a Git repository");
+    expect(container.querySelector('[aria-label="Open Zelio board"]')).toBeNull();
   });
 
   it("lists the home repo and an added repo on the projects page, and adds one", async () => {

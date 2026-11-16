@@ -456,6 +456,15 @@ export function ProjectsPage({
         {!home && (
           <p className="mt-5 rounded-lg border border-line bg-surface px-4 py-3 text-[13px] text-ink-soft">
             This folder is not a Git repository. Add a local repository below to get started.
+            {added.length > 0 && (
+              <button
+                type="button"
+                onClick={onOpenBoard}
+                className="ml-1 font-medium text-ink underline underline-offset-2"
+              >
+                Open board
+              </button>
+            )}
           </p>
         )}
 

@@ -142,6 +142,7 @@ export function NewTaskDialog({
   status,
   indexing,
   homeRepoName,
+  repoOptions,
   workflow,
   defaultThinking = "high",
   plannerModel = "",
@@ -172,6 +173,8 @@ export function NewTaskDialog({
   indexing: boolean;
   /** The home repo's name, named on a card that runs there. */
   homeRepoName?: string;
+  /** Repositories each draft card can target when this board has no home repo. */
+  repoOptions?: string[];
   /** The In Progress workflow the confirmed cards will run under. */
   workflow?: StageWorkflow;
   /** The board's saved planner thinking, used as this capture's starting point. */
@@ -918,6 +921,7 @@ export function NewTaskDialog({
                   index={index}
                   total={cards.length}
                   homeRepoName={homeRepoName}
+                  repoOptions={repoOptions}
                   run={run}
                   onChange={(patch) =>
                     setCards((current) =>
@@ -1297,6 +1301,7 @@ export function CardSheet({
   index,
   total,
   homeRepoName,
+  repoOptions,
   run,
   onChange,
 }: {
@@ -1305,6 +1310,7 @@ export function CardSheet({
   total: number;
   /** Named on a card with no added repo; "this repo" when the name is not known. */
   homeRepoName?: string;
+  repoOptions?: string[];
   /** The developer run's defaults; absent hides the card's model and effort. */
   run?: RunDefaults;
   onChange: (patch: Partial<DraftCard>) => void;
@@ -1333,6 +1339,24 @@ export function CardSheet({
             {card.board ?? homeRepoName ?? "this repo"}
           </span>
         </p>
+      )}
+      {repoOptions && repoOptions.length > 1 && (
+        <label className="mb-2 block text-[11px] font-medium text-ink-soft">
+          Repository
+          <select
+            aria-label={`Repository for ${card.title}`}
+            value={card.board ?? ""}
+            onChange={(event) => onChange({ board: event.target.value || undefined })}
+            className="mt-1 block h-8 w-full rounded-md border border-line bg-surface px-2 text-[12px] text-ink"
+          >
+            <option value="">Choose a repository</option>
+            {repoOptions.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
       {run && (
         <div

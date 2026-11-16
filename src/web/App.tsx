@@ -510,7 +510,10 @@ export function App() {
           // oxlint-disable-next-line no-await-in-loop
           attachments.push((await api.uploadImage(file)).path);
         }
-        const ticket = await createTicket(card, attachments, { quick: true, plannerHarness });
+        const ticket = await createTicket(forBoard(card), attachments, {
+          quick: true,
+          plannerHarness,
+        });
         created = true;
         // Confirming is permission to run, exactly as it is in the drafts dialog.
         await api.confirmTicket(ticket.id, { quick: true });
@@ -538,7 +541,10 @@ export function App() {
       // and each confirm is a separate write to the same database. A card with
       // `board` is created here with its project repository set on the server.
       // oxlint-disable-next-line no-await-in-loop
-      const ticket = await createTicket(card, attachments, { ...options, conversationId: session });
+      const ticket = await createTicket(forBoard(card), attachments, {
+        ...options,
+        conversationId: session,
+      });
       // oxlint-disable-next-line no-await-in-loop
       await api.confirmTicket(ticket.id, options);
       created += 1;
@@ -613,7 +619,7 @@ export function App() {
       // Sequential on purpose: creation order is the order the cards appear,
       // and each confirm is a separate write to the same database.
       // oxlint-disable-next-line no-await-in-loop
-      const ticket = await createTicket(item.card);
+      const ticket = await createTicket(forBoard(item.card));
       // oxlint-disable-next-line no-await-in-loop
       if (item.checked) await api.confirmTicket(ticket.id);
     }
@@ -789,8 +795,13 @@ export function App() {
         folderPicker: next.folderPicker === true,
       });
       setReposLoaded(true);
+      return {
+        home: next.home ?? null,
+        added: Array.isArray(next.repos) ? next.repos : [],
+      };
     } catch {
       // A failed read is not confirmation that the launch folder lacks a repo.
+      return null;
     }
   }, [api]);
   // The board tick moves whenever the revision does, and a repo change bumps it.
@@ -798,14 +809,17 @@ export function App() {
     void refreshRepos();
   }, [refreshRepos, boardTick]);
   useEffect(() => {
-    if (reposLoaded && repoList.home === null && page === "board") navigate("projects");
-  }, [reposLoaded, repoList.home, page, navigate]);
+    if (reposLoaded && repoList.home === null && repoList.added.length === 0 && page === "board") {
+      navigate("projects");
+    }
+  }, [reposLoaded, repoList.home, repoList.added.length, page, navigate]);
   const addRepo = useCallback(
     async (path: string) => {
       await api.addRepo(path);
-      await refreshRepos();
+      const next = await refreshRepos();
+      if (next?.home === null && next.added.length > 0) navigate("board");
     },
-    [api, refreshRepos],
+    [api, navigate, refreshRepos],
   );
   const removeRepo = useCallback(
     async (name: string) => {
@@ -815,8 +829,30 @@ export function App() {
     [api, refreshRepos],
   );
 
-  const homeName = repoList.home?.name || repo?.name || "Zelio";
+  const homeName =
+    repoList.home?.name ||
+    (repoList.added.length === 1 ? repoList.added[0]!.name : undefined) ||
+    repo?.name ||
+    "Zelio";
   const addedNames = useMemo(() => repoList.added.map((item) => item.name), [repoList.added]);
+  const fallbackRepoName =
+    repoList.home === null && repoList.added.length === 1 ? repoList.added[0]!.name : null;
+  const forBoard = useCallback(
+    (card: DraftCard): DraftCard => {
+      if (repoList.home) return card;
+      if (remote && !reposLoaded) return card;
+      if (!reposLoaded) throw new Error("Still checking repositories. Try again in a moment.");
+      if (card.board) {
+        if (repoList.added.some((item) => item.name === card.board)) return card;
+        throw new Error(`${card.board} is not available on this board.`);
+      }
+      if (repoList.added.length === 1) return { ...card, board: fallbackRepoName! };
+      if (repoList.added.length > 1)
+        throw new Error("Use Plan and choose a repository for each card before creating tickets.");
+      throw new Error("Add a repository before creating tickets.");
+    },
+    [fallbackRepoName, remote, repoList.added, repoList.home, reposLoaded],
+  );
   const repoScope = useMemo<RepoScope>(() => ({ homeName, addedNames }), [homeName, addedNames]);
   // A saved filter naming a repo that is gone (or a single-repo board) shows all.
   const [repoFilterValue, setRepoFilterValue] = useState<string>(readRepoFilter);
@@ -1142,6 +1178,7 @@ export function App() {
               status={turnStatus}
               indexing={Boolean(repo?.indexing)}
               homeRepoName={homeName}
+              repoOptions={reposLoaded && repoList.home === null ? addedNames : undefined}
               workflow={stageWorkflow("in_progress")}
               defaultThinking={settings?.plannerThinking ?? "high"}
               plannerModel={plannerModelPick ?? settings?.plannerModel ?? savedPlannerModel}

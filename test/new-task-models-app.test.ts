@@ -44,6 +44,8 @@ describe("New Task model and effort through App", () => {
   let setup: Record<string, unknown>;
   let boardSettings: Record<string, unknown>;
   let settingWrites: Array<Record<string, unknown>>;
+  let repoHome: { name: string; root: string } | null;
+  let addedRepos: Array<{ name: string; root: string; added_at: string }>;
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -56,6 +58,8 @@ describe("New Task model and effort through App", () => {
     listed = [];
     settingWrites = [];
     developerModel = "";
+    repoHome = { name: "zelio", root: "/repo" };
+    addedRepos = [];
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
     setup = {
@@ -164,7 +168,7 @@ describe("New Task model and effort through App", () => {
           case "/api/repo":
             return json({ name: "zelio", indexing: false, index: null });
           case "/api/repos":
-            return json({ home: { name: "zelio", root: "/repo" }, repos: [] });
+            return json({ home: repoHome, repos: addedRepos });
           case "/api/voice":
             return json({
               ready: false,
@@ -553,6 +557,8 @@ describe("New Task model and effort through App", () => {
   });
 
   it("shows a lightning beside Plan with a skip tooltip, and files it as a quick ticket", async () => {
+    repoHome = null;
+    addedRepos = [{ name: "api", root: "/work/api", added_at: "2026-11-01T00:00:00.000Z" }];
     await open();
     typeTask("Rework the lock");
 
@@ -565,6 +571,7 @@ describe("New Task model and effort through App", () => {
 
     await vi.waitFor(() => expect(created).toHaveLength(1), { timeout: 15_000 });
     expect(created[0]).toMatchObject({ title: "Rework the lock", quick: true });
+    expect(created[0]).toMatchObject({ board: "api" });
     expect(intents).toEqual([]);
   });
 
@@ -602,5 +609,32 @@ describe("New Task model and effort through App", () => {
     expect(created[0]!.model).toBeUndefined();
     // Nothing was picked in the footer, so nothing was saved.
     expect(setups).toEqual([]);
+  });
+
+  it("requires an explicit repo choice when the board has no home and several repos", async () => {
+    repoHome = null;
+    addedRepos = [
+      { name: "api", root: "/work/api", added_at: "2026-11-01T00:00:00.000Z" },
+      { name: "web", root: "/work/web", added_at: "2026-11-02T00:00:00.000Z" },
+    ];
+    await open();
+    await describeTask("Rework the lock");
+
+    const select = document.querySelector<HTMLSelectElement>(
+      `select[aria-label="Repository for ${card.title}"]`,
+    )!;
+    expect(select.options[0]?.textContent).toBe("Choose a repository");
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(select, "api");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const confirm = [...document.querySelectorAll("button")].find(
+      (item) => item.textContent === "Confirm",
+    )!;
+    await act(async () => confirm.click());
+
+    await vi.waitFor(() => expect(created).toHaveLength(1), { timeout: 15_000 });
+    expect(created[0]).toMatchObject({ title: card.title, board: "api" });
   });
 });
