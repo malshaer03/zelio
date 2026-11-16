@@ -266,6 +266,11 @@ export function TicketFields({ ticket }: { ticket: Ticket }) {
           </div>
         </Field>
       )}
+      {ticket.plan && (
+        <Field label="Planner handoff">
+          <FieldText text={ticket.plan} />
+        </Field>
+      )}
       <Field label="Out of scope">
         <FieldText text={ticket.out_of_scope || "Nothing recorded."} />
       </Field>

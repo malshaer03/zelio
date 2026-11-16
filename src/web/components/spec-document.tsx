@@ -22,6 +22,7 @@ type Block =
   | "title"
   | "goal"
   | "context"
+  | "plan"
   | "out_of_scope"
   | "acceptance"
   | "verify"
@@ -56,6 +57,11 @@ function parseVerify(text: string): Check[] {
 /** The headed sections under the rule, in the order a spec is read. */
 const SECTIONS: { block: Block; label: string; empty: string }[] = [
   { block: "context", label: "Context", empty: "No facts recorded yet" },
+  {
+    block: "plan",
+    label: "Planner handoff",
+    empty: "No detailed handoff; the developer will work from the ticket.",
+  },
   { block: "out_of_scope", label: "Out of scope", empty: "Nothing ruled out yet" },
   { block: "acceptance", label: "Acceptance", empty: "Nothing to check yet" },
   {
@@ -84,11 +90,13 @@ export function SpecDocument({
   const read = (block: Block): string =>
     block === "likely_files"
       ? card.likely_files.join(", ")
-      : block === "verify"
-        ? (verifyText ?? formatVerify(card.verify ?? []))
-        : block === "context"
-          ? (card.context ?? []).join("\n")
-          : card[block];
+      : block === "plan"
+        ? (card.plan ?? "")
+        : block === "verify"
+          ? (verifyText ?? formatVerify(card.verify ?? []))
+          : block === "context"
+            ? (card.context ?? []).join("\n")
+            : card[block];
 
   const write = (block: Block, value: string) => {
     switch (block) {
@@ -103,6 +111,9 @@ export function SpecDocument({
         return;
       case "acceptance":
         onChange({ acceptance: value });
+        return;
+      case "plan":
+        onChange({ plan: value });
         return;
       case "verify":
         setVerifyText(value);

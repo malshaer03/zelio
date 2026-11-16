@@ -24,6 +24,7 @@ const input: ReviewInput = {
     "Planner decision: person chose the footer controls",
   ],
   screenshots: ["/repo/.zelio/attachments/a.png", "/repo/.zelio/attachments/b.png"],
+  plan: "## Invariants\nKeep retry behavior stable.",
   diff: '+ <div className="border">',
   round: 1,
   earlier: [],
@@ -42,6 +43,7 @@ describe("reviewPacket", () => {
       "Screenshots the person attached (open each one):\n- /repo/.zelio/attachments/a.png\n- /repo/.zelio/attachments/b.png",
     );
     expect(packet).toContain("Acceptance:\nOne footer control opens a menu");
+    expect(packet).toContain("Keep retry behavior stable.");
     expect(packet).toContain('```diff\n+ <div className="border">\n```');
     expect(packet.indexOf("Original user intent")).toBeLessThan(packet.indexOf("Acceptance:"));
     expect(packet).not.toContain("Your earlier findings");

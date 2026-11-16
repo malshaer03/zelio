@@ -121,6 +121,7 @@ export interface Ticket {
   likely_files: string[];
   /** Facts the planner verified; the run gets them in its brief. */
   context?: string[];
+  plan?: string | null;
   /** Commands the board runs after the developer's turn to decide the card is done. */
   verify?: { label: string; command: string }[];
   /** Screenshot paths relative to the repo root; the run gets them in its brief. */
@@ -373,6 +374,7 @@ export interface SpecCandidate {
   acceptance: string;
   likely_files: string[];
   context?: string[];
+  plan?: string | null;
   /** Optional: verify is never a gap, so a card without it is still complete. */
   verify?: { label: string; command: string }[];
 }

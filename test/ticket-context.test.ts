@@ -17,7 +17,7 @@ const context = [
   "reuse src/auth/errors.ts:18 expiredSession(); do not add a second error type",
 ];
 
-function made(extra: { context?: string[] } = {}) {
+function made(extra: { context?: string[]; plan?: string } = {}) {
   const db = new ZelioDb(":memory:");
   return db.createTicket({
     title: "Fix expiry",
@@ -37,6 +37,16 @@ describe("the planner's context handoff", () => {
     const prompt = buildTicketPrompt(ticket);
     expect(prompt).toContain("Context:");
     for (const line of context) expect(prompt).toContain(line);
+  });
+
+  it("includes the complete plan once on initial and retry prompts", () => {
+    const plan = `## Code paths\n${"observed path ".repeat(600)}PLAN_END`;
+    const ticket = made({ plan });
+    const initial = buildTicketPrompt(ticket);
+    const retry = buildTicketPrompt(ticket, { number: 2, of: 3 });
+    expect(initial).toContain("PLAN_END");
+    expect(retry).toContain("PLAN_END");
+    expect(initial.match(/## Planner handoff/g)).toHaveLength(1);
   });
 
   it("omits an empty context block rather than printing a heading with nothing under it", () => {
@@ -80,7 +90,7 @@ describe("the planner's context handoff", () => {
     expect(RESUME_PROMPT).toContain(
       "incomplete or unverified work prohibits Review but is not by itself grounds to stop",
     );
-    const ticket = made();
+    const ticket = made({ plan: "## Invariants\nKeep the retry idempotent." });
     const comment = {
       id: "comment-1",
       ticket_id: ticket.id,
@@ -94,6 +104,8 @@ describe("the planner's context handoff", () => {
       buildCommentPrompt(ticket, comment),
       buildCommentPrompt({ ...ticket, state: "blocked" as const }, comment),
     ]) {
+      expect(prompt).toContain("Keep the retry idempotent.");
+      expect(prompt).toContain("verify its claims against current code");
       expect(prompt).toContain("continue");
       expect(prompt).toContain("multiple files, or remaining work are not reasons to stop");
       expect(prompt).toContain("specific unblock condition");

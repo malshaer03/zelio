@@ -11,7 +11,14 @@ import { buildPrompt } from "../src/orchestrator/runtime.js";
 import type { DraftCard, Plan, PlanMode } from "../src/orchestrator/types.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
-import { COMMENT_CHARS, nextStage, reworkMessage } from "../src/web/components/new-task.js";
+import {
+  COMMENT_CHARS,
+  keepEdits,
+  nextStage,
+  reworkMessage,
+} from "../src/web/components/new-task.js";
+import { buildTicketPrompt } from "../src/run/prompt.js";
+import { reviewPacket } from "../src/run/auto-review.js";
 
 const PORT = 7430;
 const HOST = `127.0.0.1:${PORT}`;
@@ -90,6 +97,15 @@ async function startSession(
 }
 
 describe("one line into the planner", () => {
+  it("keeps a person's edited handoff when a replan leaves that field unchanged", () => {
+    const before = [card({ plan: "## Invariants\nKeep opt-in behavior." })];
+    const edited = [card({ plan: "## Invariants\nKeep opt-in and retry behavior." })];
+    const unchanged = [card({ plan: "## Invariants\nKeep opt-in behavior." })];
+    const changed = [card({ plan: "## Invariants\nKeep existing opt-in and idempotency." })];
+    expect(keepEdits(before, edited, unchanged)[0]?.plan).toContain("retry behavior");
+    expect(keepEdits(before, edited, changed)[0]?.plan).toContain("idempotency");
+  });
+
   it("reaches a draft card without any other field", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
@@ -187,6 +203,7 @@ describe("one line into the planner", () => {
                   acceptance:
                     "An opted-in user receives one digest on Monday morning; a user who did not opt in receives none; an empty week sends no digest.",
                   context: ["reuse src/digest.ts:12 — existing weekly digest formatter"],
+                  plan: "## Code paths\n- `src/digest.ts` formats each digest.\n## Invariants\n- Respect opt-in state.\n## User journey\n- A person receives Monday mail.\n## Risks and unknowns\n- Unknown whether empty weeks are filtered.\n## Verification\n- Exercise opted-in and opted-out sends.",
                   rationale: "You want weekly delivery without changing opt-in behavior.",
                   assumed: ["failure: assumed an empty week should send no digest"],
                 }),
@@ -216,7 +233,28 @@ describe("one line into the planner", () => {
         conversationId: session,
       });
       expect(created.status).toBe(201);
-      const saved = (await created.json()) as { ticket: { id: string; context?: string[] } };
+      const saved = (await created.json()) as {
+        ticket: { id: string; context?: string[]; plan?: string | null };
+      };
+      const persisted = db.getTicket(saved.ticket.id)!;
+      expect(persisted.plan).toContain("Respect opt-in state");
+      expect(buildTicketPrompt(persisted)).toContain(persisted.plan!);
+      expect(
+        reviewPacket({
+          ticketId: persisted.id,
+          title: persisted.title,
+          goal: persisted.goal,
+          outOfScope: persisted.out_of_scope,
+          acceptance: persisted.acceptance,
+          context: persisted.context ?? [],
+          plan: persisted.plan,
+          screenshots: [],
+          diff: "(diff)",
+          round: 1,
+          earlier: [],
+          worktreePath: root,
+        }),
+      ).toContain("Unknown whether empty weeks are filtered.");
       expect(saved.ticket.context).toEqual(
         expect.arrayContaining([
           expect.stringContaining(

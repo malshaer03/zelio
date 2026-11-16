@@ -1166,6 +1166,7 @@ export function createApp({
       acceptance: ticket.acceptance,
       likely_files: [...ticket.likely_files],
       context: [...(ticket.context ?? [])],
+      plan: ticket.plan ?? undefined,
       verify: [...ticket.verify],
       rationale: "",
       assumed: [],
@@ -1182,6 +1183,7 @@ export function createApp({
       ...(typeof value.acceptance === "string" ? { acceptance: value.acceptance } : {}),
       ...(Array.isArray(value.likely_files) ? { likely_files: value.likely_files } : {}),
       ...(Array.isArray(value.context) ? { context: value.context } : {}),
+      ...(typeof value.plan === "string" ? { plan: value.plan } : {}),
       // Only a non-empty list is carried. The prepare pass hands back a card that
       // always has a verify array (an omitted one reads as []), so an empty one
       // here means "not said", and a prepare pass must not wipe checks a person set.
@@ -2797,6 +2799,7 @@ export function createApp({
       likely_files: Array.isArray(body.likely_files)
         ? body.likely_files.filter((file): file is string => typeof file === "string")
         : [],
+      plan: typeof body.plan === "string" ? body.plan : null,
       context: [
         ...(Array.isArray(body.context)
           ? body.context.filter((line): line is string => typeof line === "string")

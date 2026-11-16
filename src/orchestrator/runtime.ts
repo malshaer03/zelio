@@ -692,6 +692,7 @@ export function fallbackHandoff(options: FallbackHandoffOptions): string {
           `  likely_files: ${card.likely_files.join(", ") || "none yet"}`,
           `  verify: ${(card.verify ?? []).map((check) => `${check.label} → ${check.command}`).join("; ") || "none yet"}`,
           `  context: ${(card.context ?? []).map(oneLine).join("; ") || "none"}`,
+          ...(card.plan?.trim() ? [`  plan: ${card.plan.trim()}`] : []),
         ].join("\n"),
       )
       .join("\n");
@@ -808,6 +809,7 @@ export function renderDraft(plan: Plan): string {
         `  likely_files: ${card.likely_files.join(", ") || "none yet"}`,
         `  verify: ${(card.verify ?? []).map((check) => `${check.label} → ${check.command}`).join("; ") || "none yet"}`,
         `  context: ${(card.context ?? []).map(oneLine).join("; ") || "none"}`,
+        ...(card.plan?.trim() ? [`  plan: ${card.plan.trim()}`] : []),
         `  thinking: ${card.thinking ?? "default"}`,
         `  model: ${card.model ?? "default"}`,
         `  skills: ${(card.skills ?? []).map((skill) => skill.id).join(", ") || "none"}`,
@@ -1531,6 +1533,9 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
       .map((line) => clipContext(line, MAX_CONTEXT_CHARS))
       .filter(Boolean)
       .slice(0, MAX_CARD_CONTEXT),
+    ...(typeof card.plan === "string" && card.plan.trim()
+      ? { plan: card.plan.trim().slice(0, 12000) }
+      : {}),
     rationale: String(card.rationale ?? "").trim(),
     assumed: asStrings(card.assumed),
     decided: asStrings(card.decided),
