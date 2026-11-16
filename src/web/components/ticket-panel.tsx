@@ -1,12 +1,4 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactNode,
-  type WheelEvent,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   Activity,
@@ -1157,20 +1149,6 @@ function DiffView({ diff }: { diff: DiffSummary }) {
     if (patchPane.current) patchPane.current.scrollTop = 0;
   }, [file?.path]);
 
-  function advanceAtEnd(event: WheelEvent<HTMLDivElement>) {
-    if (event.deltaY <= 0 || !file) return;
-    const index = diff.files.findIndex((item) => item.path === file.path);
-    if (index < 0 || index >= diff.files.length - 1) return;
-    const pane = event.currentTarget;
-    if (
-      pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1 ||
-      pane.scrollHeight <= pane.clientHeight
-    ) {
-      event.preventDefault();
-      setSelected(diff.files[index + 1]!.path);
-    }
-  }
-
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
@@ -1207,11 +1185,7 @@ function DiffView({ diff }: { diff: DiffSummary }) {
           ))}
         </nav>
 
-        <div
-          ref={patchPane}
-          onWheel={advanceAtEnd}
-          className="min-w-0 flex-1 overflow-auto bg-surface"
-        >
+        <div ref={patchPane} className="min-w-0 flex-1 overflow-auto bg-surface">
           {file ? (
             <DiffPatch file={file} />
           ) : (

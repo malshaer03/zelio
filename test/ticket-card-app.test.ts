@@ -504,19 +504,17 @@ describe("ticket brief on the board route", () => {
     ];
     const patchPane = document.querySelector("[data-ticket-panel] .overflow-auto.bg-surface");
     expect(fileButtons).toHaveLength(2);
+    const wheel = new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true });
+    act(() => patchPane?.dispatchEvent(wheel));
+    expect(wheel.defaultPrevented).toBe(false);
+    expect(document.querySelector("[data-ticket-panel]")?.textContent).toContain("+example");
+    expect(fileButtons[0]!.className).toContain("bg-muted");
     act(() =>
       patchPane?.dispatchEvent(
         new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true }),
       ),
     );
-    expect(document.querySelector("[data-ticket-panel]")?.textContent).toContain("+next");
-    expect(fileButtons[1]!.className).toContain("bg-muted");
-    act(() =>
-      patchPane?.dispatchEvent(
-        new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true }),
-      ),
-    );
-    expect(fileButtons[1]!.className).toContain("bg-muted");
+    expect(fileButtons[0]!.className).toContain("bg-muted");
     act(() => fileButtons[0]!.click());
     expect(document.querySelector("[data-ticket-panel]")?.textContent).toContain("+example");
     expect(document.querySelector('[aria-label="Acceptance criteria"]')).toBeNull();
