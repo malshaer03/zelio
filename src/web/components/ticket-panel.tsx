@@ -319,6 +319,7 @@ export interface TicketPanelProps {
   runRecord?: AgentRunRecord | null;
   /** Actual changes from the latest run that left one. */
   diff?: DiffSummary | null;
+  diffLoading?: boolean;
   /** The In Progress instructions, used when this ticket has no run snapshot. */
   workflow?: StageWorkflow;
   onClose: () => void;
@@ -396,6 +397,7 @@ export function TicketPanel({
   run,
   runRecord,
   diff,
+  diffLoading = false,
   profiles = [],
   onComment,
   onDelete,
@@ -508,6 +510,7 @@ export function TicketPanel({
             run={run}
             runRecord={runRecord}
             diff={diff}
+            diffLoading={diffLoading}
             profiles={profiles}
             onComment={onComment}
             onOpenDiff={() => setDiffOpen(true)}
@@ -529,6 +532,7 @@ function Overview({
   run,
   runRecord,
   diff,
+  diffLoading,
   profiles,
   onComment,
   onOpenDiff,
@@ -543,6 +547,7 @@ function Overview({
   run?: RunStatus;
   runRecord?: AgentRunRecord | null;
   diff?: DiffSummary | null;
+  diffLoading: boolean;
   profiles: AgentProfile[];
   onComment?: (text: string) => Promise<Comment>;
   onOpenDiff: () => void;
@@ -722,11 +727,13 @@ function Overview({
               <button
                 type="button"
                 onClick={onOpenDiff}
-                disabled={!diff?.files.length}
+                disabled={diffLoading || !diff?.files.length}
                 aria-label="View changed files"
                 className="inline-flex cursor-pointer items-center gap-2 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                {diff?.files.length ? (
+                {diffLoading ? (
+                  <span role="status">Loading diff…</span>
+                ) : diff?.files.length ? (
                   <>
                     <span className="text-success-ink">+{diff.additions}</span>
                     <span className="text-danger-ink">−{diff.deletions}</span>
