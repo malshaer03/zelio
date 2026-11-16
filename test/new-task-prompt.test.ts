@@ -26,6 +26,8 @@ describe("what both planners share", () => {
     // drafts from the description alone is the failure this block prevents.
     for (const prompt of [ORCHESTRATOR_PROMPT, NEW_TASK_PROMPT]) {
       expect(prompt).toContain(PLANNING_METHOD);
+      expect(prompt).toContain("identify affected existing workflows and their normal transitions");
+      expect(prompt).toContain("observable evidence that those transitions remain usable");
       expect(prompt.indexOf(PLANNING_METHOD)).toBeLessThan(prompt.indexOf(TICKET_RULES));
     }
     expect(PLANNING_METHOD).toContain("Find the nearest existing thing");
