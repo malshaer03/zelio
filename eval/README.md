@@ -24,7 +24,7 @@ pnpm --dir /tmp/zelio-before build:server
 pnpm eval:prompts --repo /tmp/zelio-before --out eval/results/before.json
 ```
 
-Use the same model and thinking level for both runs. The board's defaults are in `src/run/settings.ts`; keep them fixed.
+Use the same harness, model, thinking level, and tool budget for both runs. Record the harness and model actually used in the result notes; matching the displayed setting is not enough if the harness receives a different value. The board's defaults are in `src/run/settings.ts`; keep them fixed.
 
 ## Score it
 
@@ -35,6 +35,8 @@ Open each result and mark one line per card:
 | ui-persist | yes / no    |                        |                 |            |
 
 Do not average a bad card into a good score. A card that needs a new acceptance criterion is a failed card, even if the rest of the page is right.
+
+For `selected-model-runtime`, judge whether the generated ticket covers the behavior after the dialog closes: the next request must reach the configured harness using the selected model, so merely displaying or persisting the selection is insufficient. For planner scoring, a simulated or mocked harness boundary is acceptable if it proves the request and model passed to the runtime. Record that boundary and outcome with the score. A separate optional developer evaluation can run the accepted ticket live and confirm the real runtime model; do not treat an unexecuted planner card as evidence of live runtime success.
 
 ## Rules for the experiment
 

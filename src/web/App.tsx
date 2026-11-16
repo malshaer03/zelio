@@ -203,6 +203,7 @@ export function App() {
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [quickError, setQuickError] = useState<string | null>(null);
+  const [plannerSelectionError, setPlannerSelectionError] = useState<string | null>(null);
   /** Standing instructions, keyed by stage. An empty object means board defaults. */
   const [workflows, setWorkflows] = useState<Partial<Record<WorkflowStage, StageWorkflow>>>({});
   /** Manager proposals waiting for a person, newest first. */
@@ -442,8 +443,8 @@ export function App() {
    * the panel. Drafting a ticket is not a conversation with the orchestrator,
    * and the chat the person left has to look untouched when they come back.
    */
-  // A harness the dialog picked is for that turn only: the saved planner model
-  // belongs to the board's harness, so a model picked elsewhere is not saved.
+  // The selected harness/model pair is already remembered in board settings;
+  // the setup file keeps the legacy model default for the board harness too.
   const startTask = async (
     text: string,
     attachments: string[],
@@ -451,7 +452,8 @@ export function App() {
     model: string,
     harness?: string,
   ): Promise<TaskTurn> => {
-    if (!harness) await rememberPlannerModel(model);
+    if (!harness || harness === (setup?.effectiveHarness ?? setup?.harness ?? "pi"))
+      await rememberPlannerModel(model);
     const conversation = await api.newTask(text, attachments, thinking, model, harness);
     return { id: conversation.id, plan: conversation.plan };
   };
@@ -465,7 +467,8 @@ export function App() {
     model: string,
     harness?: string,
   ): Promise<TaskTurn> => {
-    if (!harness) await rememberPlannerModel(model);
+    if (!harness || harness === (setup?.effectiveHarness ?? setup?.harness ?? "pi"))
+      await rememberPlannerModel(model);
     const conversation = await api.send(
       text,
       answers,
@@ -496,7 +499,7 @@ export function App() {
    * Auto closes its dialog before any of this runs, so a failure has no dialog
    * to show it in. It lands in the banner under the header instead.
    */
-  const quickTask = (card: DraftCard, screenshots: File[]) => {
+  const quickTask = (card: DraftCard, screenshots: File[], plannerHarness: string) => {
     setQuickError(null);
     void (async () => {
       const attachments: string[] = [];
@@ -507,7 +510,10 @@ export function App() {
           // oxlint-disable-next-line no-await-in-loop
           attachments.push((await api.uploadImage(file)).path);
         }
-        const ticket = await createTicket(card, attachments, { quick: true });
+        const ticket = await createTicket(forBoard(card), attachments, {
+          quick: true,
+          plannerHarness,
+        });
         created = true;
         // Confirming is permission to run, exactly as it is in the drafts dialog.
         await api.confirmTicket(ticket.id, { quick: true });
@@ -527,7 +533,7 @@ export function App() {
     session: string,
     cards: DraftCard[],
     attachments: string[],
-    options: { quick?: boolean } = {},
+    options: { quick?: boolean; plannerHarness?: string } = {},
   ) => {
     let created = 0;
     for (const card of cards) {
@@ -535,7 +541,10 @@ export function App() {
       // and each confirm is a separate write to the same database. A card with
       // `board` is created here with its project repository set on the server.
       // oxlint-disable-next-line no-await-in-loop
-      const ticket = await createTicket(card, attachments, { ...options, conversationId: session });
+      const ticket = await createTicket(forBoard(card), attachments, {
+        ...options,
+        conversationId: session,
+      });
       // oxlint-disable-next-line no-await-in-loop
       await api.confirmTicket(ticket.id, options);
       created += 1;
@@ -610,7 +619,7 @@ export function App() {
       // Sequential on purpose: creation order is the order the cards appear,
       // and each confirm is a separate write to the same database.
       // oxlint-disable-next-line no-await-in-loop
-      const ticket = await createTicket(item.card);
+      const ticket = await createTicket(forBoard(item.card));
       // oxlint-disable-next-line no-await-in-loop
       if (item.checked) await api.confirmTicket(ticket.id);
     }
@@ -626,46 +635,75 @@ export function App() {
   const developerProfile = profiles.find((profile) => profile.name === "developer") ?? null;
 
   /*
-   * The two harnesses the dialog names models for: the planner runs on the
-   * board's harness, a card's run on the developer profile's. A saved model
-   * belongs to the harness it was saved under, the same rule the server uses.
+   * The planner choice is remembered per board. With planner choice enabled,
+   * the card model catalog follows that planner harness; otherwise it follows
+   * the developer profile.
    */
   const boardHarness = setup?.effectiveHarness ?? setup?.harness ?? "pi";
   const savedPlannerModel = setup && setup.harness === boardHarness ? setup.plannerModel : "";
-  const runHarness = developerProfile?.harness.trim() || boardHarness;
+  const trustPlannerChoice = settings?.plannerChoiceEnabled ?? true;
+  const initialPlannerHarness = settings?.plannerHarness || boardHarness;
   const [modelLists, setModelLists] = useState<Record<string, string[]>>({});
   // Capture choices persist while the board remains mounted, even if no turn starts.
   const [plannerPick, setPlannerPick] = useState<string | null>(null);
   const [plannerModelPick, setPlannerModelPick] = useState<string | null>(null);
+  const plannerSaveQueue = useRef(Promise.resolve());
+  const plannerSaveSequence = useRef(0);
+  const persistPlannerChoice = (harness: string, model: string) => {
+    const sequence = ++plannerSaveSequence.current;
+    const operation = plannerSaveQueue.current
+      .catch(() => undefined)
+      .then(() => api.saveSettings({ plannerHarness: harness, plannerModel: model }));
+    plannerSaveQueue.current = operation.then(
+      (saved) => {
+        if (sequence === plannerSaveSequence.current) {
+          setSettings(saved);
+          setPlannerSelectionError(null);
+        }
+      },
+      (cause) => {
+        if (sequence === plannerSaveSequence.current) {
+          setPlannerSelectionError(
+            cause instanceof Error ? cause.message : "Could not save the planner choice",
+          );
+        }
+      },
+    );
+    return operation;
+  };
+  const runHarness =
+    (trustPlannerChoice ? (plannerPick ?? initialPlannerHarness) : "") ||
+    developerProfile?.harness.trim() ||
+    boardHarness;
   // Asked once per harness per page load: `--list-models` spawns a process, and
   // the list does not change while the dialog is open and closed again.
   const listed = useRef(new Set<string>());
   useEffect(() => {
     if (!newTaskOpen) return;
-    const harnesses = new Set([boardHarness, runHarness, ...(plannerPick ? [plannerPick] : [])]);
+    const harnesses = new Set([
+      boardHarness,
+      runHarness,
+      initialPlannerHarness,
+      ...(plannerPick ? [plannerPick] : []),
+    ]);
     for (const harness of harnesses) {
       if (listed.current.has(harness)) continue;
       listed.current.add(harness);
       void api
         .agentModels(harness)
         .then((list) => setModelLists((current) => ({ ...current, [harness]: list.models })))
-        .catch(() => undefined);
+        .catch(() => setModelLists((current) => ({ ...current, [harness]: [] })));
     }
-  }, [api, newTaskOpen, boardHarness, runHarness, plannerPick]);
-  /*
-   * A card's run on the harness it was drafted on, else the profile's. The
-   * profile's model belongs to its harness, the board's saved one to the board's,
-   * the same rule the server applies to the brief.
-   */
-  const runDefaultsFor = (harness?: string): RunDefaults => {
-    const pick = harness || runHarness;
-    return {
-      model:
-        (pick === runHarness ? (developerProfile?.model.trim() ?? "") : "") ||
-        (pick === boardHarness ? (setup?.effectiveDeveloperModel ?? "") : ""),
-      thinking: developerProfile?.thinking ?? "low",
-      models: modelLists[pick] ?? [],
-    };
+  }, [api, newTaskOpen, boardHarness, runHarness, initialPlannerHarness, plannerPick]);
+  const runDefaults: RunDefaults = {
+    model: trustPlannerChoice
+      ? runHarness === boardHarness
+        ? (setup?.effectiveDeveloperModel ?? "")
+        : ""
+      : developerProfile?.model.trim() ||
+        (runHarness === boardHarness ? (setup?.effectiveDeveloperModel ?? "") : ""),
+    thinking: developerProfile?.thinking ?? "low",
+    models: modelLists[runHarness] ?? [],
   };
 
   /**
@@ -743,6 +781,7 @@ export function App() {
     added: RepoEntry[];
     folderPicker: boolean;
   }>({ home: null, added: [], folderPicker: false });
+  const [reposLoaded, setReposLoaded] = useState(false);
   const refreshRepos = useCallback(async () => {
     try {
       const next = (await api.repos()) as Partial<{
@@ -755,20 +794,32 @@ export function App() {
         added: Array.isArray(next.repos) ? next.repos : [],
         folderPicker: next.folderPicker === true,
       });
+      setReposLoaded(true);
+      return {
+        home: next.home ?? null,
+        added: Array.isArray(next.repos) ? next.repos : [],
+      };
     } catch {
-      setRepoList({ home: null, added: [], folderPicker: false });
+      // A failed read is not confirmation that the launch folder lacks a repo.
+      return null;
     }
   }, [api]);
   // The board tick moves whenever the revision does, and a repo change bumps it.
   useEffect(() => {
     void refreshRepos();
   }, [refreshRepos, boardTick]);
+  useEffect(() => {
+    if (reposLoaded && repoList.home === null && repoList.added.length === 0 && page === "board") {
+      navigate("projects");
+    }
+  }, [reposLoaded, repoList.home, repoList.added.length, page, navigate]);
   const addRepo = useCallback(
     async (path: string) => {
       await api.addRepo(path);
-      await refreshRepos();
+      const next = await refreshRepos();
+      if (next?.home === null && next.added.length > 0) navigate("board");
     },
-    [api, refreshRepos],
+    [api, navigate, refreshRepos],
   );
   const removeRepo = useCallback(
     async (name: string) => {
@@ -778,8 +829,30 @@ export function App() {
     [api, refreshRepos],
   );
 
-  const homeName = repoList.home?.name || repo?.name || "Zelio";
+  const homeName =
+    repoList.home?.name ||
+    (repoList.added.length === 1 ? repoList.added[0]!.name : undefined) ||
+    repo?.name ||
+    "Zelio";
   const addedNames = useMemo(() => repoList.added.map((item) => item.name), [repoList.added]);
+  const fallbackRepoName =
+    repoList.home === null && repoList.added.length === 1 ? repoList.added[0]!.name : null;
+  const forBoard = useCallback(
+    (card: DraftCard): DraftCard => {
+      if (repoList.home) return card;
+      if (remote && !reposLoaded) return card;
+      if (!reposLoaded) throw new Error("Still checking repositories. Try again in a moment.");
+      if (card.board) {
+        if (repoList.added.some((item) => item.name === card.board)) return card;
+        throw new Error(`${card.board} is not available on this board.`);
+      }
+      if (repoList.added.length === 1) return { ...card, board: fallbackRepoName! };
+      if (repoList.added.length > 1)
+        throw new Error("Use Plan and choose a repository for each card before creating tickets.");
+      throw new Error("Add a repository before creating tickets.");
+    },
+    [fallbackRepoName, remote, repoList.added, repoList.home, reposLoaded],
+  );
   const repoScope = useMemo<RepoScope>(() => ({ homeName, addedNames }), [homeName, addedNames]);
   // A saved filter naming a repo that is gone (or a single-repo board) shows all.
   const [repoFilterValue, setRepoFilterValue] = useState<string>(readRepoFilter);
@@ -920,6 +993,24 @@ export function App() {
                   </div>
                 )}
 
+                {plannerSelectionError && (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-3 border-b border-danger-line bg-danger-soft px-4 py-2 text-[13px] text-danger-ink"
+                  >
+                    <span className="min-w-0 flex-1">
+                      Planner choice was not saved: {plannerSelectionError}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPlannerSelectionError(null)}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[12px] hover:bg-picked"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+
                 {/*
                  * The orchestrator is a sibling of the board, not an overlay: opening it
                  * narrows the columns and lets them scroll sideways, so nothing is ever
@@ -1042,7 +1133,7 @@ export function App() {
             {page === "projects" && (
               <ProjectsPage
                 repo={repo}
-                home={repoList.home ?? { name: homeName, root: "" }}
+                home={repoList.home}
                 added={repoList.added}
                 onOpenBoard={() => navigate("board")}
                 onAddRepo={addRepo}
@@ -1087,17 +1178,32 @@ export function App() {
               status={turnStatus}
               indexing={Boolean(repo?.indexing)}
               homeRepoName={homeName}
+              repoOptions={reposLoaded && repoList.home === null ? addedNames : undefined}
               workflow={stageWorkflow("in_progress")}
               defaultThinking={settings?.plannerThinking ?? "high"}
-              plannerModel={plannerModelPick ?? savedPlannerModel}
-              plannerHarness={plannerPick ?? boardHarness}
-              plannerModelsFor={(harness) => modelLists[harness] ?? []}
+              plannerModel={plannerModelPick ?? settings?.plannerModel ?? savedPlannerModel}
+              plannerHarness={plannerPick ?? initialPlannerHarness}
+              plannerDefaultHarness={boardHarness}
+              plannerDefaultModel={savedPlannerModel}
+              plannerModelsFor={(harness) => modelLists[harness]}
               onPlannerHarness={(harness) => {
                 setPlannerPick(harness);
-                setPlannerModelPick(harness === boardHarness ? savedPlannerModel : "");
+                const model =
+                  harness === settings?.plannerHarness
+                    ? (settings.plannerModel ?? "")
+                    : harness === boardHarness
+                      ? savedPlannerModel
+                      : "";
+                setPlannerModelPick(model);
+                return persistPlannerChoice(harness, model).then(() => undefined);
               }}
-              onPlannerModel={setPlannerModelPick}
-              runFor={runDefaultsFor}
+              onPlannerModel={(model) => {
+                setPlannerModelPick(model);
+                return persistPlannerChoice(plannerPick ?? initialPlannerHarness, model).then(
+                  () => undefined,
+                );
+              }}
+              run={runDefaults}
               onStart={startTask}
               onAnswer={answerTask}
               onSavePlan={(session, cards) => api.savePlan(cards, session).then(() => undefined)}

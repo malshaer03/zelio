@@ -42,8 +42,8 @@ export function PlannerPicker({
   onHarnessChange: (harness: string) => void;
   /** The chosen model id; empty means the harness default. */
   model: string;
-  /** What the chosen harness printed for `--list-models`, possibly nothing. */
-  models: readonly string[];
+  /** Undefined while discovery is pending; an empty list means it finished without models. */
+  models: readonly string[] | undefined;
   onModelChange: (model: string) => void;
   effort: ThinkingLevel;
   defaultEffort: ThinkingLevel;
@@ -52,7 +52,8 @@ export function PlannerPicker({
 }) {
   const harnessName = harnesses.find((item) => item.id === harness)?.label ?? harness;
   const modelName = model ? modelLabel(model) : "Default";
-  const rows = ["", ...(model && !models.includes(model) ? [model] : []), ...models];
+  const available = models ?? [];
+  const rows = ["", ...(model && !available.includes(model) ? [model] : []), ...available];
 
   return (
     <DropdownMenu>
@@ -99,11 +100,15 @@ export function PlannerPicker({
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>
-            {models.length === 0 && (
+            {models === undefined ? (
+              <p role="status" className="px-2 py-1 text-[11.5px] leading-snug text-ink-faint">
+                Loading models…
+              </p>
+            ) : models.length === 0 ? (
               <p className="px-2 py-1 text-[11.5px] leading-snug text-ink-faint">
                 No models available from this harness.
               </p>
-            )}
+            ) : null}
           </DropdownMenuContent>
         </DropdownMenuSub>
 

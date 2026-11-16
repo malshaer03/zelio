@@ -111,12 +111,8 @@ export interface Ticket extends SpecFields {
    * it, or null for the profile's own. Chosen on the card, like `thinking`.
    */
   model?: string | null;
-  /**
-   * The developer harness the planner drafted this ticket's card on, or null
-   * for the developer profile's. Its run starts on this harness, and `model` is
-   * a model it lists.
-   */
-  harness?: string | null;
+  /** Harness whose model catalog the planner used for this card. */
+  planner_harness?: string | null;
   /**
    * The ids of the skills the planner chose for this ticket's developer run.
    * Read against the skill store when a run starts, so one disabled or deleted
@@ -360,6 +356,8 @@ const MIGRATIONS: readonly string[] = [
   CREATE TABLE IF NOT EXISTS conversations (
     id           TEXT PRIMARY KEY,
     plan         TEXT,
+    planner_harness TEXT,
+    planner_model TEXT,
     summary      TEXT,
     summary_from TEXT,
     kind         TEXT NOT NULL DEFAULT 'panel',
@@ -664,7 +662,10 @@ function toTicket(row: Row): Ticket {
     profile: row.profile === null ? null : String(row.profile),
     thinking: parseThinkingLevel(row.thinking === null ? null : String(row.thinking)) ?? null,
     model: typeof row.model === "string" && row.model.trim() ? row.model : null,
-    harness: typeof row.harness === "string" && row.harness.trim() ? row.harness : null,
+    planner_harness:
+      typeof row.planner_harness === "string" && row.planner_harness.trim()
+        ? row.planner_harness
+        : null,
     skills: parseSkills(row.skills),
     blocker_kind: (row.blocker_kind ?? null) as Ticket["blocker_kind"],
     blocker_reason: row.blocker_reason === null ? null : String(row.blocker_reason),
@@ -875,8 +876,7 @@ export interface NewTicket {
   profile?: string | null;
   thinking?: ThinkingLevel | null;
   model?: string | null;
-  /** The developer harness the card was drafted on; null or absent is the profile's. */
-  harness?: string | null;
+  planner_harness?: string | null;
   /** Skill ids, or the card's `{ id, name }` pairs. */
   skills?: unknown;
   /** A quick ticket may be parked in Todo until its spec is complete. */
@@ -926,7 +926,7 @@ export class ZelioDb {
     this.ensureColumn("tickets", "quick", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("tickets", "thinking", "TEXT");
     this.ensureColumn("tickets", "model", "TEXT");
-    this.ensureColumn("tickets", "harness", "TEXT");
+    this.ensureColumn("tickets", "planner_harness", "TEXT");
     this.ensureColumn("tickets", "skills", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("tickets", "prepare_error", "TEXT");
     this.ensureColumn("tickets", "pr_url", "TEXT");
@@ -941,6 +941,8 @@ export class ZelioDb {
     this.ensureColumn("conversations", "summary", "TEXT");
     this.ensureColumn("conversations", "summary_from", "TEXT");
     this.ensureColumn("conversations", "kind", "TEXT NOT NULL DEFAULT 'panel'");
+    this.ensureColumn("conversations", "planner_harness", "TEXT");
+    this.ensureColumn("conversations", "planner_model", "TEXT");
     this.ensureColumn("orchestrator_messages", "kind", "TEXT NOT NULL DEFAULT 'message'");
     this.ensureColumn("comments", "blocker_kind", "TEXT");
     this.ensureColumn("comments", "reply_to", "TEXT");
@@ -1210,7 +1212,7 @@ export class ZelioDb {
     const state = input.state ?? "proposed";
     const thinking = parseThinkingLevel(input.thinking ?? null) ?? null;
     const model = input.model?.trim() || null;
-    const harness = input.harness?.trim() || null;
+    const plannerHarness = input.planner_harness?.trim() || null;
     const skills = skillIds(input.skills);
     const ticket: Ticket = {
       id: `T-${randomUUID().slice(0, 8)}`,
@@ -1226,7 +1228,7 @@ export class ZelioDb {
       profile: input.profile ?? null,
       thinking,
       model,
-      harness,
+      planner_harness: plannerHarness,
       skills,
       blocker_kind: null,
       blocker_reason: null,
@@ -1245,7 +1247,7 @@ export class ZelioDb {
     this.db
       .prepare(
         `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, context, attachments,
-           verify, state, profile, thinking, model, harness, skills, blocker_kind, blocker_reason, blocker_unblock,
+           verify, state, profile, thinking, model, planner_harness, skills, blocker_kind, blocker_reason, blocker_unblock,
            quick, prepare_error, repo, created_at, updated_at, confirmed_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
@@ -1263,7 +1265,7 @@ export class ZelioDb {
         ticket.profile,
         thinking,
         model,
-        harness,
+        plannerHarness,
         JSON.stringify(skills),
         null,
         null,
@@ -1768,6 +1770,17 @@ export class ZelioDb {
     return this.readConversation(id);
   }
 
+  setConversationPlannerChoice(
+    conversationId: string,
+    harness: string | null,
+    model: string | null,
+  ): Conversation {
+    this.db
+      .prepare("UPDATE conversations SET planner_harness = ?, planner_model = ? WHERE id = ?")
+      .run(harness, model, conversationId);
+    return this.readConversation(conversationId);
+  }
+
   /**
    * The summary belongs to the conversation it compresses. It deliberately
    * does not touch updated_at: writing it must not make the old chat active
@@ -1805,6 +1818,14 @@ export class ZelioDb {
         row.summary_from === null || row.summary_from === undefined
           ? null
           : String(row.summary_from),
+      plannerHarness:
+        typeof row.planner_harness === "string" && row.planner_harness.trim()
+          ? row.planner_harness
+          : null,
+      plannerModel:
+        typeof row.planner_model === "string" && row.planner_model.trim()
+          ? row.planner_model
+          : null,
     };
   }
 
@@ -2383,6 +2404,8 @@ export class ZelioDb {
     const plannerThinking = this.metaValue("planner_thinking");
     const testsFirstEnabled = this.metaValue("tests_first_enabled");
     const plannerChoiceEnabled = this.metaValue("planner_choice_enabled");
+    const plannerHarness = this.metaValue("planner_harness");
+    const plannerModel = this.metaValue("planner_model");
     return {
       maxAgents: asMaxAgents(maxAgents) ?? DEFAULT_MAX_AGENTS,
       plannerThinking: asPlannerThinking(plannerThinking) ?? DEFAULT_PLANNER_THINKING,
@@ -2398,6 +2421,8 @@ export class ZelioDb {
           : plannerChoiceEnabled === "false"
             ? false
             : DEFAULT_PLANNER_CHOICE_ENABLED,
+      ...(plannerHarness ? { plannerHarness } : {}),
+      ...(plannerModel !== null ? { plannerModel } : {}),
     };
   }
 
@@ -2414,6 +2439,8 @@ export class ZelioDb {
     if (patch.plannerChoiceEnabled !== undefined) {
       this.writeMeta("planner_choice_enabled", String(patch.plannerChoiceEnabled));
     }
+    if (patch.plannerHarness !== undefined) this.writeMeta("planner_harness", patch.plannerHarness);
+    if (patch.plannerModel !== undefined) this.writeMeta("planner_model", patch.plannerModel);
     return this.getBoardSettings();
   }
 

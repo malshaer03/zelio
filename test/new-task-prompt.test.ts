@@ -30,6 +30,8 @@ describe("what both planners share", () => {
     }
     expect(PLANNING_METHOD).toContain("Find the nearest existing thing");
     expect(PLANNING_METHOD).toContain("Trace the path end to end");
+    expect(PLANNING_METHOD).toContain("Follow changed values to their effect");
+    expect(PLANNING_METHOD).toContain("through the consumer to the behavior it controls");
     expect(PLANNING_METHOD).toContain("Name the proof path");
     expect(PLANNING_METHOD).toContain("Open what the scout cites");
     expect(PLANNING_METHOD).toContain("`explore`");
@@ -168,10 +170,35 @@ describe("what the wizard's planner must not inherit", () => {
   });
 
   it("says the one thing that door needs instead", () => {
-    expect(NEW_TASK_PROMPT).toContain("Use the findings in `<research>` as your reading");
+    expect(NEW_TASK_PROMPT).toContain("Use findings in `<research>` as a starting point");
+    expect(NEW_TASK_PROMPT).toContain(
+      "selection, storage or transport, consumer, and runtime effect",
+    );
     expect(NEW_TASK_PROMPT).not.toContain("Draft now, in this turn");
     // Work that already exists must not come back as a new card.
     expect(NEW_TASK_PROMPT).toContain("<board>");
+  });
+
+  it("traces only the affected changed-value path, including linked repositories", () => {
+    expect(NEW_TASK_PROMPT).toContain(
+      "source through the affected consumers to its runtime effect",
+    );
+    expect(NEW_TASK_PROMPT).toContain("Open the source at each handoff on that path");
+    expect(NEW_TASK_PROMPT).toContain("including in a linked repo when relevant");
+    expect(NEW_TASK_PROMPT).toContain("Read no unrelated files");
+  });
+
+  it("caps each card at four checks and requires independent behavior boundaries to split", () => {
+    expect(NEW_TASK_PROMPT).toContain("four acceptance checks maximum");
+    expect(NEW_TASK_PROMPT).toContain("acceptance that can pass with its siblings reverted");
+    expect(NEW_TASK_PROMPT).toContain("ask the person to choose a smaller outcome");
+    expect(NEW_TASK_PROMPT).not.toContain("Sequential work is one card");
+  });
+
+  it("surfaces board lifecycle conflicts and preserves enforceable implementation constraints", () => {
+    expect(TICKET_RULES).toContain("say so plainly in `reply` before they confirm");
+    expect(TICKET_RULES).toContain("never promise that the board will honor the instruction");
+    expect(TICKET_RULES).toContain("Preserve executable constraints on implementation");
   });
 
   it("stays a smaller document than the chat's, because it has less to say", () => {

@@ -133,6 +133,7 @@ export interface Ticket {
   thinking?: ThinkingLevel | null;
   /** The model the card chose for this ticket's run, or null for the profile's own. */
   model?: string | null;
+  planner_harness?: string | null;
   /** The ids of the skills the planner chose for this ticket's run. */
   skills?: string[];
   blocker_kind: "decision" | "needs_human" | null;
@@ -653,7 +654,7 @@ export function createApi(token: string) {
     async plannerQuestion(conversationId: string): Promise<void> {
       const response = await write("/api/orchestrator/planner-question", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify({ conversationId }),
       });
       if (!response.ok) {
@@ -1608,7 +1609,7 @@ export function createApi(token: string) {
     async createTicket(
       card: SpecCandidate & { title: string },
       attachments: string[] = [],
-      options: { quick?: boolean; conversationId?: string } = {},
+      options: { quick?: boolean; conversationId?: string; plannerHarness?: string } = {},
     ): Promise<Ticket> {
       const response = await write("/api/tickets", {
         method: "POST",
@@ -1618,6 +1619,9 @@ export function createApi(token: string) {
           ...(attachments.length > 0 ? { attachments } : {}),
           ...(options.quick ? { quick: true } : {}),
           ...(options.conversationId ? { conversationId: options.conversationId } : {}),
+          ...(options.quick && options.plannerHarness
+            ? { plannerHarness: options.plannerHarness }
+            : {}),
         }),
       });
       if (!response.ok)

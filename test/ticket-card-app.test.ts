@@ -188,8 +188,9 @@ function apiResponse(input: RequestInfo | URL, init?: RequestInit): Response {
       return json({
         files: [
           { path: "src/example.ts", additions: 1, deletions: 0, patch: "@@ -1 +1 @@\n+example" },
+          { path: "src/next.ts", additions: 1, deletions: 0, patch: "@@ -1 +1 @@\n+next" },
         ],
-        additions: 1,
+        additions: 2,
         deletions: 0,
       });
     case "/api/tickets/T-122/comments/c-manager/issue":
@@ -498,6 +499,26 @@ describe("ticket brief on the board route", () => {
       document.querySelector<HTMLButtonElement>('[aria-label="View changed files"]')?.click(),
     );
     expect(document.querySelector("[data-ticket-panel]")?.textContent).toContain("src/example.ts");
+    const fileButtons = [
+      ...document.querySelectorAll<HTMLButtonElement>("[data-ticket-panel] nav button"),
+    ];
+    const patchPane = document.querySelector("[data-ticket-panel] .overflow-auto.bg-surface");
+    expect(fileButtons).toHaveLength(2);
+    act(() =>
+      patchPane?.dispatchEvent(
+        new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true }),
+      ),
+    );
+    expect(document.querySelector("[data-ticket-panel]")?.textContent).toContain("+next");
+    expect(fileButtons[1]!.className).toContain("bg-muted");
+    act(() =>
+      patchPane?.dispatchEvent(
+        new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true }),
+      ),
+    );
+    expect(fileButtons[1]!.className).toContain("bg-muted");
+    act(() => fileButtons[0]!.click());
+    expect(document.querySelector("[data-ticket-panel]")?.textContent).toContain("+example");
     expect(document.querySelector('[aria-label="Acceptance criteria"]')).toBeNull();
     act(() => document.querySelector<HTMLButtonElement>('[aria-label="Back to ticket"]')?.click());
     expect(document.querySelector('[aria-label="Acceptance criteria"]')).not.toBeNull();

@@ -1700,7 +1700,7 @@ describe("per-profile harnesses", () => {
   it("runs on the model the card chose, over the profile's own, when the planner choice is on", async () => {
     const repoRoot = repo();
     const db = new ZelioDb(":memory:");
-    db.updateProfile("developer", { model: "profile-model" });
+    db.updateProfile("developer", { model: "profile-model", harness: "claude" });
     db.setBoardSettings({ plannerChoiceEnabled: true });
     const token = generateToken();
     const { calls, runtime } = capturingRuntime();
@@ -1711,23 +1711,32 @@ describe("per-profile harnesses", () => {
       acceptance: "Killing the socket reconnects within a second",
       likely_files: ["src/web/lib/api.ts"],
       model: "card-model",
+      planner_harness: "codex",
     });
     db.confirmTicket(ticket.id);
     db.transition(ticket.id, "queued", { profile: "developer" });
-    const listModels = async () => ({ models: ["card-model"], error: null });
+    const listed: string[] = [];
+    const listModels = async (command: string) => {
+      listed.push(command);
+      return { models: ["card-model"], error: null };
+    };
     const app = createApp({ db, token, port: PORT, repoRoot, runtime, listModels });
 
     await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
     await waitFor(() => calls.length > 0, "the run to spawn");
 
     expect(calls[0]?.options?.model).toBe("card-model");
+    expect(calls[0]?.options?.command).toBe("codex");
+    expect(listed).toEqual(["codex"]);
     expect(db.latestAgentRun(ticket.id)?.model).toBe("card-model");
+    expect(db.getTicket(ticket.id)?.planner_harness).toBe("codex");
   });
 
   it("runs on the developer agent's model, not the card's, when the planner choice is off", async () => {
     const repoRoot = repo();
     const db = new ZelioDb(":memory:");
     db.updateProfile("developer", { model: "profile-model" });
+    db.setBoardSettings({ plannerChoiceEnabled: false });
     const token = generateToken();
     const { calls, runtime } = capturingRuntime();
     const ticket = db.createTicket({
@@ -1737,6 +1746,7 @@ describe("per-profile harnesses", () => {
       acceptance: "Killing the socket reconnects within a second",
       likely_files: ["src/web/lib/api.ts"],
       model: "card-model",
+      planner_harness: "codex",
     });
     db.confirmTicket(ticket.id);
     db.transition(ticket.id, "queued", { profile: "developer" });

@@ -120,9 +120,7 @@ describe("research findings in the draft prompt", () => {
     expect(text).toContain("### Where does the digest send start?\nsrc/mail/send.ts:12 starts it.");
     expect(text).toContain("### Which test?\nFailed: timed out after 60s");
     expect(text).toContain("### What stores it?\ndb/digests.ts:4\n\n(Partial: budget)");
-    expect(text).toContain(
-      "A quoted line is read: do not reopen a file only to see a line already quoted.",
-    );
+    expect(text).toContain("A quoted line is evidence for that line only.");
     expect(text.endsWith("</research>")).toBe(true);
   });
 
@@ -165,6 +163,27 @@ describe("research findings in the draft prompt", () => {
     expect(buildPrompt(messages, "", null, [], null, "new-task", 0, null, [], [])).not.toContain(
       "<research>",
     );
+  });
+
+  it("tells the draft how to verify changed-value handoffs in linked repos", () => {
+    const prompt = buildPrompt(
+      [{ role: "user", content: "(new task) change the setting" }],
+      "",
+      null,
+      [],
+      null,
+      "new-task",
+      0,
+      null,
+      [],
+      [finding({})],
+    );
+
+    expect(prompt).toContain("A quoted line is evidence for that line only");
+    expect(prompt).toContain("each handoff on the affected path");
+    expect(prompt).toContain("including in a linked repo");
+    expect(prompt).toContain("do not infer the path from citations or read unrelated files");
+    expect(prompt).toContain("trace changed values through the affected path");
   });
 });
 

@@ -48,6 +48,8 @@ interface Fixture {
   pickedPath?: string | null;
   pickerError?: string;
   repos: Array<{ name: string; root: string; added_at: string }>;
+  home?: { name: string; root: string } | null;
+  reposError?: boolean;
   tickets: Array<Record<string, unknown>>;
   /** The answer to POST /api/repos; defaults to adding the repo. */
   addResponse?: (body: { path: string }) => Response;
@@ -93,11 +95,16 @@ describe("added repos, through App", () => {
           case "/api/me":
             return json({ principal: { kind: "local" }, capabilities: [], build: "test" });
           case "/api/repos":
-            return json({
-              home: { name: "zelio", root: "/work/zelio" },
-              repos: fixture.repos,
-              folderPicker: fixture.folderPicker,
-            });
+            return fixture.reposError
+              ? json({ error: "unavailable" }, 500)
+              : json({
+                  home:
+                    fixture.home === undefined
+                      ? { name: "zelio", root: "/work/zelio" }
+                      : fixture.home,
+                  repos: fixture.repos,
+                  folderPicker: fixture.folderPicker,
+                });
           case "/api/snapshot":
             return json({
               rev: 1,
@@ -184,6 +191,52 @@ describe("added repos, through App", () => {
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
   };
+
+  it("routes confirmed missing home repositories to Repos without showing a fake home card", async () => {
+    fixture.home = null;
+    await mount("#/board");
+
+    await vi.waitFor(
+      () => expect(container.textContent).toContain("This folder is not a Git repository"),
+      { timeout: 15_000 },
+    );
+    expect(container.querySelector('[aria-label="Open Zelio board"]')).toBeNull();
+    expect(window.location.hash).toBe("#/projects");
+  });
+
+  it("keeps a local board with attached repos when its launch folder is not a repository", async () => {
+    fixture.home = null;
+    fixture.repos = [addedApi];
+    await mount("#/board");
+
+    await vi.waitFor(() => expect(container.textContent).toContain("New Task"), {
+      timeout: 15_000,
+    });
+    expect(window.location.hash).toBe("#/board");
+    expect(container.textContent).not.toContain("This folder is not a Git repository");
+  });
+
+  it("does not treat a failed repos request as confirmation of no home repository", async () => {
+    fixture.reposError = true;
+    await mount("#/board");
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    expect(window.location.hash).toBe("#/board");
+    expect(container.textContent).not.toContain("This folder is not a Git repository");
+  });
+
+  it("returns to the board after adding the first repo to a non-git launch folder", async () => {
+    fixture.home = null;
+    await mount("#/projects");
+    typeInto(container.querySelector<HTMLInputElement>("#add-repo-path")!, "/work/api");
+
+    await act(async () => buttonNamed("Add repo")!.click());
+
+    await vi.waitFor(() => expect(window.location.hash).toBe("#/board"), { timeout: 15_000 });
+    expect(container.textContent).toContain("To Do");
+    expect(container.textContent).not.toContain("This folder is not a Git repository");
+    expect(container.querySelector('[aria-label="Open Zelio board"]')).toBeNull();
+  });
 
   it("lists the home repo and an added repo on the projects page, and adds one", async () => {
     fixture.repos = [addedApi];

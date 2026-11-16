@@ -42,6 +42,11 @@ describe("New Task model and effort through App", () => {
   let listed: string[];
   let developerModel: string;
   let setup: Record<string, unknown>;
+  let boardSettings: Record<string, unknown>;
+  let settingWrites: Array<Record<string, unknown>>;
+  let repoHome: { name: string; root: string } | null;
+  let addedRepos: Array<{ name: string; root: string; added_at: string }>;
+  let pendingModels: Promise<Response> | null;
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -52,7 +57,11 @@ describe("New Task model and effort through App", () => {
     created = [];
     turns = [];
     listed = [];
+    settingWrites = [];
     developerModel = "";
+    repoHome = { name: "zelio", root: "/repo" };
+    addedRepos = [];
+    pendingModels = null;
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
     setup = {
@@ -66,6 +75,14 @@ describe("New Task model and effort through App", () => {
       modelChosen: true,
       completedAt: null,
     };
+    boardSettings = {
+      maxAgents: 2,
+      plannerThinking: "high",
+      testsFirstEnabled: true,
+      plannerChoiceEnabled: true,
+      plannerHarness: "codex",
+      plannerModel: "codex-small",
+    };
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -76,6 +93,11 @@ describe("New Task model and effort through App", () => {
           setups.push(body);
           Object.assign(setup, body);
           return json({ setup });
+        }
+        if (path === "/api/settings" && init?.method === "PUT") {
+          settingWrites.push(body);
+          Object.assign(boardSettings, body);
+          return json({ settings: boardSettings });
         }
         if (path === "/api/orchestrator/intent") {
           intents.push(body);
@@ -106,6 +128,7 @@ describe("New Task model and effort through App", () => {
           case "/api/agent-models": {
             const harness = url.searchParams.get("harness") ?? "";
             listed.push(harness);
+            if (harness === "codex" && pendingModels) return pendingModels;
             const models =
               harness === "pi"
                 ? ["pi-fast", "pi-deep"]
@@ -144,11 +167,11 @@ describe("New Task model and effort through App", () => {
           case "/api/workflows":
             return json({ workflows: {} });
           case "/api/settings":
-            return json({
-              settings: { maxAgents: 2, plannerThinking: "high", testsFirstEnabled: true },
-            });
+            return json({ settings: boardSettings });
           case "/api/repo":
             return json({ name: "zelio", indexing: false, index: null });
+          case "/api/repos":
+            return json({ home: repoHome, repos: addedRepos });
           case "/api/voice":
             return json({
               ready: false,
@@ -283,7 +306,7 @@ describe("New Task model and effort through App", () => {
 
     expect(intents).toEqual([expect.objectContaining({ model: "codex-big", thinking: "high" })]);
     // Leaving the harness selector alone sends no change of harness.
-    expect(intents[0]).not.toHaveProperty("harness");
+    expect(intents[0]).toMatchObject({ harness: "codex" });
     expect(setups).toEqual([{ plannerModel: "codex-big" }]);
   });
 
@@ -324,6 +347,8 @@ describe("New Task model and effort through App", () => {
     setup.harness = "aider";
     setup.effectiveHarness = "aider";
     setup.plannerModel = "";
+    boardSettings.plannerHarness = "aider";
+    boardSettings.plannerModel = "";
     await act(async () => {
       root.render(createElement(App));
     });
@@ -343,6 +368,21 @@ describe("New Task model and effort through App", () => {
     expect(icon.tagName.toLowerCase()).toBe("svg");
     expect(chip()!.querySelector("img")).toBeNull();
     expect(icon.nextElementSibling?.textContent).toBe("aider");
+  });
+
+  it("shows loading until the planner model list arrives", async () => {
+    let finish!: (response: Response) => void;
+    pendingModels = new Promise((resolve) => {
+      finish = resolve;
+    });
+    await open();
+    await openEntry("Model");
+    expect(document.body.textContent).toContain("Loading models…");
+    expect(document.body.textContent).not.toContain("No models available from this harness.");
+
+    await act(async () => finish(json({ harness: "codex", models: ["codex-big"], error: null })));
+    await vi.waitFor(() => expect(row("codex-big")).toBeTruthy(), { timeout: 15_000 });
+    expect(document.body.textContent).not.toContain("Loading models…");
   });
 
   it("says so when the harness lists no models", async () => {
@@ -380,6 +420,84 @@ describe("New Task model and effort through App", () => {
     expect(setups).toEqual([]);
   });
 
+  it("saves capture choices before close and restores them after an App remount", async () => {
+    await open();
+    await pickHarness("pi");
+    await pickModel("pi-deep");
+    click(button('button[aria-label="Close new task"]')!);
+    await vi.waitFor(() => expect(chip()).toBeNull(), { timeout: 15_000 });
+    expect(settingWrites).toContainEqual({ plannerHarness: "pi", plannerModel: "pi-deep" });
+    expect(boardSettings).toMatchObject({ plannerHarness: "pi", plannerModel: "pi-deep" });
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    await act(async () => {
+      root.render(createElement(App));
+    });
+    await vi.waitFor(() => expect(container.textContent).toContain("To Do"), {
+      timeout: 15_000,
+    });
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+    });
+    await vi.waitFor(
+      () =>
+        expect(button('button[aria-label="Planner: Pi, pi-deep model, high effort"]')).toBeTruthy(),
+      { timeout: 15_000 },
+    );
+    await describeTask("Rework the lock");
+
+    expect(intents).toEqual([
+      expect.objectContaining({ harness: "pi", model: "pi-deep", thinking: "high" }),
+    ]);
+
+    click(button('button[aria-label="Add a comment to the draft"]')!);
+    const comment = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Comment on the draft"]',
+    )!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(comment, "Keep the lock local");
+      comment.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      comment
+        .closest("form")!
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await vi.waitFor(() => expect(turns).toHaveLength(1), { timeout: 15_000 });
+    expect(turns[0]).toMatchObject({ harness: "pi", model: "pi-deep" });
+  });
+
+  it("restores the board model when switching back after reopening", async () => {
+    await open();
+    await pickHarness("pi");
+    await pickModel("pi-deep");
+    click(button('button[aria-label="Close new task"]')!);
+    await vi.waitFor(() => expect(chip()).toBeNull(), { timeout: 15_000 });
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+    });
+    await vi.waitFor(
+      () =>
+        expect(button('button[aria-label="Planner: Pi, pi-deep model, high effort"]')).toBeTruthy(),
+      { timeout: 15_000 },
+    );
+    await pickHarness("codex");
+    expect(chip()?.getAttribute("aria-label")).toBe(
+      "Planner: Codex, codex-small model, high effort",
+    );
+    await describeTask("Rework the lock");
+
+    expect(intents).toEqual([expect.objectContaining({ model: "codex-small", thinking: "high" })]);
+    expect(intents[0]).toMatchObject({ harness: "codex" });
+    // The board model is already saved, so switching back must not persist the
+    // remembered Pi model over it.
+    expect(setups).toEqual([]);
+  });
+
   it("sends the picked harness and model with a rework comment on the draft", async () => {
     await open();
     await pickHarness("pi");
@@ -406,26 +524,27 @@ describe("New Task model and effort through App", () => {
     expect(String(turns[0]!.text)).toContain("Comment: Shorter goal");
   });
 
-  it("hides Plan and keeps the skip lightning disabled for an empty description", async () => {
+  it("hides Plan and the skip lightning for an empty description", async () => {
     await open();
 
     expect(
       document.querySelector('[data-start-split] button:not([aria-label="Skip planning"])'),
     ).toBeNull();
-    expect(skip()).toBeTruthy();
-    expect(skip().disabled).toBe(true);
+    expect(skip()).toBeNull();
     typeTask("Rework the lock");
     expect(primary().textContent).toBe("Plan");
     expect(primary().disabled).toBe(false);
+    expect(skip().disabled).toBe(false);
     typeTask("");
     expect(
       document.querySelector('[data-start-split] button:not([aria-label="Skip planning"])'),
     ).toBeNull();
+    expect(skip()).toBeNull();
     typeTask("   ");
     expect(
       document.querySelector('[data-start-split] button:not([aria-label="Skip planning"])'),
     ).toBeNull();
-    click(skip());
+    expect(skip()).toBeNull();
     expect(intents).toEqual([]);
     expect(created).toEqual([]);
   });
@@ -456,6 +575,8 @@ describe("New Task model and effort through App", () => {
   });
 
   it("shows a lightning beside Plan with a skip tooltip, and files it as a quick ticket", async () => {
+    repoHome = null;
+    addedRepos = [{ name: "api", root: "/work/api", added_at: "2026-11-01T00:00:00.000Z" }];
     await open();
     typeTask("Rework the lock");
 
@@ -468,11 +589,13 @@ describe("New Task model and effort through App", () => {
 
     await vi.waitFor(() => expect(created).toHaveLength(1), { timeout: 15_000 });
     expect(created[0]).toMatchObject({ title: "Rework the lock", quick: true });
+    expect(created[0]).toMatchObject({ board: "api" });
     expect(intents).toEqual([]);
   });
 
   it("shows the card's run model and effort, and creates the ticket with what the person left", async () => {
     developerModel = "codex-small";
+    boardSettings.plannerChoiceEnabled = false;
     await open();
     await describeTask("Rework the lock");
 
@@ -504,5 +627,32 @@ describe("New Task model and effort through App", () => {
     expect(created[0]!.model).toBeUndefined();
     // Nothing was picked in the footer, so nothing was saved.
     expect(setups).toEqual([]);
+  });
+
+  it("requires an explicit repo choice when the board has no home and several repos", async () => {
+    repoHome = null;
+    addedRepos = [
+      { name: "api", root: "/work/api", added_at: "2026-11-01T00:00:00.000Z" },
+      { name: "web", root: "/work/web", added_at: "2026-11-02T00:00:00.000Z" },
+    ];
+    await open();
+    await describeTask("Rework the lock");
+
+    const select = document.querySelector<HTMLSelectElement>(
+      `select[aria-label="Repository for ${card.title}"]`,
+    )!;
+    expect(select.options[0]?.textContent).toBe("Choose a repository");
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(select, "api");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const confirm = [...document.querySelectorAll("button")].find(
+      (item) => item.textContent === "Confirm",
+    )!;
+    await act(async () => confirm.click());
+
+    await vi.waitFor(() => expect(created).toHaveLength(1), { timeout: 15_000 });
+    expect(created[0]).toMatchObject({ title: card.title, board: "api" });
   });
 });

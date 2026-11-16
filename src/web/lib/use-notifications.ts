@@ -192,9 +192,9 @@ export function useNotifications(
     setItems((current) => markAllAsRead(current));
   }, []);
 
-  const notifyPlannerQuestion = (session: string, title: string) => {
-    setItems((current) =>
-      addNotification(current, {
+  const notifyPlannerQuestion = useCallback(
+    (session: string, title: string) => {
+      const record: TicketNotification = {
         id: `planner:${session}:${Date.now()}`,
         kind: "planner-question",
         ticketId: "",
@@ -204,17 +204,24 @@ export function useNotifications(
         note: null,
         createdAt: new Date().toISOString(),
         read: false,
-      }),
-    );
-    toast.add({ type: "info", title: "Planner needs your answer", description: title });
-    void options.api?.plannerQuestion(session).catch((cause: unknown) => {
-      toast.add({
-        type: "warning",
-        title: "Phone alert unavailable",
-        description: cause instanceof Error ? cause.message : "Could not forward the alert",
+      };
+      setItems((current) => addNotification(current, record));
+      toast.add({ type: "info", title: "Planner needs your answer", description: title });
+
+      // A subscribed browser receives push in the background; otherwise use the
+      // local browser notification, just as for a ticket move.
+      if (pushRef.current !== "subscribed") showWebNotification(record, () => undefined);
+
+      void options.api?.plannerQuestion(session).catch((cause: unknown) => {
+        toast.add({
+          type: "warning",
+          title: "Phone alert unavailable",
+          description: cause instanceof Error ? cause.message : "Could not forward the alert",
+        });
       });
-    });
-  };
+    },
+    [options.api],
+  );
 
   const clear = useCallback(() => setItems([]), []);
 

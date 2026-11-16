@@ -230,4 +230,7 @@ export interface Conversation {
   summaryFrom?: string | null;
   /** The surface this conversation belongs to. Older rows read as `panel`. */
   kind?: ConversationKind;
+  /** Actual planner runtime used for its latest turn, persisted for attribution. */
+  plannerHarness?: string | null;
+  plannerModel?: string | null;
 }

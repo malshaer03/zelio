@@ -142,14 +142,17 @@ export function NewTaskDialog({
   status,
   indexing,
   homeRepoName,
+  repoOptions,
   workflow,
   defaultThinking = "high",
   plannerModel = "",
   plannerHarness = "pi",
+  plannerDefaultHarness = plannerHarness,
+  plannerDefaultModel = plannerModel,
   plannerModelsFor = () => [],
   onPlannerHarness,
   onPlannerModel,
-  runFor,
+  run,
   onStart,
   onAnswer,
   onSavePlan,
@@ -170,25 +173,30 @@ export function NewTaskDialog({
   indexing: boolean;
   /** The home repo's name, named on a card that runs there. */
   homeRepoName?: string;
+  /** Repositories each draft card can target when this board has no home repo. */
+  repoOptions?: string[];
   /** The In Progress workflow the confirmed cards will run under. */
   workflow?: StageWorkflow;
   /** The board's saved planner thinking, used as this capture's starting point. */
   defaultThinking?: ThinkingLevel;
   /** The saved planner model, used as this capture's starting point; empty is the harness default. */
   plannerModel?: string;
-  /** The board's planner harness: where the harness selector starts. */
+  /** The selected planner harness, including a remembered capture choice. */
   plannerHarness?: string;
+  /** The board harness, which remains the default for remembered capture choices. */
+  plannerDefaultHarness?: string;
+  /** The model saved for the board harness, independent of a remembered selection. */
+  plannerDefaultModel?: string;
   /** What a harness listed, for the harness the selector is on. */
-  plannerModelsFor?: (harness: string) => readonly string[];
+  plannerModelsFor?: (harness: string) => readonly string[] | undefined;
   /** Told when the selector moves, so the models of that harness get asked for. */
-  onPlannerHarness?: (harness: string) => void;
-  onPlannerModel?: (model: string) => void;
+  onPlannerHarness?: (harness: string) => void | Promise<void>;
+  onPlannerModel?: (model: string) => void | Promise<void>;
   /**
-   * What a card's developer run would use on a harness, and the models that
-   * harness listed. A card passes the harness it was drafted on; absent hides
-   * the per-card run controls.
+   * What a card's developer run would use unless the card says otherwise, and
+   * the models its harness listed. Absent hides the per-card run controls.
    */
-  runFor?: (harness?: string) => RunDefaults;
+  run?: RunDefaults;
   /** One description in; the planner's first turn back, in its own session. */
   onStart: (
     text: string,
@@ -215,14 +223,14 @@ export function NewTaskDialog({
     session: string,
     cards: DraftCard[],
     attachments: string[],
-    options?: { quick?: boolean },
+    options?: { quick?: boolean; plannerHarness?: string },
   ) => Promise<void>;
   /**
    * Auto hands the card and the raw screenshots to the board and closes the
    * dialog without waiting: uploading, creating and confirming happen after,
    * and a failure is the board's to show, not this dialog's.
    */
-  onQuick: (card: DraftCard, screenshots: File[]) => void;
+  onQuick: (card: DraftCard, screenshots: File[], plannerHarness: string) => void;
   onQuestion?: (turn: TaskTurn) => void;
   onDiscard: (session: string, cards: DraftCard[]) => Promise<void>;
   /** A screenshot, stored by the board; the answer is the path to send back. */
@@ -241,16 +249,16 @@ export function NewTaskDialog({
   // The planner's model for this capture. Starting it from the saved one means
   // the chip shows what will actually run, not a blank that also means "saved".
   const [model, setModel] = useState(plannerModel);
-  // The harness the planner runs on for this capture. Left on the board's, it
-  // is not sent at all: the server then uses the board's harness as it always has.
+  // The harness the planner runs on for this capture. It is sent explicitly so
+  // a follow-up can change back to the board harness without losing provenance.
   const [harness, setHarness] = useState(plannerHarness);
-  const turnHarness = harness === plannerHarness ? undefined : harness;
+  const turnHarness = harness;
   const chooseHarness = (next: string) => {
     setHarness(next);
     // A model belongs to one harness: back on the board's, the saved model
     // returns; on any other, the chip shows that harness's default.
-    setModel(next === plannerHarness ? plannerModel : "");
-    onPlannerHarness?.(next);
+    setModel(next === plannerDefaultHarness ? plannerDefaultModel : "");
+    saveChoice(onPlannerHarness?.(next));
   };
   /**
    * The conversation these turns belong to. It is not the panel's chat: the
@@ -282,6 +290,7 @@ export function NewTaskDialog({
   const [comment, setComment] = useState("");
   const commentField = useRef<HTMLTextAreaElement>(null);
   const [local, setLocal] = useState<string | null>(null);
+  const pendingChoiceSave = useRef<Promise<unknown> | null>(null);
   /**
    * The answer to someone who tried to leave while a turn was in flight. It is
    * not an error: the dialog is doing exactly what they asked for and telling
@@ -323,7 +332,7 @@ export function NewTaskDialog({
   const refusalLine = locked ? refusal : null;
 
   /** Escape, the backdrop and the X share one door, and it can refuse. */
-  const attemptClose = () => {
+  const attemptClose = async () => {
     if (locked) {
       setRefusal(
         saving
@@ -332,7 +341,30 @@ export function NewTaskDialog({
       );
       return;
     }
+    if (pendingChoiceSave.current) {
+      try {
+        await pendingChoiceSave.current;
+      } catch (cause) {
+        setLocal(message(cause, "could not save the planner choice"));
+        return;
+      }
+    }
     onClose();
+  };
+
+  const saveChoice = (operation: void | Promise<void>) => {
+    if (!operation) return;
+    const pending = Promise.resolve(operation);
+    pendingChoiceSave.current = pending;
+    void pending.then(
+      () => {
+        if (pendingChoiceSave.current === pending) pendingChoiceSave.current = null;
+      },
+      (cause) => {
+        if (pendingChoiceSave.current === pending) pendingChoiceSave.current = null;
+        setLocal(message(cause, "could not save the planner choice"));
+      },
+    );
   };
 
   /** Where the turn landed, whatever door it came through. */
@@ -536,6 +568,7 @@ export function NewTaskDialog({
         decided: [],
       },
       shots.map((shot) => shot.file),
+      harness,
     );
     onClose();
   };
@@ -555,7 +588,7 @@ export function NewTaskDialog({
     setSaving(true);
     setLocal(null);
     try {
-      await onConfirm(session, cards, uploaded.current);
+      await onConfirm(session, cards, uploaded.current, { plannerHarness: harness });
       onClose();
     } catch (cause) {
       setLocal(message(cause, "could not create those tickets"));
@@ -888,7 +921,8 @@ export function NewTaskDialog({
                   index={index}
                   total={cards.length}
                   homeRepoName={homeRepoName}
-                  run={runFor?.(card.harness)}
+                  repoOptions={repoOptions}
+                  run={run}
                   onChange={(patch) =>
                     setCards((current) =>
                       current.map((item, i) => (i === index ? { ...item, ...patch } : item)),
@@ -972,9 +1006,9 @@ export function NewTaskDialog({
                 onHarnessChange={chooseHarness}
                 model={model}
                 models={plannerModelsFor(harness)}
-                onModelChange={(next) => {
-                  setModel(next);
-                  onPlannerModel?.(next);
+                onModelChange={(selectedModel) => {
+                  setModel(selectedModel);
+                  saveChoice(onPlannerModel?.(selectedModel));
                 }}
                 effort={thinking}
                 defaultEffort={defaultThinking}
@@ -1109,8 +1143,8 @@ export function NewTaskDialog({
           {/* Outside the scrolling strip so it stays at the footer's right edge on mobile. */}
           {stage === "describe" && (
             <div className="flex shrink-0 items-center" data-start-split="">
-              <div className="inline-flex overflow-hidden rounded-md bg-ink text-canvas shadow-sm">
-                {text.trim() && (
+              {text.trim() && (
+                <div className="inline-flex overflow-hidden rounded-md bg-ink text-canvas shadow-sm">
                   <button
                     type="button"
                     disabled={stuck}
@@ -1119,21 +1153,21 @@ export function NewTaskDialog({
                   >
                     Plan
                   </button>
-                )}
-                <button
-                  type="button"
-                  aria-label="Skip planning"
-                  title="Skip planning"
-                  disabled={blocked}
-                  onClick={() => auto()}
-                  className="group grid h-8 w-8 place-items-center border-l border-canvas/25 hover:bg-ink/85 disabled:opacity-30"
-                >
-                  <Zap
-                    className="size-3.5 group-enabled:group-hover:fill-current"
-                    aria-hidden="true"
-                  />
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    aria-label="Skip planning"
+                    title="Skip planning"
+                    disabled={blocked}
+                    onClick={() => auto()}
+                    className="group grid h-8 w-8 place-items-center border-l border-canvas/25 hover:bg-ink/85 disabled:opacity-30"
+                  >
+                    <Zap
+                      className="size-3.5 group-enabled:group-hover:fill-current"
+                      aria-hidden="true"
+                    />
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </footer>
@@ -1267,6 +1301,7 @@ export function CardSheet({
   index,
   total,
   homeRepoName,
+  repoOptions,
   run,
   onChange,
 }: {
@@ -1275,6 +1310,7 @@ export function CardSheet({
   total: number;
   /** Named on a card with no added repo; "this repo" when the name is not known. */
   homeRepoName?: string;
+  repoOptions?: string[];
   /** The developer run's defaults; absent hides the card's model and effort. */
   run?: RunDefaults;
   onChange: (patch: Partial<DraftCard>) => void;
@@ -1303,6 +1339,24 @@ export function CardSheet({
             {card.board ?? homeRepoName ?? "this repo"}
           </span>
         </p>
+      )}
+      {repoOptions && repoOptions.length > 1 && (
+        <label className="mb-2 block text-[11px] font-medium text-ink-soft">
+          Repository
+          <select
+            aria-label={`Repository for ${card.title}`}
+            value={card.board ?? ""}
+            onChange={(event) => onChange({ board: event.target.value || undefined })}
+            className="mt-1 block h-8 w-full rounded-md border border-line bg-surface px-2 text-[12px] text-ink"
+          >
+            <option value="">Choose a repository</option>
+            {repoOptions.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
       {run && (
         <div

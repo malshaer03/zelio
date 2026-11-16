@@ -39,6 +39,7 @@ describe("Auto through App", () => {
   let holdCreate: Promise<void> | null;
   let planner: Promise<Response>;
   let alerts: string[];
+  let browserAlerts: Array<{ title: string; options: NotificationOptions }>;
   let phoneAvailable: boolean;
 
   beforeEach(() => {
@@ -51,7 +52,17 @@ describe("Auto through App", () => {
     refuse = null;
     holdCreate = null;
     alerts = [];
+    browserAlerts = [];
     phoneAvailable = true;
+    const notification = Object.assign(
+      function Notification(title: string, options: NotificationOptions) {
+        browserAlerts.push({ title, options });
+        return { addEventListener: () => undefined, close: () => undefined };
+      },
+      { permission: "granted" },
+    );
+    vi.stubGlobal("Notification", notification);
+    Object.defineProperty(window, "Notification", { configurable: true, value: notification });
     planner = Promise.resolve(
       json({
         conversation: {
@@ -145,6 +156,8 @@ describe("Auto through App", () => {
             });
           case "/api/repo":
             return json({ name: "zelio", indexing: false, index: null });
+          case "/api/repos":
+            return json({ home: { name: "zelio", root: "/repo" }, repos: [] });
           case "/api/voice":
             return json({
               ready: false,
@@ -306,6 +319,10 @@ describe("Auto through App", () => {
         });
         expect(document.querySelector('[aria-label="Notifications, 1 unread"]')).not.toBeNull();
         expect(document.body.textContent).toContain("Which option?");
+        expect(browserAlerts).toContainEqual({
+          title: "Zelio · Which option?",
+          options: expect.objectContaining({ body: "Choose an option in the new-task dialog" }),
+        });
         if (!available)
           await vi.waitFor(
             () => expect(document.body.textContent).toContain("Phone alert unavailable"),

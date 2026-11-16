@@ -16,7 +16,7 @@ export const MAX_MAX_AGENTS = 6;
 
 export const DEFAULT_PLANNER_THINKING: ThinkingLevel = "high";
 export const DEFAULT_TESTS_FIRST_ENABLED = false;
-export const DEFAULT_PLANNER_CHOICE_ENABLED = false;
+export const DEFAULT_PLANNER_CHOICE_ENABLED = true;
 
 export interface BoardSettings {
   /** Ticket runs the allocator may have in flight at once, board-wide. */
@@ -30,6 +30,9 @@ export interface BoardSettings {
    * every run uses the developer agent's own model.
    */
   plannerChoiceEnabled: boolean;
+  /** Last planner harness/model picked in New Task, remembered per board. */
+  plannerHarness?: string;
+  plannerModel?: string;
   /** Runtime-only signal that an environment or app option forces this off. */
   testsFirstForcedOff?: boolean;
 }

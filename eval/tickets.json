@@ -38,5 +38,9 @@
   {
     "id": "doctor-command",
     "brief": "Add a zelio doctor command that checks the harness, the repo root, and the board URL."
+  },
+  {
+    "id": "selected-model-runtime",
+    "brief": "Remember the planner harness and model I select in New Task even if I close the dialog without drafting."
   }
 ]

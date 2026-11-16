@@ -750,14 +750,15 @@ export class RunManager {
     const profile = this.db.getProfile(profileName) ?? profileFor(profileName);
     const defaults = this.defaults();
     const profileHarness = profile.harness.trim() || defaults.harness;
-    // A developer card runs on the harness it was drafted for; a card drafted before that was kept runs on the profile's.
-    const cardHarness = ticket.harness?.trim() || profileHarness;
     const command =
-      job?.command?.trim() || (profileName === "developer" ? cardHarness : profileHarness);
+      job?.command?.trim() ||
+      (this.plannerChoiceEnabled() && profileName === "developer" && ticket.planner_harness?.trim()
+        ? ticket.planner_harness.trim()
+        : profileHarness);
     const cardOnHarness =
       this.plannerChoiceEnabled() &&
       profileName === "developer" &&
-      command === cardHarness &&
+      command === (ticket.planner_harness?.trim() || profileHarness) &&
       Boolean(ticket.model?.trim());
     const models = cardOnHarness ? await this.modelsOf(command) : undefined;
     return this.start(ticket, worktree, attempt, job, models);
@@ -804,23 +805,24 @@ export class RunManager {
     // predates the table.
     const profile = this.db.getProfile(resolvedJob.profile) ?? profileFor(resolvedJob.profile);
     const defaults = this.defaults();
+    const command =
+      resolvedJob.command?.trim() ||
+      (this.plannerChoiceEnabled() &&
+      resolvedJob.profile === "developer" &&
+      ticket.planner_harness?.trim()
+        ? ticket.planner_harness.trim()
+        : profile.harness.trim() || defaults.harness);
     // A profile's model is named by its own harness, so it applies only on that
     // harness: a send-back pinned to an earlier one never gets the new model.
     const profileHarness = profile.harness.trim() || defaults.harness;
-    // A developer card starts on the harness it was drafted for, so its model and
-    // the run's icon belong to that harness. A send-back names its own harness.
-    const cardHarness = ticket.harness?.trim() || profileHarness;
-    const command =
-      resolvedJob.command?.trim() ||
-      (resolvedJob.profile === "developer" ? cardHarness : profileHarness);
-    // A card's model is named by its harness, so it applies only to a developer
-    // run on that harness, and only if that harness lists it. Anything else runs
-    // on the default model, which is the one the board records. The person's switch
-    // decides whether the planner's choice applies at all.
+    // A card's model is named by the developer harness, so it applies only to a
+    // developer run on that harness, and only if that harness lists it. Anything
+    // else runs on the default model, which is the one the board records. The
+    // person's switch decides whether the planner's choice applies at all.
     const cardModel =
       this.plannerChoiceEnabled() &&
       resolvedJob.profile === "developer" &&
-      command === cardHarness &&
+      command === (ticket.planner_harness?.trim() || profileHarness) &&
       models?.includes(ticket.model?.trim() ?? "")
         ? (ticket.model?.trim() ?? "")
         : "";
