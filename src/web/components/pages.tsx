@@ -393,6 +393,7 @@ export function ProjectsPage({
   repo,
   home,
   added,
+  reposLoaded,
   onOpenBoard,
   onAddRepo,
   onPickRepo,
@@ -403,6 +404,7 @@ export function ProjectsPage({
   home: { name: string; root: string } | null;
   /** Repos added to this board, in the order the server lists them. */
   added: RepoEntry[];
+  reposLoaded: boolean;
   onOpenBoard: () => void;
   onPickRepo?: () => Promise<string | null>;
   onAddRepo: (path: string) => Promise<void>;
@@ -453,7 +455,7 @@ export function ProjectsPage({
           </label>
         </div>
 
-        {!home && (
+        {reposLoaded && !home && (
           <p className="mt-5 rounded-lg border border-line bg-surface px-4 py-3 text-[13px] text-ink-soft">
             This folder is not a Git repository. Add a local repository below to get started.
             {added.length > 0 && (

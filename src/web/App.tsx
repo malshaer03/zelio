@@ -774,33 +774,47 @@ export function App() {
     });
   };
 
-  // The repos this board covers. A failed read means "no added repos": an
-  // older server, or a phone the tunnel does not allow to read them.
+  // Only a valid response can confirm that this board has no repositories.
   const [repoList, setRepoList] = useState<{
     home: { name: string; root: string } | null;
     added: RepoEntry[];
     folderPicker: boolean;
   }>({ home: null, added: [], folderPicker: false });
   const [reposLoaded, setReposLoaded] = useState(false);
+  const [reposError, setReposError] = useState(false);
   const refreshRepos = useCallback(async () => {
     try {
-      const next = (await api.repos()) as Partial<{
-        home: { name: string; root: string };
-        repos: RepoEntry[];
-        folderPicker: boolean;
-      }>;
+      const next = await api.repos();
+      const validRepo = (value: unknown): value is { name: string; root: string } =>
+        typeof value === "object" &&
+        value !== null &&
+        "name" in value &&
+        typeof value.name === "string" &&
+        "root" in value &&
+        typeof value.root === "string";
+      if (
+        !next ||
+        (next.home !== null && !validRepo(next.home)) ||
+        !Array.isArray(next.repos) ||
+        !next.repos.every(validRepo)
+      ) {
+        throw new Error("Invalid repository response");
+      }
       setRepoList({
         home: next.home ?? null,
         added: Array.isArray(next.repos) ? next.repos : [],
         folderPicker: next.folderPicker === true,
       });
       setReposLoaded(true);
+      setReposError(false);
       return {
         home: next.home ?? null,
         added: Array.isArray(next.repos) ? next.repos : [],
       };
     } catch {
-      // A failed read is not confirmation that the launch folder lacks a repo.
+      // Neither a failed read nor an invalid response confirms an empty list.
+      setReposLoaded(false);
+      setReposError(true);
       return null;
     }
   }, [api]);
@@ -808,11 +822,6 @@ export function App() {
   useEffect(() => {
     void refreshRepos();
   }, [refreshRepos, boardTick]);
-  useEffect(() => {
-    if (reposLoaded && repoList.home === null && repoList.added.length === 0 && page === "board") {
-      navigate("projects");
-    }
-  }, [reposLoaded, repoList.home, repoList.added.length, page, navigate]);
   const addRepo = useCallback(
     async (path: string) => {
       await api.addRepo(path);
@@ -935,6 +944,23 @@ export function App() {
               lastUpdated={lastUpdated}
               versionMismatch={versionMismatch}
             />
+            {reposError && (
+              <div
+                role="alert"
+                className="flex items-center gap-3 border-b border-danger-line bg-danger-soft px-4 py-2 text-[13px] text-danger-ink"
+              >
+                <span className="flex-1">
+                  Could not load repositories. Check your connection and try again.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void refreshRepos()}
+                  className="shrink-0 rounded px-2 py-1 hover:bg-picked"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
             {lastUpdated && !offline ? (
               <p className="border-b border-line/70 px-4 py-1 text-[11px] text-ink-faint">
                 Last updated {new Date(lastUpdated).toLocaleTimeString()}
@@ -970,6 +996,21 @@ export function App() {
                     onSelect: openTicket,
                   }}
                 />
+
+                {reposLoaded && repoList.home === null && repoList.added.length === 0 && (
+                  <div className="flex items-center gap-3 border-b border-line bg-canvas px-4 py-3 text-[13px] text-ink-soft">
+                    <span className="flex-1">
+                      No projects yet. Add a repository to start working on tickets.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => navigate("projects")}
+                      className="shrink-0 rounded border border-line px-3 py-1.5 text-ink hover:bg-picked"
+                    >
+                      Add a project
+                    </button>
+                  </div>
+                )}
 
                 {(error || moveError) && (
                   <div className="border-b border-danger-line bg-danger-soft px-4 py-2 text-[13px] text-danger-ink">
@@ -1135,6 +1176,7 @@ export function App() {
                 repo={repo}
                 home={repoList.home}
                 added={repoList.added}
+                reposLoaded={reposLoaded}
                 onOpenBoard={() => navigate("board")}
                 onAddRepo={addRepo}
                 onPickRepo={repoList.folderPicker ? api.pickRepoFolder : undefined}

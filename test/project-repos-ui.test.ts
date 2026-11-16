@@ -50,6 +50,7 @@ interface Fixture {
   repos: Array<{ name: string; root: string; added_at: string }>;
   home?: { name: string; root: string } | null;
   reposError?: boolean;
+  malformedRepos?: boolean;
   tickets: Array<Record<string, unknown>>;
   /** The answer to POST /api/repos; defaults to adding the repo. */
   addResponse?: (body: { path: string }) => Response;
@@ -97,14 +98,16 @@ describe("added repos, through App", () => {
           case "/api/repos":
             return fixture.reposError
               ? json({ error: "unavailable" }, 500)
-              : json({
-                  home:
-                    fixture.home === undefined
-                      ? { name: "zelio", root: "/work/zelio" }
-                      : fixture.home,
-                  repos: fixture.repos,
-                  folderPicker: fixture.folderPicker,
-                });
+              : fixture.malformedRepos
+                ? json({})
+                : json({
+                    home:
+                      fixture.home === undefined
+                        ? { name: "zelio", root: "/work/zelio" }
+                        : fixture.home,
+                    repos: fixture.repos,
+                    folderPicker: fixture.folderPicker,
+                  });
           case "/api/snapshot":
             return json({
               rev: 1,
@@ -192,16 +195,21 @@ describe("added repos, through App", () => {
     });
   };
 
-  it("routes confirmed missing home repositories to Repos without showing a fake home card", async () => {
+  it("keeps the board accessible and offers Projects when no repository exists", async () => {
     fixture.home = null;
     await mount("#/board");
 
-    await vi.waitFor(
-      () => expect(container.textContent).toContain("This folder is not a Git repository"),
-      { timeout: 15_000 },
-    );
-    expect(container.querySelector('[aria-label="Open Zelio board"]')).toBeNull();
+    await vi.waitFor(() => expect(buttonNamed("Add a project")).toBeTruthy(), { timeout: 15_000 });
+    expect(window.location.hash).toBe("#/board");
+    expect(container.textContent).toContain("No projects yet");
+    act(() => buttonNamed("Add a project")!.click());
     expect(window.location.hash).toBe("#/projects");
+    act(() => {
+      window.location.hash = "#/board";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await vi.waitFor(() => expect(buttonNamed("Add a project")).toBeTruthy(), { timeout: 15_000 });
+    expect(window.location.hash).toBe("#/board");
   });
 
   it("keeps a local board with attached repos when its launch folder is not a repository", async () => {
@@ -219,9 +227,30 @@ describe("added repos, through App", () => {
   it("does not treat a failed repos request as confirmation of no home repository", async () => {
     fixture.reposError = true;
     await mount("#/board");
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-
+    await vi.waitFor(() => expect(container.textContent).toContain("Could not load repositories"), {
+      timeout: 15_000,
+    });
     expect(window.location.hash).toBe("#/board");
+    expect(container.textContent).not.toContain("No projects yet");
+    fixture.reposError = false;
+    await act(async () => buttonNamed("Retry")!.click());
+    await vi.waitFor(
+      () => expect(container.textContent).not.toContain("Could not load repositories"),
+      { timeout: 15_000 },
+    );
+  });
+
+  it("treats malformed responses as errors, not an empty repository list", async () => {
+    fixture.malformedRepos = true;
+    await mount("#/board");
+    await vi.waitFor(() => expect(container.textContent).toContain("Could not load repositories"), {
+      timeout: 15_000,
+    });
+    expect(container.textContent).not.toContain("No projects yet");
+    act(() => {
+      window.location.hash = "#/projects";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
     expect(container.textContent).not.toContain("This folder is not a Git repository");
   });
 
