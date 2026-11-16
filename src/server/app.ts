@@ -1731,19 +1731,19 @@ export function createApp({
       testsFirstForcedOff: forcedOff,
     };
   };
-  app.get("/api/settings", (c) => c.json({ settings: effectiveBoardSettings() }));
+  app.get("/api/settings", auth, (c) => c.json({ settings: effectiveBoardSettings() }));
 
   const setupResponse = () => ({
     ...setupStore.read(),
     effectiveHarness: effectiveHarness(),
     effectiveDeveloperModel: effectiveDeveloperModel(),
   });
-  app.get("/api/setup", (c) => c.json({ setup: setupResponse() }));
+  app.get("/api/setup", auth, (c) => c.json({ setup: setupResponse() }));
 
   const providerSignIns = new ProviderSignIns(providerAuth?.signIn);
   const keyDeps = providerAuth?.keys ?? {};
 
-  app.get("/api/providers", async (c) => {
+  app.get("/api/providers", auth, async (c) => {
     const detected = await detectHarnesses();
     const installed = Object.fromEntries(detected.map((item) => [item.id, item.installed]));
     const [
@@ -1778,7 +1778,7 @@ export function createApp({
     });
   });
 
-  app.post("/api/providers/pi/install", async (c) => {
+  app.post("/api/providers/pi/install", auth, async (c) => {
     if (c.get("principal").kind !== "local") {
       return c.json({ error: "Pi can only be installed from the local board" }, 403);
     }
@@ -1791,7 +1791,7 @@ export function createApp({
     }
   });
 
-  app.put("/api/setup", async (c) => {
+  app.put("/api/setup", auth, async (c) => {
     const body = await c.req
       .json<{ model?: unknown; plannerModel?: unknown; developerModel?: unknown }>()
       .catch(() => ({}) as { model?: unknown; plannerModel?: unknown; developerModel?: unknown });
@@ -1820,7 +1820,7 @@ export function createApp({
     return c.json({ setup: setupResponse() });
   });
 
-  app.put("/api/settings", async (c) => {
+  app.put("/api/settings", auth, async (c) => {
     const body = await c.req
       .json<{
         maxAgents?: unknown;
