@@ -75,11 +75,11 @@ defaults to one second, which a loaded machine cannot promise a real run.
 The board is running other agents while you read this, so every wall-clock
 number inflates. Four rules keep a run in minutes:
 
-- **Two minutes per command, then stop and say so.** `pnpm check` is seconds, one
-  test file is usually under ten, and the full suite is ~97s idle and several
-  minutes when several runs share the machine. Past that budget, kill the command
-  and report what you were checking rather than waiting for it.
-- **`test/agent-run.test.ts` takes about two minutes alone, so it is the one file to wait out, not restart.** Its budget is four minutes, the same limit the board gives a Verify check before it reports the check as timed out. Run it once. If the shell returns while it still runs, read that session's output rather than starting it again, and never run two copies at once. While iterating, run only your changed tests with `-t '<name>'`; leave the whole file for the final check.
+- **Allow five minutes per integration test file, then stop and say so.** Shared
+  machines can make tests much slower than their usual idle times. Keep quick
+  checks such as `pnpm check` on a two-minute budget. Past the applicable budget,
+  kill the command and report what you were checking rather than waiting for it.
+- **`test/agent-run.test.ts` takes about two minutes alone, so it is the one file to wait out, not restart.** Its local command budget is eight minutes; board Verify checks may have a separate, shorter timeout. Run it once. If the shell returns while it still runs, read that session's output rather than starting it again, and never run two copies at once. While iterating, run only your changed tests with `-t '<name>'`; leave the whole file for the final check.
 - **Do not create disposable verification scripts.** Put durable verification
   in `test/`. If a check cannot be run cheaply, report that limitation honestly;
   do not treat ticket size, complexity, or remaining implementation as a reason
