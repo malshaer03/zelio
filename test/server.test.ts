@@ -17,6 +17,9 @@ import type { AgentEvent, AgentRuntime, AgentSpawnOptions } from "../src/run/typ
 import { ensureWorktree } from "../src/run/worktree.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken, loadOrCreateToken } from "../src/server/auth.js";
+import { markTunnelRequest } from "../src/server/principal.js";
+import { memorySetupStore } from "../src/setup/config.js";
+import * as harnesses from "../src/run/harnesses.js";
 
 const PORT = 7400;
 const HOST = `127.0.0.1:${PORT}`;
@@ -214,6 +217,88 @@ function remove(app: ReturnType<typeof createApp>, path: string, token?: string)
 }
 
 describe("local server guard", () => {
+  it("guards settings, setup and providers before reads or side effects", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const store = memorySetupStore({ harness: "pi", modelChosen: true });
+    const app = createApp({ db, token, port: PORT, setup: store, runtime: idleRuntime() });
+    const reads = [vi.spyOn(db, "getBoardSettings"), vi.spyOn(store, "read")];
+    const writes = [
+      vi.spyOn(db, "setBoardSettings"),
+      vi.spyOn(db, "clearProfileRuntimeOverrides"),
+      vi.spyOn(store, "save"),
+    ];
+    const detect = vi.spyOn(harnesses, "detectHarnesses").mockResolvedValue([]);
+    const install = vi.spyOn(harnesses, "installHarness").mockResolvedValue();
+    const auth = vi
+      .spyOn(harnesses, "checkHarnessAuth")
+      .mockResolvedValue({ ok: false, message: "not signed in" });
+    const piAuth = vi
+      .spyOn(harnesses, "checkPiModelAuth")
+      .mockResolvedValue({ ok: false, message: "not signed in" });
+    const routes = [
+      ["GET", "/api/settings", undefined],
+      ["GET", "/api/setup", undefined],
+      ["GET", "/api/providers", undefined],
+      ["POST", "/api/providers/pi/install", undefined],
+      ["PUT", "/api/setup", { plannerModel: "planner", developerModel: "developer" }],
+      ["PUT", "/api/settings", { maxAgents: 3 }],
+    ] as const;
+    const request = (
+      method: string,
+      path: string,
+      body: unknown,
+      headers: Record<string, string>,
+    ) =>
+      new Request(`http://${HOST}${path}`, {
+        method,
+        headers: { host: HOST, origin: ORIGIN, "content-type": "application/json", ...headers },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+
+    try {
+      for (const [method, path, body] of routes) {
+        for (const [headers, status] of [
+          [{}, 401],
+          [{ "x-zelio-token": `${token}x` }, 401],
+          [{ "x-zelio-token": token, host: "attacker.example" }, 403],
+          [{ "x-zelio-token": token, origin: "https://evil.example" }, 403],
+        ] as Array<[Record<string, string>, number]>) {
+          expect(
+            (await app.fetch(request(method, path, body, headers))).status,
+            `${method} ${path}`,
+          ).toBe(status);
+        }
+        const tunnel = markTunnelRequest(request(method, path, body, {}), {
+          kind: "tunnel",
+          boardId: "board",
+        });
+        expect((await app.fetch(tunnel)).status, `tunnel ${method} ${path}`).toBe(403);
+      }
+      for (const spy of [...reads, ...writes, detect, install, auth, piAuth])
+        expect(spy).not.toHaveBeenCalled();
+      expect((await call(app, "/api/health")).status).toBe(200);
+      const tunnelRead = markTunnelRequest(request("GET", "/api/tickets", undefined, {}), {
+        kind: "tunnel",
+        boardId: "board",
+      });
+      expect((await app.fetch(tunnelRead)).status).toBe(200);
+
+      for (const [method, path, body] of routes) {
+        const response = await app.fetch(request(method, path, body, { "x-zelio-token": token }));
+        expect(response.status, `${method} ${path}`).toBe(200);
+        if (path.endsWith("/install")) expect(await response.json()).toEqual({ installed: true });
+      }
+      expect(detect).toHaveBeenCalledOnce();
+      expect(install).toHaveBeenCalledWith("pi");
+      expect(store.read()).toMatchObject({ plannerModel: "planner", developerModel: "developer" });
+      expect(db.getBoardSettings().maxAgents).toBe(3);
+      expect(db.clearProfileRuntimeOverrides).toHaveBeenCalledOnce();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it("refuses a request with no token", async () => {
     const { app } = setup();
     const response = await call(app, "/api/tickets");
