@@ -692,7 +692,7 @@ export function App() {
       void api
         .agentModels(harness)
         .then((list) => setModelLists((current) => ({ ...current, [harness]: list.models })))
-        .catch(() => undefined);
+        .catch(() => setModelLists((current) => ({ ...current, [harness]: [] })));
     }
   }, [api, newTaskOpen, boardHarness, runHarness, initialPlannerHarness, plannerPick]);
   const runDefaults: RunDefaults = {
@@ -1185,7 +1185,7 @@ export function App() {
               plannerHarness={plannerPick ?? initialPlannerHarness}
               plannerDefaultHarness={boardHarness}
               plannerDefaultModel={savedPlannerModel}
-              plannerModelsFor={(harness) => modelLists[harness] ?? []}
+              plannerModelsFor={(harness) => modelLists[harness]}
               onPlannerHarness={(harness) => {
                 setPlannerPick(harness);
                 const model =

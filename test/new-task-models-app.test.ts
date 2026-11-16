@@ -46,6 +46,7 @@ describe("New Task model and effort through App", () => {
   let settingWrites: Array<Record<string, unknown>>;
   let repoHome: { name: string; root: string } | null;
   let addedRepos: Array<{ name: string; root: string; added_at: string }>;
+  let pendingModels: Promise<Response> | null;
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -60,6 +61,7 @@ describe("New Task model and effort through App", () => {
     developerModel = "";
     repoHome = { name: "zelio", root: "/repo" };
     addedRepos = [];
+    pendingModels = null;
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
     setup = {
@@ -126,6 +128,7 @@ describe("New Task model and effort through App", () => {
           case "/api/agent-models": {
             const harness = url.searchParams.get("harness") ?? "";
             listed.push(harness);
+            if (harness === "codex" && pendingModels) return pendingModels;
             const models =
               harness === "pi"
                 ? ["pi-fast", "pi-deep"]
@@ -365,6 +368,21 @@ describe("New Task model and effort through App", () => {
     expect(icon.tagName.toLowerCase()).toBe("svg");
     expect(chip()!.querySelector("img")).toBeNull();
     expect(icon.nextElementSibling?.textContent).toBe("aider");
+  });
+
+  it("shows loading until the planner model list arrives", async () => {
+    let finish!: (response: Response) => void;
+    pendingModels = new Promise((resolve) => {
+      finish = resolve;
+    });
+    await open();
+    await openEntry("Model");
+    expect(document.body.textContent).toContain("Loading models…");
+    expect(document.body.textContent).not.toContain("No models available from this harness.");
+
+    await act(async () => finish(json({ harness: "codex", models: ["codex-big"], error: null })));
+    await vi.waitFor(() => expect(row("codex-big")).toBeTruthy(), { timeout: 15_000 });
+    expect(document.body.textContent).not.toContain("Loading models…");
   });
 
   it("says so when the harness lists no models", async () => {

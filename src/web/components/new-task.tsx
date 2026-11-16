@@ -188,7 +188,7 @@ export function NewTaskDialog({
   /** The model saved for the board harness, independent of a remembered selection. */
   plannerDefaultModel?: string;
   /** What a harness listed, for the harness the selector is on. */
-  plannerModelsFor?: (harness: string) => readonly string[];
+  plannerModelsFor?: (harness: string) => readonly string[] | undefined;
   /** Told when the selector moves, so the models of that harness get asked for. */
   onPlannerHarness?: (harness: string) => void | Promise<void>;
   onPlannerModel?: (model: string) => void | Promise<void>;
