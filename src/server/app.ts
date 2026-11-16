@@ -1216,6 +1216,7 @@ export function createApp({
       verify: normaliseVerify(card.verify),
       state: "todo",
       quick: true,
+      planner_harness: source.planner_harness,
       repo: source.repo,
     });
   }
@@ -1515,14 +1516,19 @@ export function createApp({
     listedModels.set(command, { at: Date.now(), models });
     return models;
   };
-  const developerBrief = async (): Promise<DeveloperBrief> => {
+  const developerBrief = async (plannerHarness?: string): Promise<DeveloperBrief> => {
     const profile = db.getProfile("developer") ?? profileFor("developer");
-    const command = profile.harness.trim() || effectiveHarness();
+    const command =
+      plannerChoiceForRun() && plannerHarness
+        ? plannerHarness
+        : profile.harness.trim() || effectiveHarness();
+    const profileHarness = profile.harness.trim() || effectiveHarness();
     return {
       harness: command,
       models: await harnessModels(command),
       model:
-        profile.model.trim() || (command === effectiveHarness() ? effectiveDeveloperModel() : ""),
+        (command === profileHarness ? profile.model.trim() : "") ||
+        (command === effectiveHarness() ? effectiveDeveloperModel() : ""),
       thinking: profile.thinking,
       skills: skillBriefs(readSkills(skills)),
     };
@@ -1534,7 +1540,10 @@ export function createApp({
    */
   const plannerChoice = (turnHarness?: string, turnModel?: string) => {
     const command = turnHarness || effectiveHarness();
-    return { command, model: turnModel || plannerModelFor(command) };
+    return {
+      command,
+      model: turnModel === undefined ? plannerModelFor(command) : turnModel.trim(),
+    };
   };
 
   const runPlan =
@@ -1585,7 +1594,10 @@ export function createApp({
         timeoutMs,
         linkedBoards: linked,
         // The intake drafts no run, so it does not wait on a model list.
-        developer: mode === "intake" ? null : await developerBrief(),
+        developer:
+          mode === "intake"
+            ? null
+            : await developerBrief(plannerChoice(turnHarness, turnModel).command),
       });
     });
 
@@ -1815,6 +1827,8 @@ export function createApp({
         plannerThinking?: unknown;
         testsFirstEnabled?: unknown;
         plannerChoiceEnabled?: unknown;
+        plannerHarness?: unknown;
+        plannerModel?: unknown;
       }>()
       .catch(
         () =>
@@ -1823,6 +1837,8 @@ export function createApp({
             plannerThinking?: unknown;
             testsFirstEnabled?: unknown;
             plannerChoiceEnabled?: unknown;
+            plannerHarness?: unknown;
+            plannerModel?: unknown;
           },
       );
 
@@ -1846,6 +1862,18 @@ export function createApp({
       if (typeof body.plannerChoiceEnabled !== "boolean")
         return c.json({ error: "plannerChoiceEnabled must be a boolean" }, 400);
       patch.plannerChoiceEnabled = body.plannerChoiceEnabled;
+    }
+    if (body.plannerHarness !== undefined) {
+      if (typeof body.plannerHarness !== "string")
+        return c.json({ error: "plannerHarness must be a string" }, 400);
+      const invalidHarness = unknownHarness(body.plannerHarness);
+      if (invalidHarness) return c.json({ error: `unknown harness: ${invalidHarness}` }, 400);
+      patch.plannerHarness = body.plannerHarness.trim();
+    }
+    if (body.plannerModel !== undefined) {
+      if (typeof body.plannerModel !== "string" || body.plannerModel.trim().length > 200)
+        return c.json({ error: "plannerModel must be a string up to 200 characters" }, 400);
+      patch.plannerModel = body.plannerModel.trim();
     }
     if (Object.keys(patch).length === 0) return c.json({ error: "nothing to save" }, 400);
 
@@ -2798,6 +2826,20 @@ export function createApp({
       quick: body.quick === true,
       thinking: asThinking(body.thinking) ?? null,
       model: typeof body.model === "string" ? body.model.trim().slice(0, 200) || null : null,
+      planner_harness: (() => {
+        const source =
+          typeof draft.conversationId === "string"
+            ? db.getConversation(draft.conversationId)
+            : null;
+        if (source?.kind === "task") return source.plannerHarness ?? null;
+        if (body.quick === true) {
+          const requested = typeof draft.plannerHarness === "string" ? draft.plannerHarness : "";
+          if (requested && !unknownHarness(requested)) return requested.trim();
+          const saved = db.getBoardSettings().plannerHarness ?? "";
+          return saved && !unknownHarness(saved) ? saved : null;
+        }
+        return null;
+      })(),
       skills: body.skills,
     });
     return c.json({ ticket }, 201);
@@ -3136,12 +3178,20 @@ export function createApp({
         conversation = db.appendMessage("user", said, "message", conversation.id);
       }
 
+      const requestedHarness = options.harness || target.plannerHarness || undefined;
+      const turnChoice = plannerChoice(
+        requestedHarness,
+        options.model !== undefined
+          ? options.model
+          : requestedHarness === target.plannerHarness
+            ? (target.plannerModel ?? undefined)
+            : undefined,
+      );
+
       // The reading starts with the request, from the original description only:
       // a code search here, and scouts for any linked repo the intake names.
       const intakeReading =
-        mode === "intake"
-          ? startSearch(conversation.id, text, plannerChoice(options.harness, options.model))
-          : undefined;
+        mode === "intake" ? startSearch(conversation.id, text, turnChoice) : undefined;
       // With no linked repo there is nothing for the intake to decide that the
       // draft cannot: the search has already read, so the first pass is the draft.
       const merged = mode === "intake" && candidates.length === 0;
@@ -3158,14 +3208,14 @@ export function createApp({
       const brief = index ? renderBrief(index) : "";
 
       // One planner run. Its stats are its own, so the row it writes is too.
-      const planOnce = (passMode: PlanMode | undefined, findings?: ResearchFinding[]) => {
+      const planOnce = async (passMode: PlanMode | undefined, findings?: ResearchFinding[]) => {
         stats = EMPTY_TURN_STATS;
         // The intake decides, it does not read at length: its level is capped in
         // this one place so the injected test planner and the real one agree.
         const level = options.thinking ?? plannerThinkingForTurn();
         const passThinking =
           passMode === "intake" ? capThinking(level, INTAKE_THINKING_CAP) : level;
-        return runPlan(
+        const planned = await runPlan(
           conversation.messages,
           brief,
           draft,
@@ -3184,9 +3234,19 @@ export function createApp({
           // the scouts and the draft share one deadline, and the planner is told it.
           Math.max(MIN_PASS_MS, PLAN_TURN_DEADLINE_MS - (Date.now() - startedAt)),
           repoBriefs,
-          options.model,
-          options.harness,
+          turnChoice.model,
+          turnChoice.command,
         );
+        conversation = db.setConversationPlannerChoice(
+          conversation.id,
+          turnChoice.command,
+          turnChoice.model || null,
+        );
+        // The real orchestrator already filters card models against this pass's
+        // developer brief. Do not make intake or injected planners discover a
+        // model list just to repeat that check; ticket runs and plan edits each
+        // validate against their authoritative harness before use.
+        return planned;
       };
 
       // Saves what the planner decided. Research is a planner input, not part of
@@ -3256,7 +3316,7 @@ export function createApp({
         extendResearch(
           conversation.id,
           named.map((name) => linkedBoardQuestion(name, text)),
-          plannerChoice(options.harness, options.model),
+          turnChoice,
         );
       }
       let outcome: ReturnType<typeof store>;
@@ -3346,7 +3406,7 @@ export function createApp({
           conversationId: asConversationId(body.conversationId),
           attachments,
           thinking: thinking ?? undefined,
-          model: typeof body.model === "string" ? body.model.trim() || undefined : undefined,
+          model: typeof body.model === "string" ? body.model.trim() : undefined,
           harness: typeof body.harness === "string" ? body.harness.trim() || undefined : undefined,
         }),
       });
@@ -3428,7 +3488,7 @@ export function createApp({
           conversationId: session.id,
           attachments,
           thinking: thinking ?? undefined,
-          model: typeof body.model === "string" ? body.model.trim() || undefined : undefined,
+          model: typeof body.model === "string" ? body.model.trim() : undefined,
           harness: typeof body.harness === "string" ? body.harness.trim() || undefined : undefined,
         }),
       });
@@ -3467,9 +3527,13 @@ export function createApp({
 
     // A model the developer harness does not list is cleared, as a planner turn
     // clears it, so the card shows the default instead of a model it cannot run.
-    const plan = keepListedModels({ ...conversation.plan, cards }, await developerBrief());
+    const plannerHarness = conversation.plannerHarness ?? undefined;
+    const filteredPlan = keepListedModels(
+      { ...conversation.plan, cards },
+      await developerBrief(plannerHarness),
+    );
     return c.json({
-      conversation: db.setPlan(plan, conversation.id),
+      conversation: db.setPlan(filteredPlan, conversation.id),
     });
   });
 

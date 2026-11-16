@@ -42,7 +42,7 @@ describe("board settings", () => {
       maxAgents: 2,
       plannerThinking: "high",
       testsFirstEnabled: false,
-      plannerChoiceEnabled: false,
+      plannerChoiceEnabled: true,
     });
   });
 
@@ -53,14 +53,14 @@ describe("board settings", () => {
       maxAgents: 4,
       plannerThinking: "high",
       testsFirstEnabled: false,
-      plannerChoiceEnabled: false,
+      plannerChoiceEnabled: true,
     });
     db.setBoardSettings({ plannerThinking: "low", testsFirstEnabled: false });
     expect(db.getBoardSettings()).toEqual({
       maxAgents: 4,
       plannerThinking: "low",
       testsFirstEnabled: false,
-      plannerChoiceEnabled: false,
+      plannerChoiceEnabled: true,
     });
   });
 
@@ -94,13 +94,35 @@ describe("board settings", () => {
     }
   });
 
+  it("remembers the New Task planner harness and model across a restart", () => {
+    const directory = mkdtempSync(join(tmpdir(), "zelio-planner-choice-"));
+    const file = join(directory, "board.sqlite");
+    try {
+      const db = new ZelioDb(file);
+      db.setBoardSettings({ plannerHarness: "claude", plannerModel: "sonnet" });
+      db.close();
+      const restarted = new ZelioDb(file);
+      try {
+        expect(restarted.getBoardSettings()).toMatchObject({
+          plannerHarness: "claude",
+          plannerModel: "sonnet",
+          plannerChoiceEnabled: true,
+        });
+      } finally {
+        restarted.close();
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("saves the planner-choice switch through the API and refuses a non-boolean", async () => {
     const { app, token, db } = setup();
     const initial = await request(app, "/api/settings", token);
     expect(
       ((await initial.json()) as { settings: { plannerChoiceEnabled: boolean } }).settings
         .plannerChoiceEnabled,
-    ).toBe(false);
+    ).toBe(true);
 
     const turnedOn = await request(app, "/api/settings", token, "PUT", {
       plannerChoiceEnabled: true,
@@ -117,6 +139,26 @@ describe("board settings", () => {
     });
     expect(refused.status).toBe(400);
     expect(db.getBoardSettings().plannerChoiceEnabled).toBe(true);
+  });
+
+  it("saves a selected planner harness and model through the API", async () => {
+    const { app, token, db } = setup();
+    const response = await request(app, "/api/settings", token, "PUT", {
+      plannerHarness: "codex",
+      plannerModel: "gpt-6-sol",
+    });
+    expect(response.status).toBe(200);
+    expect(db.getBoardSettings()).toMatchObject({
+      plannerHarness: "codex",
+      plannerModel: "gpt-6-sol",
+      plannerChoiceEnabled: true,
+    });
+    const refused = await request(app, "/api/settings", token, "PUT", {
+      plannerHarness: "sh -c echo unsafe",
+      plannerModel: "gpt-6-sol",
+    });
+    expect(refused.status).toBe(400);
+    expect(db.getBoardSettings().plannerHarness).toBe("codex");
   });
 
   it("persists the tests-first choice across a board restart", () => {
@@ -149,7 +191,7 @@ describe("board settings", () => {
       maxAgents: 2,
       plannerThinking: "high",
       testsFirstEnabled: false,
-      plannerChoiceEnabled: false,
+      plannerChoiceEnabled: true,
       testsFirstForcedOff: false,
     });
 

@@ -156,6 +156,8 @@ describe("Auto through App", () => {
             });
           case "/api/repo":
             return json({ name: "zelio", indexing: false, index: null });
+          case "/api/repos":
+            return json({ home: { name: "zelio", root: "/repo" }, repos: [] });
           case "/api/voice":
             return json({
               ready: false,

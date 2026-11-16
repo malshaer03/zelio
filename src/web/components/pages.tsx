@@ -1726,7 +1726,7 @@ export function AgentEditor({
   );
   const [plannerChoiceSaving, setPlannerChoiceSaving] = useState(false);
   const [plannerChoiceError, setPlannerChoiceError] = useState<string | null>(null);
-  const plannerChoiceEnabled = settings?.plannerChoiceEnabled ?? false;
+  const plannerChoiceEnabled = settings?.plannerChoiceEnabled ?? true;
 
   // The switch saves on its own, like Tests first. It shows the board's value,
   // so a failed save leaves it where the board says it is.

@@ -42,6 +42,8 @@ describe("New Task model and effort through App", () => {
   let listed: string[];
   let developerModel: string;
   let setup: Record<string, unknown>;
+  let boardSettings: Record<string, unknown>;
+  let settingWrites: Array<Record<string, unknown>>;
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -52,6 +54,7 @@ describe("New Task model and effort through App", () => {
     created = [];
     turns = [];
     listed = [];
+    settingWrites = [];
     developerModel = "";
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
@@ -66,6 +69,14 @@ describe("New Task model and effort through App", () => {
       modelChosen: true,
       completedAt: null,
     };
+    boardSettings = {
+      maxAgents: 2,
+      plannerThinking: "high",
+      testsFirstEnabled: true,
+      plannerChoiceEnabled: true,
+      plannerHarness: "codex",
+      plannerModel: "codex-small",
+    };
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -76,6 +87,11 @@ describe("New Task model and effort through App", () => {
           setups.push(body);
           Object.assign(setup, body);
           return json({ setup });
+        }
+        if (path === "/api/settings" && init?.method === "PUT") {
+          settingWrites.push(body);
+          Object.assign(boardSettings, body);
+          return json({ settings: boardSettings });
         }
         if (path === "/api/orchestrator/intent") {
           intents.push(body);
@@ -144,11 +160,11 @@ describe("New Task model and effort through App", () => {
           case "/api/workflows":
             return json({ workflows: {} });
           case "/api/settings":
-            return json({
-              settings: { maxAgents: 2, plannerThinking: "high", testsFirstEnabled: true },
-            });
+            return json({ settings: boardSettings });
           case "/api/repo":
             return json({ name: "zelio", indexing: false, index: null });
+          case "/api/repos":
+            return json({ home: { name: "zelio", root: "/repo" }, repos: [] });
           case "/api/voice":
             return json({
               ready: false,
@@ -283,7 +299,7 @@ describe("New Task model and effort through App", () => {
 
     expect(intents).toEqual([expect.objectContaining({ model: "codex-big", thinking: "high" })]);
     // Leaving the harness selector alone sends no change of harness.
-    expect(intents[0]).not.toHaveProperty("harness");
+    expect(intents[0]).toMatchObject({ harness: "codex" });
     expect(setups).toEqual([{ plannerModel: "codex-big" }]);
   });
 
@@ -324,6 +340,8 @@ describe("New Task model and effort through App", () => {
     setup.harness = "aider";
     setup.effectiveHarness = "aider";
     setup.plannerModel = "";
+    boardSettings.plannerHarness = "aider";
+    boardSettings.plannerModel = "";
     await act(async () => {
       root.render(createElement(App));
     });
@@ -380,12 +398,23 @@ describe("New Task model and effort through App", () => {
     expect(setups).toEqual([]);
   });
 
-  it("keeps a remembered harness and model paired across closing and reopening", async () => {
+  it("saves capture choices before close and restores them after an App remount", async () => {
     await open();
     await pickHarness("pi");
     await pickModel("pi-deep");
     click(button('button[aria-label="Close new task"]')!);
     await vi.waitFor(() => expect(chip()).toBeNull(), { timeout: 15_000 });
+    expect(settingWrites).toContainEqual({ plannerHarness: "pi", plannerModel: "pi-deep" });
+    expect(boardSettings).toMatchObject({ plannerHarness: "pi", plannerModel: "pi-deep" });
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    await act(async () => {
+      root.render(createElement(App));
+    });
+    await vi.waitFor(() => expect(container.textContent).toContain("To Do"), {
+      timeout: 15_000,
+    });
 
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
@@ -441,7 +470,7 @@ describe("New Task model and effort through App", () => {
     await describeTask("Rework the lock");
 
     expect(intents).toEqual([expect.objectContaining({ model: "codex-small", thinking: "high" })]);
-    expect(intents[0]).not.toHaveProperty("harness");
+    expect(intents[0]).toMatchObject({ harness: "codex" });
     // The board model is already saved, so switching back must not persist the
     // remembered Pi model over it.
     expect(setups).toEqual([]);
@@ -541,6 +570,7 @@ describe("New Task model and effort through App", () => {
 
   it("shows the card's run model and effort, and creates the ticket with what the person left", async () => {
     developerModel = "codex-small";
+    boardSettings.plannerChoiceEnabled = false;
     await open();
     await describeTask("Rework the lock");
 

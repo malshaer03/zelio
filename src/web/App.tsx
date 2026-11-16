@@ -203,6 +203,7 @@ export function App() {
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [quickError, setQuickError] = useState<string | null>(null);
+  const [plannerSelectionError, setPlannerSelectionError] = useState<string | null>(null);
   /** Standing instructions, keyed by stage. An empty object means board defaults. */
   const [workflows, setWorkflows] = useState<Partial<Record<WorkflowStage, StageWorkflow>>>({});
   /** Manager proposals waiting for a person, newest first. */
@@ -442,8 +443,8 @@ export function App() {
    * the panel. Drafting a ticket is not a conversation with the orchestrator,
    * and the chat the person left has to look untouched when they come back.
    */
-  // A harness the dialog picked is for that turn only: the saved planner model
-  // belongs to the board's harness, so a model picked elsewhere is not saved.
+  // The selected harness/model pair is already remembered in board settings;
+  // the setup file keeps the legacy model default for the board harness too.
   const startTask = async (
     text: string,
     attachments: string[],
@@ -451,7 +452,8 @@ export function App() {
     model: string,
     harness?: string,
   ): Promise<TaskTurn> => {
-    if (!harness) await rememberPlannerModel(model);
+    if (!harness || harness === (setup?.effectiveHarness ?? setup?.harness ?? "pi"))
+      await rememberPlannerModel(model);
     const conversation = await api.newTask(text, attachments, thinking, model, harness);
     return { id: conversation.id, plan: conversation.plan };
   };
@@ -465,7 +467,8 @@ export function App() {
     model: string,
     harness?: string,
   ): Promise<TaskTurn> => {
-    if (!harness) await rememberPlannerModel(model);
+    if (!harness || harness === (setup?.effectiveHarness ?? setup?.harness ?? "pi"))
+      await rememberPlannerModel(model);
     const conversation = await api.send(
       text,
       answers,
@@ -496,7 +499,7 @@ export function App() {
    * Auto closes its dialog before any of this runs, so a failure has no dialog
    * to show it in. It lands in the banner under the header instead.
    */
-  const quickTask = (card: DraftCard, screenshots: File[]) => {
+  const quickTask = (card: DraftCard, screenshots: File[], plannerHarness: string) => {
     setQuickError(null);
     void (async () => {
       const attachments: string[] = [];
@@ -507,7 +510,7 @@ export function App() {
           // oxlint-disable-next-line no-await-in-loop
           attachments.push((await api.uploadImage(file)).path);
         }
-        const ticket = await createTicket(card, attachments, { quick: true });
+        const ticket = await createTicket(card, attachments, { quick: true, plannerHarness });
         created = true;
         // Confirming is permission to run, exactly as it is in the drafts dialog.
         await api.confirmTicket(ticket.id, { quick: true });
@@ -527,7 +530,7 @@ export function App() {
     session: string,
     cards: DraftCard[],
     attachments: string[],
-    options: { quick?: boolean } = {},
+    options: { quick?: boolean; plannerHarness?: string } = {},
   ) => {
     let created = 0;
     for (const card of cards) {
@@ -626,23 +629,57 @@ export function App() {
   const developerProfile = profiles.find((profile) => profile.name === "developer") ?? null;
 
   /*
-   * The two harnesses the dialog names models for: the planner runs on the
-   * board's harness, a card's run on the developer profile's. A saved model
-   * belongs to the harness it was saved under, the same rule the server uses.
+   * The planner choice is remembered per board. With planner choice enabled,
+   * the card model catalog follows that planner harness; otherwise it follows
+   * the developer profile.
    */
   const boardHarness = setup?.effectiveHarness ?? setup?.harness ?? "pi";
   const savedPlannerModel = setup && setup.harness === boardHarness ? setup.plannerModel : "";
-  const runHarness = developerProfile?.harness.trim() || boardHarness;
+  const trustPlannerChoice = settings?.plannerChoiceEnabled ?? true;
+  const initialPlannerHarness = settings?.plannerHarness || boardHarness;
   const [modelLists, setModelLists] = useState<Record<string, string[]>>({});
   // Capture choices persist while the board remains mounted, even if no turn starts.
   const [plannerPick, setPlannerPick] = useState<string | null>(null);
   const [plannerModelPick, setPlannerModelPick] = useState<string | null>(null);
+  const plannerSaveQueue = useRef(Promise.resolve());
+  const plannerSaveSequence = useRef(0);
+  const persistPlannerChoice = (harness: string, model: string) => {
+    const sequence = ++plannerSaveSequence.current;
+    const operation = plannerSaveQueue.current
+      .catch(() => undefined)
+      .then(() => api.saveSettings({ plannerHarness: harness, plannerModel: model }));
+    plannerSaveQueue.current = operation.then(
+      (saved) => {
+        if (sequence === plannerSaveSequence.current) {
+          setSettings(saved);
+          setPlannerSelectionError(null);
+        }
+      },
+      (cause) => {
+        if (sequence === plannerSaveSequence.current) {
+          setPlannerSelectionError(
+            cause instanceof Error ? cause.message : "Could not save the planner choice",
+          );
+        }
+      },
+    );
+    return operation;
+  };
+  const runHarness =
+    (trustPlannerChoice ? (plannerPick ?? initialPlannerHarness) : "") ||
+    developerProfile?.harness.trim() ||
+    boardHarness;
   // Asked once per harness per page load: `--list-models` spawns a process, and
   // the list does not change while the dialog is open and closed again.
   const listed = useRef(new Set<string>());
   useEffect(() => {
     if (!newTaskOpen) return;
-    const harnesses = new Set([boardHarness, runHarness, ...(plannerPick ? [plannerPick] : [])]);
+    const harnesses = new Set([
+      boardHarness,
+      runHarness,
+      initialPlannerHarness,
+      ...(plannerPick ? [plannerPick] : []),
+    ]);
     for (const harness of harnesses) {
       if (listed.current.has(harness)) continue;
       listed.current.add(harness);
@@ -651,11 +688,14 @@ export function App() {
         .then((list) => setModelLists((current) => ({ ...current, [harness]: list.models })))
         .catch(() => undefined);
     }
-  }, [api, newTaskOpen, boardHarness, runHarness, plannerPick]);
+  }, [api, newTaskOpen, boardHarness, runHarness, initialPlannerHarness, plannerPick]);
   const runDefaults: RunDefaults = {
-    model:
-      developerProfile?.model.trim() ||
-      (runHarness === boardHarness ? (setup?.effectiveDeveloperModel ?? "") : ""),
+    model: trustPlannerChoice
+      ? runHarness === boardHarness
+        ? (setup?.effectiveDeveloperModel ?? "")
+        : ""
+      : developerProfile?.model.trim() ||
+        (runHarness === boardHarness ? (setup?.effectiveDeveloperModel ?? "") : ""),
     thinking: developerProfile?.thinking ?? "low",
     models: modelLists[runHarness] ?? [],
   };
@@ -917,6 +957,24 @@ export function App() {
                   </div>
                 )}
 
+                {plannerSelectionError && (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-3 border-b border-danger-line bg-danger-soft px-4 py-2 text-[13px] text-danger-ink"
+                  >
+                    <span className="min-w-0 flex-1">
+                      Planner choice was not saved: {plannerSelectionError}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPlannerSelectionError(null)}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[12px] hover:bg-picked"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+
                 {/*
                  * The orchestrator is a sibling of the board, not an overlay: opening it
                  * narrows the columns and lets them scroll sideways, so nothing is ever
@@ -1086,16 +1144,28 @@ export function App() {
               homeRepoName={homeName}
               workflow={stageWorkflow("in_progress")}
               defaultThinking={settings?.plannerThinking ?? "high"}
-              plannerModel={plannerModelPick ?? savedPlannerModel}
-              plannerHarness={plannerPick ?? boardHarness}
+              plannerModel={plannerModelPick ?? settings?.plannerModel ?? savedPlannerModel}
+              plannerHarness={plannerPick ?? initialPlannerHarness}
               plannerDefaultHarness={boardHarness}
               plannerDefaultModel={savedPlannerModel}
               plannerModelsFor={(harness) => modelLists[harness] ?? []}
               onPlannerHarness={(harness) => {
                 setPlannerPick(harness);
-                setPlannerModelPick(harness === boardHarness ? savedPlannerModel : "");
+                const model =
+                  harness === settings?.plannerHarness
+                    ? (settings.plannerModel ?? "")
+                    : harness === boardHarness
+                      ? savedPlannerModel
+                      : "";
+                setPlannerModelPick(model);
+                return persistPlannerChoice(harness, model).then(() => undefined);
               }}
-              onPlannerModel={setPlannerModelPick}
+              onPlannerModel={(model) => {
+                setPlannerModelPick(model);
+                return persistPlannerChoice(plannerPick ?? initialPlannerHarness, model).then(
+                  () => undefined,
+                );
+              }}
               run={runDefaults}
               onStart={startTask}
               onAnswer={answerTask}

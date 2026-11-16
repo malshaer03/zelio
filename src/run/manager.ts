@@ -749,12 +749,16 @@ export class RunManager {
     const profileName = job?.profile ?? ticket.profile ?? "developer";
     const profile = this.db.getProfile(profileName) ?? profileFor(profileName);
     const defaults = this.defaults();
-    const command = job?.command?.trim() || profile.harness.trim() || defaults.harness;
     const profileHarness = profile.harness.trim() || defaults.harness;
+    const command =
+      job?.command?.trim() ||
+      (this.plannerChoiceEnabled() && profileName === "developer" && ticket.planner_harness?.trim()
+        ? ticket.planner_harness.trim()
+        : profileHarness);
     const cardOnHarness =
       this.plannerChoiceEnabled() &&
       profileName === "developer" &&
-      command === profileHarness &&
+      command === (ticket.planner_harness?.trim() || profileHarness) &&
       Boolean(ticket.model?.trim());
     const models = cardOnHarness ? await this.modelsOf(command) : undefined;
     return this.start(ticket, worktree, attempt, job, models);
@@ -801,7 +805,13 @@ export class RunManager {
     // predates the table.
     const profile = this.db.getProfile(resolvedJob.profile) ?? profileFor(resolvedJob.profile);
     const defaults = this.defaults();
-    const command = resolvedJob.command?.trim() || profile.harness.trim() || defaults.harness;
+    const command =
+      resolvedJob.command?.trim() ||
+      (this.plannerChoiceEnabled() &&
+      resolvedJob.profile === "developer" &&
+      ticket.planner_harness?.trim()
+        ? ticket.planner_harness.trim()
+        : profile.harness.trim() || defaults.harness);
     // A profile's model is named by its own harness, so it applies only on that
     // harness: a send-back pinned to an earlier one never gets the new model.
     const profileHarness = profile.harness.trim() || defaults.harness;
@@ -812,7 +822,7 @@ export class RunManager {
     const cardModel =
       this.plannerChoiceEnabled() &&
       resolvedJob.profile === "developer" &&
-      command === profileHarness &&
+      command === (ticket.planner_harness?.trim() || profileHarness) &&
       models?.includes(ticket.model?.trim() ?? "")
         ? (ticket.model?.trim() ?? "")
         : "";

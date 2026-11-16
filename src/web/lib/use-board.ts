@@ -457,7 +457,7 @@ export function useBoard(token: string) {
     async (
       card: SpecCandidate & { title: string },
       attachments: string[] = [],
-      options: { quick?: boolean; conversationId?: string } = {},
+      options: { quick?: boolean; conversationId?: string; plannerHarness?: string } = {},
     ): Promise<Ticket> => {
       const now = new Date().toISOString();
       const optimistic: Ticket = {
@@ -472,6 +472,7 @@ export function useBoard(token: string) {
         attachments,
         state: "proposed",
         profile: null,
+        planner_harness: options.plannerHarness ?? null,
         blocker_kind: null,
         blocker_reason: null,
         blocker_unblock: null,
