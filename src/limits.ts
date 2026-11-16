@@ -27,7 +27,7 @@ export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
  * The server's deadline below has to land inside it: a client that gives up
  * first leaves the turn running with the lock held and nobody to hear the card.
  */
-export const PLAN_TURN_CLIENT_WAIT_MS = 180_000;
+export const PLAN_TURN_CLIENT_WAIT_MS = 360_000;
 
 /**
  * The whole planning request — index, intake, scouts and draft — ends here, ten
