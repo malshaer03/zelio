@@ -654,7 +654,7 @@ export function createApi(token: string) {
     async plannerQuestion(conversationId: string): Promise<void> {
       const response = await write("/api/orchestrator/planner-question", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify({ conversationId }),
       });
       if (!response.ok) {

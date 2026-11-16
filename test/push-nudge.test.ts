@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app.js";
 import { createTunnelClient, type TunnelSocket } from "../src/cloud/tunnel.js";
 
@@ -11,6 +11,7 @@ import {
 import { ZelioDb } from "../src/db/db.js";
 import { STATES } from "../src/db/lifecycle.js";
 import { isColumnMove } from "../src/web/lib/notifications.js";
+import { createApi } from "../src/web/lib/api.js";
 
 function newTicket(db: ZelioDb, title = "Move me"): string {
   return db.createTicket({
@@ -23,6 +24,23 @@ function newTicket(db: ZelioDb, title = "Move me"): string {
 }
 
 describe("planner question alerts", () => {
+  it.each([
+    { name: "local board", token: "secret", expected: "secret" },
+    { name: "phone", token: "", expected: null },
+  ])("sends the correct authentication for a $name", async ({ token, expected }) => {
+    const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(new Headers(init?.headers).get("x-zelio-token")).toBe(expected);
+      return new Response(null, { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetch);
+    try {
+      await createApi(token).plannerQuestion("conversation");
+      expect(fetch).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     { name: "enabled paired phone", result: { accepted: 1, failed: 0 }, status: 200 },
     { name: "no enabled phone or missing VAPID", result: { accepted: 0, failed: 0 }, status: 503 },
