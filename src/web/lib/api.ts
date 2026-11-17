@@ -772,12 +772,23 @@ export function createApi(token: string) {
     },
 
     /** The Mac's build, compared with the DO hello to detect a stale Mac. */
-    async version(): Promise<{ version: string; protocol: number; build: string }> {
+    async version(): Promise<{
+      version: string;
+      protocol: number;
+      build: string;
+      /** The running CLI's npm package version; "unknown" when it could not be read. */
+      cliVersion?: string;
+    }> {
       const response = await fetch("/api/version", { headers });
       if (!response.ok) {
         throw new BoardError(`version unavailable (${response.status})`, response.status);
       }
-      return (await response.json()) as { version: string; protocol: number; build: string };
+      return (await response.json()) as {
+        version: string;
+        protocol: number;
+        build: string;
+        cliVersion?: string;
+      };
     },
 
     /** The polling fallback: a revision, never ticket content. */

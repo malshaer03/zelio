@@ -367,6 +367,8 @@ export interface AppOptions {
   voice?: Voice;
   /** The Mac's build hash, used by /api/version and the tunnel hello. */
   build?: string;
+  /** The running CLI's npm package version, shown by /api/version as cliVersion. */
+  cliVersion?: string;
   /** The running tunnel. Absent in tests and when the cloud is not configured. */
   phone?: PhonePairing;
   /** The bottom panel's shells. Injected in tests so they can be disposed. */
@@ -608,6 +610,7 @@ export function createApp({
   onRunsChange,
   voice: voiceOverride,
   build: buildOption,
+  cliVersion = "unknown",
   phone,
   terminals: terminalOverride,
   onLiveChange,
@@ -2185,7 +2188,9 @@ export function createApp({
 
   /** Version skew: the phone compares this with the build in the tunnel hello. */
   app.get("/api/version", (c) =>
-    c.json({ version: "1", protocol: 1, build }, 200, { "Cache-Control": "no-store" }),
+    c.json({ version: "1", protocol: 1, build, cliVersion }, 200, {
+      "Cache-Control": "no-store",
+    }),
   );
 
   /**
