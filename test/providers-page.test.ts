@@ -4,6 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../src/web/App.js";
+import { MobileMore } from "../src/web/components/mobile-pages.js";
+import { NAV } from "../src/web/components/sidebar.js";
+import type { Page } from "../src/web/lib/pages.js";
 import type { ProviderStatuses } from "../src/web/lib/api.js";
 
 class QuietEventSource {
@@ -269,6 +272,40 @@ describe("provider integrations through App", () => {
     );
     expect(hiddenModels).toEqual({});
     expect(toggle.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("names the rail entry Providers with a server glyph and opens a page eyebrowed Providers", async () => {
+    window.location.hash = "#/board";
+    await act(async () => root.render(createElement(App)));
+    const rail = container.querySelector<HTMLButtonElement>('button[aria-label="Providers"]');
+    expect(rail).toBeTruthy();
+    expect(rail!.querySelector(".lucide-server")).toBeTruthy();
+    expect(rail!.querySelector(".lucide-blocks")).toBeNull();
+    expect(rail!.textContent).toContain("Providers");
+    expect(container.querySelector('button[aria-label="Integrations"]')).toBeNull();
+
+    await act(async () => rail!.click());
+    await vi.waitFor(() => expect(container.textContent).toContain("AI providers"));
+    const eyebrow = [...container.querySelectorAll("p, span, div")].find(
+      (node) => node.children.length === 0 && node.textContent === "Providers",
+    );
+    expect(eyebrow).toBeTruthy();
+    expect(container.textContent).toContain("Claude Code");
+    expect(container.textContent).toContain("No credentials detected");
+  });
+
+  it("lists Providers in the phone More list, in place of Integrations", async () => {
+    const posted: Page[] = [];
+    act(() =>
+      root.render(createElement(MobileMore, { onNavigate: (page: Page) => posted.push(page) })),
+    );
+    const rows = [...container.querySelectorAll("button")];
+    const providersRow = rows.find((row) => row.textContent?.trim() === "Providers");
+    expect(providersRow).toBeTruthy();
+    expect(rows.some((row) => row.textContent?.includes("Integrations"))).toBe(false);
+    await act(async () => providersRow!.click());
+    expect(posted).toEqual(["integrations"]);
+    expect(NAV.find((item) => item.id === "integrations")?.label).toBe("Providers");
   });
 
   it("renders the provider controls on the Integrations route", async () => {
