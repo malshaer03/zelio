@@ -138,6 +138,21 @@ export function App() {
   }, [boardTick, selectedTicketId, loadComments]);
 
   const api = useMemo(() => createApi(token), [token]);
+  const [cliVersion, setCliVersion] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .version()
+      .then((info) => {
+        if (!cancelled && info.cliVersion && info.cliVersion !== "unknown") {
+          setCliVersion(info.cliVersion);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
   const loadSelectedMergeOptions = useCallback(
     () =>
       selectedTicketId
@@ -943,8 +958,9 @@ export function App() {
               </div>
             )}
             {lastUpdated && !offline ? (
-              <p className="border-b border-line/70 px-4 py-1 text-[11px] text-ink-faint">
-                Last updated {new Date(lastUpdated).toLocaleTimeString()}
+              <p className="flex items-center justify-between gap-3 border-b border-line/70 px-4 py-1 text-[11px] text-ink-faint">
+                <span>Last updated {new Date(lastUpdated).toLocaleTimeString()}</span>
+                {cliVersion ? <span>v{cliVersion}</span> : null}
               </p>
             ) : null}
             {page === "board" && (

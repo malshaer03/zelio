@@ -354,6 +354,29 @@ describe("local server guard", () => {
     expect(response.status).toBe(403);
   });
 
+  it("answers /api/version with the CLI package version beside the existing fields", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      build: "abc123",
+      cliVersion: "0.4.2",
+    });
+    const response = await app.request(`http://${HOST}/api/version`, {
+      headers: { host: HOST, "x-zelio-token": token },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      version: "1",
+      protocol: 1,
+      build: "abc123",
+      cliVersion: "0.4.2",
+    });
+    db.close();
+  });
+
   it("serves the board with a good token and no origin (a programmatic client)", async () => {
     const { app, token } = setup();
     const response = await app.request(`http://${HOST}/api/tickets`, {
