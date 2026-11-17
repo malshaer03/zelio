@@ -336,7 +336,7 @@ describe("one line into the planner", () => {
     });
     expect(first.status).toBe(200);
     const saved = (await first.json()) as { conversation: Turn };
-    // An answer turn carries its own choice; a blank one means "the saved model".
+    // An answer turn carries its own choice; a blank one selects the harness default.
     await post(app, "/api/orchestrator/messages", token, {
       text: "reuse it",
       conversationId: saved.conversation.id,
@@ -348,7 +348,7 @@ describe("one line into the planner", () => {
       model: "  ",
     });
 
-    expect(models).toEqual(["gpt-6-astra", "gpt-6-luna", undefined]);
+    expect(models).toEqual(["gpt-6-astra", "gpt-6-luna", ""]);
   });
 
   it("runs every pass on the harness the dialog picked, and refuses an unknown one before planning", async () => {

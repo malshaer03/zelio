@@ -131,6 +131,8 @@ describe("New Task card skills through App", () => {
             });
           case "/api/repo":
             return json({ name: "zelio", indexing: false, index: null });
+          case "/api/repos":
+            return json({ home: { name: "zelio", root: "/work/zelio" }, repos: [] });
           case "/api/voice":
             return json({
               ready: false,

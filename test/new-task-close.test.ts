@@ -311,6 +311,7 @@ describe("closing the new-task dialog while a planner turn is in flight", () => 
         expect(onQuick).toHaveBeenCalledWith(
           expect.objectContaining({ goal: "original description" }),
           [expect.objectContaining({ name: "shot.png" })],
+          "pi",
         );
       } else expect(onQuick).not.toHaveBeenCalled();
       await act(async () =>

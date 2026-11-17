@@ -123,6 +123,7 @@ describe("Auto task mode", () => {
         acceptance: "",
       }),
       [],
+      "pi",
     );
     expect(onClose).toHaveBeenCalledOnce();
     expect(onStart).not.toHaveBeenCalled();
@@ -157,7 +158,11 @@ describe("Auto task mode", () => {
     type("First line\nsecond line");
     act(() => skip().click());
     expect(onUpload).not.toHaveBeenCalled();
-    expect(onQuick).toHaveBeenCalledWith(expect.objectContaining({ title: "First line" }), [file]);
+    expect(onQuick).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "First line" }),
+      [file],
+      "pi",
+    );
     expect(onClose).toHaveBeenCalledOnce();
   });
 
