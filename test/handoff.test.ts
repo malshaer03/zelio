@@ -216,6 +216,9 @@ describe("message 21", () => {
       `#!/usr/bin/env node
 import { existsSync, writeFileSync } from "node:fs";
 const marker = ${JSON.stringify(marker)};
+// \`pi list --no-approve\` runs before each session to find personal packages;
+// it lists none here, so the one failure below lands on the summary call.
+if (process.argv[2] === "list") process.exit(0);
 if (!existsSync(marker)) {
   writeFileSync(marker, "1");
   process.exit(1);

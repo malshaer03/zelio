@@ -211,6 +211,8 @@ describe("discovering a harness's models", () => {
     expect(await response.json()).toEqual({
       harness,
       models: ["claude-sonnet-4", "claude-haiku-4"],
+      // Nothing is hidden on a fresh board; Providers hides models per harness.
+      hiddenModels: [],
       error: null,
     });
   });
@@ -237,6 +239,7 @@ describe("discovering a harness's models", () => {
     expect(await response.json()).toEqual({
       harness,
       models: ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro", "google/gemini-2.5-pro"],
+      hiddenModels: [],
       error: null,
     });
   });
