@@ -178,14 +178,21 @@ describe("the automatic review stands between passing checks and Review", () => 
 
     const sentBack = prompts()[1]?.message ?? "";
     expect(sentBack).toContain("the automatic review found that the work does not yet give");
-    expect(sentBack).toContain("## Review findings\n\nEach picker still opens its own menu.");
+    expect(sentBack).toContain("Before changing code, reproduce each finding");
+    expect(sentBack).toContain(
+      "## Review findings\n\nEach picker still opens its own menu.\n\nReviewed against ",
+    );
+    expect(sentBack).toContain("...HEAD` shows only this ticket's change.");
     expect(prompts()).toHaveLength(2);
 
     const comments = reviewerComments();
     expect(comments.map((comment) => comment.type)).toEqual(["review", "review"]);
-    expect(comments[0]?.text).toBe(
-      `${REVIEW_CHANGES_HEADING}\n\nEach picker still opens its own menu.`,
-    );
+    expect(
+      comments[0]?.text.startsWith(
+        `${REVIEW_CHANGES_HEADING}\n\nEach picker still opens its own menu.\n\nReviewed against `,
+      ),
+    ).toBe(true);
+    expect(comments[0]?.text).toContain("...HEAD` shows only this ticket's change.");
     expect(comments[1]?.text).toBe(
       "Automatic review passed: One control, one menu, as the person asked.",
     );

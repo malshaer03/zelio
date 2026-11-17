@@ -13,6 +13,7 @@ import {
   redactCredentials,
   runChecks,
   ticketDiff,
+  ticketDiffWithBase,
   worktreeFingerprint,
 } from "../src/run/finish.js";
 
@@ -466,6 +467,33 @@ describe("ticketDiff", () => {
       expect(diff).toContain("+ticket work");
       expect(diff).not.toContain("landed.txt");
       expect(diff).not.toContain("landed on main later");
+    });
+  });
+
+  it("compares against local main when the remote has not received its commit", async () => {
+    await inTempRoot(async (root) => {
+      const repo = makeRepo(root);
+      const origin = join(root, "origin.git");
+      execFileSync("git", ["init", "-q", "--bare", origin]);
+      git(repo, "remote", "add", "origin", origin);
+      git(repo, "push", "-q", "-u", "origin", "main");
+
+      // A commit lands on local main and never reaches origin. The ticket is cut
+      // from it, so the remote's fork point is older than the real one; using it
+      // would put another change in this ticket's diff.
+      writeFileSync(join(repo, "inherited.txt"), "already on main\n");
+      git(repo, "add", ".");
+      git(repo, "commit", "-qm", "inherited on main");
+      git(repo, "checkout", "-qb", "ticket");
+      writeFileSync(join(repo, "ticket.txt"), "ticket work\n");
+      git(repo, "add", ".");
+      git(repo, "commit", "-qm", "ticket");
+
+      const { diff, base } = await ticketDiffWithBase(repo);
+      expect(base).toBe(git(repo, "rev-parse", "main"));
+      expect(diff).toContain("+ticket work");
+      expect(diff).not.toContain("inherited.txt");
+      expect(diff).not.toContain("already on main");
     });
   });
 

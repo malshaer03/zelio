@@ -309,56 +309,81 @@ export async function hasTicketChanges(cwd: string, base?: string): Promise<bool
   }
 }
 
+export interface TicketDiff {
+  diff: string;
+  /** The merge-base the diff starts from; null when the ticket has no base. */
+  base: string | null;
+}
+
 /**
  * The ticket's diff since it branched from its base (the merge-base), for the
  * lead and the automatic review: commits the base gained since never show, and committed and uncommitted
- * tracked changes both show. Untracked files are named, never read, and
+ * tracked changes both show. The base is the ref whose fork point with HEAD is
+ * nearest, so a local main carrying an unpushed commit is not mistaken for the
+ * remote's older tip. Untracked files are named, never read, and
  * secret-looking paths are left out of both. Truncated to `maxChars`, with the
  * untracked list kept at the end. Never throws; an error reads as no diff.
  */
-export async function ticketDiff(cwd: string, maxChars = 12_000): Promise<string> {
+export async function ticketDiffWithBase(cwd: string, maxChars = 12_000): Promise<TicketDiff> {
   try {
     // Compare with where the ticket branched, not the base's tip: a commit that
     // lands on the base after the branch was cut would otherwise read as this
     // ticket reverting it, and a reviewer would ask the developer to undo a
     // change it never made.
-    const base = await baseRef(cwd);
-    const ref = base ? (await git(cwd, ["merge-base", "HEAD", base])).trim() : "HEAD";
+    const ref = await baseRef(cwd);
+    const base = ref ? (await git(cwd, ["merge-base", "HEAD", ref])).trim() || null : null;
+    const start = base ?? "HEAD";
     const status = await git(cwd, ["status", "--porcelain", "-z", "--untracked-files=all"]);
     const untracked = status
       .split("\0")
       .filter((entry) => entry.startsWith("?? "))
       .map((entry) => entry.slice(3))
       .filter((path) => !isSecretPath(path));
-    const tracked = (await git(cwd, ["diff", "--name-only", "-z", ref]))
+    const tracked = (await git(cwd, ["diff", "--name-only", "-z", start]))
       .split("\0")
       .filter(Boolean)
       .filter((path) => !isSecretPath(path));
-    const diff = tracked.length === 0 ? "" : await git(cwd, ["diff", ref, "--", ...tracked]);
+    const diff = tracked.length === 0 ? "" : await git(cwd, ["diff", start, "--", ...tracked]);
 
     const marker = "\n… (diff truncated)";
     const listing = untracked.length ? `Untracked: ${untracked.slice(0, 50).join(", ")}` : "";
     const room = Math.max(0, maxChars - listing.length - marker.length - 1);
     const body = diff.length > room ? `${diff.slice(0, room)}${marker}` : diff;
-    return [body.trimEnd(), listing].filter(Boolean).join("\n");
+    return { diff: [body.trimEnd(), listing].filter(Boolean).join("\n"), base };
   } catch {
-    return "";
+    return { diff: "", base: null };
   }
 }
 
-/** The base the ticket is compared with: `origin/<default>`, else local `main`, else null. */
+export async function ticketDiff(cwd: string, maxChars = 12_000): Promise<string> {
+  return (await ticketDiffWithBase(cwd, maxChars)).diff;
+}
+
+/**
+ * The base the ticket is compared with: of `origin/<default>`, local `main`
+ * and `master`, the one whose fork point with HEAD is nearest. A local main
+ * can carry a commit the remote has not received; preferring the remote then
+ * would put that commit in the ticket's diff, so the nearer fork point wins
+ * and the remote only breaks a tie.
+ */
 export async function baseRef(cwd: string): Promise<string | null> {
   const name = await defaultBase(cwd, "origin");
-  const candidates = [`origin/${name}`, "main"];
-  const found = await Promise.all(
-    candidates.map((candidate) =>
-      git(cwd, ["rev-parse", "--verify", "--quiet", `${candidate}^{commit}`]).then(
-        () => true,
-        () => false,
-      ),
-    ),
-  );
-  return candidates.find((_, index) => found[index]) ?? null;
+  const candidates = [...new Set([`origin/${name}`, "main", "master"])];
+  let best: { ref: string; ahead: number } | null = null;
+  for (const candidate of candidates) {
+    const base = await git(cwd, ["merge-base", "HEAD", candidate]).then(
+      (value) => value.trim(),
+      () => "",
+    );
+    if (!base) continue;
+    const ahead = await git(cwd, ["rev-list", "--count", `${base}..HEAD`]).then(
+      (value) => Number(value.trim()),
+      () => Number.NaN,
+    );
+    if (!Number.isFinite(ahead)) continue;
+    if (best === null || ahead < best.ahead) best = { ref: candidate, ahead };
+  }
+  return best?.ref ?? null;
 }
 
 export interface PublishResult {

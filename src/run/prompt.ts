@@ -41,6 +41,7 @@ Before deleting, moving, renaming, or retiring anything:
 - Stay on the branch the run started on. Never switch branches.
 - Never delete main, master, another worktree's branch, or a branch this ticket did not create.
 - Before removing a worktree or branch, stop and await every run using it. If a concrete safety obstacle prevents that, do not proceed and report the obstacle and what must be resolved.
+- A review finding never authorizes deleting committed work that exists on the base branch. When a finding asks you to revert files this ticket did not change, say so and leave them alone.
 - Test the bad outcome: wrong branch, live process, unreachable remote. A green happy-path test is not evidence.
 
 A data-loss, race, or cross-ticket risk you find is not out of scope. Report it. Do not call an unexpected error expected because acceptance did not name it.`;

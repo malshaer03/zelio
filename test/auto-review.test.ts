@@ -26,6 +26,7 @@ const input: ReviewInput = {
   screenshots: ["/repo/.zelio/attachments/a.png", "/repo/.zelio/attachments/b.png"],
   plan: "## Invariants\nKeep retry behavior stable.",
   diff: '+ <div className="border">',
+  diffBase: "abc1234",
   round: 1,
   earlier: [],
   worktreePath: "/tmp/worktree-7",
@@ -44,6 +45,9 @@ describe("reviewPacket", () => {
     );
     expect(packet).toContain("Acceptance:\nOne footer control opens a menu");
     expect(packet).toContain("Keep retry behavior stable.");
+    expect(packet).toContain(
+      "Reviewed against abc1234: `git diff abc1234...HEAD`. Lines that came from the base branch are not this ticket's change.",
+    );
     expect(packet).toContain('```diff\n+ <div className="border">\n```');
     expect(packet.indexOf("Original user intent")).toBeLessThan(packet.indexOf("Acceptance:"));
     expect(packet).not.toContain("Your earlier findings");
@@ -53,6 +57,11 @@ describe("reviewPacket", () => {
     const packet = reviewPacket({ ...input, screenshots: [], diff: "" });
     expect(packet).toContain("Screenshots the person attached (open each one):\n(none)");
     expect(packet).toContain("The change:\n(no changes)");
+  });
+
+  it("omits the review base when the caller does not know it", () => {
+    const packet = reviewPacket({ ...input, diffBase: null });
+    expect(packet).not.toContain("Reviewed against");
   });
 
   it("lists earlier findings on a later round, clipped", () => {

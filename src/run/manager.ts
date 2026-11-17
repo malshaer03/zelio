@@ -68,6 +68,7 @@ import {
   publishBranch,
   runChecks,
   ticketDiff,
+  ticketDiffWithBase,
   worktreeFingerprint,
   type PublishResult,
   type VerifyCheck,
@@ -112,7 +113,29 @@ const execFileAsync = promisify(execFile);
 export const REVIEW_CHANGES_HEADING = "Automatic review: changes needed before Review.";
 
 /** Sent to the developer with the reviewer's findings, the way a failed check's output is. */
-export const REVIEW_CHANGES_PROMPT = `The board's checks pass, but the automatic review found that the work does not yet give the person what they asked for. The checks are the minimum; done means the person gets what they asked for. Read the findings below, open the ticket's screenshots if it has any, make the change, and end your turn when it is done. Do not argue with a finding by restating the acceptance: if a finding is wrong, say why in your reply and change nothing for it.`;
+export const REVIEW_CHANGES_PROMPT = `The board's checks pass, but the automatic review found that the work does not yet give the person what they asked for. The checks are the minimum; done means the person gets what they asked for.
+
+Before changing code, reproduce each finding against the ticket's own diff. The board names the commit it reviewed when it knows it; the branch can also carry commits that were already on main before this ticket started, and those are not this ticket's work to revert. If a finding describes files this run did not change, say so with the diff you checked and leave them alone.
+
+Read the findings below, open the ticket's screenshots if it has any, make the rest of the change, and end your turn when it is done. Do not argue with a finding by restating the acceptance: if a finding is wrong, say why in your reply and change nothing for it.`;
+
+/** The line that names the commit a review's findings were read from. */
+function reviewBaseNote(base: string | null): string {
+  return base
+    ? `\n\nReviewed against ${base}: \`git diff ${base}...HEAD\` shows only this ticket's change.`
+    : "";
+}
+
+/** A review comment's findings, without the diff-base note the board appends. */
+function reviewFindings(text: string): string {
+  return text
+    .slice(REVIEW_CHANGES_HEADING.length)
+    .replace(
+      /\n\nReviewed against [0-9a-f]+: `git diff [0-9a-f]+\.\.\.HEAD` shows only this ticket's change\.$/,
+      "",
+    )
+    .trim();
+}
 
 /** Sent when the ticket's checks also pass on the code before the change; the test files it copied are named after it. */
 export const RED_CHECK_PROMPT =
@@ -1732,7 +1755,7 @@ export class RunManager {
           comment.type === "review" &&
           comment.text.startsWith(REVIEW_CHANGES_HEADING),
       )
-      .map((comment) => comment.text.slice(REVIEW_CHANGES_HEADING.length).trim());
+      .map((comment) => reviewFindings(comment.text));
     if (earlier.length >= MAX_AUTO_REVIEWS) {
       note(
         `The automatic review sent this ticket back ${MAX_AUTO_REVIEWS} times; it goes to Review for you to decide, with the last findings above.`,
@@ -1742,6 +1765,7 @@ export class RunManager {
 
     const round = earlier.length + 1;
     this.update(ticketId, active, { label: "Reviewing against the request", tool: null });
+    const change = await ticketDiffWithBase(active.worktreePath);
     let verdict: Awaited<ReturnType<ReviewConsultant>> = null;
     try {
       verdict = await reviewer({
@@ -1753,7 +1777,8 @@ export class RunManager {
         context: [...(ticket.context ?? [])],
         plan: ticket.plan ?? null,
         screenshots: absoluteAttachments(this.repoRoot, ticket.attachments),
-        diff: await ticketDiff(active.worktreePath),
+        diff: change.diff,
+        diffBase: change.base,
         round,
         earlier,
         worktreePath: active.worktreePath,
@@ -1782,11 +1807,11 @@ export class RunManager {
       ticket_id: ticketId,
       type: "review",
       author: "reviewer",
-      text: `${REVIEW_CHANGES_HEADING}\n\n${verdict.findings}`,
+      text: `${REVIEW_CHANGES_HEADING}\n\n${verdict.findings}${reviewBaseNote(change.base)}`,
     });
     return {
       kind: "continue",
-      prompt: `${REVIEW_CHANGES_PROMPT}\n\n## Review findings\n\n${verdict.findings}`,
+      prompt: `${REVIEW_CHANGES_PROMPT}\n\n## Review findings\n\n${verdict.findings}${reviewBaseNote(change.base)}`,
       summary: "the automatic review asked for changes",
       label: `Addressing review (round ${round}/${MAX_AUTO_REVIEWS})`,
     };

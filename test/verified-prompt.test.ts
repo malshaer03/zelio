@@ -124,6 +124,12 @@ describe("verified ticket prompts", () => {
     expect(CODING_AGENT_PROMPT).toContain("git push -u origin HEAD");
   });
 
+  it("forbids reverting base work on a review finding", () => {
+    for (const prompt of [CODING_AGENT_PROMPT, VERIFIED_CODING_AGENT_PROMPT]) {
+      expect(prompt).toContain("A review finding never authorizes deleting committed work");
+    }
+  });
+
   it("traces changed settings to runtime behavior in both developer prompts", () => {
     for (const prompt of [CODING_AGENT_PROMPT, VERIFIED_CODING_AGENT_PROMPT]) {
       expect(prompt).toContain("start at the user action or source that sets it");
