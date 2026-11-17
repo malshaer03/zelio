@@ -643,10 +643,17 @@ export function createApi(token: string) {
      * a phone, which is never told. Any failure reads as "no account".
      */
     async account(): Promise<CloudAccount | null> {
-      const response = await fetch("/api/account", { headers, cache: "no-store" });
-      if (!response.ok) return null;
-      const body = (await response.json().catch(() => null)) as { account?: CloudAccount } | null;
-      return body?.account ?? null;
+      try {
+        const response = await fetch("/api/account", { headers, cache: "no-store" });
+        if (!response.ok) return null;
+        const body = (await response.json().catch(() => null)) as {
+          account?: CloudAccount;
+        } | null;
+        return body?.account ?? null;
+      } catch {
+        // Offline, or the board is restarting: the caller fires this and forgets it.
+        return null;
+      }
     },
 
     /** Who this tab is, and what it may render. A phone gets a tunnel principal. */
