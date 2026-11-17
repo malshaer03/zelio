@@ -217,6 +217,12 @@ function apiResponse(input: RequestInfo | URL, init?: RequestInit): Response {
         command:
           "cd '/tmp/wt/T-122' && ZELIO_TICKET_TOKEN='tok' claude --resume 'sess-122' 'brief'",
       });
+    case "/api/tickets/T-122/worktree":
+      return json({
+        path: "/tmp/wt/T-122",
+        branch: "zelio/T-122",
+        command: "cd '/tmp/wt/T-122'",
+      });
     case "/api/tickets/T-122/merge":
       if (init?.method === "POST") {
         mergeBody = String(init.body ?? "");
@@ -711,6 +717,12 @@ describe("ticket brief on the board route", () => {
       document.querySelector<HTMLButtonElement>("[data-handoff-copy]")?.click();
     });
     expect(clipboardWrites[0]).toContain("ZELIO_TICKET_TOKEN='tok'");
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>("[data-worktree-copy]")?.click();
+    });
+    await vi.waitFor(() => expect(clipboardWrites.at(-1)).toBe("cd '/tmp/wt/T-122'"), {
+      timeout: 15_000,
+    });
   });
 
   it("prints the same recorded branch in the drawer App opens", async () => {
