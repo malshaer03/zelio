@@ -922,6 +922,10 @@ export function IntegrationsPage({
   const [error, setError] = useState<string | null>(null);
   const [installing, setInstalling] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [harnessModels, setHarnessModels] = useState<Record<string, string[]>>({});
+  const [modelErrors, setModelErrors] = useState<Record<string, string>>({});
+  const [hiddenModels, setHiddenModels] = useState<Record<string, string[]>>({});
+  const modelSaveQueue = useRef(Promise.resolve());
 
   const refresh = async () => {
     setChecking(true);
@@ -937,6 +941,18 @@ export function IntegrationsPage({
 
   useEffect(() => {
     void refresh();
+    for (const harness of ["claude", "codex", "pi"])
+      void api
+        .agentModels(harness, true)
+        .then((list) => {
+          setHarnessModels((current) => ({ ...current, [harness]: list.models }));
+          setHiddenModels((current) => ({ ...current, [harness]: list.hiddenModels ?? [] }));
+          if (list.error) setModelErrors((current) => ({ ...current, [harness]: list.error! }));
+        })
+        .catch(() => {
+          setHarnessModels((current) => ({ ...current, [harness]: [] }));
+          setModelErrors((current) => ({ ...current, [harness]: "model discovery failed" }));
+        });
   }, []);
 
   // A running login is polled, so its row flips to signed in as soon as the CLI's check passes.
@@ -992,6 +1008,61 @@ export function IntegrationsPage({
       description="Connect coding agents and model providers Zelio can run on this machine. Credentials stay in their native CLI configuration."
     >
       <div className="flex flex-col gap-3">
+        {(["claude", "codex", "pi"] as const).map((harness) => (
+          <section
+            key={harness}
+            aria-label={`${harness} models`}
+            className="rounded-xl border border-line p-4"
+          >
+            <h3 className="font-medium">{harness} models</h3>
+            {harnessModels[harness] === undefined || harnessModels[harness].length === 0 ? (
+              <p>
+                {harnessModels[harness] === undefined
+                  ? "Loading models…"
+                  : modelErrors[harness]
+                    ? "Could not list models"
+                    : "No models available"}
+              </p>
+            ) : (
+              harnessModels[harness].map((model) => (
+                <label key={model} className="flex gap-2 py-1">
+                  <input
+                    type="checkbox"
+                    checked={!(hiddenModels[harness] ?? []).includes(model)}
+                    disabled={!canManage}
+                    onChange={(event) => {
+                      const visible = event.currentTarget.checked;
+                      modelSaveQueue.current = modelSaveQueue.current.then(async () => {
+                        try {
+                          const settings = await api.settings();
+                          const current = settings.hiddenModels ?? {};
+                          const next = {
+                            ...current,
+                            [harness]: visible
+                              ? (current[harness] ?? []).filter((item) => item !== model)
+                              : [...new Set([...(current[harness] ?? []), model])],
+                          };
+                          const saved = await api.saveSettings({ hiddenModels: next });
+                          setHiddenModels(saved.hiddenModels ?? next);
+                          setError(null);
+                        } catch (cause) {
+                          const settings = await api.settings().catch(() => null);
+                          setHiddenModels(settings?.hiddenModels ?? {});
+                          setError(
+                            cause instanceof Error
+                              ? cause.message
+                              : "Could not save model visibility",
+                          );
+                        }
+                      });
+                    }}
+                  />
+                  {model}
+                </label>
+              ))
+            )}
+          </section>
+        ))}
         <ProviderRow
           name="Claude Code"
           subtitle="Use a Claude subscription or Anthropic API key."

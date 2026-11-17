@@ -2427,6 +2427,7 @@ export class ZelioDb {
     const plannerChoiceEnabled = this.metaValue("planner_choice_enabled");
     const plannerHarness = this.metaValue("planner_harness");
     const plannerModel = this.metaValue("planner_model");
+    const hiddenModels = this.metaValue("hidden_models");
     return {
       maxAgents: asMaxAgents(maxAgents) ?? DEFAULT_MAX_AGENTS,
       plannerThinking: asPlannerThinking(plannerThinking) ?? DEFAULT_PLANNER_THINKING,
@@ -2444,6 +2445,9 @@ export class ZelioDb {
             : DEFAULT_PLANNER_CHOICE_ENABLED,
       ...(plannerHarness ? { plannerHarness } : {}),
       ...(plannerModel !== null ? { plannerModel } : {}),
+      ...(hiddenModels
+        ? { hiddenModels: JSON.parse(hiddenModels) as Record<string, string[]> }
+        : {}),
     };
   }
 
@@ -2462,6 +2466,8 @@ export class ZelioDb {
     }
     if (patch.plannerHarness !== undefined) this.writeMeta("planner_harness", patch.plannerHarness);
     if (patch.plannerModel !== undefined) this.writeMeta("planner_model", patch.plannerModel);
+    if (patch.hiddenModels !== undefined)
+      this.writeMeta("hidden_models", JSON.stringify(patch.hiddenModels));
     return this.getBoardSettings();
   }
 

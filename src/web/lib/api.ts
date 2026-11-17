@@ -58,6 +58,7 @@ export interface AgentModelList {
   harness: string;
   models: string[];
   error: string | null;
+  hiddenModels?: string[];
 }
 
 export interface SetupConfig {
@@ -1168,8 +1169,8 @@ export function createApi(token: string) {
      * Model ids a harness printed. A failure is data, not an exception: the page
      * still has to offer the free-text model field.
      */
-    async agentModels(harness: string): Promise<AgentModelList> {
-      const query = harness.trim() ? `?harness=${encodeURIComponent(harness.trim())}` : "";
+    async agentModels(harness: string, includeHidden = false): Promise<AgentModelList> {
+      const query = `${harness.trim() ? `?harness=${encodeURIComponent(harness.trim())}` : "?"}${includeHidden ? `${harness.trim() ? "&" : ""}includeHidden=true` : ""}`;
       const response = await fetch(`/api/agent-models${query}`, { headers });
       if (!response.ok) {
         return { harness, models: [], error: `model discovery failed (${response.status})` };
