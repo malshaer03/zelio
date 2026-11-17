@@ -52,7 +52,16 @@ describe("first-run model selection through App", () => {
             return Promise.resolve(
               json({
                 rev: 1,
-                tickets: [],
+                tickets: [
+                  {
+                    id: "ticket-1",
+                    title: "Running ticket",
+                    state: "in_progress",
+                    repo: "zelio",
+                    createdAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString(),
+                  },
+                ],
                 runs: {},
                 costs: {},
                 turnStatus: null,

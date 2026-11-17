@@ -1077,7 +1077,9 @@ export function App() {
                     {byColumn
                       .filter(
                         ({ column, cards, incoming }) =>
-                          column.id !== "blocked" || cards.length > 0 || incoming > 0,
+                          (column.id !== "blocked" && column.id !== "in_progress") ||
+                          cards.length > 0 ||
+                          incoming > 0,
                       )
                       .map(({ column, cards, incoming }) => (
                         <Column

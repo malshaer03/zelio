@@ -56,7 +56,26 @@ describe("editing agents from In Progress's column menu", () => {
 
 const snapshot: Snapshot = {
   rev: 3,
-  tickets: [],
+  tickets: [
+    {
+      id: "ticket-1",
+      title: "Running ticket",
+      goal: "",
+      out_of_scope: "",
+      acceptance: "",
+      likely_files: [],
+      state: "in_progress",
+      repo: "zelio",
+      attachments: [],
+      profile: null,
+      blocker_kind: null,
+      blocker_reason: null,
+      blocker_unblock: null,
+      created_at: "2026-11-15T09:00:00Z",
+      updated_at: "2026-11-15T09:00:00Z",
+      confirmed_at: null,
+    },
+  ],
   archived: [],
   runs: {},
   costs: {},
