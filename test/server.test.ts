@@ -216,6 +216,44 @@ function remove(app: ReturnType<typeof createApp>, path: string, token?: string)
   });
 }
 
+describe("hidden harness models", () => {
+  it("persists hidden model choices and filters model discovery", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      runtime: idleRuntime(),
+      listModels: async () => ({ models: ["visible", "hidden"], error: null }),
+    });
+    const save = await app.request(`http://${HOST}/api/settings`, {
+      method: "PUT",
+      headers: {
+        host: HOST,
+        origin: ORIGIN,
+        "content-type": "application/json",
+        "x-zelio-token": token,
+      },
+      body: JSON.stringify({ hiddenModels: { claude: ["hidden"] } }),
+    });
+    expect(save.status).toBe(200);
+    const modelResponse = await call(app, "/api/agent-models?harness=claude", token);
+    const models = await modelResponse.json();
+    expect(models.models).toEqual(["visible"]);
+    const allModelsResponse = await call(
+      app,
+      "/api/agent-models?harness=claude&includeHidden=true",
+      token,
+    );
+    const allModels = await allModelsResponse.json();
+    expect(allModels.models).toEqual(["visible", "hidden"]);
+    expect(allModels.hiddenModels).toEqual(["hidden"]);
+    expect(db.getBoardSettings().hiddenModels).toEqual({ claude: ["hidden"] });
+    db.close();
+  });
+});
+
 describe("local server guard", () => {
   it("guards settings, setup and providers before reads or side effects", async () => {
     const db = new ZelioDb(":memory:");

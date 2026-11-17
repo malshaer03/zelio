@@ -61,6 +61,11 @@ describe("provider integrations through App", () => {
   let providers: ReturnType<typeof idleProviders>;
   let principal: "local" | "tunnel";
   let posts: { path: string; body: unknown }[];
+  let hiddenModels: Record<string, string[]>;
+  let modelDiscoveryFails = false;
+  let modelDiscoveryEmpty = false;
+  let modelDiscoveryRejects = false;
+  let settingsSaveFails = false;
 
   const buttons = (text: string) =>
     [...container.querySelectorAll("button")].filter((button) => button.textContent === text);
@@ -72,12 +77,23 @@ describe("provider integrations through App", () => {
     providers = idleProviders();
     principal = "local";
     posts = [];
+    hiddenModels = {};
+    modelDiscoveryFails = false;
+    modelDiscoveryEmpty = false;
+    modelDiscoveryRejects = false;
+    settingsSaveFails = false;
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const path = new URL(String(input), window.location.href).pathname;
+        if (init?.method === "PUT" && path === "/api/settings") {
+          const body = JSON.parse(String(init.body));
+          if (settingsSaveFails) return new Response("failed", { status: 500 });
+          hiddenModels = body.hiddenModels;
+          return json({ settings: { maxAgents: 2, plannerThinking: "high", hiddenModels } });
+        }
         if (init?.method === "POST") {
           posts.push({
             path,
@@ -120,8 +136,25 @@ describe("provider integrations through App", () => {
             return json({ workflows: {} });
           case "/api/settings":
             return json({
-              settings: { maxAgents: 2, plannerThinking: "high", testsFirstEnabled: true },
+              settings: {
+                maxAgents: 2,
+                plannerThinking: "high",
+                testsFirstEnabled: true,
+                hiddenModels,
+              },
             });
+          case "/api/agent-models": {
+            if (modelDiscoveryRejects) throw new Error("network unavailable");
+            const harness =
+              new URL(String(input), window.location.href).searchParams.get("harness") ?? "claude";
+            return json({
+              harness,
+              models:
+                modelDiscoveryFails || modelDiscoveryEmpty ? [] : ["model-visible", "model-hidden"],
+              hiddenModels: hiddenModels[harness] ?? [],
+              error: modelDiscoveryFails ? "CLI failed" : null,
+            });
+          }
           case "/api/repo":
             return json({ name: "zelio", indexing: false, index: null });
           case "/api/voice":
@@ -150,6 +183,67 @@ describe("provider integrations through App", () => {
     container.remove();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("shows harness models, persists a hide choice across reload, and reports failed discovery", async () => {
+    await act(async () => root.render(createElement(App)));
+    await vi.waitFor(() => expect(container.textContent).toContain("model-hidden"));
+    const modelToggles = [
+      ...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
+    ];
+    expect(modelToggles[0]!.checked).toBe(true);
+    await act(async () => {
+      modelToggles[0]!.click();
+      modelToggles[1]!.click();
+      modelToggles[2]!.click();
+    });
+    await vi.waitFor(() => {
+      expect(hiddenModels.claude).toEqual(["model-visible", "model-hidden"]);
+      expect(hiddenModels.codex).toEqual(["model-visible"]);
+    });
+    act(() => root.unmount());
+    root = createRoot(container);
+    await act(async () => root.render(createElement(App)));
+    await vi.waitFor(() => expect(container.textContent).toContain("model-hidden"));
+    const reloadedToggles = [
+      ...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
+    ];
+    expect(reloadedToggles.slice(0, 3).map((toggle) => toggle.checked)).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    act(() => root.unmount());
+    modelDiscoveryFails = true;
+    root = createRoot(container);
+    await act(async () => root.render(createElement(App)));
+    await vi.waitFor(() => expect(container.textContent).toContain("Could not list models"));
+    act(() => root.unmount());
+    modelDiscoveryFails = false;
+    modelDiscoveryEmpty = true;
+    root = createRoot(container);
+    await act(async () => root.render(createElement(App)));
+    await vi.waitFor(() => expect(container.textContent).toContain("No models available"));
+    act(() => root.unmount());
+    modelDiscoveryEmpty = false;
+    modelDiscoveryRejects = true;
+    root = createRoot(container);
+    await act(async () => root.render(createElement(App)));
+    await vi.waitFor(() => expect(container.textContent).toContain("Could not list models"));
+    expect(container.textContent).not.toContain("Loading models…");
+  });
+
+  it("reports a failed model visibility save without applying the unsaved choice", async () => {
+    await act(async () => root.render(createElement(App)));
+    await vi.waitFor(() => expect(container.textContent).toContain("model-visible"));
+    settingsSaveFails = true;
+    const toggle = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await act(async () => toggle.click());
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("could not save settings (500)"),
+    );
+    expect(hiddenModels).toEqual({});
+    expect(toggle.checked).toBe(true);
   });
 
   it("renders the provider controls on the Integrations route", async () => {

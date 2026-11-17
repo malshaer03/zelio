@@ -33,6 +33,7 @@ export interface BoardSettings {
   /** Last planner harness/model picked in New Task, remembered per board. */
   plannerHarness?: string;
   plannerModel?: string;
+  hiddenModels?: Record<string, string[]>;
   /** Runtime-only signal that an environment or app option forces this off. */
   testsFirstForcedOff?: boolean;
 }

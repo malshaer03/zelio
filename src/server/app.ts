@@ -1509,6 +1509,10 @@ export function createApp({
   const discover =
     listModels ?? ((value: string) => listHarnessModels(value, { listCodex: listCodexModels }));
   const listedModels = new Map<string, { at: number; models: Promise<string[]> }>();
+  const hiddenModels = (command: string, models: string[]) =>
+    models.filter(
+      (model) => !(db.getBoardSettings().hiddenModels?.[command] ?? []).includes(model),
+    );
   const harnessModels = (command: string): Promise<string[]> => {
     const cached = listedModels.get(command);
     if (cached && Date.now() - cached.at < MODEL_LIST_TTL_MS) return cached.models;
@@ -1527,7 +1531,7 @@ export function createApp({
     const profileHarness = profile.harness.trim() || effectiveHarness();
     return {
       harness: command,
-      models: await harnessModels(command),
+      models: hiddenModels(command, await harnessModels(command)),
       model:
         (command === profileHarness ? profile.model.trim() : "") ||
         (command === effectiveHarness() ? effectiveDeveloperModel() : ""),
@@ -1831,6 +1835,7 @@ export function createApp({
         plannerChoiceEnabled?: unknown;
         plannerHarness?: unknown;
         plannerModel?: unknown;
+        hiddenModels?: unknown;
       }>()
       .catch(
         () =>
@@ -1841,6 +1846,7 @@ export function createApp({
             plannerChoiceEnabled?: unknown;
             plannerHarness?: unknown;
             plannerModel?: unknown;
+            hiddenModels?: unknown;
           },
       );
 
@@ -1871,6 +1877,18 @@ export function createApp({
       const invalidHarness = unknownHarness(body.plannerHarness);
       if (invalidHarness) return c.json({ error: `unknown harness: ${invalidHarness}` }, 400);
       patch.plannerHarness = body.plannerHarness.trim();
+    }
+    if (body.hiddenModels !== undefined) {
+      if (
+        !body.hiddenModels ||
+        typeof body.hiddenModels !== "object" ||
+        Array.isArray(body.hiddenModels) ||
+        Object.values(body.hiddenModels).some(
+          (models) => !Array.isArray(models) || models.some((model) => typeof model !== "string"),
+        )
+      )
+        return c.json({ error: "hiddenModels must map harnesses to model lists" }, 400);
+      patch.hiddenModels = body.hiddenModels as Record<string, string[]>;
     }
     if (body.plannerModel !== undefined) {
       if (typeof body.plannerModel !== "string" || body.plannerModel.trim().length > 200)
@@ -2362,7 +2380,13 @@ export function createApp({
   app.get("/api/agent-models", async (c) => {
     const command = asText(c.req.query("harness")) || effectiveHarness();
     const result = await discover(command);
-    return c.json({ harness: command, models: result.models, error: result.error });
+    const includeHidden = c.req.query("includeHidden") === "true";
+    return c.json({
+      harness: command,
+      models: includeHidden ? result.models : hiddenModels(command, result.models),
+      hiddenModels: db.getBoardSettings().hiddenModels?.[command] ?? [],
+      error: result.error,
+    });
   });
 
   /**
@@ -3543,7 +3567,10 @@ export function createApp({
         const developer = card.developer_harness
           ? {
               ...(await developerBrief(plannerHarness)),
-              models: await harnessModels(card.developer_harness),
+              models: hiddenModels(
+                card.developer_harness,
+                await harnessModels(card.developer_harness),
+              ),
             }
           : await developerBrief(plannerHarness);
         return keepListedModels({ ...conversation.plan!, cards: [card] }, developer).cards[0]!;
