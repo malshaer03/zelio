@@ -402,6 +402,48 @@ describe("local server guard", () => {
   });
 });
 
+describe("the ticket worktree command", () => {
+  it("answers a cd that lands in the checkout, and refuses what a person should not get", async () => {
+    // A path with a space and an apostrophe: the quoting has to survive a shell.
+    const root = join(tempDir("zelio-worktree-"), "Zelio's repo");
+    mkdirSync(root);
+    gitIn(root, "init", "-q", "-b", "main");
+    writeFileSync(join(root, "README.md"), "a repo\n");
+    gitIn(root, "add", ".");
+    gitIn(root, "commit", "-qm", "init");
+    const db = new ZelioDb(":memory:");
+    const created = queued(db);
+    const worktree = await ensureWorktree(root, created.id, created.title);
+    db.setBranch(created.id, worktree.branch);
+    const notStarted = queued(db, "Never started");
+    const token = generateToken();
+    const app = createApp({ db, token, port: PORT, repoRoot: root, runtime: idleRuntime() });
+
+    const found = await call(app, `/api/tickets/${created.id}/worktree`, token);
+    expect(found.status).toBe(200);
+    const body = (await found.json()) as { path: string; branch: string; command: string };
+    expect(body.path).toBe(worktree.path);
+    expect(body.branch).toBe(worktree.branch);
+    expect(body.command.startsWith("cd '")).toBe(true);
+    // The copied line, run in a shell, must end up in the checkout.
+    const landed = execFileSync("/bin/sh", ["-c", `${body.command} && pwd`], {
+      encoding: "utf8",
+    }).trim();
+    expect(landed).toBe(worktree.path);
+
+    const absent = await call(app, `/api/tickets/${notStarted.id}/worktree`, token);
+    expect(absent.status).toBe(409);
+    expect(await absent.json()).toEqual({ error: "ticket checkout is missing" });
+    expect((await call(app, "/api/tickets/T-nope/worktree", token)).status).toBe(404);
+
+    const tunnel = markTunnelRequest(
+      new Request(`http://${HOST}/api/tickets/${created.id}/worktree`, { headers: { host: HOST } }),
+      { kind: "tunnel", boardId: "board" },
+    );
+    expect((await app.fetch(tunnel)).status).toBe(403);
+  });
+});
+
 describe("pull request checks", () => {
   it("lists the checks in Review and starts one fix run per failing check, refusing the rest", async () => {
     const root = gitRepo();

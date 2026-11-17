@@ -1321,6 +1321,7 @@ export function App() {
                 setSelectedTicketId((current) => (current === id ? null : current));
               }}
               onHandOff={!remote ? () => api.handOff(selectedTicket.id) : undefined}
+              onWorktree={!remote ? () => api.ticketWorktree(selectedTicket.id) : undefined}
               onClose={() => setSelectedTicketId(null)}
             />
           )}
