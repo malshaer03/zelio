@@ -110,6 +110,27 @@ export function unregisterBoard(file: string, board: { root: string; pid: number
   }
 }
 
+/**
+ * The board already running in this repository, if any. Two boards in one repo
+ * share `.zelio/board.json`, so they dial the same cloud socket and knock each
+ * other's phone tunnel offline; the second must not start. A row whose process
+ * is gone is a crash leftover and does not count.
+ */
+export function liveBoardFor(
+  file: string,
+  root: string,
+  options: { selfPid?: number; alive?: (pid: number) => boolean } = {},
+): BoardEntry | null {
+  const alive = options.alive ?? processAlive;
+  const selfPid = options.selfPid ?? process.pid;
+  const target = canonical(root);
+  return (
+    readRegistry(file).find(
+      (entry) => canonical(entry.root) === target && entry.pid !== selfPid && alive(entry.pid),
+    ) ?? null
+  );
+}
+
 export function processAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {

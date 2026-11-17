@@ -16,6 +16,7 @@ import type {
 import type { AgentRuntime, AgentSpawnOptions } from "../src/run/types.js";
 import {
   describeRepo,
+  liveBoardFor,
   readRegistry,
   registerBoard,
   unregisterBoard,
@@ -143,6 +144,8 @@ function boardWithRepo(plans: Plan[]) {
   return { app, db, token, planner, research, cloudRoot };
 }
 
+const alive = (pid: number) => pid !== 909;
+
 describe("the machine's board registry", () => {
   it("keeps one row per repository and forgets only the closing process's own row", () => {
     const parent = tempDir("zelio-registry-");
@@ -162,6 +165,22 @@ describe("the machine's board registry", () => {
     expect(readRegistry(file)).toHaveLength(2);
     unregisterBoard(file, { root: api, pid: 303 });
     expect(readRegistry(file).map((entry) => basename(entry.root))).toEqual(["web"]);
+  });
+
+  it("finds another live board in the same repository, never itself or a dead one", () => {
+    const parent = tempDir("zelio-live-board-");
+    const file = join(parent, "home", "boards.json");
+    const api = repoDir(join(parent, "work"), "api");
+    const web = repoDir(join(parent, "side"), "web");
+    registerBoard(file, { root: api, port: 7400, pid: 202 });
+    registerBoard(file, { root: web, port: 7401, pid: 303 });
+
+    expect(liveBoardFor(file, api, { selfPid: 1, alive })).toMatchObject({ port: 7400, pid: 202 });
+    expect(liveBoardFor(file, api, { selfPid: 202, alive })).toBeNull();
+    expect(liveBoardFor(file, join(parent, "elsewhere"), { selfPid: 1, alive })).toBeNull();
+
+    registerBoard(file, { root: api, port: 7400, pid: 909 });
+    expect(liveBoardFor(file, api, { selfPid: 1, alive })).toBeNull();
   });
 
   it("describes a repository from its package.json, else from its README", () => {

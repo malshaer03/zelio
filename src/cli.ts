@@ -13,7 +13,12 @@ import { pairCommand } from "./cloud/pair.js";
 import { watchPushNudges } from "./cloud/push-nudge.js";
 import { createBoardRelay } from "./cloud/relay.js";
 import { readHead } from "./repo/index.js";
-import { defaultRegistryFile, registerBoard, unregisterBoard } from "./repo/linked-boards.js";
+import {
+  defaultRegistryFile,
+  liveBoardFor,
+  registerBoard,
+  unregisterBoard,
+} from "./repo/linked-boards.js";
 import { reviewRunWithManager } from "./run/retro.js";
 import { ZelioDb } from "./db/db.js";
 import { newTaskTurns, summariseTurns } from "./metrics.js";
@@ -305,6 +310,16 @@ function ensureAgentBin(zelioDir: string): string {
   return dir;
 }
 
+/** True when anything answers HTTP on this local port; a 401 still means a board is there. */
+async function boardAnswers(port: number): Promise<boolean> {
+  try {
+    await fetch(`http://127.0.0.1:${port}/api/version`, { signal: AbortSignal.timeout(1500) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function openBrowser(url: string): void {
   const command =
     process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
@@ -366,6 +381,21 @@ if (argv[0] === "logout") {
 }
 
 const options = parseArgs(argv);
+
+// One board per repository. A second shares `.zelio/board.json`, dials the same
+// cloud socket, and the two evict each other, so Pair phone fails half the time.
+// The registry row alone could be a reused pid; a board that answers on its port
+// is the proof.
+{
+  const running = liveBoardFor(defaultRegistryFile(), options.root);
+  if (running && (await boardAnswers(running.port))) {
+    console.error(
+      `\n  A board for this repo is already running on http://127.0.0.1:${running.port} ` +
+        `(pid ${running.pid}). Use that one, or stop it before starting another.\n`,
+    );
+    process.exit(1);
+  }
+}
 
 const zelioDir = join(options.root, ".zelio");
 try {
