@@ -196,7 +196,10 @@ export function App() {
   const [repo, setRepo] = useState<RepoStatus | null>(null);
   const [profiles, setProfiles] = useState<AgentProfile[]>([]);
   const [setup, setSetup] = useState<SetupConfig | null>(null);
-  const [ticketDiff, setTicketDiff] = useState<DiffSummary | null>(null);
+  const [ticketDiff, setTicketDiff] = useState<{
+    ticketId: string;
+    diff: DiffSummary | null;
+  } | null>(null);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [pairOpen, setPairOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -244,6 +247,9 @@ export function App() {
     };
   }, [api, token, remote]);
 
+  const selectedRun = selectedTicketId ? runStatuses[selectedTicketId] : undefined;
+  const finishedRun = selectedRun?.phase === "running" ? undefined : selectedRun;
+
   // The changes card is lazy: opening a ticket should not pay for its diff, and
   // a reviewer run can be newer than the developer run that actually changed it.
   useEffect(() => {
@@ -256,15 +262,15 @@ export function App() {
     api
       .ticketDiff(selectedTicketId)
       .then((loaded) => {
-        if (live) setTicketDiff(loaded);
+        if (live) setTicketDiff({ ticketId: selectedTicketId, diff: loaded });
       })
       .catch(() => {
-        if (live) setTicketDiff(null);
+        if (live) setTicketDiff({ ticketId: selectedTicketId, diff: null });
       });
     return () => {
       live = false;
     };
-  }, [api, selectedTicketId]);
+  }, [api, selectedTicketId, finishedRun]);
 
   // A run finishing while the ticket is open is exactly when the card has
   // something new to show.
@@ -272,18 +278,8 @@ export function App() {
     if (!selectedTicketId) return;
     const run = runStatuses[selectedTicketId];
     if (!run || run.phase === "running") return;
-    let live = true;
-    api
-      .ticketDiff(selectedTicketId)
-      .then((loaded) => {
-        if (live) setTicketDiff(loaded);
-      })
-      .catch(() => undefined);
     // The stored row now has the run's ending facts, tokens included.
     void loadComments(selectedTicketId).catch(() => undefined);
-    return () => {
-      live = false;
-    };
   }, [api, selectedTicketId, runStatuses, loadComments]);
 
   // The conversation lives on the server, so a reload (or a closed lid) comes
@@ -1319,7 +1315,8 @@ export function App() {
               run={runStatuses[selectedTicket.id]}
               workflow={stageWorkflow("in_progress")}
               runRecord={runRecords[selectedTicket.id]}
-              diff={ticketDiff}
+              diff={ticketDiff?.ticketId === selectedTicket.id ? ticketDiff.diff : null}
+              diffLoading={ticketDiff?.ticketId !== selectedTicket.id}
               profiles={profiles}
               onComment={(text) => addComment(selectedTicket.id, text)}
               canWrite={canWrite && !selectedTicket.archived_at}
