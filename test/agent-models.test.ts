@@ -24,13 +24,8 @@ function request(app: ReturnType<typeof createApp>, path: string, body?: unknown
 }
 
 describe("machine setup API", () => {
-  it("saves a model choice and rejects invalid input", async () => {
-    const setup = memorySetupStore({
-      harness: "codex",
-      developerModel: "gpt-dev",
-      plannerModel: "gpt-plan",
-      modelChosen: false,
-    });
+  it("reports the machine harness with no model and has no way to save one", async () => {
+    const setup = memorySetupStore({ harness: "codex" });
     const app = createApp({ db, token, port, setup });
     db.updateProfile("developer", {
       model: "gpt-6-luna",
@@ -38,35 +33,17 @@ describe("machine setup API", () => {
       extraPrompt: "keep this",
     });
     const beforeSave = db.listProfiles();
-    expect(await (await request(app, "/api/setup")).json()).toMatchObject({
-      setup: {
-        harness: "codex",
-        modelChosen: false,
-        effectiveHarness: "codex",
-        effectiveDeveloperModel: "gpt-dev",
-      },
+
+    expect(await (await request(app, "/api/setup")).json()).toStrictEqual({
+      setup: { harness: "codex", completedAt: null, effectiveHarness: "codex" },
     });
-    expect(
-      await (
-        await request(app, "/api/setup", {
-          plannerModel: "claude-plan",
-          developerModel: "claude-dev",
-        })
-      ).json(),
-    ).toMatchObject({ setup: { modelChosen: true } });
-    expect(db.listProfiles()).toEqual(
-      beforeSave.map((profile) => ({ ...profile, model: "", harness: "" })),
-    );
+    expect((await request(app, "/api/setup", { model: "gpt-6-astra" })).status).toBe(404);
+    expect(db.listProfiles()).toEqual(beforeSave);
     expect(db.getProfile("developer")).toMatchObject({
-      model: "",
-      harness: "",
+      model: "gpt-6-luna",
+      harness: "codex",
       extraPrompt: "keep this",
     });
-    expect((await request(app, "/api/setup", { model: 123 })).status).toBe(400);
-    expect((await request(app, "/api/setup", { model: "a".repeat(201) })).status).toBe(400);
-    expect(db.listProfiles()).toEqual(
-      beforeSave.map((profile) => ({ ...profile, model: "", harness: "" })),
-    );
   });
 
   it("discovers models for the selected harness by default and for an explicit override", async () => {

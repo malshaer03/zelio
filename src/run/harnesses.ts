@@ -335,3 +335,20 @@ export async function listHarnessModels(command: string, deps: ModelDeps = {}): 
   }
   return (deps.listFlag ?? listAgentModels)(command);
 }
+
+/**
+ * Whether `model` can run on `command`. An empty model or an unknown list
+ * (the harness could not be asked) cannot be checked, so it passes. Claude's
+ * list holds aliases only, and a full `claude-*` id is valid too. Pi lists
+ * `provider/id`, so a bare id matches its suffix.
+ */
+export function modelFitsHarness(
+  command: string,
+  model: string,
+  listed: readonly string[],
+): boolean {
+  if (model === "" || listed.length === 0) return true;
+  if (listed.includes(model)) return true;
+  if (basename(command) === "claude" && model.startsWith("claude-")) return true;
+  return listed.some((entry) => entry.endsWith(`/${model}`));
+}

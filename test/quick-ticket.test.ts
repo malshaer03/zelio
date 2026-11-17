@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ZelioDb, type NewTicket, type Ticket } from "../src/db/db.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
+import { memorySetupStore } from "../src/setup/config.js";
 
 const PORT = 7470;
 const HOST = `127.0.0.1:${PORT}`;
@@ -426,6 +427,101 @@ describe("quick tickets", () => {
     });
     const titles = db.listTickets().map((item) => item.title);
     expect(titles.filter((title) => title === "Export PDF")).toHaveLength(1);
+  });
+
+  it("prepares on the board planner, not the machine setup's stale planner", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    db.setBoardSettings({ plannerHarness: "claude", plannerModel: "sonnet" });
+    const turns: Array<{ model?: string; harness?: string }> = [];
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      maxRunning: 0,
+      setup: memorySetupStore({ harness: "claude" }),
+      listModels: async () => ({ models: ["opus", "sonnet", "haiku"], error: null }),
+      index: async () => null as never,
+      plan: async (
+        _messages,
+        _brief,
+        _draft,
+        _board,
+        _onStatus,
+        _handoff,
+        _mode,
+        _onStats,
+        _attachments,
+        _images,
+        _thinking,
+        _research,
+        _timeoutMs,
+        _linkedBoards,
+        model,
+        turnHarness,
+      ) => {
+        turns.push({ model, harness: turnHarness });
+        return {
+          reply: "Filled it.",
+          questions: [],
+          cards: [plannedCard("c1", "Board planner quick")],
+        };
+      },
+    });
+
+    const created = await post(app, token, "/api/tickets", {
+      ...complete("Board planner quick"),
+      goal: "",
+      acceptance: "",
+      quick: true,
+    });
+    const ticket = ((await created.json()) as { ticket: Ticket }).ticket;
+    await post(app, token, `/api/tickets/${ticket.id}/confirm`);
+
+    await vi.waitFor(() => expect(db.getTicket(ticket.id)?.state).toBe("queued"), {
+      timeout: 15_000,
+      interval: 10,
+    });
+    expect(turns).toEqual([{ model: "sonnet", harness: "claude" }]);
+  });
+
+  it("fails the prepare pass loudly when the board planner's model is not on its harness", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    db.setBoardSettings({ plannerHarness: "claude", plannerModel: "gpt-6.1-terra" });
+    let planCalls = 0;
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      maxRunning: 0,
+      setup: memorySetupStore({ harness: "claude" }),
+      listModels: async () => ({ models: ["opus", "sonnet", "haiku"], error: null }),
+      index: async () => null as never,
+      plan: async () => {
+        planCalls += 1;
+        return { reply: "", questions: [], cards: [] };
+      },
+    });
+
+    const created = await post(app, token, "/api/tickets", {
+      ...complete("Unlisted planner"),
+      goal: "",
+      acceptance: "",
+      quick: true,
+    });
+    const ticket = ((await created.json()) as { ticket: Ticket }).ticket;
+    await post(app, token, `/api/tickets/${ticket.id}/confirm`);
+
+    await vi.waitFor(
+      () => {
+        expect(db.getTicket(ticket.id)?.prepare_error).toContain("gpt-6.1-terra");
+      },
+      { timeout: 15_000, interval: 10 },
+    );
+    expect(db.getTicket(ticket.id)?.prepare_error).toContain("claude");
+    expect(planCalls).toBe(0);
+    expect(db.getTicket(ticket.id)?.state).toBe("todo");
   });
 });
 

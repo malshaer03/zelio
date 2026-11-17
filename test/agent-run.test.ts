@@ -18,6 +18,7 @@ import type {
   RunStatus,
 } from "../src/run/types.js";
 import { createApp } from "../src/server/app.js";
+import { fileSetupStore } from "../src/setup/config.js";
 import { generateToken } from "../src/server/auth.js";
 
 const PORT = 7440;
@@ -1750,7 +1751,7 @@ describe("per-profile harnesses", () => {
     });
     db.confirmTicket(ticket.id);
     db.transition(ticket.id, "queued", { profile: "developer" });
-    const listModels = async () => ({ models: ["card-model"], error: null });
+    const listModels = async () => ({ models: ["profile-model"], error: null });
     const app = createApp({ db, token, port: PORT, repoRoot, runtime, listModels });
 
     await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
@@ -1776,7 +1777,7 @@ describe("per-profile harnesses", () => {
     });
     db.confirmTicket(ticket.id);
     db.transition(ticket.id, "queued", { profile: "developer" });
-    const listModels = async () => ({ models: ["card-model"], error: null });
+    const listModels = async () => ({ models: ["profile-model"], error: null });
     const app = createApp({ db, token, port: PORT, repoRoot, runtime, listModels });
 
     await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
@@ -1786,10 +1787,11 @@ describe("per-profile harnesses", () => {
     expect(db.latestAgentRun(ticket.id)?.model).toBe("profile-model");
   });
 
-  it("starts on the default model, and records it, when the harness does not list the card's model", async () => {
+  it("blocks the ticket, and spawns nothing, when the harness does not list the card's model", async () => {
     const repoRoot = repo();
     const db = new ZelioDb(":memory:");
     db.updateProfile("developer", { model: "profile-model" });
+    db.setBoardSettings({ plannerChoiceEnabled: true });
     const token = generateToken();
     const { calls, runtime } = capturingRuntime();
     const ticket = db.createTicket({
@@ -1806,10 +1808,40 @@ describe("per-profile harnesses", () => {
     const app = createApp({ db, token, port: PORT, repoRoot, runtime, listModels });
 
     await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
-    await waitFor(() => calls.length > 0, "the run to spawn");
+    await waitFor(() => db.getTicket(ticket.id)?.state === "blocked", "the ticket to block");
 
-    expect(calls[0]?.options?.model).toBe("profile-model");
-    expect(db.latestAgentRun(ticket.id)?.model).toBe("profile-model");
+    const reason = `Model "card-model" (from the card) isn't available on pi.`;
+    expect(db.getTicket(ticket.id)?.blocker_kind).toBe("needs_human");
+    expect(db.getTicket(ticket.id)?.blocker_reason).toBe(reason);
+    expect(db.listComments(ticket.id).map((comment) => comment.text)).toContain(reason);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("blocks the ticket, and spawns nothing, when the developer agent's model is not on its harness", async () => {
+    const repoRoot = repo();
+    const db = new ZelioDb(":memory:");
+    db.updateProfile("developer", { model: "gpt-6.1-terra", harness: "claude" });
+    const token = generateToken();
+    const { calls, runtime } = capturingRuntime();
+    const ticket = db.createTicket({
+      title: "Reconnect the socket after a drop",
+      goal: "The board comes back without a reload",
+      out_of_scope: "Offline writes",
+      acceptance: "Killing the socket reconnects within a second",
+      likely_files: ["src/web/lib/api.ts"],
+    });
+    db.confirmTicket(ticket.id);
+    db.transition(ticket.id, "queued", { profile: "developer" });
+    const listModels = async () => ({ models: ["opus", "sonnet", "haiku"], error: null });
+    const app = createApp({ db, token, port: PORT, repoRoot, runtime, listModels });
+
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+    await waitFor(() => db.getTicket(ticket.id)?.state === "blocked", "the ticket to block");
+
+    expect(db.getTicket(ticket.id)?.blocker_reason).toBe(
+      `Model "gpt-6.1-terra" (from the developer agent) isn't available on claude.`,
+    );
+    expect(calls).toHaveLength(0);
   });
 
   it("starts on the default model when the harness's model list cannot be read", async () => {
@@ -1836,6 +1868,42 @@ describe("per-profile harnesses", () => {
 
     expect(calls[0]?.options?.model).toBe("profile-model");
     expect(db.latestAgentRun(ticket.id)?.model).toBe("profile-model");
+  });
+
+  it("gives a developer run no model from a machine setup file that still names one", async () => {
+    const repoRoot = repo();
+    const setupFile = join(tempDir(), "setup.json");
+    // A file written before setup stopped choosing models.
+    writeFileSync(
+      setupFile,
+      JSON.stringify({
+        version: 1,
+        harness: "pi",
+        model: "sonnet",
+        plannerModel: "sonnet",
+        developerModel: "sonnet",
+        modelChosen: true,
+        completedAt: null,
+      }),
+    );
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const ticket = queued(db);
+    const { calls, runtime } = capturingRuntime();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      runtime,
+      setup: fileSetupStore(setupFile),
+    });
+
+    await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
+    await waitFor(() => calls.length > 0, "the run to spawn");
+
+    expect(calls[0]?.options?.model).toBeUndefined();
+    expect(db.latestAgentRun(ticket.id)?.model ?? null).toBeNull();
   });
 
   it("never gives a run pinned to an earlier harness the developer profile's model", async () => {

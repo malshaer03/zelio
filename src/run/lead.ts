@@ -1,3 +1,4 @@
+import type { ThinkingLevel } from "./thinking.js";
 import { normaliseVerify } from "../db/db.js";
 import {
   READ_ONLY_TOOLS,
@@ -226,7 +227,13 @@ export function readLeadDecision(text: string): LeadDecision | null {
  */
 export async function consultLead(
   input: LeadInput,
-  options: { runtime: AgentRuntime; command?: string; model?: string; timeoutMs?: number },
+  options: {
+    runtime: AgentRuntime;
+    command?: string;
+    model?: string;
+    thinking?: ThinkingLevel;
+    timeoutMs?: number;
+  },
 ): Promise<LeadDecision | null> {
   let answer = "";
   const calls: string[] = [];
@@ -241,7 +248,7 @@ export async function consultLead(
   const text = await readOnlyAnswer(input.worktreePath, leadPacket(input), {
     runtime: options.runtime,
     systemPrompt: LEAD_PROMPT,
-    thinking: "high",
+    thinking: options.thinking ?? "high",
     timeoutMs: options.timeoutMs ?? LEAD_TIMEOUT_MS,
     ...(input.onAttempt
       ? {

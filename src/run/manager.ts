@@ -36,6 +36,8 @@ import {
 import { readRepoInstructions } from "../repo/instructions.js";
 import { buildDeveloperContextPack } from "./context.js";
 import type { HarnessDefaults } from "./harness-runtime.js";
+import { modelFitsHarness } from "./harnesses.js";
+import type { ThinkingLevel } from "./thinking.js";
 import { profileFor } from "./profiles.js";
 import { chosenSkills, readSkills, skillStoreOf, type SkillStore } from "./skills.js";
 import { commentActionsFor, wasteSignalDetails, type RetroReviewer } from "./retro.js";
@@ -204,6 +206,12 @@ export interface RunJob {
   retry?: boolean;
   /** Pin a resumed run to the harness that owns its stored session. */
   command?: string;
+  /**
+   * The model and thinking this job runs with, ahead of the card and the
+   * profile. A reviewer run carries the planner's setup here.
+   */
+  model?: string;
+  thinking?: ThinkingLevel;
   /** The original task retained while `prompt` is a short continuation instruction. */
   originalPrompt?: string;
   /** A ticket retry rebuilds its prompt; a comment retry keeps the same ask. */
@@ -787,9 +795,10 @@ export class RunManager {
   }
 
   /**
-   * Starts a run once the model list it needs is read. Only a developer run on
-   * the harness that names the card's model needs the list; every other run
-   * starts at once with `start`.
+   * Starts a run once the model it will use is checked against the harness's
+   * list. A model the harness does not list never reaches the harness: the
+   * ticket blocks with the reason instead. Only a run with a model needs the
+   * list; every other run starts at once with `start`.
    */
   async begin(ticket: Ticket, worktree: Worktree, attempt = 1, job?: RunJob): Promise<RunStatus> {
     const profileName = job?.profile ?? ticket.profile ?? "developer";
@@ -808,8 +817,71 @@ export class RunManager {
       command ===
         (ticket.developer_harness?.trim() || ticket.planner_harness?.trim() || profileHarness) &&
       Boolean(ticket.model?.trim());
-    const models = cardOnHarness ? await this.modelsOf(command) : undefined;
+    // The same choice `start` makes for the model it passes on.
+    const profileModel = command === profileHarness ? profile.model.trim() : "";
+    const defaultModel = command === defaults.harness ? defaults.model.trim() : "";
+    const requested =
+      job?.model !== undefined
+        ? { model: job.model.trim(), source: "the planner setup" }
+        : cardOnHarness
+          ? { model: ticket.model?.trim() ?? "", source: "the card" }
+          : profileModel
+            ? { model: profileModel, source: `the ${profileName} agent` }
+            : { model: defaultModel, source: "the default developer model" };
+    if (requested.model === "") return this.start(ticket, worktree, attempt, job);
+    const models = await this.modelsOf(command);
+    if (!modelFitsHarness(command, requested.model, models)) {
+      return this.refuseModel(ticket, { command, ...requested }, attempt, job);
+    }
     return this.start(ticket, worktree, attempt, job, models);
+  }
+
+  /**
+   * A model the harness does not list fails there, or is dropped without a word.
+   * The ticket blocks with the reason, and no process starts. Only an in-progress
+   * ticket blocks; a conflict repair from Review just reports the failure.
+   */
+  private refuseModel(
+    ticket: Ticket,
+    request: { command: string; model: string; source: string },
+    attempt: number,
+    job?: RunJob,
+  ): RunStatus {
+    const text = `Model "${request.model}" (from ${request.source}) isn't available on ${request.command}.`;
+    const profile = job?.profile ?? ticket.profile ?? "developer";
+    const record = this.db.startAgentRun(ticket.id, attempt, null, {
+      profile,
+      harness: request.command,
+      model: request.model,
+      source: job?.source ?? "ticket",
+    });
+    this.finishRecord(record.id, "failed", null, null, null, text);
+    const failed: RunStatus = {
+      ticketId: ticket.id,
+      runId: record.id,
+      label: "Run failed",
+      tool: null,
+      startedAt: Date.now(),
+      endedAt: Date.now(),
+      phase: "failed",
+      profile,
+      attempt,
+      attempts: this.retry.maxAttempts,
+      tail: [],
+      error: text,
+    };
+    this.statuses.set(ticket.id, failed);
+    this.onStatus(failed);
+    if (this.db.getTicket(ticket.id)?.state === "in_progress") {
+      this.db.transition(ticket.id, "blocked", {
+        blocker_kind: "needs_human",
+        blocker_reason: text,
+        blocker_unblock:
+          "Pick a model this harness lists on the card or the agent, then mention @developer to continue.",
+      });
+      this.db.addComment({ ticket_id: ticket.id, type: "system", author: "zelio", text });
+    }
+    return failed;
   }
 
   private async modelsOf(command: string): Promise<string[]> {
@@ -873,13 +945,19 @@ export class RunManager {
       resolvedJob.profile === "developer" &&
       command ===
         (ticket.developer_harness?.trim() || ticket.planner_harness?.trim() || profileHarness) &&
-      models?.includes(ticket.model?.trim() ?? "")
+      models !== undefined &&
+      models.length > 0 &&
+      modelFitsHarness(command, ticket.model?.trim() ?? "", models)
         ? (ticket.model?.trim() ?? "")
         : "";
+    // A job that names its model (the reviewer's planner setup) uses exactly
+    // that; an empty one means the harness default, never the profile's.
     const model =
-      cardModel ||
-      (command === profileHarness ? profile.model.trim() : "") ||
-      (command === defaults.harness ? defaults.model : "");
+      resolvedJob.model !== undefined
+        ? resolvedJob.model.trim()
+        : cardModel ||
+          (command === profileHarness ? profile.model.trim() : "") ||
+          (command === defaults.harness ? defaults.model : "");
     // A pi run can seed its own session id before the process starts. Codex
     // returns a thread id instead, so its row stays open until that arrives.
     const seedId = !this.runtime.sessionIdFromHarness?.(command);
@@ -1036,7 +1114,7 @@ export class RunManager {
           : resolvedJob.prompt;
       run = this.runtime.spawn(worktree.path, prompt, {
         env,
-        thinking: ticket.thinking ?? profile.thinking,
+        thinking: resolvedJob.thinking ?? ticket.thinking ?? profile.thinking,
         model: model || undefined,
         command,
         readOnly: !profile.touchesRepo,

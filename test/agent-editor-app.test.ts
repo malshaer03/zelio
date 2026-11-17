@@ -15,16 +15,13 @@ const json = (body: unknown) =>
     headers: { "content-type": "application/json" },
   });
 
-describe("first-run model selection through App", () => {
+describe("agent editor through App", () => {
   let container: HTMLDivElement;
   let root: Root;
   let error: string | null;
   let harness: string;
   let models: string[];
-  let saved: { plannerModel: string; developerModel: string }[];
   let profileUpdates: { role: string | undefined; body: unknown }[];
-  let inheritedModel: string;
-  let setupComplete: boolean;
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -33,10 +30,7 @@ describe("first-run model selection through App", () => {
     error = null;
     harness = "codex";
     models = ["gpt-test", "gpt-other"];
-    saved = [];
     profileUpdates = [];
-    inheritedModel = "";
-    setupComplete = false;
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
     vi.stubGlobal(
@@ -90,32 +84,23 @@ describe("first-run model selection through App", () => {
           case "/api/settings":
             return Promise.resolve(
               json({
-                settings: { maxAgents: 2, plannerThinking: "high", testsFirstEnabled: true },
+                settings: {
+                  maxAgents: 2,
+                  plannerThinking: "high",
+                  testsFirstEnabled: true,
+                  plannerHarness: "claude",
+                  plannerModel: "sonnet",
+                },
               }),
             );
           case "/api/repo":
             return Promise.resolve(json({ name: "zelio", indexing: false, index: null }));
-          case "/api/setup": {
-            if (init?.method === "PUT")
-              saved.push(
-                JSON.parse(String(init.body)) as { plannerModel: string; developerModel: string },
-              );
+          case "/api/setup":
             return Promise.resolve(
               json({
-                setup: {
-                  version: 1,
-                  harness,
-                  model: "",
-                  plannerModel: saved.at(-1)?.plannerModel ?? "",
-                  developerModel: saved.at(-1)?.developerModel ?? inheritedModel,
-                  effectiveHarness: harness,
-                  effectiveDeveloperModel: saved.at(-1)?.developerModel ?? inheritedModel,
-                  modelChosen: setupComplete || saved.length > 0,
-                  completedAt: null,
-                },
+                setup: { harness, completedAt: null, effectiveHarness: harness },
               }),
             );
-          }
           case "/api/profiles/developer":
           case "/api/profiles/reviewer": {
             const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -153,19 +138,14 @@ describe("first-run model selection through App", () => {
 
   async function open() {
     await act(async () => root.render(createElement(App)));
-    await vi.waitFor(() => expect(document.querySelector("[data-first-run-model]")).toBeNull(), {
-      timeout: 15_000,
-    });
+    await vi.waitFor(
+      () =>
+        expect(document.querySelector('button[aria-label="In Progress options"]')).not.toBeNull(),
+      { timeout: 15_000 },
+    );
   }
 
-  it("does not block the board when model choice is unfinished", async () => {
-    await open();
-    expect(document.querySelector("[data-first-run-model]")).toBeNull();
-    expect(saved).toEqual([]);
-  });
-
   it("opens Edit Agent through the board's In Progress menu", async () => {
-    setupComplete = true;
     await act(async () => root.render(createElement(App)));
     const menuButton = await vi.waitFor(
       () => {
@@ -195,9 +175,7 @@ describe("first-run model selection through App", () => {
     expect(document.querySelector('[aria-label="developer model"]')).not.toBeNull();
   });
 
-  it("edits and saves both roles from the In Progress menu", async () => {
-    setupComplete = true;
-    inheritedModel = "openai/gpt-setup";
+  it("edits the developer and shows the reviewer on the planner setup", async () => {
     await open();
     const menuButton = await vi.waitFor(
       () => document.querySelector<HTMLButtonElement>('button[aria-label="In Progress options"]')!,
@@ -211,35 +189,30 @@ describe("first-run model selection through App", () => {
     await vi.waitFor(() => expect(document.querySelector("[data-agents-editor]")).not.toBeNull(), {
       timeout: 15_000,
     });
-    for (const role of ["developer", "reviewer"]) {
-      expect(document.querySelector(`[data-agent-card="${role}"]`)?.textContent).toContain(
-        "gpt-setup",
-      );
-      if (role === "developer") {
-        const field = document.querySelector<HTMLButtonElement>(
-          `button[aria-label="${role} thinking medium"]`,
-        )!;
-        await act(async () => field.click());
-      }
-    }
-    const reviewerEffort = document.querySelector<HTMLSelectElement>(
-      'select[aria-label="reviewer advanced thinking"]',
+    // No model is chosen, so the select shows the harness default, not a setup model.
+    expect(
+      document.querySelector<HTMLSelectElement>('select[aria-label="developer model"]')?.value,
+    ).toBe("");
+    const effort = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="developer thinking medium"]',
     )!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set?.call(
-        reviewerEffort,
-        "xhigh",
-      );
-      reviewerEffort.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await act(async () => effort.click());
+    // The reviewer has no setup of its own: it shows the planner's harness and model.
+    const reviewerCard = document.querySelector<HTMLElement>('[data-agent-card="reviewer"]')!;
+    for (const field of ["harness", "model", "advanced thinking"]) {
+      expect(reviewerCard.querySelector(`select[aria-label="reviewer ${field}"]`)).toBeNull();
+    }
+    expect(reviewerCard.querySelector('[data-run-harness="claude"]')?.textContent).toContain(
+      "sonnet",
+    );
+    expect(reviewerCard.querySelector("[data-reviewer-planner-note]")?.textContent).toContain(
+      "lead and watchdog",
+    );
     const developerCard = document.querySelector<HTMLElement>('[data-agent-card="developer"]')!;
     const harnessIcon = developerCard.querySelector(
       '[data-run-harness="codex"] [data-brand="codex"]',
     )!;
     expect(harnessIcon.getAttribute("data-brand")).toBe("codex");
-    expect(
-      developerCard.querySelector('[data-run-harness="codex"] [data-brand="openai"]'),
-    ).not.toBeNull();
     for (const image of document.querySelectorAll<HTMLImageElement>(
       "[data-agents-editor] img[data-brand]",
     )) {
@@ -264,18 +237,16 @@ describe("first-run model selection through App", () => {
       (button) => button.textContent?.trim() === "Save changes",
     )!;
     await act(async () => save.click());
-    await vi.waitFor(() => expect(profileUpdates).toHaveLength(2), { timeout: 15_000 });
+    await vi.waitFor(() => expect(profileUpdates).toHaveLength(1), { timeout: 15_000 });
     expect(profileUpdates).toEqual([
       {
         role: "developer",
         body: { model: "", harness: "claude", thinking: "medium", extraPrompt: "" },
       },
-      { role: "reviewer", body: { model: "", harness: "", thinking: "xhigh", extraPrompt: "" } },
     ]);
   });
 
-  it("keeps inherited agent fields empty when setup has no model choice", async () => {
-    setupComplete = true;
+  it("shows the harness default for an agent with no model", async () => {
     await open();
 
     const menuButton = await vi.waitFor(

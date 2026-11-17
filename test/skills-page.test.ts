@@ -102,12 +102,7 @@ function stubApi(initial: SkillRow[] = []) {
             setup: {
               version: 1,
               harness: "pi",
-              model: "",
-              plannerModel: "x",
-              developerModel: "x",
               effectiveHarness: "pi",
-              effectiveDeveloperModel: "x",
-              modelChosen: true,
               completedAt: null,
             },
           });

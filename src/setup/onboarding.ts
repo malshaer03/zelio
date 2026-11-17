@@ -8,7 +8,6 @@ import {
   type HarnessDetection,
   type PiProviderAuth,
 } from "../run/harnesses.js";
-import type { ModelList } from "../run/models.js";
 import type { SetupConfig } from "./config.js";
 
 export interface Choice<T> {
@@ -39,7 +38,6 @@ export interface EnsureSetupOptions {
   install: (id: string) => Promise<void>;
   auth: (id: string) => Promise<HarnessAuth>;
   providerAuth: () => Promise<PiProviderAuth>;
-  listModels: (command: string) => Promise<ModelList>;
   ui: SetupUi;
 }
 
@@ -155,8 +153,6 @@ export async function ensureSetup(options: EnsureSetupOptions): Promise<SetupCon
     return {
       ...current,
       harness: "pi",
-      model: "",
-      modelChosen: true,
       completedAt: current.completedAt,
     };
   }
@@ -167,8 +163,6 @@ export async function ensureSetup(options: EnsureSetupOptions): Promise<SetupCon
   if (options.existingBoard && !current.harness && !options.force && !options.isTTY) {
     return options.save({
       harness: "pi",
-      model: "",
-      modelChosen: false,
       completedAt: now(),
     });
   }
@@ -180,8 +174,6 @@ export async function ensureSetup(options: EnsureSetupOptions): Promise<SetupCon
       if (!(await resolveHarnessCommand(explicit))) throw new Error(manualInstall(explicit));
       return options.save({
         harness: explicit,
-        model: "",
-        modelChosen: true,
         completedAt: now(),
       });
     }
@@ -191,8 +183,6 @@ export async function ensureSetup(options: EnsureSetupOptions): Promise<SetupCon
     const ready = await readyHarness(options, found, false);
     return options.save({
       harness: ready.id,
-      model: "",
-      modelChosen: true,
       completedAt: now(),
     });
   }
@@ -215,7 +205,6 @@ export async function ensureSetup(options: EnsureSetupOptions): Promise<SetupCon
 
   return options.save({
     harness: harness.id,
-    modelChosen: true,
     completedAt: now(),
   });
 }

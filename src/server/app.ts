@@ -138,6 +138,7 @@ import {
   detectHarnesses,
   installHarness,
   listHarnessModels,
+  modelFitsHarness,
 } from "../run/harnesses.js";
 import type { ModelList } from "../run/models.js";
 import { profileFor, type ProfilePatch } from "../run/profiles.js";
@@ -297,14 +298,14 @@ export interface AppOptions {
    * Injected in tests; absent otherwise, and then `leadEnabled` decides.
    */
   lead?: LeadConsultant;
-  /** Consult the built-in lead, the planner's harness and model, when no `lead` is injected. */
+  /** Consult the built-in lead on the planner's setup when no `lead` is injected. */
   leadEnabled?: boolean;
   /**
    * Looks over a live developer run and may steer it, or stop it for the lead.
    * Injected in tests; absent otherwise, and then `watchdogEnabled` decides.
    */
   watchdog?: WatchdogConsultant;
-  /** Run the built-in watchdog, the planner's harness and model, when no `watchdog` is injected. */
+  /** Run the built-in watchdog on the planner's setup when no `watchdog` is injected. */
   watchdogEnabled?: boolean;
   /** How often the watchdog reads its signals and how long before it looks anyway; tests shorten them. */
   watchdogTickMs?: number;
@@ -315,7 +316,7 @@ export interface AppOptions {
    * `autoReviewEnabled` decides.
    */
   autoReview?: ReviewConsultant;
-  /** Review with the reviewer profile's harness, model and thinking when no `autoReview` is injected. */
+  /** Review on the planner's setup (harness, model, thinking) when no `autoReview` is injected. */
   autoReviewEnabled?: boolean;
   /** Passing checks must also fail on the code before the change. Off in tests unless set. */
   redCheckEnabled?: boolean;
@@ -621,20 +622,20 @@ export function createApp({
   const voice = voiceOverride ?? createVoice();
   const root = repoRoot ?? process.cwd();
   const skills = skillStore ?? skillStoreOf(db);
-  const setupStore = setup ?? memorySetupStore({ harness: "pi", modelChosen: true });
+  const setupStore = setup ?? memorySetupStore({ harness: "pi" });
   const effectiveHarness = (): string =>
     harness?.trim() || process.env.ZELIO_HARNESS?.trim() || setupStore.read().harness || "pi";
-  // A saved model belongs to the harness it was saved under, so a model picked
-  // on another harness never falls back to the saved one.
+  // The planner is the board's: the harness and model the person picked in the
+  // New task dialog. The machine setup never chooses a planner.
+  const boardPlannerHarness = (): string =>
+    db.getBoardSettings().plannerHarness?.trim() || effectiveHarness();
+  // A model belongs to the harness it was saved under, so a model picked on
+  // another harness never falls back to the saved one.
   const plannerModelFor = (command: string): string => {
-    const saved = setupStore.read();
-    return command === saved.harness ? saved.plannerModel : "";
+    const settings = db.getBoardSettings();
+    return command === settings.plannerHarness?.trim() ? (settings.plannerModel ?? "").trim() : "";
   };
-  const effectivePlannerModel = (): string => plannerModelFor(effectiveHarness());
-  const effectiveDeveloperModel = (): string => {
-    const saved = setupStore.read();
-    return effectiveHarness() === saved.harness ? saved.developerModel : "";
-  };
+  const effectivePlannerModel = (): string => plannerModelFor(boardPlannerHarness());
   // The bottom panel's shells live in the repo root, never in a worktree.
   const terminals = terminalOverride ?? new TerminalManager({ root });
   // Config, not a constant: the person can raise the ceiling while the board
@@ -643,6 +644,16 @@ export function createApp({
   // Likewise for the planner: a CLI flag beats the saved choice; the saved
   // choice beats the runtime's env/default.
   const plannerThinkingForTurn = () => plannerThinking ?? db.getBoardSettings().plannerThinking;
+  // Reviewer, lead and watchdog run on the planner's setup: the harness, model
+  // and thinking the person picked in New task. Only the developer has its own.
+  const plannerSetup = (): { command: string; model?: string; thinking: ThinkingLevel } => {
+    const model = effectivePlannerModel();
+    return {
+      command: boardPlannerHarness(),
+      ...(model ? { model } : {}),
+      thinking: plannerThinkingForTurn(),
+    };
+  };
   const testsFirstForcedOff = () =>
     testsFirstEnabled === false || process.env.ZELIO_TESTS_FIRST === "off";
   const testsFirstForRun = () => !testsFirstForcedOff() && db.getBoardSettings().testsFirstEnabled;
@@ -709,7 +720,7 @@ export function createApp({
             cwd: root,
             cwdFor: (name) => linkedBoards().find((board) => board.name === name)?.root,
             command: choice?.command || effectiveHarness(),
-            model: choice ? choice.model || undefined : effectiveDeveloperModel() || undefined,
+            model: choice ? choice.model || undefined : undefined,
             onFinding,
           })
       : undefined);
@@ -980,41 +991,17 @@ export function createApp({
   const leadConsultant: LeadConsultant | undefined =
     lead ??
     (leadEnabled
-      ? (input) =>
-          consultLead(input, {
-            runtime: agentRuntime,
-            command: effectiveHarness(),
-            model: effectivePlannerModel() || undefined,
-          })
+      ? (input) => consultLead(input, { runtime: agentRuntime, ...plannerSetup() })
       : undefined);
   const watchdogConsultant: WatchdogConsultant | undefined =
     watchdog ??
     (watchdogEnabled
-      ? (input) =>
-          consultWatchdog(input, {
-            runtime: agentRuntime,
-            command: effectiveHarness(),
-            model: effectivePlannerModel() || undefined,
-          })
+      ? (input) => consultWatchdog(input, { runtime: agentRuntime, ...plannerSetup() })
       : undefined);
-  // The reviewer profile, as the person edited it on the Agents page, decides
-  // the harness, model and effort; an empty field falls back like a run's does.
   const reviewConsultant: ReviewConsultant | undefined =
     autoReview ??
     (autoReviewEnabled
-      ? (input) => {
-          const profile = db.getProfile("reviewer") ?? profileFor("reviewer");
-          const command = profile.harness.trim() || effectiveHarness();
-          const model =
-            profile.model.trim() ||
-            (command === effectiveHarness() ? effectiveDeveloperModel() : "");
-          return consultReviewer(input, {
-            runtime: agentRuntime,
-            command,
-            thinking: profile.thinking,
-            ...(model ? { model } : {}),
-          });
-        }
+      ? (input) => consultReviewer(input, { runtime: agentRuntime, ...plannerSetup() })
       : undefined);
   /**
    * The checkout root a ticket's worktree, branch and merge watch live in: its
@@ -1051,7 +1038,7 @@ export function createApp({
     tokenPublishMs,
     root,
     retro,
-    () => ({ harness: effectiveHarness(), model: effectiveDeveloperModel() }),
+    () => ({ harness: effectiveHarness(), model: "" }),
     leadConsultant,
     rootFor,
     reviewConsultant,
@@ -1234,6 +1221,15 @@ export function createApp({
             const requested = missing.length
               ? missing.join(", ")
               : "anything the prepare pass finds uncheckable";
+            const choice = plannerChoice(ticket.planner_harness?.trim() || undefined);
+            if (
+              choice.model &&
+              !modelFitsHarness(choice.command, choice.model, await harnessModels(choice.command))
+            ) {
+              throw new Error(
+                `Planner model "${choice.model}" isn't available on ${choice.command}. Pick another planner model in New task.`,
+              );
+            }
             const prepared = await runPlan(
               [
                 {
@@ -1263,6 +1259,15 @@ export function createApp({
               undefined,
               null,
               "new-task",
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              choice.model,
+              choice.command,
             );
             planned.push(...prepared.cards);
             return (
@@ -1419,6 +1424,8 @@ export function createApp({
     }
 
     const reviewer = profile.name === "reviewer";
+    // The reviewer runs on the planner's setup, like the automatic review.
+    const reviewerSetup = reviewer ? plannerSetup() : null;
     const job: RunJob = {
       prompt: reviewer
         ? buildReviewPrompt(
@@ -1429,6 +1436,7 @@ export function createApp({
           )
         : buildCommentPrompt(ticket, comment, absoluteAttachments(root, ticket.attachments)),
       profile: profile.name,
+      ...(reviewerSetup ? { ...reviewerSetup, model: reviewerSetup.model ?? "" } : {}),
       // A verified ticket's developer never commits or reports Review: the board
       // checks and publishes, so its comment runs get the verified doctrine.
       systemPrompt: reviewer
@@ -1532,9 +1540,7 @@ export function createApp({
     return {
       harness: command,
       models: hiddenModels(command, await harnessModels(command)),
-      model:
-        (command === profileHarness ? profile.model.trim() : "") ||
-        (command === effectiveHarness() ? effectiveDeveloperModel() : ""),
+      model: command === profileHarness ? profile.model.trim() : "",
       thinking: profile.thinking,
       skills: skillBriefs(readSkills(skills)),
     };
@@ -1545,7 +1551,7 @@ export function createApp({
    * turn, else the board's harness and its saved model.
    */
   const plannerChoice = (turnHarness?: string, turnModel?: string) => {
-    const command = turnHarness || effectiveHarness();
+    const command = turnHarness || boardPlannerHarness();
     return {
       command,
       model: turnModel === undefined ? plannerModelFor(command) : turnModel.trim(),
@@ -1623,8 +1629,8 @@ export function createApp({
             plan: request.plan,
             board: request.board,
             priorSummary: request.priorSummary,
-            command: effectiveHarness(),
-            planner: createPlanner(effectiveHarness(), effectivePlannerModel()),
+            command: boardPlannerHarness(),
+            planner: createPlanner(boardPlannerHarness(), effectivePlannerModel()),
             model: effectivePlannerModel() || undefined,
             timeoutMs: summaryTimeoutMs,
             thinking: plannerThinkingForTurn(),
@@ -1739,12 +1745,18 @@ export function createApp({
   };
   app.get("/api/settings", auth, (c) => c.json({ settings: effectiveBoardSettings() }));
 
-  const setupResponse = () => ({
-    ...setupStore.read(),
-    effectiveHarness: effectiveHarness(),
-    effectiveDeveloperModel: effectiveDeveloperModel(),
+  // The machine setup carries the harness only. Models come from the board
+  // settings, the Agents page, or the harness's own default.
+  app.get("/api/setup", auth, (c) => {
+    const saved = setupStore.read();
+    return c.json({
+      setup: {
+        harness: saved.harness,
+        completedAt: saved.completedAt,
+        effectiveHarness: effectiveHarness(),
+      },
+    });
   });
-  app.get("/api/setup", auth, (c) => c.json({ setup: setupResponse() }));
 
   const providerSignIns = new ProviderSignIns(providerAuth?.signIn);
   const keyDeps = providerAuth?.keys ?? {};
@@ -1795,35 +1807,6 @@ export function createApp({
       const message = cause instanceof Error ? cause.message : "Pi installation failed";
       return c.json({ error: message }, 500);
     }
-  });
-
-  app.put("/api/setup", auth, async (c) => {
-    const body = await c.req
-      .json<{ model?: unknown; plannerModel?: unknown; developerModel?: unknown }>()
-      .catch(() => ({}) as { model?: unknown; plannerModel?: unknown; developerModel?: unknown });
-    const legacy = typeof body.model === "string" ? body.model.trim() : undefined;
-    const plannerModel = typeof body.plannerModel === "string" ? body.plannerModel.trim() : legacy;
-    const developerModel =
-      typeof body.developerModel === "string" ? body.developerModel.trim() : legacy;
-    if (plannerModel !== undefined && developerModel === undefined && legacy === undefined) {
-      if (plannerModel.length > 200) return c.json({ error: "model is too long" }, 400);
-      setupStore.save({ plannerModel, modelChosen: true });
-      return c.json({ setup: setupResponse() });
-    }
-    if (plannerModel === undefined || developerModel === undefined) {
-      return c.json({ error: "plannerModel and developerModel must be strings" }, 400);
-    }
-    if (plannerModel.length > 200 || developerModel.length > 200) {
-      return c.json({ error: "model is too long" }, 400);
-    }
-    db.clearProfileRuntimeOverrides();
-    setupStore.save({
-      ...(legacy === undefined ? {} : { model: legacy }),
-      plannerModel,
-      developerModel,
-      modelChosen: true,
-    });
-    return c.json({ setup: setupResponse() });
   });
 
   app.put("/api/settings", auth, async (c) => {

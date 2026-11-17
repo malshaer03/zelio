@@ -61,17 +61,12 @@ export interface AgentModelList {
   hiddenModels?: string[];
 }
 
+/** The machine's harness. Models are not part of setup. */
 export interface SetupConfig {
-  version: 1;
   harness: string;
-  model: string;
-  plannerModel: string;
-  developerModel: string;
-  modelChosen: boolean;
   completedAt: string | null;
-  /** Runtime-resolved defaults; present on server responses, never persisted. */
+  /** Runtime-resolved harness; present on server responses, never persisted. */
   effectiveHarness?: string;
-  effectiveDeveloperModel?: string;
 }
 
 export interface ProviderAuthStatus {
@@ -1001,31 +996,6 @@ export function createApi(token: string) {
           response.status,
         );
       }
-    },
-
-    async saveSetup(
-      models: string | { plannerModel: string; developerModel: string },
-    ): Promise<SetupConfig> {
-      const body = typeof models === "string" ? { model: models } : models;
-      const response = await write("/api/setup", {
-        method: "PUT",
-        headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!response.ok)
-        throw new BoardError(`could not save setup (${response.status})`, response.status);
-      return ((await response.json()) as { setup: SetupConfig }).setup;
-    },
-
-    async savePlannerModel(plannerModel: string): Promise<SetupConfig> {
-      const response = await write("/api/setup", {
-        method: "PUT",
-        headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ plannerModel }),
-      });
-      if (!response.ok)
-        throw new BoardError(`could not save setup (${response.status})`, response.status);
-      return ((await response.json()) as { setup: SetupConfig }).setup;
     },
 
     /** Board-scoped settings: allocator ceiling and planner default thinking. */

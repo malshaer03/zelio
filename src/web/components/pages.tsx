@@ -104,7 +104,6 @@ function AgentFields({
   name,
   draft,
   effectiveHarness,
-  effectiveModel,
   onChange,
   harnessRef,
   models,
@@ -113,7 +112,6 @@ function AgentFields({
   name: string;
   draft: AgentDraft;
   effectiveHarness: string;
-  effectiveModel: string;
   onChange: (patch: Partial<AgentDraft>) => void;
   harnessRef?: RefObject<HTMLInputElement | null>;
   models: string[];
@@ -123,11 +121,9 @@ function AgentFields({
   const [customHarness, setCustomHarness] = useState(false);
   const standardHarnesses = ["pi", "codex", "claude"];
   const shownHarness = draft.harness || effectiveHarness;
-  const shownModel = draft.model || (shownHarness === effectiveHarness ? effectiveModel : "");
-  const inheritedModel = shownHarness === effectiveHarness ? effectiveModel : "";
+  const shownModel = draft.model;
   const knownHarness = standardHarnesses.includes(shownHarness);
-  const knownModel =
-    models.includes(shownModel) || (inheritedModel !== "" && shownModel === inheritedModel);
+  const knownModel = models.includes(shownModel);
 
   return (
     <>
@@ -162,7 +158,7 @@ function AgentFields({
                     : effectiveHarness === "pi"
                       ? "Pi"
                       : effectiveHarness}{" "}
-                (from setup)
+                (Machine default)
               </option>
               {standardHarnesses.map((harness) => (
                 <option key={harness} value={harness}>
@@ -179,7 +175,7 @@ function AgentFields({
               className="pointer-events-none absolute top-1/2 right-3 size-3.5 -translate-y-1/2 text-ink-faint"
             />
           </span>
-          {!draft.harness && <p className="mt-1 text-[10.5px] text-ink-faint">From setup</p>}
+          {!draft.harness && <p className="mt-1 text-[10.5px] text-ink-faint">Machine default</p>}
           {(customHarness || (!knownHarness && shownHarness)) && (
             <input
               ref={harnessRef}
@@ -200,23 +196,12 @@ function AgentFields({
               className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
             />
             <select
-              value={
-                customModel || (draft.model && !knownModel)
-                  ? "__custom__"
-                  : draft.model
-                    ? draft.model
-                    : inheritedModel
-                      ? "__setup_default__"
-                      : ""
-              }
+              value={customModel || (draft.model && !knownModel) ? "__custom__" : draft.model}
               onChange={(event) => {
                 if (event.target.value === "__custom__") {
                   setCustomModel(true);
                   onChange({ model: "" });
-                } else if (
-                  event.target.value === "__setup_default__" ||
-                  event.target.value === ""
-                ) {
+                } else if (event.target.value === "") {
                   setCustomModel(false);
                   onChange({ model: "" });
                 } else {
@@ -227,16 +212,12 @@ function AgentFields({
               aria-label={`${name} model`}
               className="w-full min-w-0 appearance-none rounded-lg border border-line bg-surface py-2 pr-9 pl-9 text-[12.5px] text-ink"
             >
-              {!inheritedModel && <option value="">Chosen by {shownHarness}</option>}
-              {inheritedModel && <option value="__setup_default__">{inheritedModel}</option>}
+              <option value="">Harness default</option>
               {models.map((model) => (
                 <option key={model} value={model}>
                   {model}
                 </option>
               ))}
-              {inheritedModel && !models.includes(inheritedModel) && (
-                <option value={inheritedModel}>{inheritedModel} (setup default)</option>
-              )}
               {shownModel && !knownModel && (
                 <option value={shownModel}>{shownModel} (saved custom)</option>
               )}
@@ -249,15 +230,12 @@ function AgentFields({
           </span>
           {(customModel || (shownModel !== "" && !knownModel)) && (
             <input
-              value={customModel ? draft.model : draft.model || shownModel}
+              value={draft.model}
               onChange={(event) => onChange({ model: event.target.value })}
               placeholder="Model id"
               aria-label={`${name} custom model`}
               className="mt-2 w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[12.5px] text-ink"
             />
-          )}
-          {inheritedModel && !draft.model && (
-            <p className="mt-1 text-[10.5px] text-ink-faint">From setup</p>
           )}
           {modelHint && (
             <p
@@ -1663,32 +1641,33 @@ function AgentRoleForm({
   profile,
   draft,
   effectiveHarness,
-  effectiveDeveloperModel,
   onChange,
   error,
   saved,
+  planner,
 }: {
   api: ReturnType<typeof createApi>;
   profile: AgentProfile;
   draft: AgentDraft;
   effectiveHarness: string;
-  effectiveDeveloperModel: string;
   onChange: (patch: Partial<AgentDraft>) => void;
   error?: string;
   saved: boolean;
+  /** The planner's harness and model, which the reviewer runs on. */
+  planner: { harness: string; model: string };
 }) {
   const [promptOpen, setPromptOpen] = useState(Boolean(draft.extraPrompt));
-  const inheritedModel = effectiveDeveloperModel;
-  const resolvedHarness = draft.harness.trim() || effectiveHarness;
-  const resolvedModel =
-    draft.model.trim() || (resolvedHarness === effectiveHarness ? inheritedModel : "");
+  const developer = profile.name === "developer";
+  // Only the developer has its own setup; the reviewer, lead and watchdog run
+  // on the planner's harness, model and effort from New task.
+  const resolvedHarness = developer ? draft.harness.trim() || effectiveHarness : planner.harness;
+  const resolvedModel = developer ? draft.model.trim() : planner.model;
   const { models, modelError, discovering } = useAgentModels(api, resolvedHarness);
   const hint = discovering
     ? "Loading models…"
     : modelError
       ? "Model discovery is unavailable; enter an id."
       : "";
-  const developer = profile.name === "developer";
   return (
     <section
       className="rounded-2xl border border-brand/20 bg-brand-soft/35 p-4 sm:p-5"
@@ -1714,7 +1693,7 @@ function AgentRoleForm({
           data-run-harness={resolvedHarness}
           className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] text-ink-soft"
         >
-          <span className="shrink-0 text-ink-faint">Runs as</span>
+          <span className="shrink-0 text-ink-faint">{developer ? "Runs as" : "Planner setup"}</span>
           <HarnessIcon harness={resolvedHarness} className="size-3.5 shrink-0" />
           <span className="min-w-0 truncate font-medium text-ink">
             {harnessLabel(resolvedHarness)}
@@ -1728,15 +1707,21 @@ function AgentRoleForm({
           )}
         </span>
       </div>
-      <AgentFields
-        name={profile.name}
-        draft={draft}
-        effectiveHarness={effectiveHarness}
-        effectiveModel={inheritedModel}
-        onChange={onChange}
-        models={models}
-        modelHint={hint}
-      />
+      {developer ? (
+        <AgentFields
+          name={profile.name}
+          draft={draft}
+          effectiveHarness={effectiveHarness}
+          onChange={onChange}
+          models={models}
+          modelHint={hint}
+        />
+      ) : (
+        <p className="text-[12px] leading-snug text-ink-soft" data-reviewer-planner-note="">
+          Runs on the planner's harness, model and effort, picked in New task. The lead and watchdog
+          use the same setup.
+        </p>
+      )}
       <div className="mt-4 border-t border-brand/15 pt-3">
         <div className="flex items-center justify-between gap-3">
           <button
@@ -1813,7 +1798,6 @@ export function AgentEditor({
   settings,
   onSettings,
   effectiveHarness,
-  effectiveDeveloperModel,
   onSave,
   onClose,
 }: {
@@ -1822,7 +1806,6 @@ export function AgentEditor({
   settings: BoardSettings | null;
   onSettings: (settings: BoardSettings) => void;
   effectiveHarness: string;
-  effectiveDeveloperModel: string;
   onSave: (name: string, patch: ProfilePatch) => Promise<AgentProfile>;
   onClose: () => void;
 }) {
@@ -1982,7 +1965,6 @@ export function AgentEditor({
                   profile={profile}
                   draft={drafts[profile.name]!}
                   effectiveHarness={effectiveHarness}
-                  effectiveDeveloperModel={effectiveDeveloperModel}
                   onChange={(patch) => {
                     setSaved((current) => current.filter((name) => name !== profile.name));
                     setDrafts((current) => ({
@@ -1992,6 +1974,13 @@ export function AgentEditor({
                   }}
                   error={errors[profile.name]}
                   saved={saved.includes(profile.name)}
+                  planner={{
+                    harness: settings?.plannerHarness?.trim() || effectiveHarness,
+                    // A saved model belongs to the saved harness only, as on the server.
+                    model: settings?.plannerHarness?.trim()
+                      ? (settings.plannerModel?.trim() ?? "")
+                      : "",
+                  }}
                 />
               ))}
             </div>

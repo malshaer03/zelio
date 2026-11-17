@@ -258,14 +258,10 @@ describe("local server guard", () => {
   it("guards settings, setup and providers before reads or side effects", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
-    const store = memorySetupStore({ harness: "pi", modelChosen: true });
+    const store = memorySetupStore({ harness: "pi" });
     const app = createApp({ db, token, port: PORT, setup: store, runtime: idleRuntime() });
     const reads = [vi.spyOn(db, "getBoardSettings"), vi.spyOn(store, "read")];
-    const writes = [
-      vi.spyOn(db, "setBoardSettings"),
-      vi.spyOn(db, "clearProfileRuntimeOverrides"),
-      vi.spyOn(store, "save"),
-    ];
+    const writes = [vi.spyOn(db, "setBoardSettings"), vi.spyOn(store, "save")];
     const detect = vi.spyOn(harnesses, "detectHarnesses").mockResolvedValue([]);
     const install = vi.spyOn(harnesses, "installHarness").mockResolvedValue();
     const auth = vi
@@ -279,7 +275,6 @@ describe("local server guard", () => {
       ["GET", "/api/setup", undefined],
       ["GET", "/api/providers", undefined],
       ["POST", "/api/providers/pi/install", undefined],
-      ["PUT", "/api/setup", { plannerModel: "planner", developerModel: "developer" }],
       ["PUT", "/api/settings", { maxAgents: 3 }],
     ] as const;
     const request = (
@@ -329,9 +324,7 @@ describe("local server guard", () => {
       }
       expect(detect).toHaveBeenCalledOnce();
       expect(install).toHaveBeenCalledWith("pi");
-      expect(store.read()).toMatchObject({ plannerModel: "planner", developerModel: "developer" });
       expect(db.getBoardSettings().maxAgents).toBe(3);
-      expect(db.clearProfileRuntimeOverrides).toHaveBeenCalledOnce();
     } finally {
       vi.restoreAllMocks();
     }

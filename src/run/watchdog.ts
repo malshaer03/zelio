@@ -1,3 +1,4 @@
+import type { ThinkingLevel } from "./thinking.js";
 import { isAbsolute, relative } from "node:path";
 
 import { boundedText, fencedOr, lastJsonObject, listed, readOnlyAnswer } from "./consult.js";
@@ -342,12 +343,18 @@ export function readWatchdogDecision(text: string): WatchdogDecision | null {
 /** One read-only look. Never throws; no answer is null, which the caller treats as "continue". */
 export async function consultWatchdog(
   input: WatchdogInput,
-  options: { runtime: AgentRuntime; command?: string; model?: string; timeoutMs?: number },
+  options: {
+    runtime: AgentRuntime;
+    command?: string;
+    model?: string;
+    thinking?: ThinkingLevel;
+    timeoutMs?: number;
+  },
 ): Promise<WatchdogDecision | null> {
   const text = await readOnlyAnswer(input.worktreePath, watchdogPacket(input), {
     runtime: options.runtime,
     systemPrompt: WATCHDOG_PROMPT,
-    thinking: "medium",
+    thinking: options.thinking ?? "medium",
     timeoutMs: options.timeoutMs ?? WATCHDOG_TIMEOUT_MS,
     ...(options.command ? { command: options.command } : {}),
     ...(options.model ? { model: options.model } : {}),

@@ -173,7 +173,7 @@ describe("the test review and the narrowed final review", () => {
 });
 
 describe("consultReviewer", () => {
-  it("spawns a read-only reviewer with the profile's harness, model and effort", async () => {
+  it("spawns a read-only reviewer with the given harness, model and effort", async () => {
     const fake = fakeRuntime("answer", fenced({ verdict: "changes", findings: "Two menus." }));
     const result = await consultReviewer(input, {
       runtime: fake.runtime,

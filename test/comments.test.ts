@@ -230,6 +230,61 @@ describe("comments from the person", () => {
     }
   });
 
+  it("runs @reviewer on the planner's setup, not the reviewer profile", async () => {
+    const root = gitRepo();
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const { calls, runtime } = recordingRuntime();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot: root,
+      runtime,
+      mergePollMs: 0,
+      listModels: async () => ({ models: ["opus", "sonnet", "haiku"], error: null }),
+    });
+
+    try {
+      db.setBoardSettings({
+        plannerHarness: "claude",
+        plannerModel: "sonnet",
+        plannerThinking: "low",
+      });
+      // A stale reviewer profile must not decide anything any more.
+      db.updateProfile("reviewer", { harness: "codex", model: "gpt-x", thinking: "max" });
+      const ticket = seed(db);
+      db.transition(ticket.id, "queued", { profile: "developer" });
+      await ensureWorktree(root, ticket.id);
+      db.transition(ticket.id, "in_progress");
+      db.transition(ticket.id, "review");
+
+      const response = await request(app, `/api/tickets/${ticket.id}/comments`, token, {
+        text: "@reviewer look at the retry path",
+      });
+
+      expect(response.status).toBe(201);
+      await vi.waitFor(() => expect(calls).toHaveLength(1), { timeout: 15_000 });
+      expect(calls[0]?.options).toMatchObject({
+        command: "claude",
+        model: "sonnet",
+        thinking: "low",
+      });
+      await vi.waitFor(
+        () => {
+          const run = db.latestAgentRun(ticket.id);
+          if (!run || run.state === "running")
+            throw new Error("the reviewer run is still in flight");
+        },
+        { timeout: 15_000, interval: 10 },
+      );
+    } finally {
+      await awaitRuns(db);
+      db.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("gives a blocked developer the unblock instruction and the original acceptance", async () => {
     const root = gitRepo();
     const db = new ZelioDb(":memory:");

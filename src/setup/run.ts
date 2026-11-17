@@ -6,7 +6,6 @@ import {
   checkPiProviderAuth,
   detectHarnesses,
   installHarness,
-  listHarnessModels,
 } from "../run/harnesses.js";
 import { ZelioDb } from "../db/db.js";
 import { defaultSetupPath, loadSetup, saveSetup, type SetupConfig } from "./config.js";
@@ -23,10 +22,7 @@ export interface RunSetupOptions {
   isTTY?: boolean;
   file?: string;
   deps?: Partial<
-    Pick<
-      EnsureSetupOptions,
-      "detect" | "install" | "auth" | "providerAuth" | "listModels" | "load" | "save"
-    >
+    Pick<EnsureSetupOptions, "detect" | "install" | "auth" | "providerAuth" | "load" | "save">
   >;
 }
 
@@ -73,13 +69,12 @@ export async function runSetup(options: RunSetupOptions): Promise<SetupConfig> {
       install: installHarness,
       auth: (id) => checkHarnessAuth(id),
       providerAuth: () => checkPiProviderAuth(),
-      listModels: (command) => listHarnessModels(command),
       ...options.deps,
       ui,
     });
-    // `zelio setup` is the terminal twin of the web setup save: a profile row
-    // that pinned the old harness or model would otherwise outrank the choice
-    // just made, and the board would keep running and showing the old model.
+    // `zelio setup` changes the machine harness: a profile row that pinned the
+    // old harness would otherwise outrank the choice just made. The same reset
+    // clears any profile model, so the board follows the new harness's default.
     if (options.force && existsSync(boardDb)) {
       const db = new ZelioDb(boardDb);
       try {

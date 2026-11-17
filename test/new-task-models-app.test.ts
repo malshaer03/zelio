@@ -36,7 +36,6 @@ describe("New Task model and effort through App", () => {
   let container: HTMLDivElement;
   let root: Root;
   let intents: Array<Record<string, unknown>>;
-  let setups: Array<Record<string, unknown>>;
   let created: Array<Record<string, unknown>>;
   let turns: Array<Record<string, unknown>>;
   let listed: string[];
@@ -53,7 +52,6 @@ describe("New Task model and effort through App", () => {
     window.sessionStorage.setItem("zelio.token", "test-token");
     window.location.hash = "#/board";
     intents = [];
-    setups = [];
     created = [];
     turns = [];
     listed = [];
@@ -64,17 +62,7 @@ describe("New Task model and effort through App", () => {
     pendingModels = null;
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
-    setup = {
-      version: 1,
-      harness: "codex",
-      model: "",
-      plannerModel: "codex-small",
-      developerModel: "",
-      effectiveHarness: "codex",
-      effectiveDeveloperModel: "",
-      modelChosen: true,
-      completedAt: null,
-    };
+    setup = { harness: "codex", effectiveHarness: "codex", completedAt: null };
     boardSettings = {
       maxAgents: 2,
       plannerThinking: "high",
@@ -89,11 +77,6 @@ describe("New Task model and effort through App", () => {
         const url = new URL(String(input), window.location.href);
         const path = url.pathname;
         const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
-        if (path === "/api/setup" && init?.method === "PUT") {
-          setups.push(body);
-          Object.assign(setup, body);
-          return json({ setup });
-        }
         if (path === "/api/settings" && init?.method === "PUT") {
           settingWrites.push(body);
           Object.assign(boardSettings, body);
@@ -307,7 +290,7 @@ describe("New Task model and effort through App", () => {
     expect(intents).toEqual([expect.objectContaining({ model: "codex-big", thinking: "high" })]);
     // Leaving the harness selector alone sends no change of harness.
     expect(intents[0]).toMatchObject({ harness: "codex" });
-    expect(setups).toEqual([{ plannerModel: "codex-big" }]);
+    expect(settingWrites).toContainEqual({ plannerHarness: "codex", plannerModel: "codex-big" });
   });
 
   it("sends the effort picked in the combined menu and shows it on the chip", async () => {
@@ -346,7 +329,6 @@ describe("New Task model and effort through App", () => {
   it("shows the generic code icon and the name for a harness with no logo", async () => {
     setup.harness = "aider";
     setup.effectiveHarness = "aider";
-    setup.plannerModel = "";
     boardSettings.plannerHarness = "aider";
     boardSettings.plannerModel = "";
     await act(async () => {
@@ -416,8 +398,6 @@ describe("New Task model and effort through App", () => {
     expect(intents).toEqual([
       expect.objectContaining({ harness: "pi", model: "pi-deep", thinking: "high" }),
     ]);
-    // A model picked on another harness is not the board's saved planner model.
-    expect(setups).toEqual([]);
   });
 
   it("saves capture choices before close and restores them after an App remount", async () => {
@@ -470,7 +450,7 @@ describe("New Task model and effort through App", () => {
     expect(turns[0]).toMatchObject({ harness: "pi", model: "pi-deep" });
   });
 
-  it("restores the board model when switching back after reopening", async () => {
+  it("shows the harness default, not the board's Pi model, when switching back after reopening", async () => {
     await open();
     await pickHarness("pi");
     await pickModel("pi-deep");
@@ -486,16 +466,13 @@ describe("New Task model and effort through App", () => {
       { timeout: 15_000 },
     );
     await pickHarness("codex");
-    expect(chip()?.getAttribute("aria-label")).toBe(
-      "Planner: Codex, codex-small model, high effort",
-    );
+    // The board's saved model belongs to Pi, so Codex starts on its default.
+    expect(chip()?.getAttribute("aria-label")).toBe("Planner: Codex, default model, high effort");
     await describeTask("Rework the lock");
 
-    expect(intents).toEqual([expect.objectContaining({ model: "codex-small", thinking: "high" })]);
+    expect(intents).toEqual([expect.objectContaining({ thinking: "high" })]);
     expect(intents[0]).toMatchObject({ harness: "codex" });
-    // The board model is already saved, so switching back must not persist the
-    // remembered Pi model over it.
-    expect(setups).toEqual([]);
+    expect(intents[0]?.model ?? "").toBe("");
   });
 
   it("sends the picked harness and model with a rework comment on the draft", async () => {
@@ -627,8 +604,6 @@ describe("New Task model and effort through App", () => {
     await vi.waitFor(() => expect(created).toHaveLength(1), { timeout: 15_000 });
     expect(created[0]).toMatchObject({ title: card.title, thinking: "high" });
     expect(created[0]!.model).toBeUndefined();
-    // Nothing was picked in the footer, so nothing was saved.
-    expect(setups).toEqual([]);
   });
 
   it("lets the person choose a different developer harness without changing the planner", async () => {

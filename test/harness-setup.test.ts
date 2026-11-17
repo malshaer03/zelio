@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -17,44 +17,44 @@ import { loadSetup, saveSetup } from "../src/setup/config.js";
 const resolveClaude = async () => "/tmp/claude";
 
 describe("machine setup config", () => {
-  it("round-trips setup and defaults a malformed file", () => {
+  it("round-trips the harness and defaults a malformed file", () => {
     const file = join(tmpdir(), `zelio-setup-${randomUUID()}.json`);
-    expect(loadSetup(file)).toEqual({
-      version: 1,
-      harness: "",
-      model: "",
-      plannerModel: "",
-      developerModel: "",
-      modelChosen: false,
-      completedAt: null,
-    });
+    expect(loadSetup(file)).toEqual({ version: 1, harness: "", completedAt: null });
 
-    saveSetup({ harness: "codex", modelChosen: false }, file);
-    expect(loadSetup(file)).toMatchObject({ harness: "codex", modelChosen: false });
+    saveSetup({ harness: "codex" }, file);
+    expect(loadSetup(file)).toEqual({ version: 1, harness: "codex", completedAt: null });
 
     writeFileSync(file, "not json");
     expect(loadSetup(file).harness).toBe("");
   });
 
-  it("marks a saved non-empty model as chosen", () => {
+  it("ignores model keys left in a file by an older version, and drops them on the next save", () => {
     const file = join(tmpdir(), `zelio-setup-${randomUUID()}.json`);
-    saveSetup({ harness: "codex" }, file);
-    saveSetup({ model: "gpt-6-astra" }, file);
-    expect(loadSetup(file)).toMatchObject({
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        harness: "codex",
+        model: "legacy",
+        plannerModel: "planner",
+        developerModel: "sonnet",
+        modelChosen: true,
+        completedAt: "2026-11-09T10:00:00.000Z",
+      }),
+    );
+    expect(loadSetup(file)).toStrictEqual({
+      version: 1,
       harness: "codex",
-      model: "gpt-6-astra",
-      modelChosen: true,
-      plannerModel: "gpt-6-astra",
-      developerModel: "gpt-6-astra",
+      completedAt: "2026-11-09T10:00:00.000Z",
     });
-  });
 
-  it("keeps planner and developer model choices separate while reading legacy files", () => {
-    const file = join(tmpdir(), `zelio-setup-${randomUUID()}.json`);
-    writeFileSync(file, JSON.stringify({ version: 1, harness: "codex", model: "legacy" }));
-    expect(loadSetup(file)).toMatchObject({ plannerModel: "legacy", developerModel: "legacy" });
-    saveSetup({ plannerModel: "planner", developerModel: "developer", modelChosen: true }, file);
-    expect(loadSetup(file)).toMatchObject({ plannerModel: "planner", developerModel: "developer" });
+    saveSetup({ harness: "claude" }, file);
+    const onDisk = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    expect(onDisk).toStrictEqual({
+      version: 1,
+      harness: "claude",
+      completedAt: "2026-11-09T10:00:00.000Z",
+    });
   });
 });
 

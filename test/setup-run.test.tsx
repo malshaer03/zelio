@@ -74,17 +74,14 @@ describe("zelio setup mount path", () => {
           claude: { ok: true, method: "api-key" },
           codex: { ok: true, method: "api-key" },
         }),
-        listModels: async () => ({ models: ["gpt-6-astra", "gpt-6-luna"], error: null }),
       },
     });
 
-    await expect(done).resolves.toMatchObject({
-      harness: "pi",
-      modelChosen: true,
-    });
+    await expect(done).resolves.toMatchObject({ harness: "pi" });
 
     const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-    expect(saved).toMatchObject({ harness: "pi", modelChosen: true });
+    expect(saved).toMatchObject({ harness: "pi" });
+    expect(saved).not.toHaveProperty("developerModel");
     expect(io.output()).not.toContain("Planner model");
     expect(io.output()).not.toContain("Developer model");
 

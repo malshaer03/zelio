@@ -153,12 +153,7 @@ describe("a card for another board, through App", () => {
               setup: {
                 version: 1,
                 harness: "pi",
-                model: "",
-                plannerModel: "x",
-                developerModel: "x",
                 effectiveHarness: "pi",
-                effectiveDeveloperModel: "x",
-                modelChosen: true,
                 completedAt: null,
               },
             });

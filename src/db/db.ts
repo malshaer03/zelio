@@ -1166,9 +1166,9 @@ export class ZelioDb {
   }
 
   /**
-   * A machine setup is the new choice of harness and model, so every profile
-   * goes back to following it. Both columns clear together: a harness left
-   * pinned would keep sending runs to the old runtime with its default model.
+   * A machine setup is the new choice of harness, so every profile goes back
+   * to following it. Both columns clear together: a harness left pinned would
+   * keep sending runs to the old runtime with a model that may not exist there.
    * Thinking and extra prompts are not runtime choices and stay.
    */
   clearProfileRuntimeOverrides(): void {

@@ -210,7 +210,7 @@ describe("a new-task card for a project repository", () => {
       researchEnabled: true,
       runtime,
       harness: "pi",
-      setup: memorySetupStore({ harness: "pi", developerModel: "pi-developer-model" }),
+      setup: memorySetupStore({ harness: "pi" }),
     });
 
     const response = await post(app, "/api/orchestrator/intent", token, {

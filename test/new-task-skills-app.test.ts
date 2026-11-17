@@ -39,7 +39,6 @@ describe("New Task card skills through App", () => {
   let container: HTMLDivElement;
   let root: Root;
   let intents: Array<Record<string, unknown>>;
-  let setups: Array<Record<string, unknown>>;
   let created: Array<Record<string, unknown>>;
   let listed: string[];
 
@@ -48,33 +47,17 @@ describe("New Task card skills through App", () => {
     window.sessionStorage.setItem("zelio.token", "test-token");
     window.location.hash = "#/board";
     intents = [];
-    setups = [];
     created = [];
     listed = [];
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
-    const setup = {
-      version: 1,
-      harness: "codex",
-      model: "",
-      plannerModel: "codex-small",
-      developerModel: "",
-      effectiveHarness: "codex",
-      effectiveDeveloperModel: "",
-      modelChosen: true,
-      completedAt: null,
-    };
+    const setup = { harness: "codex", effectiveHarness: "codex", completedAt: null };
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(String(input), window.location.href);
         const path = url.pathname;
         const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
-        if (path === "/api/setup" && init?.method === "PUT") {
-          setups.push(body);
-          Object.assign(setup, body);
-          return json({ setup });
-        }
         if (path === "/api/orchestrator/intent") {
           intents.push(body);
           return json({
@@ -127,7 +110,13 @@ describe("New Task card skills through App", () => {
             return json({ workflows: {} });
           case "/api/settings":
             return json({
-              settings: { maxAgents: 2, plannerThinking: "high", testsFirstEnabled: true },
+              settings: {
+                maxAgents: 2,
+                plannerThinking: "high",
+                testsFirstEnabled: true,
+                plannerHarness: "codex",
+                plannerModel: "codex-small",
+              },
             });
           case "/api/repo":
             return json({ name: "zelio", indexing: false, index: null });

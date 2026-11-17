@@ -5,19 +5,15 @@ import { dirname, join } from "node:path";
 import { defaultSettingsPath } from "../cloud/credentials.js";
 
 /**
- * The machine's first-run choice. It is not board config: one harness and one
- * model follow the person into every repo they open with Zelio.
+ * The machine's first-run choice: the harness that follows the person into
+ * every repo they open with Zelio. Models are not machine config; the board
+ * settings and the Agents page choose them. Older files may still carry model
+ * keys; they are ignored.
  */
 export interface SetupConfig {
   version: 1;
   harness: string;
-  model: string;
-  /** Planner default. Falls back to the legacy shared model when absent. */
-  plannerModel: string;
-  /** Developer default for runs without a profile-specific model. */
-  developerModel: string;
-  modelChosen: boolean;
-  /** When the harness was made ready. The model dialog has its own flag. */
+  /** When the harness was made ready. */
   completedAt: string | null;
 }
 
@@ -29,10 +25,6 @@ export interface SetupStore {
 const EMPTY: SetupConfig = {
   version: 1,
   harness: "",
-  model: "",
-  plannerModel: "",
-  developerModel: "",
-  modelChosen: false,
   completedAt: null,
 };
 
@@ -58,22 +50,9 @@ export function loadSetup(file: string = defaultSetupPath()): SetupConfig {
 
   if (!raw || typeof raw !== "object") return { ...EMPTY };
   const record = raw as Record<string, unknown>;
-  const model = text(record.model);
-  const plannerModel = typeof record.plannerModel === "string" ? text(record.plannerModel) : model;
-  const developerModel =
-    typeof record.developerModel === "string" ? text(record.developerModel) : model;
   return {
     version: 1,
     harness: text(record.harness),
-    model,
-    plannerModel,
-    developerModel,
-    // A model on disk is a choice even if an older file forgot the flag.
-    modelChosen:
-      Boolean(record.modelChosen) ||
-      model.length > 0 ||
-      plannerModel.length > 0 ||
-      developerModel.length > 0,
     completedAt: text(record.completedAt) || null,
   };
 }
@@ -100,31 +79,9 @@ function mergeSetup(current: SetupConfig, patch: Partial<SetupConfig>): SetupCon
     ...patch,
     version: 1,
     harness: patch.harness === undefined ? current.harness : text(patch.harness),
-    model: patch.model === undefined ? current.model : text(patch.model),
-    plannerModel:
-      patch.plannerModel === undefined ? current.plannerModel : text(patch.plannerModel),
-    developerModel:
-      patch.developerModel === undefined ? current.developerModel : text(patch.developerModel),
-    modelChosen: patch.modelChosen === undefined ? current.modelChosen : Boolean(patch.modelChosen),
     completedAt:
       patch.completedAt === undefined ? current.completedAt : text(patch.completedAt) || null,
   };
-  if (
-    patch.model !== undefined &&
-    patch.plannerModel === undefined &&
-    patch.developerModel === undefined
-  ) {
-    next.plannerModel = next.model;
-    next.developerModel = next.model;
-  }
-  if (
-    next.model &&
-    patch.modelChosen === undefined &&
-    patch.plannerModel === undefined &&
-    patch.developerModel === undefined
-  ) {
-    next.modelChosen = true;
-  }
   return next;
 }
 

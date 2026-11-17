@@ -194,8 +194,8 @@ export function TicketCard({
         </p>
       )}
       {ticket.state === "todo" && ticket.quick && (
-        <p className="mt-3 text-[11.5px] leading-snug text-ink-faint">
-          {ticket.prepare_error ? "Needs you" : "Drafting"}
+        <p className="mt-3 line-clamp-2 text-[11.5px] leading-snug text-ink-faint">
+          {ticket.prepare_error ? `Needs you: ${ticket.prepare_error}` : "Drafting"}
         </p>
       )}
       {isDraft && (

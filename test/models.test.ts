@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { modelFitsHarness } from "../src/run/harnesses.js";
 import { parseModelList } from "../src/run/models.js";
 
 describe("model list parsing", () => {
@@ -42,5 +43,27 @@ describe("model list parsing", () => {
     'No models matching "missing"',
   ])("does not turn an empty catalog or guidance into model options: %s", (output) => {
     expect(parseModelList(output)).toEqual([]);
+  });
+});
+
+describe("model fit on a harness", () => {
+  const claude = ["fable", "opus", "sonnet", "haiku"];
+  const pi = ["anthropic/claude-haiku-5-5", "kilo/bar"];
+
+  it("accepts a Claude alias and a full Claude id, and rejects another vendor's model", () => {
+    expect(modelFitsHarness("claude", "sonnet", claude)).toBe(true);
+    expect(modelFitsHarness("claude", "claude-sonnet-4-5", claude)).toBe(true);
+    expect(modelFitsHarness("claude", "gpt-6.1-terra", claude)).toBe(false);
+  });
+
+  it("accepts Pi's listed provider/id exactly, and a bare id by its suffix", () => {
+    expect(modelFitsHarness("pi", "anthropic/claude-haiku-5-5", pi)).toBe(true);
+    expect(modelFitsHarness("pi", "claude-haiku-5-5", pi)).toBe(true);
+    expect(modelFitsHarness("pi", "kilo/foo", pi)).toBe(false);
+  });
+
+  it("passes an empty model or an unknown list", () => {
+    expect(modelFitsHarness("pi", "", pi)).toBe(true);
+    expect(modelFitsHarness("pi", "anything", [])).toBe(true);
   });
 });
