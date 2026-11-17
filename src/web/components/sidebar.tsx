@@ -1,5 +1,4 @@
 import {
-  ChartNoAxesColumnIncreasing,
   FolderGit2,
   LayoutDashboard,
   NotebookPen,
@@ -19,7 +18,6 @@ export const NAV: { id: Page; label: string; icon: LucideIcon }[] = [
   { id: "board", label: "Board", icon: LayoutDashboard },
   { id: "projects", label: "Repos", icon: FolderGit2 },
   { id: "workflows", label: "Workflows", icon: NotebookPen },
-  { id: "insights", label: "Insights", icon: ChartNoAxesColumnIncreasing },
   { id: "integrations", label: "Providers", icon: Server },
   { id: "skills", label: "Skills", icon: Sparkles },
   { id: "profile", label: "Profile", icon: UserRound },
