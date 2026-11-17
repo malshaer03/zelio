@@ -1074,7 +1074,7 @@ export function IntegrationsPage({
 
   return (
     <PageShell
-      eyebrow="Integrations"
+      eyebrow="Providers"
       title="AI providers"
       description="Connect coding agents and model providers Zelio can run on this machine. Credentials stay in their native CLI configuration."
     >
