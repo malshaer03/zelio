@@ -7,6 +7,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 import { createBoardPresence } from "./cloud/board.js";
+import { createAccountSource } from "./cloud/account.js";
 import { checkStoredLogin, loginCommand, logoutCommand, whoamiCommand } from "./cloud/command.js";
 import { pairCommand } from "./cloud/pair.js";
 import { watchPushNudges } from "./cloud/push-nudge.js";
@@ -414,8 +415,6 @@ const build =
 // The pair route asks this for a fresh one-time code. The tunnel is created
 // after login so it can use the API the login actually chose.
 let relay: ReturnType<typeof createBoardRelay> | null = null;
-// Read from the login's /v1/me answer once the login is settled, below.
-let accountAvatarUrl: string | undefined;
 const app = createApp({
   db,
   token,
@@ -424,7 +423,9 @@ const app = createApp({
   cliVersion: readPackageVersion(here),
   webRoot: existsSync(webRoot) ? webRoot : undefined,
   repoRoot: options.root,
-  accountAvatarUrl: () => accountAvatarUrl,
+  // Read from the credentials file per request: a new `zelio login` or a logout
+  // shows without restarting the board.
+  account: createAccountSource(),
   harness: options.harness,
   setup: fileSetupStore(),
   plannerThinking: options.plannerThinking,
@@ -494,7 +495,7 @@ registerBoard(boardRegistry, { root: options.root, port: options.port, pid: proc
 // --no-open pass through with the same argv. On success the callback tab is
 // sent to `url`, so the login tab becomes the board instead of a dead end.
 let redirected = false;
-let storedLogin = await checkStoredLogin(argv);
+const storedLogin = await checkStoredLogin(argv);
 if (storedLogin.kind === "plan_required") {
   console.error(`\n  ${storedLogin.message}\n`);
   process.exit(1);
@@ -503,10 +504,7 @@ if (storedLogin.kind === "login") {
   const code = await loginCommand(argv, { openBrowser, returnTo: url });
   if (code !== 0) process.exit(code);
   redirected = true;
-  // A login that was just saved has not had its profile read yet.
-  storedLogin = await checkStoredLogin(argv);
 }
-accountAvatarUrl = storedLogin.kind === "usable" ? storedLogin.avatarUrl : undefined;
 
 // Built after login so they capture the API the login actually chose.
 const presence = createBoardPresence({ root: options.root, zelioDir });

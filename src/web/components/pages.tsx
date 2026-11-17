@@ -33,6 +33,7 @@ import {
 import type {
   AgentProfile,
   BoardSettings,
+  CloudAccount,
   ProfilePatch,
   ProviderAuthStatus,
   ProviderKeyId,
@@ -1431,30 +1432,59 @@ function ApiKeyControl({
   );
 }
 
-export function ProfilePage({ avatarUrl }: { avatarUrl?: string | null }) {
+/**
+ * The Zelio Cloud account this board is signed in as, read from /api/account.
+ * `undefined` is "not read yet"; null is signed out (or a phone, never told).
+ */
+export function ProfilePage({ account }: { account: CloudAccount | null | undefined }) {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const shared = Boolean(account && (account.name || account.email || account.avatarUrl));
+  const title = account ? (account.name ?? account.email ?? "Zelio Cloud account") : null;
   return (
-    <PageShell eyebrow="Profile" title="Local profile" description="How you appear on this board.">
+    <PageShell
+      eyebrow="Profile"
+      title="Profile"
+      description="The Zelio Cloud account this board is signed in as."
+    >
       <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
-        <div className="rounded-2xl border border-line bg-surface p-6">
+        <div className="rounded-2xl border border-line bg-surface p-6" data-profile-account>
           <div className="flex items-center gap-4">
-            <ProfileAvatar avatarUrl={avatarUrl} className="size-14 rounded-2xl text-[22px]" />
-            <div>
-              <p className="text-[15px] font-semibold text-ink">You</p>
-              <p className="mt-0.5 text-[12.5px] text-ink-faint">Local board owner</p>
+            <ProfileAvatar
+              avatarUrl={account?.avatarUrl}
+              className="size-14 rounded-2xl text-[22px]"
+            />
+            <div className="min-w-0">
+              <p className="truncate text-[15px] font-semibold text-ink">
+                {account === undefined
+                  ? "Loading account…"
+                  : (title ?? "Not signed in to Zelio Cloud")}
+              </p>
+              {account?.email && account.email !== title && (
+                <p className="mt-0.5 truncate text-[12.5px] text-ink-faint">{account.email}</p>
+              )}
             </div>
           </div>
 
-          <div className="mt-6 grid gap-4 sm:grid-cols-2">
-            <ReadOnlyField label="Display name" value="You" />
-            <ReadOnlyField label="Time zone" value={timeZone} />
-            <ReadOnlyField label="Default agent profile" value="developer" />
-            <ReadOnlyField label="Board" value="Main Board" />
-          </div>
+          {account && (
+            <div className="mt-6 grid gap-4 sm:grid-cols-2">
+              <ReadOnlyField label="Name" value={account.name ?? "Not shared"} />
+              <ReadOnlyField label="Email" value={account.email ?? "Not shared"} />
+              <ReadOnlyField label="Time zone" value={timeZone} />
+            </div>
+          )}
 
-          <p className="mt-6 rounded-lg bg-sunken px-3 py-2.5 text-[12px] leading-relaxed text-ink-faint">
-            Editing is not wired to a profile store yet. This page is the shell for it.
-          </p>
+          {account === null && (
+            <p className="mt-6 rounded-lg bg-sunken px-3 py-2.5 text-[12px] leading-relaxed text-ink-faint">
+              Run <code>zelio login</code> in a terminal to sign in. This page updates when you come
+              back to it.
+            </p>
+          )}
+          {account && !shared && (
+            <p className="mt-6 rounded-lg bg-sunken px-3 py-2.5 text-[12px] leading-relaxed text-ink-faint">
+              This sign-in did not share a name, email or picture. Run <code>zelio logout</code>,
+              then <code>zelio</code>, to sign in again and share them.
+            </p>
+          )}
         </div>
       </div>
     </PageShell>

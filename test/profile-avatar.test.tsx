@@ -14,8 +14,25 @@ const AVATAR = "https://avatars.example/zelio.png";
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
 
-/** Only `/api/*` is stubbed. The account's picture comes back from /api/me. */
-function stubApi(avatarUrl: string | null) {
+interface Account {
+  id: string;
+  name: string | null;
+  email: string | null;
+  avatarUrl: string | null;
+}
+
+const PERSON: Account = {
+  id: "user-1",
+  name: "Test Person",
+  email: "person@example.test",
+  avatarUrl: AVATAR,
+};
+
+/**
+ * Only `/api/*` is stubbed. The signed-in account comes back from /api/account;
+ * `current` is read per request, so a test can sign someone else in mid-run.
+ */
+function stubApi(current: () => Account | null) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -23,7 +40,9 @@ function stubApi(avatarUrl: string | null) {
       if (init?.method === "POST") return json({});
       switch (path) {
         case "/api/me":
-          return json({ principal: { kind: "local" }, capabilities: [], build: "test", avatarUrl });
+          return json({ principal: { kind: "local" }, capabilities: [], build: "test" });
+        case "/api/account":
+          return json({ account: current() });
         case "/api/snapshot":
           return json({
             rev: 1,
@@ -71,7 +90,7 @@ function stubApi(avatarUrl: string | null) {
   );
 }
 
-describe("the account picture, through App", () => {
+describe("the signed-in account, through App", () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -111,7 +130,7 @@ describe("the account picture, through App", () => {
   const pictures = () => [...document.querySelectorAll<HTMLImageElement>(`img[src="${AVATAR}"]`)];
 
   it("shows the picture in the sidebar circle and keeps the connection dot", async () => {
-    stubApi(AVATAR);
+    stubApi(() => PERSON);
     await openPage("#/board");
 
     await vi.waitFor(() => expect(profileButton()!.querySelector("img")?.src).toBe(AVATAR));
@@ -122,7 +141,7 @@ describe("the account picture, through App", () => {
   });
 
   it("shows the same picture in the Profile page's large tile", async () => {
-    stubApi(AVATAR);
+    stubApi(() => PERSON);
     await openPage("#/profile");
 
     await vi.waitFor(() => expect(pageTile()?.tagName).toBe("IMG"));
@@ -131,7 +150,7 @@ describe("the account picture, through App", () => {
   });
 
   it("shows Z in both places, and no broken image, once the picture fails to load", async () => {
-    stubApi(AVATAR);
+    stubApi(() => PERSON);
     await openPage("#/profile");
     await vi.waitFor(() => expect(pictures()).toHaveLength(2));
 
@@ -144,12 +163,64 @@ describe("the account picture, through App", () => {
   });
 
   it("shows Z in both places when the account has no picture", async () => {
-    stubApi(null);
+    stubApi(() => ({ ...PERSON, avatarUrl: null }));
     await openPage("#/profile");
 
     await vi.waitFor(() => expect(pageTile()?.textContent).toBe("Z"));
     expect(profileButton()!.firstElementChild?.textContent).toBe("Z");
     expect(profileButton()!.querySelector("img")).toBeNull();
     expect(pictures()).toHaveLength(0);
+  });
+
+  const pageText = () => document.querySelector("[data-profile-account]")?.textContent ?? "";
+  const fieldValue = (label: string) =>
+    [...document.querySelectorAll("label")]
+      .find((el) => el.textContent?.startsWith(label))
+      ?.querySelector("input")?.value;
+
+  it("shows the signed-in account's name and email, not placeholder values", async () => {
+    stubApi(() => PERSON);
+    await openPage("#/profile");
+
+    await vi.waitFor(() => expect(pageText()).toContain("Test Person"), { timeout: 15_000 });
+    expect(pageText()).toContain("person@example.test");
+    expect(fieldValue("Name")).toBe("Test Person");
+    expect(fieldValue("Email")).toBe("person@example.test");
+    expect(document.body.textContent).not.toContain("Main Board");
+    expect(document.body.textContent).not.toContain("Local board owner");
+  });
+
+  it("follows a new login when the tab comes back, and a logout after it", async () => {
+    let current: Account | null = PERSON;
+    stubApi(() => current);
+    await openPage("#/profile");
+    await vi.waitFor(() => expect(pageText()).toContain("Test Person"), { timeout: 15_000 });
+
+    current = { id: "user-2", name: "Other Person", email: "other@example.test", avatarUrl: null };
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await vi.waitFor(() => expect(pageText()).toContain("Other Person"), { timeout: 15_000 });
+    expect(pageText()).not.toContain("Test Person");
+    expect(pageTile()?.textContent).toBe("Z");
+
+    current = null;
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await vi.waitFor(() => expect(pageText()).toContain("Not signed in to Zelio Cloud"), {
+      timeout: 15_000,
+    });
+    expect(pageText()).not.toContain("other@example.test");
+  });
+
+  it("asks for a fresh sign-in when the login shared no name, email or picture", async () => {
+    stubApi(() => ({ id: "user-1", name: null, email: null, avatarUrl: null }));
+    await openPage("#/profile");
+
+    await vi.waitFor(() => expect(pageText()).toContain("did not share a name, email or picture"), {
+      timeout: 15_000,
+    });
+    expect(pageText()).toContain("Zelio Cloud account");
   });
 });

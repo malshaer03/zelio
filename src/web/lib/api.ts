@@ -623,6 +623,14 @@ async function write(
   }
 }
 
+/** The Zelio Cloud account the board is signed in as; see `/api/account`. */
+export interface CloudAccount {
+  id: string;
+  name: string | null;
+  email: string | null;
+  avatarUrl: string | null;
+}
+
 export function createApi(token: string) {
   // A phone has no shell token: the Worker authenticates its HttpOnly session
   // cookie and the tunnel principal carries the rest. An empty header is not
@@ -630,13 +638,22 @@ export function createApi(token: string) {
   const headers: Record<string, string> = token ? { "x-zelio-token": token } : {};
 
   return {
+    /**
+     * Who is signed in with Zelio Cloud on this Mac; null when signed out or on
+     * a phone, which is never told. Any failure reads as "no account".
+     */
+    async account(): Promise<CloudAccount | null> {
+      const response = await fetch("/api/account", { headers, cache: "no-store" });
+      if (!response.ok) return null;
+      const body = (await response.json().catch(() => null)) as { account?: CloudAccount } | null;
+      return body?.account ?? null;
+    },
+
     /** Who this tab is, and what it may render. A phone gets a tunnel principal. */
     async me(): Promise<{
       principal: { kind: "local" | "tunnel"; boardId?: string };
       capabilities: string[];
       build: string;
-      /** The signed-in account's picture; only the local board is told it. */
-      avatarUrl?: string | null;
     }> {
       const response = await fetch("/api/me", { headers });
       if (!response.ok) {

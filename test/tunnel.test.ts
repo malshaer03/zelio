@@ -276,29 +276,48 @@ describe("tunnel principal", () => {
     client.stop();
   });
 
-  it("shows the account picture to the Mac, never to a phone", async () => {
+  it("tells the Mac who is signed in, and never a phone", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
+    const account = {
+      id: "user-1",
+      name: "Test Person",
+      email: "person@example.test",
+      avatarUrl: "https://avatars.example/zelio.png",
+    };
     const app = createApp({
       db,
       token,
       port: PORT,
       build: "build-1",
       runtime: idleRuntime(),
-      accountAvatarUrl: () => "https://avatars.example/zelio.png",
+      account: async () => account,
     });
-    const own = await local(app, "/api/me", token);
-    expect(await own.json()).toMatchObject({ avatarUrl: "https://avatars.example/zelio.png" });
+    const own = await local(app, "/api/account", token);
+    expect(own.headers.get("cache-control")).toBe("no-store");
+    expect(await own.json()).toEqual({ account });
 
     const { client, sockets } = tunnel(app);
     client.start();
     sockets[0]?.open();
-    sockets[0]?.receive({ t: "req", id: "r5", method: "GET", path: "/api/me" });
+    sockets[0]?.receive({ t: "req", id: "r5", method: "GET", path: "/api/account" });
     const answer = await waitForResponse(sockets[0] as FakeSocket, "r5");
-    const body = JSON.parse(String(answer.body)) as { principal: { kind: string } };
-    expect(body.principal.kind).toBe("tunnel");
-    expect(body).toMatchObject({ avatarUrl: null });
+    expect(answer.status).toBe(403);
+    expect(String(answer.body)).not.toContain("person@example.test");
     client.stop();
+  });
+
+  it("answers no account when the board is signed out", async () => {
+    const token = generateToken();
+    const app = createApp({
+      db: new ZelioDb(":memory:"),
+      token,
+      port: PORT,
+      build: "build-1",
+      runtime: idleRuntime(),
+      account: async () => null,
+    });
+    expect(await (await local(app, "/api/account", token)).json()).toEqual({ account: null });
   });
 
   it("refuses the agent-token door even though it sits before the auth middleware", async () => {

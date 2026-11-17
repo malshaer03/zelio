@@ -195,7 +195,8 @@ function authorizeUrl(config: CloudConfig, redirectUri: string, pkce: Pkce): str
   url.searchParams.set("response_type", "code");
   url.searchParams.set("client_id", config.clientId);
   url.searchParams.set("redirect_uri", redirectUri);
-  url.searchParams.set("scope", "openid offline_access");
+  // `profile email` let the board show who is signed in, from the issuer's userinfo.
+  url.searchParams.set("scope", "openid profile email offline_access");
   url.searchParams.set("state", pkce.state);
   url.searchParams.set("code_challenge", pkce.challenge);
   url.searchParams.set("code_challenge_method", "S256");

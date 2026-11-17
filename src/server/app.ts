@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import QRCode from "qrcode";
+import type { CloudAccount } from "../cloud/account.js";
 
 import {
   normaliseVerify,
@@ -231,8 +232,12 @@ export interface AppOptions {
   webRoot?: string;
   /** Repo the orchestrator reads. Defaults to the process cwd. */
   repoRoot?: string;
-  /** The `zelio login` account's picture, read per request; absent when signed out. */
-  accountAvatarUrl?: () => string | undefined;
+  /**
+   * The `zelio login` account, read per request so a new login or a logout
+   * shows on the next read; null when signed out. Absent in tests that do not
+   * need one.
+   */
+  account?: () => Promise<CloudAccount | null>;
   /** Machine-wide board registry, read when an added repo is checked. Defaults to ~/.zelio/boards.json. */
   repoRegistryFile?: string;
   /** Native picker boundary, injectable without opening a desktop dialog in tests. */
@@ -568,7 +573,7 @@ export function createApp({
   port,
   webRoot,
   repoRoot,
-  accountAvatarUrl,
+  account,
   providerAuth,
   plan,
   summarize,
@@ -2164,9 +2169,18 @@ export function createApp({
           : { kind: "local" },
       capabilities: capabilitiesFor(principal),
       build,
-      // The account is the Mac's: a phone tunnel never gets its picture.
-      avatarUrl: principal.kind === "local" ? (accountAvatarUrl?.() ?? null) : null,
     });
+  });
+
+  /**
+   * Who is signed in with Zelio Cloud: name, email and picture. The account is
+   * the Mac's, so the tunnel allowlist does not carry this route and a phone
+   * is refused here too. `no-store`: a new login must show on the next read.
+   */
+  app.get("/api/account", async (c) => {
+    if (c.get("principal").kind !== "local") return c.json({ error: "Not available" }, 403);
+    const current = account ? await account().catch(() => null) : null;
+    return c.json({ account: current }, 200, { "Cache-Control": "no-store" });
   });
 
   /** Version skew: the phone compares this with the build in the tunnel hello. */

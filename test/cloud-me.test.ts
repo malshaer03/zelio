@@ -3,12 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { checkStoredLogin, fetchMe, type MeResult } from "../src/cloud/command.js";
+import { checkStoredLogin, fetchMe } from "../src/cloud/command.js";
 import { resolveConfig } from "../src/cloud/config.js";
 import { saveCredentials } from "../src/cloud/credentials.js";
 
 const API = "http://127.0.0.1:9";
-const AVATAR = "https://avatars.example/zelio.png";
 const config = resolveConfig({ issuer: "http://127.0.0.1:8", clientId: "zelio-cli", apiUrl: API });
 
 function answer(body: unknown): typeof fetch {
@@ -18,47 +17,10 @@ function answer(body: unknown): typeof fetch {
     })) as typeof fetch;
 }
 
-function avatarOf(result: MeResult): unknown {
-  if (!result.ok) throw new Error(`expected a me answer, got ${result.kind}`);
-  return result.me.user.avatarUrl;
-}
-
-describe("fetchMe and the account picture", () => {
-  it("keeps the https avatar URL from /v1/me", async () => {
-    const result = await fetchMe(
-      config,
-      "token",
-      answer({ user: { id: "u", avatarUrl: AVATAR }, boards: 1 }),
-    );
-    expect(avatarOf(result)).toBe(AVATAR);
-  });
-
-  it("drops every avatar that is not a plain https image URL", async () => {
-    const refused = [
-      "http://avatars.example/zelio.png",
-      "javascript:alert(1)",
-      "data:image/png;base64,AAAA",
-      "file:///etc/passwd",
-      "https://avatars.example/zelio png",
-      "https://avatars.example/\u0007.png",
-      `https://avatars.example/${"a".repeat(2_100)}`,
-      42,
-      null,
-    ];
-    for (const avatarUrl of refused) {
-      const result = await fetchMe(
-        config,
-        "token",
-        answer({ user: { id: "u", avatarUrl }, boards: 1 }),
-      );
-      expect(avatarOf(result), String(avatarUrl)).toBeUndefined();
-    }
-  });
-
-  it("has no avatar when the answer carries none, and still reads the account", async () => {
+describe("fetchMe", () => {
+  it("reads the account and its board count", async () => {
     const result = await fetchMe(config, "token", answer({ user: { id: "u" }, boards: 2 }));
-    expect(result).toMatchObject({ ok: true, me: { user: { id: "u" }, boards: 2 } });
-    expect(avatarOf(result)).toBeUndefined();
+    expect(result).toEqual({ ok: true, me: { user: { id: "u" }, boards: 2 } });
   });
 
   it("treats an answer that is not an object as unreachable, not as a signed-in account", async () => {
@@ -69,7 +31,7 @@ describe("fetchMe and the account picture", () => {
   });
 });
 
-describe("starting the board with an account picture", () => {
+describe("starting the board with a stored login", () => {
   let dir: string;
 
   beforeEach(() => {
@@ -94,15 +56,9 @@ describe("starting the board with an account picture", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("hands the board the picture of the signed-in account", async () => {
-    expect(
-      await checkStoredLogin([], answer({ user: { id: "u", avatarUrl: AVATAR }, boards: 1 })),
-    ).toEqual({ kind: "usable", avatarUrl: AVATAR });
-  });
-
-  it("opens the board with no picture when the account has none", async () => {
-    const state = await checkStoredLogin([], answer({ user: { id: "u" }, boards: 1 }));
-    expect(state).toEqual({ kind: "usable" });
-    expect(state).not.toHaveProperty("avatarUrl", AVATAR);
+  it("opens the board when this API accepts the login", async () => {
+    expect(await checkStoredLogin([], answer({ user: { id: "u" }, boards: 1 }))).toEqual({
+      kind: "usable",
+    });
   });
 });
