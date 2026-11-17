@@ -839,7 +839,6 @@ export function InsightsPage({ api }: { api: ReturnType<typeof createApi> }) {
 
   const tiles: [string, string, string][] = [
     ["Planner p50", "Median turn", "—"],
-    ["Planner p90", "Slow turn", "—"],
     ["Runs", "Recent tickets", "—"],
     ["Spend", "Dollars, summed over runs", spend === null ? "—" : formatRunCost(spend)],
   ];
@@ -850,7 +849,7 @@ export function InsightsPage({ api }: { api: ReturnType<typeof createApi> }) {
       title="How the crew is doing"
       description="Planner latency, run outcomes, failures, and retries — measured from this board, not estimated."
     >
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {tiles.map(([label, hint, value]) => (
           <div key={label} className="rounded-2xl border border-line bg-surface p-4">
             <p className="text-[11px] font-medium text-ink-faint">{label}</p>
