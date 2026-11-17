@@ -351,6 +351,8 @@ export interface TicketPanelProps {
   canCreateIssue?: boolean;
   /** Files the issue for one manager comment; rejects with the server's message. */
   onCreateIssue?: (commentId: string, issue: IssueDraft) => Promise<unknown>;
+  /** Opens Edit agents, offered when a run was refused for a model its harness lacks. */
+  onEditAgents?: () => void;
 }
 
 /**
@@ -414,6 +416,7 @@ export function TicketPanel({
   initialActionsOpen = false,
   canCreateIssue = false,
   onCreateIssue,
+  onEditAgents,
 }: TicketPanelProps) {
   const [diffOpen, setDiffOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(initialActionsOpen);
@@ -517,6 +520,7 @@ export function TicketPanel({
             onLoadChecks={onLoadChecks}
             onFixCheck={onFixCheck}
             refreshKey={mergeRefreshKey}
+            onEditAgents={onEditAgents}
             canCreateIssue={canCreateIssue}
             onCreateIssue={onCreateIssue}
           />
@@ -541,6 +545,7 @@ function Overview({
   onLoadChecks,
   onFixCheck,
   refreshKey,
+  onEditAgents,
 }: {
   ticket: Ticket;
   comments: Comment[];
@@ -556,6 +561,7 @@ function Overview({
   onLoadChecks?: () => Promise<PullRequestCheck[]>;
   onFixCheck?: (name: string) => Promise<void>;
   refreshKey?: number;
+  onEditAgents?: () => void;
 }) {
   const prUrl = pullRequestUrl(ticket, comments);
   const prNumber = prUrl?.match(/\/pull\/(\d+)/)?.[1];
@@ -600,6 +606,32 @@ function Overview({
             <p className="mt-2 line-clamp-2 text-[14px] leading-relaxed text-ink-soft">
               {ticket.goal.replace(/[*#`]/g, "")}
             </p>
+          )}
+          {ticket.state === "blocked" && ticket.blocker_action === "edit_agents" && (
+            <section
+              data-ticket-model-blocker=""
+              className="mt-4 rounded-lg border border-danger-line bg-danger-soft px-3 py-2.5 text-danger-ink"
+            >
+              <p className="text-[10px] font-semibold tracking-[0.08em] uppercase">Needs you</p>
+              {ticket.blocker_reason && (
+                <p className="mt-1 text-[12.5px] leading-relaxed">{ticket.blocker_reason}</p>
+              )}
+              {ticket.blocker_unblock && (
+                <p className="mt-1 text-[12px] leading-relaxed opacity-80">
+                  {ticket.blocker_unblock}
+                </p>
+              )}
+              {onEditAgents && (
+                <button
+                  type="button"
+                  onClick={onEditAgents}
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-danger-line bg-surface px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-muted"
+                >
+                  <Bot className="size-3.5" strokeWidth={1.8} />
+                  Edit agents
+                </button>
+              )}
+            </section>
           )}
           <div className="my-5 flex flex-wrap items-center gap-2">
             {status}

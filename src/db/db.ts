@@ -127,6 +127,12 @@ export interface Ticket extends SpecFields {
   blocker_reason: string | null;
   blocker_unblock: string | null;
   /**
+   * The one place a blocker is fixed, when the board knows it: "edit_agents"
+   * means the run's model is not on its harness, so the person picks one in
+   * Edit agents. Set only while blocked.
+   */
+  blocker_action?: "edit_agents" | null;
+  /**
    * Quick tickets may enter Todo with a gapped spec: a prepare pass fills the
    * missing fields before the allocator is allowed to queue them.
    */
@@ -680,6 +686,7 @@ function toTicket(row: Row): Ticket {
     blocker_kind: (row.blocker_kind ?? null) as Ticket["blocker_kind"],
     blocker_reason: row.blocker_reason === null ? null : String(row.blocker_reason),
     blocker_unblock: row.blocker_unblock === null ? null : String(row.blocker_unblock),
+    blocker_action: row.blocker_action === "edit_agents" ? "edit_agents" : null,
     quick: Number(row.quick) === 1,
     prepare_error: row.prepare_error === null ? null : String(row.prepare_error),
     pr_url: row.pr_url === null || row.pr_url === undefined ? null : String(row.pr_url),
@@ -939,6 +946,7 @@ export class ZelioDb {
     this.ensureColumn("tickets", "quick", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("tickets", "thinking", "TEXT");
     this.ensureColumn("tickets", "model", "TEXT");
+    this.ensureColumn("tickets", "blocker_action", "TEXT");
     this.ensureColumn("tickets", "planner_harness", "TEXT");
     this.ensureColumn("tickets", "developer_harness", "TEXT");
     this.ensureColumn("tickets", "skills", "TEXT NOT NULL DEFAULT '[]'");
@@ -1439,7 +1447,7 @@ export class ZelioDb {
     this.db
       .prepare(
         `UPDATE tickets SET state = 'handed_off', blocker_kind = NULL, blocker_reason = NULL,
-           blocker_unblock = NULL, handoff_harness = ?, handoff_session = ?, handed_off_at = ?,
+           blocker_unblock = NULL, blocker_action = NULL, handoff_harness = ?, handoff_session = ?, handed_off_at = ?,
            handoff_token = ?, updated_at = ? WHERE id = ?`,
       )
       .run(input.harness, input.session, now, hashHandoffToken(input.token), now, id);
@@ -1474,19 +1482,28 @@ export class ZelioDb {
     }
 
     const now = new Date().toISOString();
-    const next: Ticket = { ...ticket, ...extra, state: to, updated_at: now };
+    const next: Ticket = {
+      ...ticket,
+      ...extra,
+      state: to,
+      updated_at: now,
+      // An action belongs to the blocker that named it; any other move drops it.
+      blocker_action: to === "blocked" ? (extra.blocker_action ?? null) : null,
+    };
 
     this.db
       .prepare(
-        `UPDATE tickets SET state = ?, profile = ?, blocker_kind = ?, blocker_reason = ?,
-           blocker_unblock = ?, updated_at = ?, confirmed_at = ? WHERE id = ?`,
+        `UPDATE tickets SET state = ?, profile = ?, model = ?, blocker_kind = ?, blocker_reason = ?,
+           blocker_unblock = ?, blocker_action = ?, updated_at = ?, confirmed_at = ? WHERE id = ?`,
       )
       .run(
         next.state,
         next.profile,
+        next.model ?? null,
         next.blocker_kind,
         next.blocker_reason,
         next.blocker_unblock,
+        next.blocker_action ?? null,
         next.updated_at,
         next.confirmed_at,
         id,
@@ -2114,6 +2131,7 @@ export class ZelioDb {
       blocker_kind: to === "blocked" ? "decision" : null,
       blocker_reason: to === "blocked" ? (report.reason ?? null) : null,
       blocker_unblock: to === "blocked" ? (report.unblock ?? null) : null,
+      blocker_action: null,
     };
     const comment: Comment = {
       id: randomUUID(),
@@ -2146,7 +2164,7 @@ export class ZelioDb {
         );
       this.db
         .prepare(
-          `UPDATE tickets SET state = ?, blocker_kind = ?, blocker_reason = ?, blocker_unblock = ?, updated_at = ? WHERE id = ?`,
+          `UPDATE tickets SET state = ?, blocker_kind = ?, blocker_reason = ?, blocker_unblock = ?, blocker_action = NULL, updated_at = ? WHERE id = ?`,
         )
         .run(
           next.state,

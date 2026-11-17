@@ -250,6 +250,12 @@ export interface RunJob {
 
 type LeadRequest = NonNullable<ActiveRun["leadRequest"]>;
 
+/** The model a run would use and where it came from, so a refusal says where to fix it. */
+interface ModelRequest {
+  model: string;
+  from: "planner" | "card" | "agent" | "default";
+}
+
 /** The watchdog's view of one live developer run. */
 interface WatchdogRunState {
   tick: number;
@@ -820,14 +826,14 @@ export class RunManager {
     // The same choice `start` makes for the model it passes on.
     const profileModel = command === profileHarness ? profile.model.trim() : "";
     const defaultModel = command === defaults.harness ? defaults.model.trim() : "";
-    const requested =
+    const requested: ModelRequest =
       job?.model !== undefined
-        ? { model: job.model.trim(), source: "the planner setup" }
+        ? { model: job.model.trim(), from: "planner" }
         : cardOnHarness
-          ? { model: ticket.model?.trim() ?? "", source: "the card" }
+          ? { model: ticket.model?.trim() ?? "", from: "card" }
           : profileModel
-            ? { model: profileModel, source: `the ${profileName} agent` }
-            : { model: defaultModel, source: "the default developer model" };
+            ? { model: profileModel, from: "agent" }
+            : { model: defaultModel, from: "default" };
     if (requested.model === "") return this.start(ticket, worktree, attempt, job);
     const models = await this.modelsOf(command);
     if (!modelFitsHarness(command, requested.model, models)) {
@@ -843,12 +849,34 @@ export class RunManager {
    */
   private refuseModel(
     ticket: Ticket,
-    request: { command: string; model: string; source: string },
+    request: ModelRequest & { command: string },
     attempt: number,
     job?: RunJob,
   ): RunStatus {
-    const text = `Model "${request.model}" (from ${request.source}) isn't available on ${request.command}.`;
     const profile = job?.profile ?? ticket.profile ?? "developer";
+    // Each source has one place to fix it. The planner's pick on the card is
+    // cleared here, so the next run falls back to the agent instead of
+    // refusing again: there is nowhere to edit a card's model once it exists.
+    const missing = `Model "${request.model}" isn't available on ${request.command}`;
+    const advice = {
+      card: {
+        text: `${missing}. It was the planner's pick for this card, so it was removed from the card.`,
+        unblock: `Mention @developer to continue on the developer agent's model, or pick one in Edit agents first.`,
+      },
+      agent: {
+        text: `${missing}. It is the ${profile} agent's model.`,
+        unblock: `Pick another model for the ${profile} in Edit agents, then mention @${profile} to continue.`,
+      },
+      default: {
+        text: `${missing}. It is the default developer model.`,
+        unblock: `Pick a model for the developer in Edit agents, then mention @developer to continue.`,
+      },
+      planner: {
+        text: `${missing}. It is the planner's model, which the ${profile} runs on.`,
+        unblock: `Pick another planner model in New task, then mention @${profile} again.`,
+      },
+    }[request.from];
+    const text = advice.text;
     const record = this.db.startAgentRun(ticket.id, attempt, null, {
       profile,
       harness: request.command,
@@ -876,8 +904,9 @@ export class RunManager {
       this.db.transition(ticket.id, "blocked", {
         blocker_kind: "needs_human",
         blocker_reason: text,
-        blocker_unblock:
-          "Pick a model this harness lists on the card or the agent, then mention @developer to continue.",
+        blocker_unblock: advice.unblock,
+        ...(request.from === "planner" ? {} : { blocker_action: "edit_agents" as const }),
+        ...(request.from === "card" ? { model: null } : {}),
       });
       this.db.addComment({ ticket_id: ticket.id, type: "system", author: "zelio", text });
     }

@@ -4,6 +4,30 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/web/App.js";
 import { modelBrand } from "../src/web/components/brand-icons.js";
+import type { Ticket } from "../src/web/lib/api.js";
+
+const refused: Ticket = {
+  id: "T-310",
+  title: "Hide the planner p50 box",
+  goal: "The Planner page no longer shows the p50 box.",
+  out_of_scope: "Other boxes.",
+  acceptance: "The box is gone.",
+  likely_files: ["src/web/components/pages.tsx"],
+  attachments: [],
+  state: "blocked",
+  profile: "developer",
+  blocker_kind: "needs_human",
+  blocker_reason:
+    "Model \"gpt-6.1-terra\" isn't available on claude. It was the planner's pick for this card, so it was removed from the card.",
+  blocker_unblock:
+    "Mention @developer to continue on the developer agent's model, or pick one in Edit agents first.",
+  blocker_action: "edit_agents",
+  branch: null,
+  archived_at: null,
+  created_at: "2026-11-17T09:00:00.000Z",
+  updated_at: "2026-11-17T09:00:00.000Z",
+  confirmed_at: "2026-11-17T09:00:00.000Z",
+};
 
 class QuietEventSource {
   addEventListener(): void {}
@@ -22,6 +46,7 @@ describe("agent editor through App", () => {
   let harness: string;
   let models: string[];
   let profileUpdates: { role: string | undefined; body: unknown }[];
+  let tickets: Ticket[];
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -31,6 +56,7 @@ describe("agent editor through App", () => {
     harness = "codex";
     models = ["gpt-test", "gpt-other"];
     profileUpdates = [];
+    tickets = [];
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
     vi.stubGlobal(
@@ -46,7 +72,7 @@ describe("agent editor through App", () => {
             return Promise.resolve(
               json({
                 rev: 1,
-                tickets: [],
+                tickets,
                 runs: {},
                 costs: {},
                 turnStatus: null,
@@ -120,8 +146,16 @@ describe("agent editor through App", () => {
           }
           case "/api/agent-models":
             return Promise.resolve(json({ harness, models: error ? [] : models, error }));
-          default:
+          default: {
+            const ticket = tickets.find((entry) => path.startsWith(`/api/tickets/${entry.id}`));
+            if (ticket)
+              return Promise.resolve(
+                path.endsWith("/diff")
+                  ? json({ files: [], added: 0, removed: 0 })
+                  : json({ ticket, comments: [], run: null }),
+              );
             return Promise.reject(new Error(`Unexpected API request: ${path}`));
+          }
         }
       }),
     );
@@ -280,6 +314,40 @@ describe("agent editor through App", () => {
     )!;
     await act(async () => saveAgent.click());
     expect(profileUpdates).toEqual([]);
+  });
+
+  it("opens Edit agents from a ticket blocked on a model, then returns to the ticket", async () => {
+    tickets = [refused];
+    window.location.hash = `#/ticket/${refused.id}`;
+    await open();
+
+    const callout = await vi.waitFor(
+      () => {
+        const found = document.querySelector<HTMLElement>("[data-ticket-model-blocker]");
+        expect(found).not.toBeNull();
+        return found!;
+      },
+      { timeout: 15_000 },
+    );
+    expect(callout.textContent).toContain("gpt-6.1-terra");
+    const button = [...callout.querySelectorAll<HTMLButtonElement>("button")].find(
+      (entry) => entry.textContent?.trim() === "Edit agents",
+    )!;
+    await act(async () => button.click());
+
+    await vi.waitFor(() => expect(document.querySelector("[data-agents-editor]")).not.toBeNull(), {
+      timeout: 15_000,
+    });
+    expect(document.querySelector(`[data-ticket-panel="${refused.id}"]`)).toBeNull();
+
+    const close = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Close agents editor"]',
+    )!;
+    await act(async () => close.click());
+    await vi.waitFor(
+      () => expect(document.querySelector(`[data-ticket-panel="${refused.id}"]`)).not.toBeNull(),
+      { timeout: 15_000 },
+    );
   });
 });
 

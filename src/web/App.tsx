@@ -229,6 +229,9 @@ export function App() {
   const [settings, setSettings] = useState<BoardSettings | null>(null);
   const [workflowStage, setWorkflowStage] = useState<WorkflowStage | null>(null);
   const [agentOpen, setAgentOpen] = useState(false);
+  // A blocked ticket's Edit agents button closes the ticket for the editor and
+  // reopens it after, so the person can mention @developer where they were.
+  const [agentReturnTicket, setAgentReturnTicket] = useState<string | null>(null);
 
   useEffect(() => {
     if (!token) return;
@@ -1278,7 +1281,11 @@ export function App() {
               onSettings={setSettings}
               effectiveHarness={setup?.effectiveHarness ?? setup?.harness ?? "pi"}
               onSave={saveProfile}
-              onClose={() => setAgentOpen(false)}
+              onClose={() => {
+                setAgentOpen(false);
+                if (agentReturnTicket) setSelectedTicketId(agentReturnTicket);
+                setAgentReturnTicket(null);
+              }}
             />
           )}
 
@@ -1321,6 +1328,11 @@ export function App() {
                 setSelectedTicketId((current) => (current === id ? null : current));
               }}
               onHandOff={!remote ? () => api.handOff(selectedTicket.id) : undefined}
+              onEditAgents={() => {
+                setAgentReturnTicket(selectedTicket.id);
+                setSelectedTicketId(null);
+                setAgentOpen(true);
+              }}
               onClose={() => setSelectedTicketId(null)}
             />
           )}

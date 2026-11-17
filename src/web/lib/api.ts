@@ -134,6 +134,8 @@ export interface Ticket {
   /** The ids of the skills the planner chose for this ticket's run. */
   skills?: string[];
   blocker_kind: "decision" | "needs_human" | null;
+  /** Where the board says to fix this blocker; "edit_agents" offers the Edit agents button. */
+  blocker_action?: "edit_agents" | null;
   blocker_reason: string | null;
   blocker_unblock: string | null;
   /** A quick ticket can sit in Todo while a planner fills its missing fields. */

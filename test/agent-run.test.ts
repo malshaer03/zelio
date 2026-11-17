@@ -1787,7 +1787,7 @@ describe("per-profile harnesses", () => {
     expect(db.latestAgentRun(ticket.id)?.model).toBe("profile-model");
   });
 
-  it("blocks the ticket, and spawns nothing, when the harness does not list the card's model", async () => {
+  it("blocks on a card model the harness lacks, clears it, and continues on the agent's model", async () => {
     const repoRoot = repo();
     const db = new ZelioDb(":memory:");
     db.updateProfile("developer", { model: "profile-model" });
@@ -1804,17 +1804,29 @@ describe("per-profile harnesses", () => {
     });
     db.confirmTicket(ticket.id);
     db.transition(ticket.id, "queued", { profile: "developer" });
-    const listModels = async () => ({ models: ["other-model"], error: null });
+    const listModels = async () => ({ models: ["profile-model"], error: null });
     const app = createApp({ db, token, port: PORT, repoRoot, runtime, listModels });
 
     await post(app, `/api/tickets/${ticket.id}/transition`, token, { to: "in_progress" });
     await waitFor(() => db.getTicket(ticket.id)?.state === "blocked", "the ticket to block");
 
-    const reason = `Model "card-model" (from the card) isn't available on pi.`;
-    expect(db.getTicket(ticket.id)?.blocker_kind).toBe("needs_human");
-    expect(db.getTicket(ticket.id)?.blocker_reason).toBe(reason);
+    const reason = `Model "card-model" isn't available on pi. It was the planner's pick for this card, so it was removed from the card.`;
+    const blocked = db.getTicket(ticket.id)!;
+    expect(blocked.blocker_kind).toBe("needs_human");
+    expect(blocked.blocker_reason).toBe(reason);
+    expect(blocked.blocker_unblock).toContain("Edit agents");
+    expect(blocked.blocker_action).toBe("edit_agents");
+    expect(blocked.model).toBeNull();
     expect(db.listComments(ticket.id).map((comment) => comment.text)).toContain(reason);
     expect(calls).toHaveLength(0);
+
+    // The card no longer names a model, so @developer runs on the agent's.
+    await post(app, `/api/tickets/${ticket.id}/comments`, token, {
+      text: "@developer please continue",
+    });
+    await waitFor(() => calls.length > 0, "the run to spawn");
+    expect(calls[0]?.options?.model).toBe("profile-model");
+    expect(db.getTicket(ticket.id)?.blocker_action ?? null).toBeNull();
   });
 
   it("blocks the ticket, and spawns nothing, when the developer agent's model is not on its harness", async () => {
@@ -1839,8 +1851,9 @@ describe("per-profile harnesses", () => {
     await waitFor(() => db.getTicket(ticket.id)?.state === "blocked", "the ticket to block");
 
     expect(db.getTicket(ticket.id)?.blocker_reason).toBe(
-      `Model "gpt-6.1-terra" (from the developer agent) isn't available on claude.`,
+      `Model "gpt-6.1-terra" isn't available on claude. It is the developer agent's model.`,
     );
+    expect(db.getTicket(ticket.id)?.blocker_action).toBe("edit_agents");
     expect(calls).toHaveLength(0);
   });
 
