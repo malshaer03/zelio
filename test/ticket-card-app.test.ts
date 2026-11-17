@@ -561,9 +561,10 @@ describe("ticket brief on the board route", () => {
       document.querySelector<HTMLButtonElement>('button[aria-label="Ticket actions"]')?.click(),
     );
     expect(document.querySelector("[data-ticket-danger-zone]")).not.toBeNull();
-    act(() =>
-      document.querySelector<HTMLButtonElement>('[aria-label="Close ticket actions"]')?.click(),
-    );
+    // A click outside the menu closes it.
+    act(() => {
+      document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
     expect(document.querySelector("[data-ticket-danger-zone]")).toBeNull();
   });
 
@@ -876,9 +877,9 @@ describe("ticket brief on the board route", () => {
     expect(boardCard?.querySelector('[data-ticket-model="test-model"]')).not.toBeNull();
     expect(ticketPanel.querySelector("[data-system-activity]")?.textContent).toContain("running");
     expect(ticketPanel.querySelector('[data-ticket-thinking="high"]')).not.toBeNull();
-    expect(ticketPanel.querySelector('a[aria-label="Open PR #122"]')?.getAttribute("href")).toBe(
-      ticket.pr_url,
-    );
+    expect(
+      ticketPanel.querySelector('a[aria-label="Open PR #122 in details"]')?.getAttribute("href"),
+    ).toBe(ticket.pr_url);
     expect(document.body.textContent).not.toContain("zelio/T-122");
   });
 

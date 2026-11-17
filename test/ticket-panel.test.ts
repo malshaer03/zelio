@@ -195,13 +195,15 @@ describe("the ticket surface", () => {
     expect(html).not.toContain('aria-label="Ticket sections"');
     expect(html).not.toContain('aria-label="Brief"');
     expect(html).toContain('aria-label="Acceptance criteria"');
-    expect(html).toContain("lucide-check-circle-2 size-5 text-ink-soft");
     expect(html).not.toContain("🎯");
     expect(html).toContain("The ticket renders in the right-hand panel.");
     expect(html).not.toContain('aria-label="Properties"');
     expect(html).toContain("PR #42");
     expect(html).toContain("Details");
-    expect(html).toContain("Updated ");
+    expect(html).toContain("Updated");
+    // The PR shows once, in Details, not again as a header chip.
+    expect(html).toContain('aria-label="Open PR #42 in details"');
+    expect(html).not.toContain('aria-label="Open PR #42"');
   });
 
   it("is a page with a breadcrumb, not a narrow drawer", () => {
@@ -277,7 +279,8 @@ describe("the ticket surface", () => {
     expect(sidebar).toContain("Committed 92762c6");
     expect(sidebar).toContain("border-line bg-canvas text-ink-soft");
     expect(sidebar).not.toContain("Looks good to me.");
-    expect(sidebar.indexOf('aria-label="Related"')).toBeLessThan(
+    expect(sidebar).not.toContain('aria-label="Related"');
+    expect(sidebar.indexOf("data-ticket-branch")).toBeLessThan(
       sidebar.indexOf('aria-label="Activity"'),
     );
   });
@@ -369,8 +372,11 @@ describe("the ticket surface", () => {
     expect(html).not.toContain("shimmer-text");
   });
 
-  it("says there is no run rather than leaving an empty trace", () => {
-    expect(panel({ rail: "activity" })).toContain("No active run.");
+  it("says once that nothing has happened rather than leaving an empty trace", () => {
+    const html = panel({ rail: "activity" });
+    expect(html).toContain("No activity yet.");
+    expect(html).not.toContain("No active run.");
+    expect(html).not.toContain("data-system-activity");
   });
 
   it("shows what the stored run cost beside its state and timing", () => {

@@ -5,7 +5,9 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Check,
   Circle,
+  Copy,
   Ellipsis,
   Bot,
   Brain,
@@ -19,7 +21,6 @@ import {
   FileText,
   GitBranch,
   MessageSquare,
-  Sparkles,
   SquareTerminal,
   Trash2,
   X,
@@ -424,6 +425,16 @@ export function TicketPanel({
 }: TicketPanelProps) {
   const [diffOpen, setDiffOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(initialActionsOpen);
+  const menuRef = useRef<HTMLDivElement>(null);
+  // A click anywhere outside the menu closes it, like any other popover.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (event: MouseEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [menuOpen]);
   const column = columnForState(ticket.state);
   const canShowMerge =
     ticket.state === "review" && canMerge && Boolean(onLoadMergeOptions && onMerge);
@@ -458,7 +469,7 @@ export function TicketPanel({
             onMerge={onMerge}
           />
         )}
-        <div className={cn("relative ml-auto", canShowMerge && "sm:ml-0")}>
+        <div ref={menuRef} className={cn("relative ml-auto", canShowMerge && "sm:ml-0")}>
           <button
             type="button"
             aria-label="Ticket actions"
@@ -473,16 +484,8 @@ export function TicketPanel({
             <div
               role="dialog"
               aria-label="Ticket actions"
-              className="absolute top-full right-0 z-20 mt-1 w-72 rounded-xl border border-line bg-surface p-4 shadow-xl"
+              className="absolute top-full right-0 z-20 mt-1 w-64 rounded-xl border border-line bg-surface p-1.5 shadow-xl"
             >
-              <button
-                type="button"
-                aria-label="Close ticket actions"
-                onClick={() => setMenuOpen(false)}
-                className="mb-3 text-[12px] text-ink-faint hover:text-ink"
-              >
-                Close
-              </button>
               <HandOffSection ticket={ticket} onHandOff={onHandOff} canWrite={canWrite} />
               <WorktreeSection onWorktree={onWorktree} />
               <DangerZone
@@ -597,10 +600,6 @@ function Overview({
     <div className="mx-auto flex w-full max-w-[1400px] flex-col items-stretch gap-8 px-4 py-6 sm:px-8 lg:flex-row lg:items-start lg:py-8">
       <div className="contents lg:order-1 lg:flex lg:min-w-0 lg:flex-[2.1] lg:flex-col">
         <div className="order-1 min-w-0 lg:order-none">
-          <div className="mb-4 flex items-center gap-2 text-[12px] font-medium text-ink-faint">
-            <Sparkles className="size-5 text-brand-soft-ink" />
-            {ticket.id}
-          </div>
           <h1
             id="ticket-panel-title"
             className="text-[24px] leading-tight font-semibold tracking-tight text-ink sm:text-[28px]"
@@ -659,56 +658,38 @@ function Overview({
                 <Bot className="size-3.5" />@{ticket.profile}
               </span>
             )}
-            {runModel && (
-              <span className={chip} data-ticket-model={runModel} title="Model of the latest run">
-                <Sparkles className="size-3.5 text-brand-soft-ink" />
-                {runModel}
-              </span>
-            )}
             {runHarness && (
               <span
                 className={chip}
                 data-ticket-harness={runHarness}
-                title="Harness of the latest run"
+                title="Harness and model of the latest run"
               >
                 <HarnessIcon harness={runHarness} />
                 {runHarness}
+                {runModel && (
+                  <>
+                    <span className="text-ink-faint">·</span>
+                    <span data-ticket-model={runModel}>{runModel}</span>
+                  </>
+                )}
               </span>
             )}
-            {prUrl && (
-              <a
-                href={prUrl}
-                target="_blank"
-                rel="noreferrer"
-                className={cn(chip, "text-brand-soft-ink hover:underline")}
-                aria-label={prNumber ? `Open PR #${prNumber}` : "Open pull request"}
-              >
-                <GitPullRequest className="size-3.5" aria-hidden="true" />
-                {prNumber ? `PR #${prNumber}` : "Pull request"}
-                <ExternalLink className="size-3.5" aria-hidden="true" />
-              </a>
+            {!runHarness && runModel && (
+              <span className={chip} data-ticket-model={runModel} title="Model of the latest run">
+                {runModel}
+              </span>
             )}
-            <span className="inline-flex items-center gap-1.5 text-[12px] text-ink-faint">
-              <Clock className="size-3.5" />
-              Updated {relativeTime(ticket.updated_at)}
-            </span>
           </div>
-          <section aria-label="Acceptance criteria" className="border-t border-line py-7">
-            <h2 className="flex items-center gap-3 text-lg font-semibold text-ink">
-              <CheckCircle2 className="size-5 text-ink-soft" aria-hidden="true" />
-              Acceptance criteria
-            </h2>
+          <section aria-label="Acceptance criteria" className="border-t border-line py-5">
+            <h2 className="text-[14px] font-semibold text-ink">Acceptance criteria</h2>
             <AcceptanceList text={ticket.acceptance} />
           </section>
         </div>
         <section
           aria-label="Comments"
-          className="order-3 min-w-0 border-t border-line pt-7 lg:order-none"
+          className="order-3 min-w-0 border-t border-line pt-5 lg:order-none"
         >
-          <h2 className="mb-4 flex items-center gap-3 text-lg font-semibold text-ink">
-            <MessageSquare className="size-5 text-ink-soft" />
-            Comments
-          </h2>
+          <h2 className="mb-3 text-[14px] font-semibold text-ink">Comments</h2>
           <CommentsRail comments={comments} profiles={profiles} onComment={onComment} run={run} />
         </section>
       </div>
@@ -760,6 +741,11 @@ function Overview({
                 </a>
               </Fact>
             )}
+            <Fact label="Branch" icon={<GitBranch className="size-4" />}>
+              <span className="font-mono" data-ticket-branch={ticket.branch ?? undefined}>
+                {ticket.branch ?? "—"}
+              </span>
+            </Fact>
             <Fact label="Files changed" icon={<FileCode2 className="size-4" />}>
               <button
                 type="button"
@@ -786,16 +772,6 @@ function Overview({
         {ticket.state === "review" && ticket.pr_url && onLoadChecks && (
           <ChecksSection loadChecks={onLoadChecks} fixCheck={onFixCheck} refreshKey={refreshKey} />
         )}
-        <section aria-label="Related" className="border-t border-line pt-5">
-          <h2 className="mb-3 text-[14px] font-semibold text-ink">Related</h2>
-          <dl>
-            <Fact label="Branch" icon={<GitBranch className="size-4" />}>
-              <span className="font-mono" data-ticket-branch={ticket.branch ?? undefined}>
-                {ticket.branch ?? "—"}
-              </span>
-            </Fact>
-          </dl>
-        </section>
         <TicketActivity
           comments={comments}
           run={run}
@@ -1360,6 +1336,77 @@ function DiffPatch({ file, maxLines }: { file: DiffFile; maxLines?: number }) {
 
 const HARNESS_LABEL: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
 
+/** One action row in the ticket actions menu. */
+const MENU_ROW =
+  "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[12.5px] font-medium text-ink hover:bg-muted disabled:opacity-50";
+const MENU_NOTE = "px-2.5 py-2 text-[12px] leading-relaxed text-ink-soft";
+const SMALL_BUTTON =
+  "rounded-md border border-line bg-surface px-2.5 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-muted hover:text-ink disabled:opacity-60";
+
+/** An inline yes/no that replaces a row until it is answered. */
+function MenuConfirm({
+  children,
+  confirmLabel,
+  busy,
+  disabled,
+  danger = false,
+  onConfirm,
+  onCancel,
+  confirmData,
+  cancelData,
+}: {
+  children: ReactNode;
+  confirmLabel: string;
+  busy: boolean;
+  disabled?: boolean;
+  danger?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+  confirmData: Record<string, string>;
+  cancelData?: Record<string, string>;
+}) {
+  return (
+    <div className="px-2.5 py-2">
+      <p
+        className={cn("text-[12px] leading-relaxed", danger ? "text-danger-ink" : "text-ink-soft")}
+      >
+        {children}
+      </p>
+      <div className="mt-2 flex items-center gap-2">
+        <button
+          type="button"
+          {...confirmData}
+          onClick={onConfirm}
+          disabled={busy || disabled}
+          className={cn(
+            "rounded-md px-2.5 py-1 text-[11.5px] font-semibold text-white disabled:opacity-60",
+            danger ? "bg-red-600 hover:bg-red-700" : "bg-ink",
+          )}
+        >
+          {confirmLabel}
+        </button>
+        <button
+          type="button"
+          {...cancelData}
+          onClick={onCancel}
+          disabled={busy}
+          className={SMALL_BUTTON}
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function MenuError({ data, children }: { data: Record<string, string>; children: ReactNode }) {
+  return (
+    <p role="alert" {...data} className="px-2.5 pb-2 text-[11.5px] leading-snug text-danger-ink">
+      {children}
+    </p>
+  );
+}
+
 /**
  * Takes the ticket off the board's agent and into the person's own terminal.
  * The confirm says what stops; the answer is a command with a token that is
@@ -1386,18 +1433,14 @@ export function HandOffSection({
   if (result) {
     const label = HARNESS_LABEL[result.harness] ?? result.harness;
     return (
-      <section data-ticket-handoff="" aria-label="Hand off" className="mb-4">
-        <h4 className="text-[10px] font-bold tracking-[0.08em] text-ink-faint uppercase">
-          With your agent
-        </h4>
-        <p className="mt-2 text-[12px] leading-relaxed text-ink-soft">
-          The board stopped its run. Paste this into a terminal to{" "}
-          {result.session ? `resume the session in ${label}` : `open ${label} on the ticket`}. Your
-          agent updates this card with <span className="font-mono">zelio ticket comment</span>.
+      <section data-ticket-handoff="" aria-label="Hand off" className="px-2.5 py-2">
+        <p className="text-[12px] leading-relaxed text-ink-soft">
+          Run this to {result.session ? `resume in ${label}` : `open ${label} on the ticket`}. It is
+          shown once.
         </p>
         <pre
           data-handoff-command=""
-          className="mt-2 max-h-32 overflow-auto rounded-lg border border-line bg-[#fafafa] p-2 font-mono text-[10.5px] whitespace-pre-wrap break-all text-ink"
+          className="mt-2 max-h-32 overflow-auto rounded-md border border-line bg-muted p-2 font-mono text-[10.5px] whitespace-pre-wrap break-all text-ink"
         >
           {result.command}
         </pre>
@@ -1407,13 +1450,10 @@ export function HandOffSection({
           onClick={() => {
             void navigator.clipboard?.writeText(result.command).then(() => setCopied(true));
           }}
-          className="mt-2 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11.5px] font-medium text-ink hover:bg-[#f5f5f5]"
+          className={cn(SMALL_BUTTON, "mt-2")}
         >
           {copied ? "Copied" : "Copy command"}
         </button>
-        <p className="mt-2 text-[11px] leading-snug text-ink-faint">
-          The command holds this ticket's token and is shown once.
-        </p>
       </section>
     );
   }
@@ -1421,20 +1461,8 @@ export function HandOffSection({
   if (ticket.state === "handed_off") {
     const label = HARNESS_LABEL[ticket.handoff?.harness ?? ""] ?? "your agent";
     return (
-      <section data-ticket-handoff="" aria-label="Hand off" className="mb-4">
-        <h4 className="text-[10px] font-bold tracking-[0.08em] text-ink-faint uppercase">
-          With your agent
-        </h4>
-        <p className="mt-2 text-[12px] leading-relaxed text-ink-soft">
-          This ticket is with you in {label}
-          {ticket.handoff?.session ? (
-            <>
-              {" "}
-              (session <span className="font-mono">{ticket.handoff.session}</span>)
-            </>
-          ) : null}
-          . The board will not start an agent here; move it to In Progress to give it back.
-        </p>
+      <section data-ticket-handoff="" aria-label="Hand off" className={MENU_NOTE}>
+        With you in {label}. Move it to In Progress to give it back.
       </section>
     );
   }
@@ -1457,60 +1485,34 @@ export function HandOffSection({
   };
 
   return (
-    <section data-ticket-handoff="" aria-label="Hand off" className="mb-4">
-      <h4 className="text-[10px] font-bold tracking-[0.08em] text-ink-faint uppercase">Hand off</h4>
-      <div className="mt-2 rounded-xl border border-line p-3">
-        <p className="text-[12px] leading-relaxed text-ink-soft">
-          {confirming
-            ? "Stop the board's agent and continue this ticket in your own terminal? The worktree and its session stay as they are."
-            : "Continue this ticket in your own Claude Code or Codex session instead of the board's agent."}
-        </p>
-        {confirming ? (
-          <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void confirm()}
-              disabled={busy || !canWrite}
-              data-handoff-confirm=""
-              className="flex items-center gap-1.5 rounded-lg bg-ink px-2.5 py-1.5 text-[11.5px] font-semibold text-white disabled:opacity-60"
-            >
-              <SquareTerminal className="size-3.5" strokeWidth={1.8} />
-              {busy ? "Handing off…" : "Stop and hand off"}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setConfirming(false);
-                setError(null);
-              }}
-              disabled={busy}
-              className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11.5px] font-medium text-ink-soft hover:bg-[#f5f5f5] hover:text-ink disabled:opacity-60"
-            >
-              Cancel
-            </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setConfirming(true)}
-            disabled={!canWrite}
-            data-handoff-ticket=""
-            className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11.5px] font-semibold text-ink hover:bg-[#f5f5f5] disabled:opacity-60"
-          >
-            <SquareTerminal className="size-3.5" strokeWidth={1.8} />
-            Hand to your agent
-          </button>
-        )}
-        {error && (
-          <p
-            role="alert"
-            data-handoff-error=""
-            className="mt-2 text-[11.5px] leading-snug text-red-800"
-          >
-            {error}
-          </p>
-        )}
-      </div>
+    <section data-ticket-handoff="" aria-label="Hand off">
+      {confirming ? (
+        <MenuConfirm
+          confirmLabel={busy ? "Handing off…" : "Stop and hand off"}
+          busy={busy}
+          disabled={!canWrite}
+          onConfirm={() => void confirm()}
+          onCancel={() => {
+            setConfirming(false);
+            setError(null);
+          }}
+          confirmData={{ "data-handoff-confirm": "" }}
+        >
+          Stop the board's agent and continue in your own Claude Code or Codex?
+        </MenuConfirm>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setConfirming(true)}
+          disabled={!canWrite}
+          data-handoff-ticket=""
+          className={MENU_ROW}
+        >
+          <SquareTerminal className="size-4 text-ink-faint" strokeWidth={1.8} />
+          Hand to your agent
+        </button>
+      )}
+      {error && <MenuError data={{ "data-handoff-error": "" }}>{error}</MenuError>}
     </section>
   );
 }
@@ -1544,26 +1546,20 @@ function WorktreeSection({ onWorktree }: { onWorktree?: () => Promise<TicketWork
     }
   };
 
+  const Icon = copied ? Check : Copy;
   return (
-    <section data-ticket-worktree="" aria-label="Worktree" className="mb-4">
+    <section data-ticket-worktree="" aria-label="Worktree">
       <button
         type="button"
         data-worktree-copy=""
         onClick={() => void copy()}
         disabled={copying}
-        className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11.5px] font-medium text-ink hover:bg-[#f5f5f5] disabled:opacity-60"
+        className={MENU_ROW}
       >
+        <Icon className="size-4 text-ink-faint" strokeWidth={1.8} />
         {copied ? "Copied" : "Copy worktree command"}
       </button>
-      {error && (
-        <p
-          role="alert"
-          data-worktree-error=""
-          className="mt-2 text-[11.5px] leading-snug text-red-800"
-        >
-          {error}
-        </p>
-      )}
+      {error && <MenuError data={{ "data-worktree-error": "" }}>{error}</MenuError>}
     </section>
   );
 }
@@ -1608,91 +1604,46 @@ export function DangerZone({
     }
   };
 
-  const cancel = () => {
-    setConfirming(false);
-    setError(null);
-  };
-
-  if (!canDelete) {
-    return (
-      <section data-ticket-danger-zone="" aria-label="Danger zone">
-        <h4 className="text-[10px] font-bold tracking-[0.08em] text-ink-faint uppercase">
-          Danger zone
-        </h4>
-        <p className="mt-2 rounded-xl border border-line bg-[#fafafa] p-3 text-[12px] leading-relaxed text-ink-soft">
-          Deleting a ticket is only available on the Mac. The phone can move it, comment on it, and
-          read its timeline.
-        </p>
-      </section>
-    );
-  }
-
   return (
-    <section data-ticket-danger-zone="" aria-label="Danger zone">
-      <h4 className="text-[10px] font-bold tracking-[0.08em] text-red-700 uppercase">
-        Danger zone
-      </h4>
-      <div className="mt-2 rounded-xl border border-red-200 bg-red-50/60 p-3">
-        <p className="text-[12px] leading-relaxed text-red-950">
-          {confirming ? (
-            <>
-              Delete <span className="font-mono">{ticketId}</span> with its comments and runs?
-            </>
-          ) : (
-            <>
-              Deleting removes the card with its comments and runs. The worktree and its branch stay
-              on disk.
-            </>
-          )}
-        </p>
-
-        {confirming ? (
-          <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void confirm()}
-              disabled={deleting || !canWrite}
-              data-delete-confirm=""
-              className="flex items-center gap-1.5 rounded-lg bg-red-600 px-2.5 py-1.5 text-[11.5px] font-semibold text-white hover:bg-red-700 disabled:opacity-60"
-            >
-              <Trash2 className="size-3.5" strokeWidth={1.8} />
-              {deleting ? "Deleting…" : `Delete ${ticketId}`}
-            </button>
-            <button
-              type="button"
-              onClick={cancel}
-              disabled={deleting}
-              data-delete-cancel=""
-              className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11.5px] font-medium text-ink-soft hover:bg-[#f5f5f5] hover:text-ink disabled:opacity-60"
-            >
-              Cancel
-            </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => {
-              setConfirming(true);
-              setError(null);
-            }}
-            data-delete-ticket=""
-            className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-red-300 bg-surface px-2.5 py-1.5 text-[11.5px] font-semibold text-red-700 hover:bg-red-50"
-          >
-            <Trash2 className="size-3.5" strokeWidth={1.8} />
-            Delete ticket
-          </button>
-        )}
-
-        {error && (
-          <p
-            role="alert"
-            data-delete-error=""
-            className="mt-2 text-[11.5px] leading-snug text-red-800"
-          >
-            {error}
-          </p>
-        )}
-      </div>
+    <section
+      data-ticket-danger-zone=""
+      aria-label="Danger zone"
+      className="mt-1 border-t border-line pt-1 first:mt-0 first:border-0 first:pt-0"
+    >
+      {!canDelete ? (
+        <p className={MENU_NOTE}>Deleting a ticket is only available on the Mac.</p>
+      ) : confirming ? (
+        <MenuConfirm
+          danger
+          confirmLabel={deleting ? "Deleting…" : `Delete ${ticketId}`}
+          busy={deleting}
+          disabled={!canWrite}
+          onConfirm={() => void confirm()}
+          onCancel={() => {
+            setConfirming(false);
+            setError(null);
+          }}
+          confirmData={{ "data-delete-confirm": "" }}
+          cancelData={{ "data-delete-cancel": "" }}
+        >
+          Delete <span className="font-mono">{ticketId}</span> with its comments and runs? The
+          branch stays on disk.
+        </MenuConfirm>
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            setConfirming(true);
+            setError(null);
+          }}
+          data-delete-ticket=""
+          className={cn(MENU_ROW, "text-danger-ink hover:bg-danger-soft")}
+        >
+          <Trash2 className="size-4" strokeWidth={1.8} />
+          Delete ticket
+        </button>
+      )}
+      {error && <MenuError data={{ "data-delete-error": "" }}>{error}</MenuError>}
     </section>
   );
 }
@@ -1756,52 +1707,51 @@ function TicketActivity({
     <section aria-label="Activity" className="border-t border-line pt-5">
       <h2 className="mb-3 text-[14px] font-semibold text-ink">Activity</h2>
       <div className="space-y-5">
-        <div data-system-activity="">
-          <div className="mb-3 flex items-center gap-2 text-[12px] text-ink-soft">
-            <Activity className="size-4 shrink-0" aria-hidden="true" />
-            <span>Run</span>
-            <span
-              className={cn(
-                "ml-auto rounded-full px-2.5 py-0.5 capitalize",
-                (run?.phase ?? runRecord?.state) === "completed" ||
-                  (run?.phase ?? runRecord?.state) === "done"
-                  ? "bg-success-soft text-success-ink"
-                  : "bg-muted text-ink",
-              )}
-            >
-              {run?.phase ?? runRecord?.state ?? "Not started"}
-            </span>
-          </div>
-          {run?.phase === "running" && run.profile === "reviewer" && (
-            <p className="mb-2 text-[12px] text-brand-soft-ink">The reviewer is taking a look.</p>
-          )}
-          {run ? (
-            <RunTrace run={run} />
-          ) : runRecord?.error ? (
-            <p className="text-[12px] text-danger-ink">{runRecord.error}</p>
-          ) : runRecord ? (
-            <p className="text-[12px] text-ink-faint">
-              Run {runRecord.state}
-              {runRecord.ended_at ? " · " + relativeTime(runRecord.ended_at) : ""}
-            </p>
-          ) : (
-            <p className="text-[12px] text-ink-faint">No active run.</p>
-          )}
-        </div>
-        {events.length === 0 ? (
+        {!run && !runRecord && events.length === 0 && (
           <p className="text-[12px] text-ink-faint">No activity yet.</p>
-        ) : (
-          events.map((comment) => (
-            <div key={comment.id}>
-              <CommentPreview comment={comment} compact={false} />
-              <ManagerCommentActions
-                comment={comment}
-                canCreateIssue={canCreateIssue}
-                onCreateIssue={onCreateIssue}
-              />
-            </div>
-          ))
         )}
+        {(run || runRecord) && (
+          <div data-system-activity="">
+            <div className="mb-3 flex items-center gap-2 text-[12px] text-ink-soft">
+              <Activity className="size-4 shrink-0" aria-hidden="true" />
+              <span>Run</span>
+              <span
+                className={cn(
+                  "ml-auto rounded-full px-2.5 py-0.5 capitalize",
+                  (run?.phase ?? runRecord?.state) === "completed" ||
+                    (run?.phase ?? runRecord?.state) === "done"
+                    ? "bg-success-soft text-success-ink"
+                    : "bg-muted text-ink",
+                )}
+              >
+                {run?.phase ?? runRecord?.state}
+              </span>
+            </div>
+            {run?.phase === "running" && run.profile === "reviewer" && (
+              <p className="mb-2 text-[12px] text-brand-soft-ink">The reviewer is taking a look.</p>
+            )}
+            {run ? (
+              <RunTrace run={run} />
+            ) : runRecord?.error ? (
+              <p className="text-[12px] text-danger-ink">{runRecord.error}</p>
+            ) : runRecord ? (
+              <p className="text-[12px] text-ink-faint">
+                Run {runRecord.state}
+                {runRecord.ended_at ? " · " + relativeTime(runRecord.ended_at) : ""}
+              </p>
+            ) : null}
+          </div>
+        )}
+        {events.map((comment) => (
+          <div key={comment.id}>
+            <CommentPreview comment={comment} compact={false} />
+            <ManagerCommentActions
+              comment={comment}
+              canCreateIssue={canCreateIssue}
+              onCreateIssue={onCreateIssue}
+            />
+          </div>
+        ))}
       </div>
     </section>
   );
