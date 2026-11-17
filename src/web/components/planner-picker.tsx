@@ -36,6 +36,8 @@ export function PlannerPicker({
   defaultEffort,
   onEffortChange,
   disabled = false,
+  subject = "Planner",
+  defaultModelLabel,
 }: {
   harness: string;
   harnesses: readonly { id: string; label: string }[];
@@ -49,9 +51,15 @@ export function PlannerPicker({
   defaultEffort: ThinkingLevel;
   onEffortChange: (level: ThinkingLevel) => void;
   disabled?: boolean;
+  subject?: string;
+  defaultModelLabel?: string;
 }) {
   const harnessName = harnesses.find((item) => item.id === harness)?.label ?? harness;
-  const modelName = model ? modelLabel(model) : "Default";
+  const modelName = model
+    ? modelLabel(model)
+    : defaultModelLabel
+      ? modelLabel(defaultModelLabel)
+      : "Default";
   const available = models ?? [];
   const rows = ["", ...(model && !available.includes(model) ? [model] : []), ...available];
 
@@ -59,7 +67,7 @@ export function PlannerPicker({
     <DropdownMenu>
       <DropdownMenuTrigger
         disabled={disabled}
-        aria-label={`Planner: ${harnessName}, ${model || "default"} model, ${effort} effort`}
+        aria-label={`${subject}: ${harnessName}, ${model || defaultModelLabel || "default"} model, ${effort} effort`}
         title={model || "Model chosen by the harness"}
         data-harness={harness}
         data-model={model}

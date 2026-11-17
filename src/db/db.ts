@@ -115,6 +115,8 @@ export interface Ticket extends SpecFields {
   model?: string | null;
   /** Harness whose model catalog the planner used for this card. */
   planner_harness?: string | null;
+  /** Explicit developer harness selected by the person. */
+  developer_harness?: string | null;
   /**
    * The ids of the skills the planner chose for this ticket's developer run.
    * Read against the skill store when a run starts, so one disabled or deleted
@@ -670,6 +672,10 @@ function toTicket(row: Row): Ticket {
       typeof row.planner_harness === "string" && row.planner_harness.trim()
         ? row.planner_harness
         : null,
+    developer_harness:
+      typeof row.developer_harness === "string" && row.developer_harness.trim()
+        ? row.developer_harness
+        : null,
     skills: parseSkills(row.skills),
     blocker_kind: (row.blocker_kind ?? null) as Ticket["blocker_kind"],
     blocker_reason: row.blocker_reason === null ? null : String(row.blocker_reason),
@@ -882,6 +888,7 @@ export interface NewTicket {
   thinking?: ThinkingLevel | null;
   model?: string | null;
   planner_harness?: string | null;
+  developer_harness?: string | null;
   /** Skill ids, or the card's `{ id, name }` pairs. */
   skills?: unknown;
   /** A quick ticket may be parked in Todo until its spec is complete. */
@@ -933,6 +940,7 @@ export class ZelioDb {
     this.ensureColumn("tickets", "thinking", "TEXT");
     this.ensureColumn("tickets", "model", "TEXT");
     this.ensureColumn("tickets", "planner_harness", "TEXT");
+    this.ensureColumn("tickets", "developer_harness", "TEXT");
     this.ensureColumn("tickets", "skills", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("tickets", "prepare_error", "TEXT");
     this.ensureColumn("tickets", "pr_url", "TEXT");
@@ -1219,6 +1227,7 @@ export class ZelioDb {
     const thinking = parseThinkingLevel(input.thinking ?? null) ?? null;
     const model = input.model?.trim() || null;
     const plannerHarness = input.planner_harness?.trim() || null;
+    const developerHarness = input.developer_harness?.trim() || null;
     const skills = skillIds(input.skills);
     const ticket: Ticket = {
       id: `T-${randomUUID().slice(0, 8)}`,
@@ -1236,6 +1245,7 @@ export class ZelioDb {
       thinking,
       model,
       planner_harness: plannerHarness,
+      developer_harness: developerHarness,
       skills,
       blocker_kind: null,
       blocker_reason: null,
@@ -1254,9 +1264,9 @@ export class ZelioDb {
     this.db
       .prepare(
         `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, context, plan, attachments,
-           verify, state, profile, thinking, model, planner_harness, skills, blocker_kind, blocker_reason, blocker_unblock,
+           verify, state, profile, thinking, model, planner_harness, developer_harness, skills, blocker_kind, blocker_reason, blocker_unblock,
            quick, prepare_error, repo, created_at, updated_at, confirmed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         ticket.id,
@@ -1274,6 +1284,7 @@ export class ZelioDb {
         thinking,
         model,
         plannerHarness,
+        developerHarness,
         JSON.stringify(skills),
         null,
         null,

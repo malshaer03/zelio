@@ -39,6 +39,8 @@ export interface DraftCard {
    * harness names it. Absent means the developer profile's own model.
    */
   model?: string;
+  /** Explicit developer harness selected by the person for this card. */
+  developer_harness?: string;
   /**
    * The skills the developer run reads for this card, chosen by the planner from
    * the enabled ones in `<developer-run>`. The id is stored on the ticket; the

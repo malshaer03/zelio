@@ -775,13 +775,15 @@ export class RunManager {
     const profileHarness = profile.harness.trim() || defaults.harness;
     const command =
       job?.command?.trim() ||
+      (profileName === "developer" ? ticket.developer_harness?.trim() : "") ||
       (this.plannerChoiceEnabled() && profileName === "developer" && ticket.planner_harness?.trim()
         ? ticket.planner_harness.trim()
         : profileHarness);
     const cardOnHarness =
-      this.plannerChoiceEnabled() &&
+      (this.plannerChoiceEnabled() || Boolean(ticket.developer_harness?.trim())) &&
       profileName === "developer" &&
-      command === (ticket.planner_harness?.trim() || profileHarness) &&
+      command ===
+        (ticket.developer_harness?.trim() || ticket.planner_harness?.trim() || profileHarness) &&
       Boolean(ticket.model?.trim());
     const models = cardOnHarness ? await this.modelsOf(command) : undefined;
     return this.start(ticket, worktree, attempt, job, models);
@@ -830,6 +832,7 @@ export class RunManager {
     const defaults = this.defaults();
     const command =
       resolvedJob.command?.trim() ||
+      (resolvedJob.profile === "developer" ? ticket.developer_harness?.trim() : "") ||
       (this.plannerChoiceEnabled() &&
       resolvedJob.profile === "developer" &&
       ticket.planner_harness?.trim()
@@ -843,9 +846,10 @@ export class RunManager {
     // else runs on the default model, which is the one the board records. The
     // person's switch decides whether the planner's choice applies at all.
     const cardModel =
-      this.plannerChoiceEnabled() &&
+      (this.plannerChoiceEnabled() || Boolean(ticket.developer_harness?.trim())) &&
       resolvedJob.profile === "developer" &&
-      command === (ticket.planner_harness?.trim() || profileHarness) &&
+      command ===
+        (ticket.developer_harness?.trim() || ticket.planner_harness?.trim() || profileHarness) &&
       models?.includes(ticket.model?.trim() ?? "")
         ? (ticket.model?.trim() ?? "")
         : "";

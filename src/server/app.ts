@@ -2786,6 +2786,10 @@ export function createApp({
     if (named && !db.listRepos().some((repo) => repo.name === named)) {
       return c.json({ error: `${named} is not a repository on this board` }, 400);
     }
+    const developerHarness =
+      typeof body.developer_harness === "string" ? body.developer_harness.trim() : "";
+    if (developerHarness && unknownHarness(developerHarness))
+      return c.json({ error: "Unknown developer harness" }, 400);
     const originalIntent = originalIntentOf(draft.conversationId);
     const goal = asText(body.goal);
 
@@ -2829,6 +2833,7 @@ export function createApp({
       quick: body.quick === true,
       thinking: asThinking(body.thinking) ?? null,
       model: typeof body.model === "string" ? body.model.trim().slice(0, 200) || null : null,
+      developer_harness: developerHarness || null,
       planner_harness: (() => {
         const source =
           typeof draft.conversationId === "string"
@@ -3531,10 +3536,20 @@ export function createApp({
     // A model the developer harness does not list is cleared, as a planner turn
     // clears it, so the card shows the default instead of a model it cannot run.
     const plannerHarness = conversation.plannerHarness ?? undefined;
-    const filteredPlan = keepListedModels(
-      { ...conversation.plan, cards },
-      await developerBrief(plannerHarness),
+    if (cards.some((card) => card.developer_harness && unknownHarness(card.developer_harness)))
+      return c.json({ error: "Unknown developer harness" }, 400);
+    const filteredCards = await Promise.all(
+      cards.map(async (card) => {
+        const developer = card.developer_harness
+          ? {
+              ...(await developerBrief(plannerHarness)),
+              models: await harnessModels(card.developer_harness),
+            }
+          : await developerBrief(plannerHarness);
+        return keepListedModels({ ...conversation.plan!, cards: [card] }, developer).cards[0]!;
+      }),
     );
+    const filteredPlan = { ...conversation.plan, cards: filteredCards };
     return c.json({
       conversation: db.setPlan(filteredPlan, conversation.id),
     });

@@ -69,6 +69,48 @@ afterEach(() => {
 });
 
 describe("planner harness provenance", () => {
+  it("persists and executes the person's developer harness even when planner choice is off", async () => {
+    const repoRoot = repository();
+    const db = new ZelioDb(":memory:");
+    db.setBoardSettings({ plannerChoiceEnabled: false });
+    const token = generateToken();
+    const { calls, runtime } = captureRuntime();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      repoRoot,
+      runtime,
+      mergePollMs: 0,
+      listModels: async (command) => ({
+        models: command === "pi" ? ["pi-work"] : ["codex-work"],
+        error: null,
+      }),
+    });
+    const response = await request(app, "/api/tickets", token, {
+      title: "Work",
+      goal: "Make it work",
+      out_of_scope: "Other work",
+      acceptance: "Works",
+      likely_files: ["README.md"],
+      developer_harness: "pi",
+      model: "pi-work",
+    });
+    expect(response.status).toBe(201);
+    const { ticket } = (await response.json()) as { ticket: Ticket };
+    expect(db.getTicket(ticket.id)).toMatchObject({ developer_harness: "pi", model: "pi-work" });
+    expect((await request(app, `/api/tickets/${ticket.id}/confirm`, token, {})).status).toBe(200);
+    await vi.waitFor(() => expect(calls.length).toBeGreaterThan(0), {
+      timeout: 15_000,
+      interval: 10,
+    });
+    expect(calls[0]?.options).toMatchObject({ command: "pi", model: "pi-work" });
+    const invalid = await request(app, "/api/tickets", token, {
+      title: "Invalid",
+      developer_harness: "arbitrary-shell",
+    });
+    expect(invalid.status).toBe(400);
+  });
   it("keeps the actual planner choice through edits, ticket persistence, restart, and the run", async () => {
     const repoRoot = repository();
     const storeDir = mkdtempSync(join(tmpdir(), "zelio-planner-choice-db-"));

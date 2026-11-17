@@ -704,6 +704,16 @@ export function App() {
         (runHarness === boardHarness ? (setup?.effectiveDeveloperModel ?? "") : ""),
     thinking: developerProfile?.thinking ?? "low",
     models: modelLists[runHarness] ?? [],
+    harness: runHarness,
+    modelsFor: (harness) => modelLists[harness],
+    onHarnessChange: (harness) => {
+      if (listed.current.has(harness)) return;
+      listed.current.add(harness);
+      void api
+        .agentModels(harness)
+        .then((list) => setModelLists((current) => ({ ...current, [harness]: list.models })))
+        .catch(() => setModelLists((current) => ({ ...current, [harness]: [] })));
+    },
   };
 
   /**

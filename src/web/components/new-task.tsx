@@ -35,7 +35,6 @@ import {
 import { isCoarsePointer } from "../lib/pointer";
 import { cn } from "../lib/utils";
 import type { Dictation } from "../lib/voice";
-import { ModelPicker } from "./model-picker";
 import { PlannerPicker } from "./planner-picker";
 import { SpecDocument } from "./spec-document";
 import { ActionList, TurnLine } from "./turn-line";
@@ -1366,13 +1365,27 @@ export function CardSheet({
           <span className="text-[11px] font-medium uppercase tracking-wide text-ink-faint">
             Run with
           </span>
-          <ModelPicker
+          <PlannerPicker
             subject="Run"
-            value={card.model ?? ""}
-            models={run.models}
-            defaultLabel={run.model || undefined}
-            direction="down"
-            onChange={(model) => onChange({ model: model || undefined })}
+            harness={card.developer_harness ?? run.harness ?? "pi"}
+            harnesses={PLANNER_HARNESSES}
+            onHarnessChange={(harness) => {
+              run.onHarnessChange?.(harness);
+              onChange({ developer_harness: harness, model: undefined });
+            }}
+            model={card.model ?? ""}
+            defaultModelLabel={
+              (card.developer_harness ?? run.harness) === run.harness
+                ? run.model || undefined
+                : undefined
+            }
+            models={card.developer_harness ? run.modelsFor?.(card.developer_harness) : run.models}
+            onModelChange={(model) =>
+              onChange({
+                developer_harness: card.developer_harness ?? run.harness ?? "pi",
+                model: model || undefined,
+              })
+            }
             effort={card.thinking ?? run.thinking}
             defaultEffort={run.thinking}
             onEffortChange={(level) => onChange({ thinking: level })}
@@ -1457,4 +1470,7 @@ export interface RunDefaults {
   thinking: ThinkingLevel;
   /** What the developer harness listed. */
   models: readonly string[];
+  harness?: string;
+  modelsFor?: (harness: string) => readonly string[] | undefined;
+  onHarnessChange?: (harness: string) => void;
 }

@@ -600,18 +600,20 @@ describe("New Task model and effort through App", () => {
     await describeTask("Rework the lock");
 
     // The planner's choice for the run arrives on the card, editable.
-    expect(button('button[aria-label="Run model: codex-big"]')).toBeTruthy();
-    expect(button('button[aria-label="Run model: codex-big"]')?.textContent).toContain("high");
+    expect(button('button[aria-label="Run: Codex, codex-big model, high effort"]')).toBeTruthy();
+    expect(
+      button('button[aria-label="Run: Codex, codex-big model, high effort"]')?.textContent,
+    ).toContain("high");
 
     // Back to the developer profile's own model.
-    click(button('button[aria-label^="Run model:"]')!);
+    click(button('button[aria-label^="Run:"]')!);
     click(
       [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) =>
         item.textContent?.includes("Model"),
       )!,
     );
     click(row("")!);
-    const inherited = button('button[aria-label="Run model: codex-small"]');
+    const inherited = button('button[aria-label="Run: Codex, codex-small model, high effort"]');
     expect(inherited).toBeTruthy();
     expect(inherited?.textContent).toContain("codex-small");
     expect(inherited?.textContent).not.toContain("Default");
@@ -627,6 +629,33 @@ describe("New Task model and effort through App", () => {
     expect(created[0]!.model).toBeUndefined();
     // Nothing was picked in the footer, so nothing was saved.
     expect(setups).toEqual([]);
+  });
+
+  it("lets the person choose a different developer harness without changing the planner", async () => {
+    await open();
+    await describeTask("Rework the lock");
+    const runChip = () => button('button[aria-label^="Run:"]')!;
+    press(runChip());
+    await vi.waitFor(() => expect(entry("Harness")).toBeTruthy(), { timeout: 15_000 });
+    press(entry("Harness")!);
+    await vi.waitFor(
+      () =>
+        expect(document.querySelector('[role="menuitemradio"][data-harness="pi"]')).toBeTruthy(),
+      { timeout: 15_000 },
+    );
+    press(document.querySelector('[role="menuitemradio"][data-harness="pi"]')!);
+    await vi.waitFor(() => expect(listed).toContain("pi"), { timeout: 15_000 });
+    expect(runChip().getAttribute("aria-label")).toContain("Run: Pi");
+    expect(runChip().getAttribute("aria-label")).toContain("Pi, default model");
+    if (runChip().getAttribute("aria-expanded") === "true") press(runChip());
+    expect(intents[0]).toMatchObject({ harness: "codex" });
+    const confirm = [...document.querySelectorAll("button")].find(
+      (item) => item.textContent === "Confirm",
+    )!;
+    await act(async () => confirm.click());
+    await vi.waitFor(() => expect(created).toHaveLength(1), { timeout: 15_000 });
+    expect(created[0]).toMatchObject({ developer_harness: "pi" });
+    expect(created[0]?.model).toBeUndefined();
   });
 
   it("requires an explicit repo choice when the board has no home and several repos", async () => {

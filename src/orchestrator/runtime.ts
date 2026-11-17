@@ -1541,6 +1541,9 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
     decided: asStrings(card.decided),
     ...(thinking ? { thinking } : {}),
     ...(model ? { model } : {}),
+    ...(typeof card.developer_harness === "string" && card.developer_harness.trim()
+      ? { developer_harness: card.developer_harness.trim() }
+      : {}),
     ...(skills.length > 0 ? { skills } : {}),
     // Kept as written; the server drops a card whose board the person did not include.
     ...(board ? { board } : {}),
