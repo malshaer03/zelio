@@ -3,7 +3,6 @@ import { developerSandbox } from "./developer-sandbox.js";
 
 import { clip, stripWorktreeCd, toolResultText } from "./actions.js";
 import { BASH_GUARD_EXTENSION } from "./bash-guard.js";
-import { piPackageExtensionArgs } from "./pi-packages.js";
 import { RESULT_TOOL_EXTENSION } from "./result-tool.js";
 import { CODING_AGENT_PROMPT } from "./prompt.js";
 import { resolveThinkingLevel, thinkingArgs, type ThinkingLevel } from "./thinking.js";
@@ -61,12 +60,6 @@ export interface PiRpcOptions {
   /** Defaults to ZELIO_HARNESS or `pi`. */
   command?: string;
   timeoutMs?: number;
-  /**
-   * `-e` args loading the user's personal pi packages beside `--no-extensions`,
-   * so package providers serve the models the picker offers. Defaults to the
-   * installed packages; tests inject fixed args.
-   */
-  packageExtensionArgs?: string[];
   /** Maximum time to wait for pi to acknowledge a steer request. */
   messageTimeoutMs?: number;
   /**
@@ -151,7 +144,6 @@ export class PiRpcRuntime implements AgentRuntime {
   private readonly fixedCommand: string | undefined;
   private readonly timeoutMs: number;
   private readonly messageTimeoutMs: number;
-  private readonly packageExtensionArgs: string[] | undefined;
   private readonly fallbackThinking: ThinkingLevel;
 
   constructor(options: PiRpcOptions = {}) {
@@ -159,7 +151,6 @@ export class PiRpcRuntime implements AgentRuntime {
     this.fixedCommand = options.command?.trim() || undefined;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.messageTimeoutMs = options.messageTimeoutMs ?? 2_000;
-    this.packageExtensionArgs = options.packageExtensionArgs;
     this.fallbackThinking =
       options.thinking ??
       resolveThinkingLevel(process.env.ZELIO_AGENT_THINKING, "ZELIO_AGENT_THINKING", "low");
@@ -189,10 +180,6 @@ export class PiRpcRuntime implements AgentRuntime {
       ...sessionArgs,
       "--no-mcp",
       "--no-extensions",
-      // --no-extensions also drops the user's installed pi packages, and a
-      // package can be the provider behind a picked model. Load the personal
-      // ones by path; the ticket repository's project packages stay out.
-      ...(this.packageExtensionArgs ?? piPackageExtensionArgs(command)),
       // RunManager already supplies repository instructions and the resolved workflow.
       ...(reporting ? ["--no-context-files"] : []),
       ...(options.shellGuard ? ["--extension", BASH_GUARD_EXTENSION.href] : []),

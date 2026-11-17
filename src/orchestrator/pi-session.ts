@@ -1,7 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
 import { toolResultText } from "../run/actions.js";
-import { piPackageExtensionArgs } from "../run/pi-packages.js";
 import { thinkingArgs } from "../run/thinking.js";
 import type { AgentEvent } from "../run/types.js";
 import type { PlannerRequest, PlannerSession } from "./session.js";
@@ -70,12 +69,6 @@ interface RpcRecord {
 
 export interface PiPlannerOptions extends PlannerRequest {
   command: string;
-  /**
-   * `-e` args loading the user's personal pi packages beside `--no-extensions`,
-   * so package providers serve the models the picker offers. Tests inject
-   * fixed args; production reads the installed packages.
-   */
-  packageExtensionArgs?: string[];
 }
 
 /**
@@ -93,8 +86,6 @@ export class PiPlannerSession implements PlannerSession {
   readonly events: AsyncIterable<AgentEvent>;
 
   constructor(options: PiPlannerOptions) {
-    const packageExtensionArgs =
-      options.packageExtensionArgs ?? piPackageExtensionArgs(options.command);
     this.child = spawn(
       options.command,
       [
@@ -103,10 +94,6 @@ export class PiPlannerSession implements PlannerSession {
         "--no-session",
         "--no-mcp",
         "--no-extensions",
-        // --no-extensions also drops the user's installed pi packages, and a
-        // package can be the provider behind a picked model. Load the personal
-        // ones by path; the ticket repository's project packages stay out.
-        ...packageExtensionArgs,
         "--no-skills",
         "--no-prompt-templates",
         "--no-context-files",
