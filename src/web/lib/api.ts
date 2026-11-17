@@ -108,6 +108,13 @@ export interface HandoffResult {
   command: string;
 }
 
+/** Where a ticket's checkout is on this Mac, and the `cd` that takes a person there. */
+export interface TicketWorktree {
+  path: string;
+  branch: string | null;
+  command: string;
+}
+
 export interface Ticket {
   id: string;
   title: string;
@@ -1235,6 +1242,19 @@ export function createApi(token: string) {
         );
       }
       return (await response.json()) as HandoffResult;
+    },
+
+    /** The ticket's checkout and a `cd` into it. A missing checkout is the server's refusal. */
+    async ticketWorktree(id: string): Promise<TicketWorktree> {
+      const response = await fetch(`/api/tickets/${encodeURIComponent(id)}/worktree`, { headers });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not read the worktree (${response.status})`,
+          response.status,
+        );
+      }
+      return (await response.json()) as TicketWorktree;
     },
 
     /**

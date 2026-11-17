@@ -1333,6 +1333,7 @@ export function App() {
                 setSelectedTicketId(null);
                 setAgentOpen(true);
               }}
+              onWorktree={!remote ? () => api.ticketWorktree(selectedTicket.id) : undefined}
               onClose={() => setSelectedTicketId(null)}
             />
           )}

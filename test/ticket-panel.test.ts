@@ -591,6 +591,103 @@ describe("the checks on a Review pull request", () => {
   });
 });
 
+describe("the worktree command in the ticket actions", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let copied: string[];
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    copied = [];
+    Object.defineProperty(window.navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text: string) => void copied.push(text) },
+    });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    Reflect.deleteProperty(window.navigator, "clipboard");
+  });
+
+  async function render(props: Partial<Parameters<typeof TicketPanel>[0]>) {
+    await act(async () => {
+      root.render(
+        createElement(TicketPanel, {
+          ticket: ticket({ state: "in_progress", branch: "zelio/T-1" }),
+          comments: [],
+          profiles: [],
+          onClose: () => {},
+          initialActionsOpen: true,
+          ...props,
+        }),
+      );
+    });
+  }
+
+  /** Lets a click's async handler finish inside the act scope. */
+  async function clickCopy() {
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-worktree-copy]")?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  it("sits in the actions menu before the danger zone and copies the server's cd", async () => {
+    const asked: string[] = [];
+    await render({
+      onWorktree: async () => {
+        asked.push("T-1");
+        return {
+          path: "/repo/.zelio/worktrees/T-1",
+          branch: "zelio/T-1",
+          command: "cd '/repo/.zelio/worktrees/T-1'",
+        };
+      },
+    });
+
+    const button = container.querySelector<HTMLButtonElement>("[data-worktree-copy]");
+    const menu = container.querySelector('[role="dialog"][aria-label="Ticket actions"]');
+    const danger = container.querySelector("[data-ticket-danger-zone]");
+    expect(button?.textContent).toBe("Copy worktree command");
+    expect(menu?.contains(button ?? null)).toBe(true);
+    expect(button?.compareDocumentPosition(danger!) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    await clickCopy();
+    expect(asked).toEqual(["T-1"]);
+    expect(copied).toEqual(["cd '/repo/.zelio/worktrees/T-1'"]);
+    expect(container.querySelector("[data-worktree-copy]")?.textContent).toBe("Copied");
+    expect(container.querySelector("[data-worktree-error]")).toBeNull();
+  });
+
+  it("shows the refusal as a line in the menu and copies nothing when there is no checkout", async () => {
+    await render({
+      onWorktree: async () => {
+        throw new Error("ticket checkout is missing");
+      },
+    });
+
+    await clickCopy();
+    expect(container.querySelector("[data-worktree-error]")?.textContent).toBe(
+      "ticket checkout is missing",
+    );
+    expect(copied).toEqual([]);
+    expect(container.querySelector("[data-worktree-copy]")?.textContent).toBe(
+      "Copy worktree command",
+    );
+  });
+
+  it("offers no worktree command where the board has no checkout to read", async () => {
+    await render({});
+    expect(container.querySelector("[data-worktree-copy]")).toBeNull();
+    expect(container.querySelector("[data-ticket-danger-zone]")).not.toBeNull();
+  });
+});
+
 describe("the effort a run will spend", () => {
   it("shows the level the planner chose, marked as its call", () => {
     const html = panel({ ticketPatch: { thinking: "high" } });

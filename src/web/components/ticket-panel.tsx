@@ -39,6 +39,7 @@ import type {
   PullRequestCheck,
   RunStatus,
   Ticket,
+  TicketWorktree,
 } from "../lib/api";
 import { cn, formatRunCost } from "../lib/utils";
 import { CommentComposer } from "./comment-composer";
@@ -332,6 +333,8 @@ export interface TicketPanelProps {
   onDelete?: () => Promise<void>;
   /** Takes the ticket into the person's own agent; absent on a phone. */
   onHandOff?: () => Promise<HandoffResult>;
+  /** Reads the checkout's `cd` command for the clipboard; absent on a phone. */
+  onWorktree?: () => Promise<TicketWorktree>;
   /** False while the Mac is offline; the move row and delete are disabled. */
   canWrite?: boolean;
   /** False on a phone: the tunnel allowlist does not include ticket deletion. */
@@ -404,6 +407,7 @@ export function TicketPanel({
   onComment,
   onDelete,
   onHandOff,
+  onWorktree,
   canWrite = true,
   canDelete = true,
   canMerge = false,
@@ -480,6 +484,7 @@ export function TicketPanel({
                 Close
               </button>
               <HandOffSection ticket={ticket} onHandOff={onHandOff} canWrite={canWrite} />
+              <WorktreeSection onWorktree={onWorktree} />
               <DangerZone
                 ticketId={ticket.id}
                 onDelete={onDelete}
@@ -1506,6 +1511,59 @@ export function HandOffSection({
           </p>
         )}
       </div>
+    </section>
+  );
+}
+
+/**
+ * Copies a `cd` into the ticket's checkout, so the person can test what the agent
+ * built from their own terminal. It changes no state and runs nothing. A ticket
+ * with no checkout on disk answers with an error line and copies nothing.
+ */
+function WorktreeSection({ onWorktree }: { onWorktree?: () => Promise<TicketWorktree> }) {
+  const [copying, setCopying] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!onWorktree) return null;
+
+  const copy = async () => {
+    if (copying) return;
+    setCopying(true);
+    setCopied(false);
+    setError(null);
+    try {
+      const { command } = await onWorktree();
+      if (!navigator.clipboard) throw new Error("This browser cannot write to the clipboard.");
+      await navigator.clipboard.writeText(command);
+      setCopied(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "could not copy the worktree command");
+    } finally {
+      setCopying(false);
+    }
+  };
+
+  return (
+    <section data-ticket-worktree="" aria-label="Worktree" className="mb-4">
+      <button
+        type="button"
+        data-worktree-copy=""
+        onClick={() => void copy()}
+        disabled={copying}
+        className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11.5px] font-medium text-ink hover:bg-[#f5f5f5] disabled:opacity-60"
+      >
+        {copied ? "Copied" : "Copy worktree command"}
+      </button>
+      {error && (
+        <p
+          role="alert"
+          data-worktree-error=""
+          className="mt-2 text-[11.5px] leading-snug text-red-800"
+        >
+          {error}
+        </p>
+      )}
     </section>
   );
 }

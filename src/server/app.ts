@@ -115,7 +115,7 @@ import { pullRequestUrlIn } from "../run/pull-request.js";
 import { createIssue, prepareIssue } from "../run/issue.js";
 import { hasMentionInstruction, mentionedProfiles } from "../run/mentions.js";
 import { HarnessRuntime } from "../run/harness-runtime.js";
-import { handoffBrief, handoffCommand, handoffHarness } from "../run/handoff.js";
+import { handoffBrief, handoffCommand, handoffHarness, shellQuote } from "../run/handoff.js";
 import { consultLead, type LeadConsultant } from "../run/lead.js";
 import { consultWatchdog, type WatchdogConsultant } from "../run/watchdog.js";
 import { consultReviewer, type ReviewConsultant } from "../run/auto-review.js";
@@ -3929,6 +3929,23 @@ export function createApp({
    * end mistakes it for a run to restart. The token in the returned command is
    * shown once; the database keeps only its hash.
    */
+  /**
+   * Where the ticket's checkout is, as a `cd` the person can paste into their own
+   * terminal to test what the agent built. Read-only: no run, state or worktree
+   * changes. Local only, the same as the checks it sits beside.
+   */
+  app.get("/api/tickets/:id/worktree", (c) => {
+    if (c.get("principal").kind !== "local") {
+      return c.json({ error: "the worktree is available from the local board only" }, 403);
+    }
+    const ticket = db.getTicket(c.req.param("id"));
+    if (!ticket) return c.json({ error: "no such ticket" }, 404);
+    const path = worktreePath(rootFor(ticket), ticket.id);
+    if (!existsSync(join(path, ".git")))
+      return c.json({ error: "ticket checkout is missing" }, 409);
+    return c.json({ path, branch: ticket.branch ?? null, command: `cd ${shellQuote(path)}` });
+  });
+
   app.post("/api/tickets/:id/handoff", async (c) => {
     const id = c.req.param("id");
     const ticket = db.getTicket(id);
