@@ -315,7 +315,7 @@ describe("added repos, through App", () => {
     fixture.pickedPath = "/work/web";
     await mount("#/projects");
     expect(container.querySelector("#add-repo-path")).toBeNull();
-    await act(async () => buttonNamed("Add repo")!.click());
+    await act(async () => tileButton()!.click());
     expect(fetch).toHaveBeenCalledWith(
       "/api/repos/pick-folder",
       expect.objectContaining({ method: "POST" }),
@@ -333,14 +333,14 @@ describe("added repos, through App", () => {
     fixture.repos = [addedApi];
     await mount("#/projects");
     const before = container.querySelector("ul")?.textContent;
-    await act(async () => buttonNamed("Add repo")!.click());
+    await act(async () => tileButton()!.click());
     expect(fetch).toHaveBeenCalledWith(
       "/api/repos/pick-folder",
       expect.objectContaining({ method: "POST" }),
     );
     expect(posts).toEqual([]);
     expect(container.querySelector("ul")?.textContent).toBe(before);
-    expect(buttonNamed("Add repo")?.disabled).toBe(false);
+    expect(tileButton()?.disabled).toBe(false);
   });
 
   it.each(["not a git repository", "already attached to this board", "has a board running"])(
@@ -350,7 +350,7 @@ describe("added repos, through App", () => {
       fixture.pickedPath = "/work/web";
       fixture.addResponse = () => json({ error }, 409);
       await mount("#/projects");
-      await act(async () => buttonNamed("Add repo")!.click());
+      await act(async () => tileButton()!.click());
       expect(container.querySelector('[role="alert"]')?.textContent).toContain(error);
       expect(posts).toHaveLength(1);
       expect(fixture.repos).toEqual([]);
@@ -371,6 +371,22 @@ describe("added repos, through App", () => {
     );
     expect(posts).toEqual([{ path: "/work/web", body: { path: "/work/web" } }]);
     expect(container.querySelector("ul")?.textContent).toContain("/work/web");
+  });
+
+  it("offers the dashed tile as the only Add repo button when a picker is available", async () => {
+    fixture.folderPicker = true;
+    await mount("#/projects");
+    expect(tileButton()).toBeTruthy();
+    expect(buttonNamed("Add repo")).toBeUndefined();
+    expect(container.querySelector('form[aria-label="Add repo"] button')).toBeNull();
+    expect(container.querySelector("#add-repo-path")).toBeNull();
+  });
+
+  it("keeps the path field and its Add repo button when no picker is available", async () => {
+    await mount("#/projects");
+    expect(container.querySelector("#add-repo-path")).toBeTruthy();
+    expect(buttonNamed("Add repo")).toBeTruthy();
+    expect(container.querySelector('form[aria-label="Add repo"] button')).toBeTruthy();
   });
 
   it("focuses the path field from the Add repo tile when no picker is available", async () => {
@@ -398,10 +414,10 @@ describe("added repos, through App", () => {
     fixture.folderPicker = true;
     fixture.pickerError = "Could not open the folder picker.";
     await mount("#/projects");
-    await act(async () => buttonNamed("Add repo")!.click());
+    await act(async () => tileButton()!.click());
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(fixture.pickerError);
     expect(posts).toEqual([]);
-    expect(buttonNamed("Add repo")?.disabled).toBe(false);
+    expect(tileButton()?.disabled).toBe(false);
   });
 
   it("marks each card with its repo and filters the board to one repo", async () => {

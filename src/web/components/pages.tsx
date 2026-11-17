@@ -790,13 +790,15 @@ function RepositoriesSection({
               />
             </>
           )}
-          <button
-            type="submit"
-            disabled={adding || (!onPickRepo && !path.trim())}
-            className="h-10 rounded-lg bg-brand px-4 text-[13px] font-semibold text-white transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {adding ? "Adding…" : "Add repo"}
-          </button>
+          {!onPickRepo && (
+            <button
+              type="submit"
+              disabled={adding || !path.trim()}
+              className="h-10 rounded-lg bg-brand px-4 text-[13px] font-semibold text-white transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {adding ? "Adding…" : "Add repo"}
+            </button>
+          )}
         </form>
       )}
       {addError && (
