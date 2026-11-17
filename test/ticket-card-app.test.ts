@@ -472,6 +472,15 @@ describe("ticket brief on the board route", () => {
   });
 
   it("opens changed files and returns to the ticket, and exposes delete only in the actions menu", async () => {
+    let resolveDiff!: (response: Response) => void;
+    const pendingDiff = new Promise<Response>((resolve) => {
+      resolveDiff = resolve;
+    });
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (new URL(String(input), window.location.href).pathname.endsWith("/diff"))
+        return pendingDiff;
+      return apiResponse(input, init);
+    });
     await act(async () => {
       root.render(createElement(App));
     });
@@ -485,12 +494,34 @@ describe("ticket brief on the board route", () => {
         ?.closest<HTMLElement>('[role="button"]')
         ?.click(),
     );
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector('[aria-label="View changed files"] [role="status"]')?.textContent,
+      ).toContain("Loading diff"),
+    );
+    const loadingButton = document.querySelector<HTMLButtonElement>(
+      '[aria-label="View changed files"]',
+    )!;
+    expect(loadingButton.disabled).toBe(true);
+    expect(loadingButton.textContent).not.toContain("No diff yet");
+    act(() => loadingButton.click());
+    expect(document.querySelector('[aria-label="Back to ticket"]')).toBeNull();
+    await act(async () => resolveDiff(apiResponse("/api/tickets/T-122/diff")));
     await vi.waitFor(
       () =>
         expect(
           document.querySelector<HTMLButtonElement>('[aria-label="View changed files"]')?.disabled,
         ).toBe(false),
       { timeout: 15_000 },
+    );
+    expect(document.querySelector('[aria-label="View changed files"]')?.textContent).toContain(
+      "+2",
+    );
+    expect(document.querySelector('[aria-label="View changed files"]')?.textContent).toContain(
+      "−0",
+    );
+    expect(document.querySelector('[aria-label="View changed files"]')?.textContent).not.toContain(
+      "Loading diff",
     );
     expect(document.querySelector('[aria-label="Ticket sections"]')).toBeNull();
     expect(document.querySelector("[data-ticket-danger-zone]")).toBeNull();
@@ -529,6 +560,113 @@ describe("ticket brief on the board route", () => {
     );
     expect(document.querySelector("[data-ticket-danger-zone]")).toBeNull();
   });
+
+  it("ignores an earlier diff response after reopening a ticket", async () => {
+    const resolvers: Array<(response: Response) => void> = [];
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (new URL(String(input), window.location.href).pathname.endsWith("/diff")) {
+        return new Promise<Response>((resolve) => resolvers.push(resolve));
+      }
+      return apiResponse(input, init);
+    });
+    await act(async () => root.render(createElement(App)));
+    await vi.waitFor(
+      () => expect(container.querySelector('[data-ticket-pr="122"]')).not.toBeNull(),
+      { timeout: 15_000 },
+    );
+    const open = () =>
+      act(() =>
+        container
+          .querySelector<Element>('[data-ticket-pr="122"]')
+          ?.closest<HTMLElement>('[role="button"]')
+          ?.click(),
+      );
+    open();
+    await vi.waitFor(() => expect(resolvers).toHaveLength(1));
+    act(() =>
+      document.querySelector<HTMLButtonElement>('[aria-label="Close ticket panel"]')?.click(),
+    );
+    open();
+    await vi.waitFor(() => expect(resolvers).toHaveLength(2));
+    await act(async () => resolvers[0]!(apiResponse("/api/tickets/T-122/diff")));
+    expect(document.querySelector('[aria-label="View changed files"]')?.textContent).toContain(
+      "Loading diff",
+    );
+    await act(async () => resolvers[1]!(json({ files: [], additions: 0, deletions: 0 })));
+    await vi.waitFor(() =>
+      expect(document.querySelector('[aria-label="View changed files"]')?.textContent).toContain(
+        "No diff yet",
+      ),
+    );
+    expect(
+      document.querySelector<HTMLButtonElement>('[aria-label="View changed files"]')?.disabled,
+    ).toBe(true);
+  });
+
+  it.each(["empty", "failure"])(
+    "clears an earlier diff when a reopened ticket returns %s",
+    async (outcome) => {
+      let resolveDiff!: (response: Response) => void;
+      const pendingDiff = new Promise<Response>((resolve) => {
+        resolveDiff = resolve;
+      });
+      let requests = 0;
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        if (new URL(String(input), window.location.href).pathname.endsWith("/diff")) {
+          requests++;
+          return requests === 1 ? apiResponse(input, init) : pendingDiff;
+        }
+        return apiResponse(input, init);
+      });
+      await act(async () => root.render(createElement(App)));
+      await vi.waitFor(
+        () => expect(container.querySelector('[data-ticket-pr="122"]')).not.toBeNull(),
+        { timeout: 15_000 },
+      );
+      const open = () =>
+        act(() =>
+          container
+            .querySelector<Element>('[data-ticket-pr="122"]')
+            ?.closest<HTMLElement>('[role="button"]')
+            ?.click(),
+        );
+      open();
+      await vi.waitFor(
+        () =>
+          expect(
+            document.querySelector<HTMLButtonElement>('[aria-label="View changed files"]')
+              ?.disabled,
+          ).toBe(false),
+        { timeout: 15_000 },
+      );
+      act(() =>
+        document.querySelector<HTMLButtonElement>('[aria-label="Close ticket panel"]')?.click(),
+      );
+      open();
+      await vi.waitFor(() =>
+        expect(document.querySelector('[aria-label="View changed files"]')?.textContent).toContain(
+          "Loading diff",
+        ),
+      );
+      await act(async () =>
+        resolveDiff(
+          outcome === "empty"
+            ? json({ files: [], additions: 0, deletions: 0 })
+            : new Response("error", { status: 500 }),
+        ),
+      );
+      await vi.waitFor(() =>
+        expect(document.querySelector('[aria-label="View changed files"]')?.textContent).toContain(
+          "No diff yet",
+        ),
+      );
+      const button = document.querySelector<HTMLButtonElement>(
+        '[aria-label="View changed files"]',
+      )!;
+      expect(button.disabled).toBe(true);
+      expect(button.textContent).not.toContain("+2");
+    },
+  );
 
   it("hands an in-progress ticket to the person's agent from App's actions menu", async () => {
     ticket.state = "in_progress";
