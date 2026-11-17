@@ -1001,6 +1001,77 @@ export function IntegrationsPage({
     }
   };
 
+  /** Saves one model's visibility; the switch follows the saved list, never an unsaved choice. */
+  const setModelVisible = (harness: string, model: string, visible: boolean) => {
+    modelSaveQueue.current = modelSaveQueue.current.then(async () => {
+      try {
+        const settings = await api.settings();
+        const current = settings.hiddenModels ?? {};
+        const next = {
+          ...current,
+          [harness]: visible
+            ? (current[harness] ?? []).filter((item) => item !== model)
+            : [...new Set([...(current[harness] ?? []), model])],
+        };
+        const saved = await api.saveSettings({ hiddenModels: next });
+        setHiddenModels(saved.hiddenModels ?? next);
+        setError(null);
+      } catch (cause) {
+        const settings = await api.settings().catch(() => null);
+        if (settings) setHiddenModels(settings.hiddenModels ?? {});
+        setError(cause instanceof Error ? cause.message : "Could not save model visibility");
+      }
+    });
+  };
+
+  /** One pill switch per discovered model, shown inside that harness's own box. */
+  const harnessModelList = (harness: "claude" | "codex" | "pi") => {
+    const models = harnessModels[harness];
+    const hidden = hiddenModels[harness] ?? [];
+    if (models === undefined || models.length === 0) {
+      return (
+        <p className="mb-3 text-[12px] text-ink-faint">
+          {models === undefined
+            ? "Loading models…"
+            : modelErrors[harness]
+              ? "Could not list models"
+              : "No models available"}
+        </p>
+      );
+    }
+    return (
+      <div aria-label={`${harness} models`} className="mb-3 flex flex-col divide-y divide-line">
+        {models.map((model) => {
+          const visible = !hidden.includes(model);
+          return (
+            <div key={model} className="flex items-center justify-between gap-4 py-2.5">
+              <span className="min-w-0 truncate text-[12.5px] text-ink">{model}</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={visible}
+                aria-label={model}
+                disabled={!canManage}
+                onClick={() => setModelVisible(harness, model, !visible)}
+                className={cn(
+                  "relative h-6 w-10 shrink-0 rounded-full transition-colors disabled:opacity-40",
+                  visible ? "bg-ink" : "bg-line-strong",
+                )}
+              >
+                <span
+                  className={cn(
+                    "absolute top-0.5 left-0.5 size-5 rounded-full bg-canvas shadow-sm transition-transform",
+                    visible && "translate-x-4",
+                  )}
+                />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
   return (
     <PageShell
       eyebrow="Integrations"
@@ -1008,63 +1079,9 @@ export function IntegrationsPage({
       description="Connect coding agents and model providers Zelio can run on this machine. Credentials stay in their native CLI configuration."
     >
       <div className="flex flex-col gap-3">
-        {(["claude", "codex", "pi"] as const).map((harness) => (
-          <section
-            key={harness}
-            aria-label={`${harness} models`}
-            className="rounded-xl border border-line p-4"
-          >
-            <h3 className="font-medium">{harness} models</h3>
-            {harnessModels[harness] === undefined || harnessModels[harness].length === 0 ? (
-              <p>
-                {harnessModels[harness] === undefined
-                  ? "Loading models…"
-                  : modelErrors[harness]
-                    ? "Could not list models"
-                    : "No models available"}
-              </p>
-            ) : (
-              harnessModels[harness].map((model) => (
-                <label key={model} className="flex gap-2 py-1">
-                  <input
-                    type="checkbox"
-                    checked={!(hiddenModels[harness] ?? []).includes(model)}
-                    disabled={!canManage}
-                    onChange={(event) => {
-                      const visible = event.currentTarget.checked;
-                      modelSaveQueue.current = modelSaveQueue.current.then(async () => {
-                        try {
-                          const settings = await api.settings();
-                          const current = settings.hiddenModels ?? {};
-                          const next = {
-                            ...current,
-                            [harness]: visible
-                              ? (current[harness] ?? []).filter((item) => item !== model)
-                              : [...new Set([...(current[harness] ?? []), model])],
-                          };
-                          const saved = await api.saveSettings({ hiddenModels: next });
-                          setHiddenModels(saved.hiddenModels ?? next);
-                          setError(null);
-                        } catch (cause) {
-                          const settings = await api.settings().catch(() => null);
-                          setHiddenModels(settings?.hiddenModels ?? {});
-                          setError(
-                            cause instanceof Error
-                              ? cause.message
-                              : "Could not save model visibility",
-                          );
-                        }
-                      });
-                    }}
-                  />
-                  {model}
-                </label>
-              ))
-            )}
-          </section>
-        ))}
         <ProviderRow
           name="Claude Code"
+          models={harnessModelList("claude")}
           subtitle="Use a Claude subscription or Anthropic API key."
           status={statusLabel(providers?.claude, providers?.installed.claude)}
           loading={!providers}
@@ -1094,6 +1111,7 @@ export function IntegrationsPage({
         </ProviderRow>
         <ProviderRow
           name="OpenAI Codex"
+          models={harnessModelList("codex")}
           subtitle="Use ChatGPT subscription access or an OpenAI API key."
           status={statusLabel(providers?.openai, providers?.installed.codex)}
           loading={!providers}
@@ -1131,6 +1149,7 @@ export function IntegrationsPage({
         </ProviderRow>
         <ProviderRow
           name="Pi"
+          models={harnessModelList("pi")}
           subtitle="A local agent runner for subscriptions and API-key providers."
           status={statusLabel(null, providers?.installed.pi)}
           loading={!providers}
@@ -1259,6 +1278,7 @@ function ProviderRow({
   status,
   loading,
   action,
+  models,
   onRefresh,
   children,
 }: {
@@ -1267,6 +1287,8 @@ function ProviderRow({
   status: string;
   loading: boolean;
   action?: ReactNode;
+  /** The harness's model switches, shown inside the box when it is open. */
+  models?: ReactNode;
   onRefresh: () => void;
   children: ReactNode;
 }) {
@@ -1287,6 +1309,7 @@ function ProviderRow({
         <ChevronDown className="size-4 shrink-0 text-ink-faint transition-transform group-open:rotate-180" />
       </summary>
       <div className="border-t border-line px-5 py-4">
+        {models}
         <div className="flex flex-col divide-y divide-line">{children}</div>
         <button
           type="button"

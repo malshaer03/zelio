@@ -185,17 +185,42 @@ describe("provider integrations through App", () => {
     vi.restoreAllMocks();
   });
 
-  it("shows harness models, persists a hide choice across reload, and reports failed discovery", async () => {
+  /** The model switches of one harness, read from its own box. */
+  const modelSwitches = (harness: string) =>
+    [
+      ...(container
+        .querySelector(`[aria-label="${harness} models"]`)
+        ?.querySelectorAll('[role="switch"]') ?? []),
+    ] as HTMLButtonElement[];
+
+  /** Opens a harness box the way a person does: by its summary row. */
+  const openBox = async (name: string) => {
+    const row = [...container.querySelectorAll("summary")].find((item) =>
+      item.textContent?.includes(name),
+    );
+    await act(async () => row!.parentElement!.setAttribute("open", ""));
+  };
+
+  it("lists each harness's models as switches inside its box, persists a hide choice across reload, and reports failed discovery", async () => {
     await act(async () => root.render(createElement(App)));
     await vi.waitFor(() => expect(container.textContent).toContain("model-hidden"));
-    const modelToggles = [
-      ...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
-    ];
-    expect(modelToggles[0]!.checked).toBe(true);
+
+    // No standalone checkboxes, and the models sit inside a collapsed box.
+    expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+    const claudeBox = modelSwitches("claude")[0]!.closest("details")!;
+    expect(claudeBox.hasAttribute("open")).toBe(false);
+    expect(claudeBox.textContent).toContain("Claude Code");
+    expect(modelSwitches("claude").map((item) => item.getAttribute("aria-checked"))).toEqual([
+      "true",
+      "true",
+    ]);
+
+    await openBox("Claude Code");
+    await openBox("OpenAI Codex");
     await act(async () => {
-      modelToggles[0]!.click();
-      modelToggles[1]!.click();
-      modelToggles[2]!.click();
+      modelSwitches("claude")[0]!.click();
+      modelSwitches("claude")[1]!.click();
+      modelSwitches("codex")[0]!.click();
     });
     await vi.waitFor(() => {
       expect(hiddenModels.claude).toEqual(["model-visible", "model-hidden"]);
@@ -205,14 +230,13 @@ describe("provider integrations through App", () => {
     root = createRoot(container);
     await act(async () => root.render(createElement(App)));
     await vi.waitFor(() => expect(container.textContent).toContain("model-hidden"));
-    const reloadedToggles = [
-      ...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
-    ];
-    expect(reloadedToggles.slice(0, 3).map((toggle) => toggle.checked)).toEqual([
-      false,
-      false,
-      false,
-    ]);
+    await openBox("Claude Code");
+    await openBox("OpenAI Codex");
+    expect(
+      [...modelSwitches("claude"), ...modelSwitches("codex")].map((item) =>
+        item.getAttribute("aria-checked"),
+      ),
+    ).toEqual(["false", "false", "false", "true"]);
     act(() => root.unmount());
     modelDiscoveryFails = true;
     root = createRoot(container);
@@ -233,17 +257,18 @@ describe("provider integrations through App", () => {
     expect(container.textContent).not.toContain("Loading models…");
   });
 
-  it("reports a failed model visibility save without applying the unsaved choice", async () => {
+  it("reports a failed model visibility save and leaves the switch in its previous position", async () => {
     await act(async () => root.render(createElement(App)));
     await vi.waitFor(() => expect(container.textContent).toContain("model-visible"));
+    await openBox("Claude Code");
     settingsSaveFails = true;
-    const toggle = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const toggle = modelSwitches("claude")[0]!;
     await act(async () => toggle.click());
     await vi.waitFor(() =>
       expect(container.textContent).toContain("could not save settings (500)"),
     );
     expect(hiddenModels).toEqual({});
-    expect(toggle.checked).toBe(true);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
   });
 
   it("renders the provider controls on the Integrations route", async () => {
