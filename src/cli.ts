@@ -421,6 +421,7 @@ const app = createApp({
   token,
   port: options.port,
   build,
+  cliVersion: readPackageVersion(here),
   webRoot: existsSync(webRoot) ? webRoot : undefined,
   repoRoot: options.root,
   accountAvatarUrl: () => accountAvatarUrl,
