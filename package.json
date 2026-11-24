@@ -1,6 +1,6 @@
 {
   "name": "zelio-cli",
-  "version": "0.1.0-beta.10",
+  "version": "0.1.0-beta.11",
   "description": "Run several coding agents at once from a kanban board. Each ticket gets an agent, a worktree and a diff you review. Works with Claude Code, Codex and pi.",
   "keywords": [
     "agent-orchestration",
@@ -17,13 +17,9 @@
   ],
   "homepage": "https://zelio.tenorlabs.dev",
   "bugs": {
-    "url": "https://github.com/malshaer03/zelio/issues"
+    "email": "malshaer@tenorlabs.dev"
   },
   "license": "UNLICENSED",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/malshaer03/zelio.git"
-  },
   "bin": {
     "zelio": "dist/cli.js"
   },
