@@ -70,3 +70,5 @@ The first run signs you in to Zelio and walks you through picking the harness an
 ---
 
 **Beta.** Published on npm as [`zelio-cli`](https://www.npmjs.com/package/zelio-cli). Closed source, all rights reserved.
+
+Bugs, questions or feedback: [malshaer@tenorlabs.dev](mailto:malshaer@tenorlabs.dev). More at [zelio.tenorlabs.dev](https://zelio.tenorlabs.dev).
