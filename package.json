@@ -1,13 +1,19 @@
 {
   "name": "zelio-cli",
   "version": "0.1.0-beta.9",
-  "description": "Supervise a crew of coding agents from a kanban board.",
+  "description": "Run several coding agents at once from a kanban board. Each ticket gets an agent, a worktree and a diff you review. Works with Claude Code, Codex and pi.",
   "keywords": [
-    "agents",
-    "board",
+    "agent-orchestration",
+    "ai-agents",
+    "claude-code",
     "cli",
+    "code-review",
+    "codex",
     "coding-agents",
-    "kanban"
+    "developer-tools",
+    "git-worktree",
+    "kanban",
+    "pi"
   ],
   "homepage": "https://github.com/malshaer03/zelio#readme",
   "bugs": {
@@ -22,7 +28,8 @@
     "zelio": "dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "media"
   ],
   "type": "module",
   "scripts": {
