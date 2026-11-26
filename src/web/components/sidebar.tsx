@@ -6,7 +6,6 @@ import {
   Server,
   Settings,
   Smartphone,
-  Sparkles,
   UserRound,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -21,7 +20,6 @@ export const NAV: { id: Page; label: string; icon: LucideIcon }[] = [
   { id: "workflows", label: "Workflows", icon: NotebookPen },
   { id: "insights", label: "Insights", icon: ChartNoAxesColumnIncreasing },
   { id: "integrations", label: "Providers", icon: Server },
-  { id: "skills", label: "Skills", icon: Sparkles },
   { id: "profile", label: "Profile", icon: UserRound },
   { id: "settings", label: "Settings", icon: Settings },
 ];

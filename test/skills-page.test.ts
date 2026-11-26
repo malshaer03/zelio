@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../src/web/App.js";
+import { MobileMore } from "../src/web/components/mobile-pages.js";
 import { Sidebar } from "../src/web/components/sidebar.js";
 
 class QuietEventSource {
@@ -334,15 +335,32 @@ describe("the Skills page, through App", () => {
 });
 
 describe("the Skills nav entry", () => {
-  it("is a rail item that marks the Skills page as current", () => {
+  it("is absent from the desktop sidebar while the other rail items stay", () => {
     const html = renderToStaticMarkup(
       createElement(Sidebar, {
-        page: "skills",
+        page: "board",
         onNavigate: () => undefined,
         connected: true,
       }),
     );
-    expect(html).toContain('aria-label="Skills"');
-    expect(html).toContain('aria-current="page"');
+    expect(html).not.toContain('aria-label="Skills"');
+    for (const label of [
+      "Board",
+      "Repos",
+      "Workflows",
+      "Insights",
+      "Providers",
+      "Profile",
+      "Settings",
+    ]) {
+      expect(html).toContain(`aria-label="${label}"`);
+    }
+  });
+
+  it("is absent from the phone's More list while its other rows stay", () => {
+    const html = renderToStaticMarkup(createElement(MobileMore, { onNavigate: () => undefined }));
+    expect(html).not.toContain("Skills");
+    expect(html).toContain("Repos");
+    expect(html).toContain("Settings");
   });
 });
