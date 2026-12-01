@@ -114,6 +114,7 @@ describe("a ready spec in the new-task review stage", () => {
         onDiscard: async () => undefined,
         onUpload: async () => ".zelio/attachments/x.png",
         onClose: () => undefined,
+        onHide: () => undefined,
         dictation,
       }),
     });

@@ -74,6 +74,7 @@ const wizard = (over: Partial<Parameters<typeof NewTaskDialog>[0]> = {}) =>
       onDiscard: async () => undefined,
       onUpload: async () => ".zelio/attachments/x.png",
       onClose: () => undefined,
+      onHide: () => undefined,
       // Dictation is local and optional: the wizard renders without a server,
       // and the button is the only part of it that talks to one.
       dictation: {

@@ -162,6 +162,8 @@ export function NewTaskDialog({
   onUpload,
   onForget,
   onClose,
+  hidden = false,
+  onHide,
   dictation,
 }: {
   /** A turn is already in flight, so the wizard must not start a second one. */
@@ -236,7 +238,12 @@ export function NewTaskDialog({
   onUpload: (file: File) => Promise<string>;
   /** Drops screenshots a discarded plan never used. Best effort. */
   onForget?: (paths: string[]) => Promise<void>;
+  /** Ends this capture: the host unmounts the dialog, and its state goes with it. */
   onClose: () => void;
+  /** Dismissed but kept: still mounted, with everything as the person left it. */
+  hidden?: boolean;
+  /** Dismisses a dialog that holds something, without ending the capture. */
+  onHide: () => void;
   /** Local dictation. Words land in the field; they never start the turn. */
   dictation: Dictation;
 }) {
@@ -291,12 +298,6 @@ export function NewTaskDialog({
   const [local, setLocal] = useState<string | null>(null);
   const pendingChoiceSave = useRef<Promise<unknown> | null>(null);
   /**
-   * The answer to someone who tried to leave while a turn was in flight. It is
-   * not an error: the dialog is doing exactly what they asked for and telling
-   * them why it cannot stop yet.
-   */
-  const [refusal, setRefusal] = useState<string | null>(null);
-  /**
    * Pasted, dropped or picked screenshots, held as blob URLs until the turn is
    * sent. Nothing is uploaded before then: a dialog someone closes without a
    * description must not leave files behind.
@@ -320,24 +321,21 @@ export function NewTaskDialog({
   // start. Nothing is queued for later.
   const stuck = working || saving || busy || !canWrite;
   /**
-   * A turn in flight owns the dialog. There is no abort on the server, so
-   * closing here would drop a draft the person is waiting for; the lock lifts
-   * on its own when the turn lands or fails. Offline is not a turn: nothing is
-   * running, so Escape still closes.
+   * What the person would miss: their words and screenshots, a planner
+   * conversation, or a turn still running.
    */
-  const locked = working || saving || busy;
-  // The refusal belongs to the lock: once the turn lands the slot goes back to
-  // whatever the last turn actually said.
-  const refusalLine = locked ? refusal : null;
+  const holding =
+    working || saving || busy || session !== null || shots.length > 0 || text.trim() !== "";
 
-  /** Escape, the backdrop and the X share one door, and it can refuse. */
-  const attemptClose = async () => {
-    if (locked) {
-      setRefusal(
-        saving
-          ? "Finishing your tickets — please wait."
-          : "Still drafting — choose how to leave planning.",
-      );
+  /**
+   * Escape, the backdrop and the X share one door. It never throws work away:
+   * a dialog that holds something is hidden, and only an empty one is closed.
+   */
+  const dismiss = async () => {
+    if (holding) {
+      // A field nobody can see must not keep the keyboard.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      onHide();
       return;
     }
     if (pendingChoiceSave.current) {
@@ -620,8 +618,8 @@ export function NewTaskDialog({
   // the screen that just opened, so the person taps when they mean to type.
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    if (stage === "describe" && !isCoarsePointer()) field.current?.focus();
-  }, [stage]);
+    if (!hidden && stage === "describe" && !isCoarsePointer()) field.current?.focus();
+  }, [stage, hidden]);
 
   useEffect(() => {
     if (commenting && !isCoarsePointer()) commentField.current?.focus();
@@ -632,13 +630,15 @@ export function NewTaskDialog({
    * `1`–`9` pick an option, `Enter` advances, `Escape` leaves. A keystroke that
    * belongs to a field belongs to the field — typing "2" into an answer is not a
    * shortcut, which is why the answer box is never focused for the person.
+   * A hidden dialog hears none of them: the board owns the keyboard then.
    */
   useEffect(() => {
+    if (hidden) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        attemptClose();
+        void dismiss();
         return;
       }
       if (stage !== "questions" || !question || stuck) return;
@@ -667,12 +667,17 @@ export function NewTaskDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-stretch justify-center bg-[rgb(16_18_25/0.28)] p-0 sm:items-start sm:p-4 sm:pt-[12vh]"
+      hidden={hidden}
+      className={cn(
+        "fixed inset-0 z-50 items-stretch justify-center bg-[rgb(16_18_25/0.28)] p-0 sm:items-start sm:p-4 sm:pt-[12vh]",
+        // A display class beats the `hidden` attribute, so it has to switch too.
+        hidden ? "hidden" : "flex",
+      )}
       onClick={(event) => {
         // A click on the backdrop is the same door as Escape and the close
         // button. Checking the target keeps a drag that began inside the card
         // from closing it when the pointer happens to leave the panel.
-        if (event.target === event.currentTarget) attemptClose();
+        if (event.target === event.currentTarget) void dismiss();
       }}
       onDragOver={(event) => {
         if (stage !== "describe" || !event.dataTransfer.types.includes("Files")) return;
@@ -733,7 +738,7 @@ export function NewTaskDialog({
             )}
             <button
               type="button"
-              onClick={attemptClose}
+              onClick={() => void dismiss()}
               className="grid size-7 place-items-center rounded-md text-ink-faint hover:bg-picked hover:text-ink"
               aria-label="Close new task"
             >
@@ -971,12 +976,14 @@ export function NewTaskDialog({
             </div>
           )}
 
-          {(refusalLine ?? local) && (
+          {local && (
             <p className="mt-2 rounded-md border border-danger-line bg-danger-soft px-2.5 py-2 text-[12.5px] text-danger-ink">
-              {refusalLine ?? local}
+              {local}
             </p>
           )}
-          {refusalLine && !saving && (
+          {/* Closing only hides, so a running turn offers its two real exits here.
+          A board status can trail a landed draft; that draft has its own Discard. */}
+          {!saving && (working || (busy && stage !== "review")) && (
             <div role="group" aria-label="Leave planning" className="flex flex-wrap gap-2 py-2">
               <button
                 type="button"
@@ -1055,6 +1062,7 @@ export function NewTaskDialog({
                     <VoiceButton
                       dictation={dictation}
                       disabled={stuck}
+                      suspended={hidden}
                       value={text}
                       onChange={setText}
                       onNote={setLocal}

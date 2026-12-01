@@ -340,9 +340,6 @@ describe("Auto through App", () => {
       });
       await openAndClickAuto("Ship the widget", true);
       act(() =>
-        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
-      );
-      act(() =>
         [...document.querySelectorAll("button")]
           .find((button) => button.textContent === choice)!
           .click(),

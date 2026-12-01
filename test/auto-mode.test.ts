@@ -72,6 +72,7 @@ const dialog = (over: Partial<Parameters<typeof NewTaskDialog>[0]>) =>
     onDiscard: async () => undefined,
     onUpload: async () => "",
     onClose: () => undefined,
+    onHide: () => undefined,
     dictation,
     ...over,
   });
@@ -87,7 +88,8 @@ describe("Auto task mode", () => {
     // The board never answers: a close that waited on it would never happen.
     const onQuick = vi.fn(() => new Promise<never>(() => undefined) as unknown as void);
     const onClose = vi.fn();
-    mount(dialog({ onStart, onAnswer, onConfirm, onQuick, onClose }));
+    const onHide = vi.fn();
+    mount(dialog({ onStart, onAnswer, onConfirm, onQuick, onClose, onHide }));
     expect(
       container.querySelector('[data-start-split] button:not([aria-label="Skip planning"])'),
     ).toBeNull();
@@ -126,6 +128,8 @@ describe("Auto task mode", () => {
       "pi",
     );
     expect(onClose).toHaveBeenCalledOnce();
+    // Skipping ends the capture; it is not a dismissal that keeps it around.
+    expect(onHide).not.toHaveBeenCalled();
     expect(onStart).not.toHaveBeenCalled();
     expect(onAnswer).not.toHaveBeenCalled();
     expect(onConfirm).not.toHaveBeenCalled();
