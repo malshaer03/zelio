@@ -48,12 +48,15 @@ const PREVIEW_EVERY = { whisper: 650, moonshine: 350 } as const;
 export function VoiceButton({
   dictation,
   disabled,
+  suspended = false,
   value,
   onChange,
   onNote,
 }: {
   dictation: Dictation;
   disabled: boolean;
+  /** The field is off screen: the microphone closes, and the words so far stay. */
+  suspended?: boolean;
   /** The field as it stands. Dictation appends to it; it does not own it. */
   value: string;
   onChange: (next: string) => void;
@@ -79,6 +82,9 @@ export function VoiceButton({
   // One transcription at a time, in the order phrases were spoken.
   const queue = useRef<Promise<void>>(Promise.resolve());
   const timeout = useRef<number | null>(null);
+  // Read after each await in `begin`, which can outlive the field being on screen.
+  const offScreen = useRef(suspended);
+  offScreen.current = suspended;
 
   const paint = () => {
     const dictated = [committed.current, preview.current].filter(Boolean).join(" ");
@@ -194,6 +200,10 @@ export function VoiceButton({
     }
   };
 
+  useEffect(() => {
+    if (suspended) void finish();
+  }, [suspended]);
+
   const begin = async () => {
     onNote(null);
     try {
@@ -212,13 +222,17 @@ export function VoiceButton({
 
       setReady(true);
       setEngine(status.engine === "moonshine" ? "moonshine" : "whisper");
+      if (offScreen.current) {
+        setPhase("idle");
+        return;
+      }
       base.current = value;
       committed.current = "";
       preview.current = "";
       lastBytes.current = 0;
       generation.current += 1;
 
-      capture.current = await startCapture({
+      const started = await startCapture({
         onSegment: (wav) => {
           // A pause closed a phrase: the preview is superseded by decoding that
           // exact audio once, and the result is frozen.
@@ -241,6 +255,12 @@ export function VoiceButton({
         },
         onError: (cause) => onNote(message(cause)),
       });
+      if (offScreen.current) {
+        started.cancel();
+        setPhase("idle");
+        return;
+      }
+      capture.current = started;
 
       setPhase("listening");
       timeout.current = window.setTimeout(() => void finish(), MAX_RECORDING_MS);

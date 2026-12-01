@@ -1,6 +1,7 @@
 import { CirclePlus, FolderGit2, Search } from "lucide-react";
 
 import { ALL_REPOS } from "../lib/repos";
+import { DraftDot } from "./draft-dot";
 import { NotificationBell, type NotificationBellProps } from "./notification-bell";
 
 /** Which repo the board shows. Rendered only when the board has added repos. */
@@ -17,6 +18,7 @@ export function TopBar({
   repoFilter,
   onSearch,
   onNewTask,
+  draftWaiting = false,
   notifications,
 }: {
   connected: boolean;
@@ -25,6 +27,8 @@ export function TopBar({
   repoFilter?: RepoFilterProps;
   onSearch: () => void;
   onNewTask: () => void;
+  /** A hidden new-task dialog is waiting behind the button. */
+  draftWaiting?: boolean;
   notifications: Omit<NotificationBellProps, "connected">;
 }) {
   return (
@@ -80,14 +84,15 @@ export function TopBar({
           type="button"
           onClick={onNewTask}
           title="New task (n)"
-          aria-label="New task"
-          className="flex h-9 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[14px] font-semibold text-white shadow-[0_4px_12px_-6px_rgb(80_70_228_/_0.7)] transition-colors hover:bg-brand-hover sm:h-10 sm:gap-2.5 sm:px-4"
+          aria-label={draftWaiting ? "New task, draft waiting" : "New task"}
+          className="relative flex h-9 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[14px] font-semibold text-white shadow-[0_4px_12px_-6px_rgb(80_70_228_/_0.7)] transition-colors hover:bg-brand-hover sm:h-10 sm:gap-2.5 sm:px-4"
         >
           <CirclePlus className="size-[18px]" strokeWidth={2} />
           <span className="hidden sm:inline">New Task</span>
           <kbd className="ml-0.5 hidden size-6 place-items-center rounded-md bg-white/20 text-[11px] font-semibold text-white sm:grid">
             N
           </kbd>
+          {draftWaiting && <DraftDot className="absolute -top-1 -right-1 ring-2 ring-surface" />}
         </button>
 
         <span className="hidden h-6 w-px bg-line sm:block" />

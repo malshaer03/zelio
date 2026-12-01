@@ -65,6 +65,7 @@ function render(props: Props = {}): ReactElement {
       onDiscard: async () => undefined,
       onUpload: async () => ".zelio/attachments/x.png",
       onClose: () => undefined,
+      onHide: () => undefined,
       dictation,
       ...props,
     }),

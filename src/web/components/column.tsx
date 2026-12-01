@@ -7,6 +7,7 @@ import { MOVE_IN_MS, MOVE_OUT_MS, type BoardCard } from "../lib/move-motion";
 import { cn } from "../lib/utils";
 import { TicketCard } from "./ticket-card";
 import type { ColumnConfig } from "./columns";
+import { DraftDot } from "./draft-dot";
 
 /**
  * The column's one settings menu. It holds the workflow and the agent that
@@ -133,6 +134,7 @@ export function Column({
   profiles,
   onSelect,
   onNewTask,
+  draftWaiting = false,
   onMove,
   workflow,
   onEditWorkflow,
@@ -153,6 +155,8 @@ export function Column({
   comments: Record<string, Comment[]>;
   onSelect: (ticketId: string) => void;
   onNewTask: () => void;
+  /** A hidden new-task dialog is waiting behind the Todo column's button. */
+  draftWaiting?: boolean;
   onMove: (ticketId: string, to: State) => void;
   /** The saved instructions for this column, when it can carry any. */
   workflow?: StageWorkflow;
@@ -237,6 +241,7 @@ export function Column({
               >
                 <Plus className="size-4" strokeWidth={2} />
                 Write one down
+                {draftWaiting && <DraftDot />}
               </button>
             )}
           </div>

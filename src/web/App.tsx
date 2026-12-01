@@ -216,6 +216,18 @@ export function App() {
     diff: DiffSummary | null;
   } | null>(null);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
+  // Dismissed with something in it: the dialog stays mounted, so nothing typed or
+  // planned is lost. Only memory holds it, so a reload starts clean.
+  const [newTaskHidden, setNewTaskHidden] = useState(false);
+  /** Every way into capture: a hidden dialog comes back as it was left. */
+  const openNewTask = useCallback(() => {
+    // Otherwise Enter would press the New task button behind the reopened dialog.
+    if (newTaskHidden && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setNewTaskOpen(true);
+    setNewTaskHidden(false);
+  }, [newTaskHidden]);
   const [pairOpen, setPairOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
@@ -582,11 +594,11 @@ export function App() {
       if (event.defaultPrevented || isTextEntry(event.target)) return;
       if (selectedTicketId) return;
       event.preventDefault();
-      setNewTaskOpen(true);
+      openNewTask();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedTicketId]);
+  }, [selectedTicketId, openNewTask]);
 
   const reset = async () => {
     setMessages([]);
@@ -978,7 +990,8 @@ export function App() {
                     onChange: chooseRepo,
                   }}
                   onSearch={() => setSearchOpen(true)}
-                  onNewTask={() => setNewTaskOpen(true)}
+                  onNewTask={openNewTask}
+                  draftWaiting={newTaskHidden}
                   notifications={{
                     items: notifications.items,
                     unread: notifications.unread,
@@ -1085,7 +1098,8 @@ export function App() {
                           profiles={profiles}
                           comments={comments}
                           onSelect={openTicket}
-                          onNewTask={() => setNewTaskOpen(true)}
+                          onNewTask={openNewTask}
+                          draftWaiting={newTaskHidden}
                           onMove={move}
                           workflow={
                             column.id === "in_progress" ? stageWorkflow("in_progress") : undefined
@@ -1258,7 +1272,10 @@ export function App() {
               onDiscard={discardTask}
               onClose={() => {
                 setNewTaskOpen(false);
+                setNewTaskHidden(false);
               }}
+              hidden={newTaskHidden}
+              onHide={() => setNewTaskHidden(true)}
               dictation={dictation}
             />
           )}

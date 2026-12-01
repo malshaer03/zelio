@@ -70,6 +70,7 @@ function render(props: Props = {}): ReactElement {
       onDiscard: async () => undefined,
       onUpload: async () => ".zelio/attachments/x.png",
       onClose: () => undefined,
+      onHide: () => undefined,
       dictation,
       ...over,
     }),
@@ -104,7 +105,7 @@ const description = () =>
 const shots = () => document.querySelector<HTMLElement>('[aria-label="Attached screenshots"]');
 const refusal = () =>
   [...document.querySelectorAll<HTMLElement>('[role="dialog"] p')].find((line) =>
-    /still drafting/i.test(line.textContent ?? ""),
+    /still drafting|finishing your tickets/i.test(line.textContent ?? ""),
   );
 
 const type = (value: string) => {
@@ -127,7 +128,7 @@ const attach = (name = "shot.png") => {
   });
 };
 
-describe("closing the new-task dialog while a planner turn is in flight", () => {
+describe("dismissing the new-task dialog", () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -157,56 +158,74 @@ describe("closing the new-task dialog while a planner turn is in flight", () => 
     });
   };
 
-  it("offers Auto and cancellation for Escape, the backdrop and the X while busy, and keeps the draft", () => {
+  /** Escape, the backdrop and the X, in that order. */
+  const everyDoor = [escape, () => clickBackdrop(backdrop()!), () => clickX(xButton()!)];
+
+  it("hides on Escape, the backdrop and the X while busy, without a refusal", () => {
     const onClose = vi.fn();
-    mount({ busy: true, onClose });
+    const onHide = vi.fn();
+    mount({ busy: true, onClose, onHide });
     type("weekly digests on Monday");
     attach();
 
-    expect(description()?.value).toBe("weekly digests on Monday");
-    expect(shots()).not.toBeNull();
+    for (const [index, leave] of everyDoor.entries()) {
+      leave();
+      expect(onHide).toHaveBeenCalledTimes(index + 1);
+      expect(refusal()).toBeUndefined();
+    }
 
-    escape();
-    expect(panel()).not.toBeNull();
-    expect(refusal()?.textContent).toBeTruthy();
-
-    clickBackdrop(backdrop()!);
-    expect(panel()).not.toBeNull();
-
-    clickX(xButton()!);
-    expect(panel()).not.toBeNull();
+    // The two real exits from a running turn are offered without asking to leave.
     expect(panel()?.textContent).toContain("Continue in Auto");
     expect(panel()?.textContent).toContain("Cancel planning");
-
-    // The text and the screenshot are still the person's, not a discarded turn.
     expect(description()?.value).toBe("weekly digests on Monday");
     expect(shots()).not.toBeNull();
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("refuses a second Escape: there is no force-close", () => {
+  it.each([
+    ["typed text", () => type("weekly digests")],
+    ["a screenshot", () => attach()],
+  ])("hides rather than closes a dialog holding %s", (_, fill) => {
     const onClose = vi.fn();
-    mount({ busy: true, onClose });
+    const onHide = vi.fn();
+    mount({ onClose, onHide });
+    fill();
 
-    escape();
-    escape();
+    for (const leave of everyDoor) leave();
 
-    expect(panel()).not.toBeNull();
+    expect(onHide).toHaveBeenCalledTimes(3);
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("closes on all three doors when nothing is running", () => {
+  it("ignores the keyboard while hidden", () => {
     const onClose = vi.fn();
-    mount({ onClose, onDiscard: async () => undefined });
+    const onHide = vi.fn();
+    mount({ hidden: true, onClose, onHide });
+    const key = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
 
-    escape();
-    clickBackdrop(backdrop()!);
-    clickX(xButton()!);
+    act(() => {
+      document.dispatchEvent(key);
+    });
 
-    expect(onClose).toHaveBeenCalledTimes(3);
+    // Not prevented either: Escape belongs to whatever is on screen.
+    expect(key.defaultPrevented).toBe(false);
+    expect(onHide).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("still closes on Escape offline, because offline is not a turn", () => {
+  it("closes on all three doors when the dialog is empty", () => {
+    const onClose = vi.fn();
+    const onHide = vi.fn();
+    mount({ onClose, onHide });
+    type("   ");
+
+    for (const leave of everyDoor) leave();
+
+    expect(onClose).toHaveBeenCalledTimes(3);
+    expect(onHide).not.toHaveBeenCalled();
+  });
+
+  it("still closes an empty dialog on Escape offline, because offline is not a turn", () => {
     const onClose = vi.fn();
     mount({ mode: offline, onClose });
 
@@ -215,10 +234,12 @@ describe("closing the new-task dialog while a planner turn is in flight", () => 
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("lifts the lock when the turn lands", async () => {
+  it.each(["lands", "fails"])("keeps a turn started here when it %s after Escape", async (end) => {
     const onClose = vi.fn();
+    const onHide = vi.fn();
+    const onDiscard = vi.fn(async () => undefined);
     const turn = deferred<TaskTurn>();
-    mount({ onClose, onStart: () => turn.promise });
+    mount({ onClose, onHide, onDiscard, onStart: () => turn.promise });
     type("weekly digests");
 
     const field = description()!;
@@ -228,50 +249,21 @@ describe("closing the new-task dialog while a planner turn is in flight", () => 
       );
     });
 
-    // The turn is in flight: Escape is refused.
     escape();
-    expect(panel()).not.toBeNull();
-    expect(refusal()).toBeTruthy();
+    expect(onHide).toHaveBeenCalledTimes(1);
+    mount({ hidden: true, onClose, onHide, onDiscard, onStart: () => turn.promise });
+
+    await act(async () => {
+      if (end === "lands") turn.resolve({ id: "s1", plan: empty });
+      else turn.reject(new Error("the planner could not start"));
+    });
+
+    // The result is drawn behind the curtain, not dropped.
+    if (end === "lands") expect(panel()?.getAttribute("data-stage")).toBe("empty");
+    else expect(panel()?.textContent).toContain("the planner could not start");
+    expect(panel()?.textContent).not.toContain("Cancel planning");
+    expect(onDiscard).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
-
-    await act(async () => {
-      turn.resolve({ id: "s1", plan: empty });
-    });
-
-    // The landing is visible: the refusal is gone and the turn's stage is on.
-    expect(panel()?.getAttribute("data-stage")).toBe("empty");
-    expect(refusal()).toBeUndefined();
-
-    escape();
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("lifts the lock when the turn fails", async () => {
-    const onClose = vi.fn();
-    const turn = deferred<TaskTurn>();
-    mount({ onClose, onStart: () => turn.promise });
-    type("weekly digests");
-
-    const field = description()!;
-    act(() => {
-      field.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-      );
-    });
-
-    escape();
-    expect(panel()).not.toBeNull();
-    expect(refusal()).toBeTruthy();
-
-    await act(async () => {
-      turn.reject(new Error("the planner could not start"));
-    });
-
-    expect(refusal()).toBeUndefined();
-    expect(panel()?.textContent).toContain("the planner could not start");
-
-    escape();
-    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it.each(["Continue in Auto", "Cancel planning"])(
@@ -300,7 +292,6 @@ describe("closing the new-task dialog while a planner turn is in flight", () => 
           new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
         );
       });
-      escape();
       act(() =>
         [...panel()!.querySelectorAll("button")]
           .find((button) => button.textContent === choice)!
@@ -338,11 +329,12 @@ describe("closing the new-task dialog while a planner turn is in flight", () => 
     },
   );
 
-  it("keeps confirmation in progress without offering Auto or cancellation on any exit", async () => {
+  it("hides a confirmation in progress without offering Auto or cancellation", async () => {
     const confirmation = deferred<void>();
     const onConfirm = vi.fn(() => confirmation.promise);
     const onQuick = vi.fn();
     const onClose = vi.fn();
+    const onHide = vi.fn();
     const card = {
       id: "c1",
       title: "Widget",
@@ -359,6 +351,7 @@ describe("closing the new-task dialog while a planner turn is in flight", () => 
       onConfirm,
       onQuick,
       onClose,
+      onHide,
     });
     type("Ship widget");
     await act(async () =>
@@ -371,9 +364,10 @@ describe("closing the new-task dialog while a planner turn is in flight", () => 
         .find((button) => button.textContent === "Confirm")!
         .click(),
     );
-    for (const leave of [escape, () => clickBackdrop(backdrop()!), () => clickX(xButton()!)]) {
+    for (const [index, leave] of everyDoor.entries()) {
       leave();
-      expect(panel()?.textContent).toContain("Finishing your tickets");
+      expect(onHide).toHaveBeenCalledTimes(index + 1);
+      expect(refusal()).toBeUndefined();
       expect(panel()?.textContent).not.toContain("Continue in Auto");
       expect(panel()?.textContent).not.toContain("Cancel planning");
       expect(onClose).not.toHaveBeenCalled();
