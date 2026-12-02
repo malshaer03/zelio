@@ -166,7 +166,7 @@ describe("archiving Complete from its column menu", () => {
     });
 
     expect(await openMenu()).toEqual(["Archive completed"]);
-    expect(column("done")?.querySelector("header .accent-text")?.textContent).toBe("1");
+    expect(column("done")?.querySelector("header [data-column-count]")?.textContent).toBe("1");
 
     await pressArchive();
 
@@ -174,7 +174,7 @@ describe("archiving Complete from its column menu", () => {
       timeout: 15_000,
     });
     expect(column("done")?.textContent).not.toContain(done.title);
-    expect(column("done")?.querySelector("header .accent-text")).toBeNull();
+    expect(column("done")?.querySelector("header [data-column-count]")).toBeNull();
     expect(column("review")?.textContent).toContain(reviewing.title);
   });
 

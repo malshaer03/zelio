@@ -1088,7 +1088,7 @@ export function App() {
                     onSelect={openTicket}
                     onSearch={() => setSearchOpen(true)}
                   />
-                  <main className="board-columns hidden min-h-0 min-w-0 flex-1 items-start gap-5 overflow-auto p-6 md:flex">
+                  <main className="board-columns board-glass hidden min-h-0 min-w-0 flex-1 items-start gap-5 overflow-auto p-6 md:flex">
                     {byColumn
                       .filter(
                         ({ column, cards, incoming }) =>

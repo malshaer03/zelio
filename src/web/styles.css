@@ -230,28 +230,115 @@
   color: var(--pill-ink);
 }
 
-/* The tinted column panel, from the status pill down to the last card. */
+/*
+ * Glass. Columns and cards are translucent panes over the board's backdrop:
+ * a faint fill, a hairline border, a lit top edge and a blur of whatever light
+ * sits behind them. Light and dark share the recipe; only the tokens change.
+ */
+:root {
+  --glass-col-bg: rgb(255 255 255 / 0.5);
+  --glass-col-line: rgb(15 16 20 / 0.06);
+  --glass-card-bg: rgb(255 255 255 / 0.72);
+  --glass-card-bg-hover: rgb(255 255 255 / 0.9);
+  --glass-line: rgb(15 16 20 / 0.08);
+  --glass-line-strong: rgb(15 16 20 / 0.14);
+  --glass-highlight: rgb(255 255 255 / 0.9);
+  --glass-shadow: 0 1px 2px rgb(15 16 20 / 0.04), 0 10px 28px -20px rgb(15 16 20 / 0.25);
+  --glass-shadow-hover: 0 1px 2px rgb(15 16 20 / 0.05), 0 18px 36px -22px rgb(15 16 20 / 0.35);
+  --glass-chip-bg: rgb(255 255 255 / 0.55);
+  --board-bg: #f4f4f6;
+  --beam-strength: 0.35;
+}
+
+[data-theme="dark"] {
+  --glass-col-bg: rgb(255 255 255 / 0.022);
+  --glass-col-line: rgb(255 255 255 / 0.05);
+  --glass-card-bg: rgb(255 255 255 / 0.04);
+  --glass-card-bg-hover: rgb(255 255 255 / 0.065);
+  --glass-line: rgb(255 255 255 / 0.08);
+  --glass-line-strong: rgb(255 255 255 / 0.16);
+  --glass-highlight: rgb(255 255 255 / 0.06);
+  --glass-shadow: 0 12px 32px -20px rgb(0 0 0 / 0.7);
+  --glass-shadow-hover: 0 18px 40px -20px rgb(0 0 0 / 0.85);
+  --glass-chip-bg: rgb(255 255 255 / 0.03);
+  --board-bg: #0d0e12;
+  --beam-strength: 1;
+}
+
+/*
+ * The board's one light source: a diagonal beam from the top right, teal into
+ * blue, violet, a warm core and amber, faded out toward the bottom left. It is
+ * the scroll container's own background, so it stays put while columns scroll.
+ */
+.board-glass {
+  background-color: var(--board-bg);
+  background-image:
+    radial-gradient(ellipse 70% 60% at 0% 100%, var(--board-bg) 25%, transparent 75%),
+    linear-gradient(
+      152deg,
+      transparent 18%,
+      rgb(45 212 191 / calc(0.1 * var(--beam-strength))) 27%,
+      rgb(96 165 250 / calc(0.14 * var(--beam-strength))) 33%,
+      rgb(167 139 250 / calc(0.18 * var(--beam-strength))) 37%,
+      rgb(255 246 230 / calc(0.24 * var(--beam-strength))) 39.5%,
+      rgb(245 180 84 / calc(0.16 * var(--beam-strength))) 42%,
+      rgb(244 114 182 / calc(0.08 * var(--beam-strength))) 47%,
+      transparent 56%
+    ),
+    radial-gradient(
+      ellipse 60% 45% at 85% 0%,
+      rgb(120 160 255 / calc(0.12 * var(--beam-strength))),
+      transparent 70%
+    );
+  background-repeat: no-repeat;
+}
+
+/* A column pane: glass, with its status accent glowing faintly at the top. */
 @utility column-shell {
-  background-color: var(--column-bg);
+  background:
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--accent) 7%, transparent),
+      transparent 160px
+    ),
+    var(--glass-col-bg);
+  border: 1px solid var(--glass-col-line);
+  border-radius: 18px;
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
 }
 
 @utility card-surface {
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-card);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.03);
+  background-color: var(--glass-card-bg);
+  border: 1px solid var(--glass-line);
+  border-radius: 14px;
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    var(--glass-shadow);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
 }
 
 @utility card-surface-hover {
-  border-color: var(--color-line-strong);
-  box-shadow: 0 6px 16px -12px rgb(0 0 0 / 0.25);
+  background-color: var(--glass-card-bg-hover);
+  border-color: var(--glass-line-strong);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    var(--glass-shadow-hover);
+}
+
+/* The small bordered tags on a card: harness, model, agent, cost. */
+@utility glass-chip {
+  background-color: var(--glass-chip-bg);
+  border: 1px solid var(--glass-line);
 }
 
 /* Drafts are visibly not-real, so nobody mistakes a guess for a decision. */
 @utility card-draft {
-  background-color: color-mix(in oklab, var(--color-surface) 70%, var(--tint));
+  background-color: color-mix(in oklab, var(--glass-card-bg) 70%, transparent);
   border-style: dashed;
-  border-color: color-mix(in oklab, var(--color-line-strong) 80%, var(--accent));
+  border-color: color-mix(in oklab, var(--glass-line-strong) 70%, var(--accent));
 }
 
 /*

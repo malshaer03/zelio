@@ -75,13 +75,13 @@ export function TicketCard({
   const runHarness = runRecord?.harness?.trim() || "";
   const runModel = runRecord ? runRecord.model?.trim() || "" : "";
   const chip =
-    "inline-flex min-w-0 items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-[11.5px] text-ink-soft";
+    "glass-chip inline-flex min-w-0 items-center gap-1.5 rounded-md py-[3px] pr-2 pl-1.5 font-mono text-[11px] text-ink-soft";
 
   return (
     <Card
       data-column={column?.id}
       className={cn(
-        "group cursor-pointer p-3 transition-shadow focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
+        "group cursor-pointer p-3.5 transition-[background-color,border-color,box-shadow] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
         statusEdge && "ticket-status-edge",
         isDraft && "card-draft",
         !isDraft && "hover:card-surface-hover",
@@ -98,31 +98,42 @@ export function TicketCard({
       aria-label={`Open ${ticket.id} timeline`}
     >
       <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <p className="text-[12px] font-medium text-ink-faint">{ticket.id}</p>
+        <p className="font-mono text-[11.5px] text-ink-faint">{ticket.id}</p>
         <div className="ml-auto flex flex-wrap justify-end gap-1.5">
           {thinking && (
             <span
               className={cn(
-                "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium",
+                "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-medium",
                 thinkingColor(thinking),
               )}
               title="Thinking level"
               data-thinking-level={thinking}
             >
-              <Brain className="size-3.5 shrink-0" aria-hidden="true" />
+              <Brain className="size-3 shrink-0" aria-hidden="true" />
               {thinking}
             </span>
           )}
         </div>
       </div>
-      <h3 className="mt-1 text-[16.5px] leading-snug font-semibold tracking-[-0.01em] break-words text-ink">
+      <h3 className="mt-1.5 text-[15.5px] leading-snug font-medium tracking-[-0.01em] break-words text-ink">
         {ticket.title}
       </h3>
+      {ticket.branch && (
+        <p
+          className="mt-1 flex min-w-0 items-center gap-1.5 font-mono text-[11.5px] text-ink-faint"
+          data-ticket-branch={ticket.branch}
+          aria-label={`Branch ${ticket.branch}`}
+          title={ticket.branch}
+        >
+          <GitBranch className="size-3 shrink-0 opacity-70" aria-hidden="true" />
+          <span className="truncate">{ticket.branch}</span>
+        </p>
+      )}
       {ticket.goal && (
-        <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-ink-soft">{ticket.goal}</p>
+        <p className="mt-2 line-clamp-2 text-[13px] leading-relaxed text-ink-soft">{ticket.goal}</p>
       )}
 
-      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+      <div className="mt-3 flex flex-wrap items-center gap-1.5 empty:hidden">
         <TicketRepoChip ticket={ticket} />
         {ticket.profile && (
           <span className={chip} data-ticket-assignee={ticket.profile}>
@@ -151,20 +162,10 @@ export function TicketCard({
             {formatRunCost(cost)}
           </span>
         )}
-        {ticket.branch && (
-          <span
-            className={chip}
-            data-ticket-branch={ticket.branch}
-            aria-label={`Branch ${ticket.branch}`}
-          >
-            <GitBranch className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="max-w-[112px] truncate font-mono">{ticket.branch}</span>
-          </span>
-        )}
       </div>
 
       {ticket.state === "review" && run?.phase === "running" && (
-        <p className="mt-3 flex items-center gap-1.5 text-[11.5px] text-ink-faint">
+        <p className="mt-3 flex items-center gap-1.5 font-mono text-[11.5px] text-ink-faint">
           <Eye className="size-3.5" />
           {run.profile === "reviewer" ? "The reviewer is taking a look" : run.label}
         </p>
@@ -180,7 +181,7 @@ export function TicketCard({
                 onMove("review");
               }}
               title="Nothing is running on this card. The worktree and its diff are still here."
-              className="mt-2 rounded-md border border-line-strong/70 bg-surface px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:bg-muted hover:text-ink"
+              className="glass-chip mt-2 rounded-md px-2 py-1 text-[11.5px] font-medium text-ink-soft hover:border-[var(--glass-line-strong)] hover:text-ink"
             >
               Move to review
             </button>
@@ -188,8 +189,10 @@ export function TicketCard({
         </div>
       )}
       {ticket.state === "blocked" && ticket.blocker_reason && (
-        <p className="mt-3 line-clamp-2 rounded-md bg-danger-soft px-2.5 py-1.5 text-[12px] leading-snug text-danger-ink">
-          {ticket.blocker_kind === "needs_human" ? "Needs you: " : "Question: "}
+        <p className="mt-3 line-clamp-3 rounded-lg border border-danger-line/70 bg-danger-soft/70 px-3 py-2 text-[12.5px] leading-snug text-danger-ink">
+          <span className="font-semibold">
+            {ticket.blocker_kind === "needs_human" ? "Needs you: " : "Question: "}
+          </span>
           {ticket.blocker_reason}
         </p>
       )}
@@ -209,14 +212,14 @@ export function TicketCard({
         </p>
       )}
 
-      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2 text-[11.5px] text-ink-faint">
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--glass-line)] pt-2.5 font-mono text-[11px] text-ink-faint">
         <span className="inline-flex items-center gap-1.5" title={ticket.updated_at}>
-          <Clock className="size-3.5" aria-hidden="true" />
+          <Clock className="size-3" aria-hidden="true" />
           Updated {relativeTime(ticket.updated_at)}
         </span>
         {prNumber && (
           <span className="inline-flex items-center gap-1.5" data-ticket-pr={prNumber}>
-            <GitPullRequest className="size-3.5" aria-hidden="true" />
+            <GitPullRequest className="size-3" aria-hidden="true" />
             PR #{prNumber}
             {ticket.state === "review" && (
               <span data-mergeability={ticket.mergeability ?? "unknown"}>
@@ -230,7 +233,7 @@ export function TicketCard({
             className="ml-auto inline-flex items-center gap-1.5"
             aria-label={`${ticket.comment_count} comments`}
           >
-            <MessageSquare className="size-3.5" aria-hidden="true" />
+            <MessageSquare className="size-3" aria-hidden="true" />
             {ticket.comment_count}
           </span>
         )}
