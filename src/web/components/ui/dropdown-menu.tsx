@@ -32,7 +32,7 @@ function DropdownMenuContent({
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-content"
           className={cn(
-            "max-h-72 min-w-44 overflow-y-auto rounded-lg border border-line glass-pop p-1 shadow-[0_12px_30px_-16px_rgb(0_0_0_/_0.35)] outline-none",
+            "max-h-72 min-w-44 overflow-y-auto rounded-lg border border-line glass-pop p-1 outline-none",
             className,
           )}
           {...props}

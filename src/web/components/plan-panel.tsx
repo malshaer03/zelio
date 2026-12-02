@@ -389,7 +389,7 @@ export function DraftReview({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[rgb(16_18_25/0.28)] p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center glass-scrim p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -400,7 +400,7 @@ export function DraftReview({
         aria-modal="true"
         aria-labelledby="draft-review-title"
         tabIndex={-1}
-        className="flex max-h-[84vh] w-full max-w-[720px] flex-col rounded-xl border border-line glass-pop shadow-xl outline-none"
+        className="flex max-h-[84vh] w-full max-w-[720px] flex-col rounded-xl border border-line glass-pop outline-none"
       >
         <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4">
           <h2 id="draft-review-title" className="text-[14px] font-semibold text-ink">

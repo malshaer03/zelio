@@ -74,7 +74,7 @@ function ColumnMenu({
         <div
           role="menu"
           aria-label={`${label} options`}
-          className="absolute top-full right-0 z-30 mt-1 w-48 rounded-lg border border-line glass-pop p-1 shadow-[0_12px_30px_-16px_rgb(0_0_0_/_0.35)]"
+          className="absolute top-full right-0 z-30 mt-1 w-48 rounded-lg border border-line glass-pop p-1"
         >
           {onEditWorkflow && (
             <button

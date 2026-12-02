@@ -113,7 +113,7 @@ export function ModelPicker({
           role="menu"
           aria-label={name}
           className={cn(
-            "absolute left-0 z-30 max-h-60 w-64 overflow-y-auto rounded-lg border border-line glass-pop p-1 shadow-[0_12px_30px_-16px_rgb(0_0_0_/_0.35)]",
+            "absolute left-0 z-30 max-h-60 w-64 overflow-y-auto rounded-lg border border-line glass-pop p-1",
             direction === "up" ? "bottom-full mb-1.5" : "top-full mt-1.5",
           )}
         >

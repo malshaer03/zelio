@@ -99,7 +99,7 @@ export function SearchPalette({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-start justify-center bg-[rgb(16_18_25/0.28)] px-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-4 sm:pt-[14vh]"
+      className="fixed inset-0 z-[70] flex items-start justify-center glass-scrim px-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-4 sm:pt-[14vh]"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -109,7 +109,7 @@ export function SearchPalette({
         aria-modal="true"
         aria-label="Search tickets"
         onKeyDown={onKeyDown}
-        className="flex max-h-[calc(100dvh-1.5rem)] w-[min(600px,100%)] flex-col overflow-hidden rounded-2xl border border-line glass-pop shadow-[0_24px_60px_-20px_rgb(16_18_25_/_0.35)] sm:max-h-none"
+        className="flex max-h-[calc(100dvh-1.5rem)] w-[min(600px,100%)] flex-col overflow-hidden rounded-2xl border border-line glass-pop sm:max-h-none"
       >
         <div className="flex items-center gap-3 px-4 pt-4 pb-3">
           <Search className="size-5 shrink-0 text-ink-faint" strokeWidth={2} />

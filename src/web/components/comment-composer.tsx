@@ -80,7 +80,7 @@ export function CommentComposer({
       }}
     >
       {suggestions.length > 0 && (
-        <div className="absolute bottom-full left-0 z-20 mb-1 w-full overflow-hidden rounded-lg border border-line glass-pop shadow-lg">
+        <div className="absolute bottom-full left-0 z-20 mb-1 w-full overflow-hidden rounded-lg border border-line glass-pop">
           {suggestions.map((profile, index) => (
             <button
               key={profile.name}

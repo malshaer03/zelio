@@ -106,7 +106,7 @@ export function MobileTickets({
             <div
               role="menu"
               aria-label="Filter tickets"
-              className="absolute top-full left-0 z-30 mt-1 w-56 rounded-lg border border-line glass-pop p-1 shadow-[0_12px_30px_-16px_rgb(0_0_0_/_0.35)]"
+              className="absolute top-full left-0 z-30 mt-1 w-56 rounded-lg border border-line glass-pop p-1"
             >
               <button
                 type="button"
