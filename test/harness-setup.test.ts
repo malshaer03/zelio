@@ -236,9 +236,44 @@ describe("harness registry", () => {
           asked = true;
           return { models: [], error: "unexpected" };
         },
+        env: {},
+        home: "/nowhere",
+        readSettings: () => undefined,
       }),
-    ).resolves.toEqual({ models: ["fable", "opus", "sonnet", "haiku"], error: null });
+    ).resolves.toEqual({
+      models: ["fable", "opus", "sonnet", "haiku"],
+      error: null,
+      defaultModel: null,
+    });
     expect(asked).toBe(false);
+  });
+
+  it("names the model a harness runs with none, from its own settings", async () => {
+    const files: Record<string, unknown> = {
+      "/home/me/.claude/settings.json": { model: "sonnet" },
+      "/home/me/.pi/agent/settings.json": { defaultProvider: "openai", defaultModel: "gpt-x" },
+    };
+    const deps = { env: {}, home: "/home/me", readSettings: (path: string) => files[path] };
+
+    await expect(listHarnessModels("claude", deps)).resolves.toMatchObject({
+      defaultModel: "sonnet",
+    });
+    await expect(
+      listHarnessModels("claude", { ...deps, env: { ANTHROPIC_MODEL: "opus" } }),
+    ).resolves.toMatchObject({ defaultModel: "opus" });
+    await expect(
+      listHarnessModels("pi", {
+        ...deps,
+        listFlag: async () => ({ models: ["openai/gpt-x"], error: null }),
+      }),
+    ).resolves.toEqual({ models: ["openai/gpt-x"], error: null, defaultModel: "openai/gpt-x" });
+    await expect(
+      listHarnessModels("pi", {
+        ...deps,
+        readSettings: () => undefined,
+        listFlag: async () => ({ models: [], error: null }),
+      }),
+    ).resolves.toMatchObject({ defaultModel: null });
   });
 
   it("lists Codex models through the real client by default and reports a failed catalog as an error", async () => {

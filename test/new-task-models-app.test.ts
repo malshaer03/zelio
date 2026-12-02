@@ -46,6 +46,7 @@ describe("New Task model and effort through App", () => {
   let repoHome: { name: string; root: string } | null;
   let addedRepos: Array<{ name: string; root: string; added_at: string }>;
   let pendingModels: Promise<Response> | null;
+  let harnessDefaults: Record<string, string | null>;
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -60,6 +61,8 @@ describe("New Task model and effort through App", () => {
     repoHome = { name: "zelio", root: "/repo" };
     addedRepos = [];
     pendingModels = null;
+    // Codex names its default; Pi's settings name none, so it stays the harness's choice.
+    harnessDefaults = { codex: "codex-small" };
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
     setup = { harness: "codex", effectiveHarness: "codex", completedAt: null };
@@ -118,7 +121,12 @@ describe("New Task model and effort through App", () => {
                 : harness === "claude"
                   ? []
                   : ["codex-small", "codex-big"];
-            return json({ harness, models, error: null });
+            return json({
+              harness,
+              models,
+              error: null,
+              defaultModel: harnessDefaults[harness] ?? null,
+            });
           }
           case "/api/me":
             return json({ principal: { kind: "local" }, capabilities: [], build: "test" });
@@ -322,7 +330,7 @@ describe("New Task model and effort through App", () => {
     expect(icon.getAttribute("data-brand")).toBe("claude");
     expect(chip()!.querySelector('[data-brand="codex"]')).toBeNull();
     expect(icon.nextElementSibling?.textContent).toBe("Claude Code");
-    expect(chip()?.textContent).toContain("Default");
+    expect(chip()?.textContent).toContain("Harness choice");
     expect(chip()?.textContent).toContain("high");
   });
 
@@ -341,7 +349,7 @@ describe("New Task model and effort through App", () => {
     await vi.waitFor(
       () =>
         expect(
-          button('button[aria-label="Planner: aider, default model, high effort"]'),
+          button('button[aria-label="Planner: aider, harness\'s choice of model, high effort"]'),
         ).toBeTruthy(),
       { timeout: 15_000 },
     );
@@ -384,7 +392,9 @@ describe("New Task model and effort through App", () => {
     // A model belongs to one harness, so the chip is back on the harness default.
     await vi.waitFor(
       () =>
-        expect(button('button[aria-label="Planner: Pi, default model, high effort"]')).toBeTruthy(),
+        expect(
+          button('button[aria-label="Planner: Pi, harness\'s choice of model, high effort"]'),
+        ).toBeTruthy(),
       { timeout: 15_000 },
     );
     await openEntry("Model");
@@ -466,8 +476,11 @@ describe("New Task model and effort through App", () => {
       { timeout: 15_000 },
     );
     await pickHarness("codex");
-    // The board's saved model belongs to Pi, so Codex starts on its default.
-    expect(chip()?.getAttribute("aria-label")).toBe("Planner: Codex, default model, high effort");
+    // The board's saved model belongs to Pi, so Codex starts on its default,
+    // named for what it is.
+    expect(chip()?.getAttribute("aria-label")).toBe(
+      "Planner: Codex, codex-small model, high effort",
+    );
     await describeTask("Rework the lock");
 
     expect(intents).toEqual([expect.objectContaining({ thinking: "high" })]);
@@ -621,7 +634,8 @@ describe("New Task model and effort through App", () => {
     press(document.querySelector('[role="menuitemradio"][data-harness="pi"]')!);
     await vi.waitFor(() => expect(listed).toContain("pi"), { timeout: 15_000 });
     expect(runChip().getAttribute("aria-label")).toContain("Run: Pi");
-    expect(runChip().getAttribute("aria-label")).toContain("Pi, default model");
+    expect(runChip().getAttribute("aria-label")).toContain("Pi, harness's choice of model");
+    expect(runChip().textContent).toContain("Harness choice");
     if (runChip().getAttribute("aria-expanded") === "true") press(runChip());
     expect(intents[0]).toMatchObject({ harness: "codex" });
     const confirm = [...document.querySelectorAll("button")].find(
@@ -631,6 +645,85 @@ describe("New Task model and effort through App", () => {
     await vi.waitFor(() => expect(created).toHaveLength(1), { timeout: 15_000 });
     expect(created[0]).toMatchObject({ developer_harness: "pi" });
     expect(created[0]?.model).toBeUndefined();
+  });
+
+  const modelRows = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"][data-model]')].map((item) =>
+      item.textContent?.trim(),
+    );
+
+  it("names the harness default on first open and lists it once, without storing it", async () => {
+    boardSettings.plannerModel = "";
+    await open();
+    expect(chip()?.textContent).toContain("codex-small");
+    expect(chip()?.textContent).not.toContain("Default");
+
+    await openEntry("Model");
+    await vi.waitFor(() => expect(row("codex-big")).toBeTruthy(), { timeout: 15_000 });
+    expect(entry("Model")?.textContent).toContain("codex-small");
+    // The empty row carries the resolved name; the listed copy of it is gone.
+    expect(modelRows()).toEqual(["codex-small", "codex-big"]);
+    expect(row("codex-small")).toBeNull();
+    expect(row("")?.getAttribute("aria-checked")).toBe("true");
+    expect(document.body.textContent).not.toMatch(/\bDefault\b/);
+    await closeMenu();
+
+    await describeTask("Rework the lock");
+    // Still no override, so a later change to the harness default is followed.
+    expect(intents[0]?.model ?? "").toBe("");
+  });
+
+  it("marks a saved model equal to the default as the one inherited row", async () => {
+    await open();
+    await openEntry("Model");
+    await vi.waitFor(() => expect(row("codex-big")).toBeTruthy(), { timeout: 15_000 });
+    expect(modelRows()).toEqual(["codex-small", "codex-big"]);
+    expect(row("")?.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("names the run's resolved model and lists it once in Run with", async () => {
+    developerModel = "codex-big";
+    boardSettings.plannerChoiceEnabled = false;
+    harnessDefaults = { codex: "codex-small" };
+    await open();
+    await describeTask("Rework the lock");
+    const runChip = () => button('button[aria-label^="Run:"]')!;
+
+    press(runChip());
+    await vi.waitFor(() => expect(entry("Model")).toBeTruthy(), { timeout: 15_000 });
+    press(entry("Model")!);
+    await vi.waitFor(() => expect(row("")).toBeTruthy(), { timeout: 15_000 });
+    // The profile's model is what an empty card model runs, shown once.
+    expect(modelRows()).toEqual(["codex-big", "codex-small"]);
+    expect(row("codex-big")).toBeNull();
+    expect(row("")?.getAttribute("aria-checked")).toBe("true");
+    expect(document.body.textContent).not.toMatch(/\bDefault\b/);
+    press(row("codex-small")!);
+    await vi.waitFor(
+      () => expect(runChip().getAttribute("aria-label")).toContain("codex-small model"),
+      { timeout: 15_000 },
+    );
+  });
+
+  it("names the harness's own default on the run when the profile sets no model", async () => {
+    boardSettings.plannerChoiceEnabled = false;
+    await open();
+    await describeTask("Rework the lock");
+    const runChip = () => button('button[aria-label^="Run:"]')!;
+    press(runChip());
+    await vi.waitFor(() => expect(entry("Model")).toBeTruthy(), { timeout: 15_000 });
+    press(entry("Model")!);
+    await vi.waitFor(() => expect(row("")).toBeTruthy(), { timeout: 15_000 });
+    expect(modelRows()).toEqual(["codex-small", "codex-big"]);
+    press(row("")!);
+    await vi.waitFor(
+      () =>
+        expect(runChip().getAttribute("aria-label")).toBe(
+          "Run: Codex, codex-small model, high effort",
+        ),
+      { timeout: 15_000 },
+    );
+    expect(runChip().textContent).not.toContain("Default");
   });
 
   it("requires an explicit repo choice when the board has no home and several repos", async () => {

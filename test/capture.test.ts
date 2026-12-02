@@ -138,7 +138,10 @@ describe("the new-task wizard", () => {
     expect(html).not.toContain(">Quick</button>");
     expect(html).toContain('aria-label="Attach a screenshot"');
     expect(html).toContain('aria-label="Dictate the description"');
-    expect(html).toMatch(/aria-label="Planner: [^"]+, default model, high effort"/);
+    // No resolved default reached this dialog, so the chip names the harness's choice.
+    expect(html).toMatch(
+      /aria-label="Planner: [^"]+, harness(?:'|&#x27;)s choice of model, high effort"/,
+    );
     expect(html).toContain("· high");
   });
 

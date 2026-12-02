@@ -236,11 +236,14 @@ export async function listCodexModels(command: string): Promise<ModelList> {
     const result = (await client.request("model/list", {
       limit: 100,
       includeHidden: false,
-    })) as { data?: { id?: string }[] };
+    })) as { data?: { id?: string; isDefault?: boolean }[] };
     const models = (result.data ?? [])
       .map((model) => (typeof model.id === "string" ? model.id : ""))
       .filter(Boolean);
-    return { models, error: null };
+    const fallback = (result.data ?? []).find(
+      (model) => model.isDefault === true && typeof model.id === "string" && model.id,
+    );
+    return { models, error: null, defaultModel: fallback?.id ?? null };
   } catch (error) {
     return {
       models: [],

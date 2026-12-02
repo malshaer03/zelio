@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 
@@ -66,6 +66,48 @@ export interface PiProviderAuth {
 interface ModelDeps {
   listFlag?: (command: string) => Promise<ModelList>;
   listCodex?: (command: string) => Promise<ModelList>;
+  /** Reads a harness settings file; a missing or unreadable one is undefined. */
+  readSettings?: (path: string) => unknown;
+  env?: NodeJS.ProcessEnv;
+  home?: string;
+}
+
+const readJson = (path: string): unknown => {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as unknown;
+  } catch {
+    return undefined;
+  }
+};
+
+const textField = (value: unknown, key: string): string => {
+  if (!value || typeof value !== "object") return "";
+  const field = (value as Record<string, unknown>)[key];
+  return typeof field === "string" ? field.trim() : "";
+};
+
+/**
+ * The model Claude Code runs with no `--model`: `ANTHROPIC_MODEL`, else the
+ * `model` in its user settings. Neither set leaves the account's default,
+ * which only the CLI knows.
+ */
+function claudeDefaultModel(deps: ModelDeps): string | null {
+  const env = deps.env ?? process.env;
+  const fromEnv = env.ANTHROPIC_MODEL?.trim();
+  if (fromEnv) return fromEnv;
+  const dir = env.CLAUDE_CONFIG_DIR?.trim() || join(deps.home ?? homedir(), ".claude");
+  return textField((deps.readSettings ?? readJson)(join(dir, "settings.json")), "model") || null;
+}
+
+/** Pi's `defaultProvider`/`defaultModel` settings, as the `provider/model` its list prints. */
+function piDefaultModel(deps: ModelDeps): string | null {
+  const env = deps.env ?? process.env;
+  const dir = env.PI_CODING_AGENT_DIR?.trim() || join(deps.home ?? homedir(), ".pi", "agent");
+  const settings = (deps.readSettings ?? readJson)(join(dir, "settings.json"));
+  const model = textField(settings, "defaultModel");
+  if (!model) return null;
+  const provider = textField(settings, "defaultProvider");
+  return provider && !model.includes("/") ? `${provider}/${model}` : model;
 }
 
 function run(command: string, args: string[]): Promise<string> {
@@ -331,9 +373,15 @@ export async function listHarnessModels(command: string, deps: ModelDeps = {}): 
     return (deps.listCodex ?? listCodexModels)(command);
   }
   if (basename(command) === "claude") {
-    return { models: [...CLAUDE_MODEL_ALIASES], error: null };
+    return {
+      models: [...CLAUDE_MODEL_ALIASES],
+      error: null,
+      defaultModel: claudeDefaultModel(deps),
+    };
   }
-  return (deps.listFlag ?? listAgentModels)(command);
+  const listed = await (deps.listFlag ?? listAgentModels)(command);
+  if (basename(command) !== "pi" || listed.defaultModel !== undefined) return listed;
+  return { ...listed, defaultModel: piDefaultModel(deps) };
 }
 
 /**
