@@ -195,7 +195,12 @@ export function TicketCard({
       )}
       {ticket.state === "todo" && ticket.quick && (
         <p className="mt-3 line-clamp-2 text-[11.5px] leading-snug text-ink-faint">
-          {ticket.prepare_error ? `Needs you: ${ticket.prepare_error}` : "Drafting"}
+          {ticket.prepare_error
+            ? `Needs you: ${ticket.prepare_error}`
+            : // Drafted already: what holds it now is the tickets it waits on.
+              ticket.depends_on?.length && checkSpecGaps(ticket).length === 0
+              ? "Waiting on other tickets"
+              : "Drafting"}
         </p>
       )}
       {isDraft && (

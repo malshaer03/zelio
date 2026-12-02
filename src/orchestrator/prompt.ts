@@ -49,7 +49,7 @@ If a goal is split, preserve the complete user outcome across the cards and stat
 So, before writing a second card, check all four:
 
 1. **File overlap.** Parallel cards whose \`likely_files\` intersect cannot run together. If the overlapping work is one behavior, keep it in one card; otherwise state the actual dependency and integration owner.
-2. **Order dependence.** Sequential implementation steps for one behavior stay in one ticket. A real dependency between independently useful outcomes may be separate cards only when each card's acceptance can pass on its own; state the dependency and integration owner.
+2. **Order dependence.** Sequential implementation steps for one behavior stay in one ticket. A real dependency between independently useful outcomes may be separate cards only when each card's acceptance can pass on its own; state the dependency and integration owner. When one card needs another's code merged before it can start, put that card's id in its \`depends_on\`.
 3. **Verifiable alone.** If a card's acceptance criteria cannot pass with its siblings reverted, it is a slice, not a ticket.
 4. **Check count.** Keep acceptance at four checks maximum. If a fifth check is needed, split only along independent behavior boundaries with stand-alone acceptance; when no such split exists, ask the person to choose a smaller outcome. Never evade the four-check limit by grouping several observations into one sentence.
 

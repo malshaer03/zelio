@@ -221,6 +221,12 @@ export interface MergeWatcherOptions {
    */
   resolveConflict?: ConflictResolver;
   onMergeabilityChange?: () => void;
+  /**
+   * Called when a card is merged or closed, and again after every pass, so cards
+   * waiting on a merge are re-checked even after a restart. A closed card is
+   * already deleted by then, so it is handed over to be named.
+   */
+  onSettled?: (closed?: Ticket) => void;
 }
 
 /**
@@ -238,6 +244,7 @@ export class MergeWatcher {
   private readonly isBusy: (ticketId: string) => boolean;
   private readonly resolveConflict?: ConflictResolver;
   private readonly onMergeabilityChange?: () => void;
+  private readonly onSettled?: (closed?: Ticket) => void;
   private polling: Promise<void> | null = null;
   private timer?: NodeJS.Timeout;
   /**
@@ -271,6 +278,7 @@ export class MergeWatcher {
     isBusy = () => false,
     resolveConflict,
     onMergeabilityChange,
+    onSettled,
   }: MergeWatcherOptions) {
     this.db = db;
     this.root = root;
@@ -280,6 +288,7 @@ export class MergeWatcher {
     this.isBusy = isBusy;
     this.resolveConflict = resolveConflict;
     this.onMergeabilityChange = onMergeabilityChange;
+    this.onSettled = onSettled;
   }
 
   /** The checkout root a ticket lives in, or null when its repo is unreachable. */
@@ -326,6 +335,7 @@ export class MergeWatcher {
       // oxlint-disable-next-line no-await-in-loop
       await this.observe(ticket);
     }
+    this.onSettled?.();
   }
 
   private async observe(ticket: Ticket): Promise<void> {
@@ -403,7 +413,8 @@ export class MergeWatcher {
   private async finish(ticket: Ticket, pr: PullRequest): Promise<void> {
     let closed: Ticket;
     try {
-      closed = this.db.transition(ticket.id, "done");
+      // `merged_at` is what cards waiting on this one read: done alone is not it.
+      closed = this.db.transition(ticket.id, "done", { merged_at: new Date().toISOString() });
     } catch {
       // Another actor won the race, or the state machine refused. Either way
       // the ticket is not ours to move, and a background pass must not throw.
@@ -420,6 +431,7 @@ export class MergeWatcher {
     // The merge is the review, so there is nothing left to check out or review.
     const repoRoot = this.rootOf(closed);
     if (repoRoot) await retireWorktree(repoRoot, ticket.id, closed.branch);
+    this.onSettled?.(closed);
   }
 
   /**
@@ -537,6 +549,8 @@ export class MergeWatcher {
   private async discard(ticket: Ticket): Promise<void> {
     const removed = this.db.deleteTicket(ticket.id);
     if (!removed) return;
+    // Before any await: whoever waited on this card should hear why it is gone.
+    this.onSettled?.(removed);
     const repoRoot = this.rootOf(removed);
     if (repoRoot) await retireWorktree(repoRoot, ticket.id, removed.branch);
   }

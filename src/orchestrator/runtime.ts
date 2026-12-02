@@ -810,6 +810,7 @@ export function renderDraft(plan: Plan): string {
         `  verify: ${(card.verify ?? []).map((check) => `${check.label} → ${check.command}`).join("; ") || "none yet"}`,
         `  context: ${(card.context ?? []).map(oneLine).join("; ") || "none"}`,
         ...(card.plan?.trim() ? [`  plan: ${card.plan.trim()}`] : []),
+        ...(card.depends_on?.length ? [`  depends_on: ${card.depends_on.join(", ")}`] : []),
         `  thinking: ${card.thinking ?? "default"}`,
         `  model: ${card.model ?? "default"}`,
         `  skills: ${(card.skills ?? []).map((skill) => skill.id).join(", ") || "none"}`,
@@ -876,16 +877,50 @@ export function assignIds(plan: Plan, previous: Plan | null): Plan {
     return id;
   };
 
+  // `depends_on` names cards as the model numbered them, so it follows them here.
+  const renamed = new Map<string, string>();
   const cards = plan.cards.map((card) => {
     const wanted = [card.id, byTitle.get(norm(card.title))].find(
       (id) => Boolean(id) && known.has(id as string) && !used.has(id as string),
     );
     const id = wanted ?? mint();
     used.add(id);
+    if (card.id && !renamed.has(card.id)) renamed.set(card.id, id);
     return { ...card, id };
   });
 
-  return { ...plan, cards };
+  return {
+    ...plan,
+    cards: pruneDependencies(
+      cards.map((card) =>
+        card.depends_on
+          ? { ...card, depends_on: card.depends_on.map((id) => renamed.get(id) ?? id) }
+          : card,
+      ),
+    ),
+  };
+}
+
+/**
+ * Keeps only dependencies the board can ever satisfy: another card in this list,
+ * and no loop. Cards waiting on each other would all stay in Todo for good, so
+ * the link that closes a loop is dropped.
+ */
+export function pruneDependencies(cards: DraftCard[]): DraftCard[] {
+  const ids = new Set(cards.map((card) => card.id));
+  const kept = new Map<string, string[]>();
+  const reaches = (from: string, target: string): boolean =>
+    from === target || (kept.get(from) ?? []).some((next) => reaches(next, target));
+  return cards.map((card) => {
+    if (!card.depends_on) return card;
+    const waits: string[] = [];
+    kept.set(card.id, waits);
+    for (const id of new Set(card.depends_on)) {
+      if (ids.has(id) && !reaches(id, card.id)) waits.push(id);
+    }
+    const { depends_on: _, ...rest } = card;
+    return waits.length > 0 ? { ...rest, depends_on: waits } : rest;
+  });
 }
 
 function buildSummaryPrompt(options: SummaryOptions): string {
@@ -1520,6 +1555,9 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
   const board = typeof card.board === "string" ? card.board.trim() : "";
   const model = typeof card.model === "string" ? card.model.trim().slice(0, MAX_MODEL_CHARS) : "";
   const skills = normaliseCardSkills(card.skills);
+  const dependsOn = asStrings(card.depends_on)
+    .map((id) => id.trim())
+    .filter(Boolean);
   return {
     // Empty here is normal: the server hands out ids, the model only echoes them.
     id: String(card.id ?? "").trim(),
@@ -1537,6 +1575,7 @@ export function normaliseCard(card: Partial<DraftCard>): DraftCard {
       ? { plan: card.plan.trim().slice(0, 12000) }
       : {}),
     rationale: String(card.rationale ?? "").trim(),
+    ...(dependsOn.length > 0 ? { depends_on: dependsOn } : {}),
     assumed: asStrings(card.assumed),
     decided: asStrings(card.decided),
     ...(thinking ? { thinking } : {}),

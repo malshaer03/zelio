@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronsLeft } from "lucide-react";
 import type { ChatMessage, DraftCard, Plan, PlanAnswer } from "../orchestrator/types.js";
+import { inDependencyOrder, withTicketIds } from "../run/dependencies.js";
 import type { ThinkingLevel } from "../run/thinking.js";
 import {
   emptyWorkflow,
@@ -542,15 +543,18 @@ export function App() {
     options: { quick?: boolean; plannerHarness?: string } = {},
   ) => {
     let created = 0;
-    for (const card of cards) {
-      // Sequential on purpose: creation order is the order the cards appear,
-      // and each confirm is a separate write to the same database. A card with
-      // `board` is created here with its project repository set on the server.
+    const ids = new Map<string, string>();
+    for (const card of inDependencyOrder(cards)) {
+      // Sequential on purpose: a card is created after the ones it waits for,
+      // otherwise in the order the cards appear, and each confirm is a separate
+      // write to the same database. A card with `board` is created here with its
+      // project repository set on the server.
       // oxlint-disable-next-line no-await-in-loop
-      const ticket = await createTicket(forBoard(card), attachments, {
+      const ticket = await createTicket(withTicketIds(forBoard(card), ids), attachments, {
         ...options,
         conversationId: session,
       });
+      ids.set(card.id, ticket.id);
       // oxlint-disable-next-line no-await-in-loop
       await api.confirmTicket(ticket.id, options);
       created += 1;
@@ -621,13 +625,17 @@ export function App() {
   const confirm = async (items: { card: DraftCard; checked: boolean }[]) => {
     // Ticked cards go straight to Todo; unticked ones are kept as drafts,
     // because "not yet" is not "no".
-    for (const item of items) {
-      // Sequential on purpose: creation order is the order the cards appear,
-      // and each confirm is a separate write to the same database.
+    const ids = new Map<string, string>();
+    const ordered = inDependencyOrder(items.map((item) => item.card));
+    for (const card of ordered) {
+      // Sequential on purpose: a card is created after the ones it waits for,
+      // otherwise in the order the cards appear, and each confirm is a separate
+      // write to the same database.
       // oxlint-disable-next-line no-await-in-loop
-      const ticket = await createTicket(forBoard(item.card));
+      const ticket = await createTicket(withTicketIds(forBoard(card), ids));
+      ids.set(card.id, ticket.id);
       // oxlint-disable-next-line no-await-in-loop
-      if (item.checked) await api.confirmTicket(ticket.id);
+      if (items.find((item) => item.card === card)?.checked) await api.confirmTicket(ticket.id);
     }
 
     const created = items.filter((item) => item.checked).length;
@@ -1351,6 +1359,9 @@ export function App() {
                 setAgentOpen(true);
               }}
               onWorktree={!remote ? () => api.ticketWorktree(selectedTicket.id) : undefined}
+              boardTickets={[...tickets, ...archived]}
+              // Queued, so a full board starts it when a slot frees up.
+              onStartNow={() => move(selectedTicket.id, "queued")}
               onClose={() => setSelectedTicketId(null)}
             />
           )}

@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 
+import { stuckReason, unmergedDependencies } from "../../run/dependencies.js";
 import { pullRequestUrlIn } from "../../run/pull-request.js";
 import type { StageWorkflow } from "../../run/workflow.js";
 import type {
@@ -357,6 +358,10 @@ export interface TicketPanelProps {
   onCreateIssue?: (commentId: string, issue: IssueDraft) => Promise<unknown>;
   /** Opens Edit agents, offered when a run was refused for a model its harness lacks. */
   onEditAgents?: () => void;
+  /** Shown and archived tickets, to name the ones this ticket waits on. */
+  boardTickets?: Ticket[];
+  /** Starts a waiting ticket without its dependencies, on the person's say-so. */
+  onStartNow?: () => void;
 }
 
 /**
@@ -422,6 +427,8 @@ export function TicketPanel({
   canCreateIssue = false,
   onCreateIssue,
   onEditAgents,
+  boardTickets = [],
+  onStartNow,
 }: TicketPanelProps) {
   const [diffOpen, setDiffOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(initialActionsOpen);
@@ -531,6 +538,14 @@ export function TicketPanel({
             onEditAgents={onEditAgents}
             canCreateIssue={canCreateIssue}
             onCreateIssue={onCreateIssue}
+            waiting={
+              <WaitingSection
+                ticket={ticket}
+                boardTickets={boardTickets}
+                onStartNow={onStartNow}
+                canWrite={canWrite}
+              />
+            }
           />
         </main>
       )}
@@ -554,7 +569,9 @@ function Overview({
   onFixCheck,
   refreshKey,
   onEditAgents,
+  waiting,
 }: {
+  waiting: ReactNode;
   ticket: Ticket;
   comments: Comment[];
   run?: RunStatus;
@@ -637,6 +654,7 @@ function Overview({
               )}
             </section>
           )}
+          {waiting}
           <div className="my-5 flex flex-wrap items-center gap-2">
             {status}
             {effort && (
@@ -781,6 +799,64 @@ function Overview({
         />
       </aside>
     </div>
+  );
+}
+
+/** What keeps a confirmed card in Todo: the pull requests it needs merged first. */
+function WaitingSection({
+  ticket,
+  boardTickets,
+  onStartNow,
+  canWrite,
+}: {
+  ticket: Ticket;
+  boardTickets: Ticket[];
+  onStartNow?: () => void;
+  canWrite: boolean;
+}) {
+  const find = (id: string) => boardTickets.find((item) => item.id === id);
+  const waiting = ticket.state === "todo" ? unmergedDependencies(ticket, find) : [];
+  if (waiting.length === 0) return null;
+  const listed = waiting.map((id) => {
+    const dependency = find(id);
+    return {
+      id,
+      title: dependency?.title,
+      stuck: dependency ? stuckReason(dependency) : "it is no longer on the board",
+    };
+  });
+  return (
+    <section
+      data-ticket-waiting=""
+      aria-label="Waiting on"
+      className="mt-4 rounded-lg border border-line bg-muted px-3 py-2.5 text-ink"
+    >
+      <p className="text-[10px] font-semibold tracking-[0.08em] uppercase">Waiting on</p>
+      <ul className="mt-1 space-y-1 text-[12.5px] leading-relaxed">
+        {listed.map((item) => (
+          <li key={item.id} className="break-words">
+            <span className="font-mono text-[11.5px] text-ink-soft">{item.id}</span>
+            {item.title && ` ${item.title}`}
+            {item.stuck && <span className="text-danger-ink"> — {item.stuck}</span>}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-1 text-[12px] leading-relaxed text-ink-soft">
+        {listed.some((item) => item.stuck)
+          ? "This ticket will not start on its own."
+          : "Starts on its own once these pull requests are merged into main."}
+      </p>
+      {onStartNow && (
+        <button
+          type="button"
+          onClick={onStartNow}
+          disabled={!canWrite}
+          className="mt-2 rounded-lg border border-line-strong/70 bg-surface px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          Start now
+        </button>
+      )}
+    </section>
   );
 }
 
