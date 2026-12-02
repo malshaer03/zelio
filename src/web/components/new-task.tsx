@@ -705,7 +705,7 @@ export function NewTaskDialog({
         aria-label="New task"
         data-stage={stage}
         className={cn(
-          "flex h-[100dvh] max-h-[100dvh] w-full max-w-none flex-col overflow-hidden border-0 bg-surface pt-[env(safe-area-inset-top)] shadow-xl transition-shadow sm:h-auto sm:max-h-[78vh] sm:max-w-xl sm:rounded-xl sm:border",
+          "flex h-[100dvh] max-h-[100dvh] w-full max-w-none flex-col overflow-hidden border-0 glass-pop pt-[env(safe-area-inset-top)] shadow-xl transition-shadow sm:h-auto sm:max-h-[78vh] sm:max-w-xl sm:rounded-xl sm:border",
           dragging ? "border-ink-faint ring-2 ring-ink-faint" : "border-line",
         )}
       >
@@ -797,7 +797,7 @@ export function NewTaskDialog({
                 <button
                   type="submit"
                   disabled={stuck || !comment.trim()}
-                  className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+                  className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-on-ink disabled:opacity-30"
                 >
                   {working ? "Reworking…" : "Rework the draft"}
                 </button>
@@ -988,7 +988,7 @@ export function NewTaskDialog({
               <button
                 type="button"
                 onClick={() => auto(true)}
-                className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas hover:opacity-90"
+                className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-on-ink hover:opacity-90"
               >
                 Continue in Auto
               </button>
@@ -1097,7 +1097,7 @@ export function NewTaskDialog({
                     type="button"
                     disabled={stuck}
                     onClick={next}
-                    className="ml-auto flex items-center gap-1 rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+                    className="ml-auto flex items-center gap-1 rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-on-ink disabled:opacity-30"
                   >
                     {last ? "Continue" : "Next"}
                     <ArrowRight className="size-3.5" />
@@ -1125,7 +1125,7 @@ export function NewTaskDialog({
                     type="button"
                     disabled={stuck || cards.length === 0 || missing.length > 0}
                     onClick={() => void confirm()}
-                    className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+                    className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-on-ink disabled:opacity-30"
                   >
                     {saving ? "Creating…" : "Confirm"}
                   </button>
@@ -1151,7 +1151,7 @@ export function NewTaskDialog({
           {stage === "describe" && (
             <div className="flex shrink-0 items-center" data-start-split="">
               {text.trim() && (
-                <div className="inline-flex overflow-hidden rounded-md bg-ink text-canvas shadow-sm">
+                <div className="inline-flex overflow-hidden rounded-md bg-ink text-on-ink shadow-sm">
                   <button
                     type="button"
                     disabled={stuck}
@@ -1166,7 +1166,7 @@ export function NewTaskDialog({
                     title="Skip planning"
                     disabled={blocked}
                     onClick={() => auto()}
-                    className="group grid h-8 w-8 place-items-center border-l border-canvas/25 hover:bg-ink/85 disabled:opacity-30"
+                    className="group grid h-8 w-8 place-items-center border-l border-on-ink/25 hover:bg-ink/85 disabled:opacity-30"
                   >
                     <Zap
                       className="size-3.5 group-enabled:group-hover:fill-current"

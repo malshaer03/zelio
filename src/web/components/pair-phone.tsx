@@ -68,7 +68,7 @@ export function PairPhoneDialog({ api, onClose }: { api: Api; onClose: () => voi
         role="dialog"
         aria-modal="true"
         aria-labelledby="pair-phone-title"
-        className="max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto rounded-2xl border border-line bg-surface p-6 shadow-2xl"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto rounded-2xl border border-line glass-pop p-6 shadow-2xl"
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">

@@ -80,7 +80,7 @@ export function CommentComposer({
       }}
     >
       {suggestions.length > 0 && (
-        <div className="absolute bottom-full left-0 z-20 mb-1 w-full overflow-hidden rounded-lg border border-line bg-surface shadow-lg">
+        <div className="absolute bottom-full left-0 z-20 mb-1 w-full overflow-hidden rounded-lg border border-line glass-pop shadow-lg">
           {suggestions.map((profile, index) => (
             <button
               key={profile.name}
@@ -153,7 +153,7 @@ export function CommentComposer({
           <button
             type="submit"
             disabled={busy || !text.trim() || !canWrite}
-            className="ml-auto flex items-center gap-1.5 rounded-lg bg-ink px-2.5 py-1.5 text-[12px] font-medium text-canvas transition-opacity disabled:opacity-30"
+            className="ml-auto flex items-center gap-1.5 rounded-lg bg-ink px-2.5 py-1.5 text-[12px] font-medium text-on-ink transition-opacity disabled:opacity-30"
           >
             <Send className="size-3.5" strokeWidth={2} />
             {busy ? "Sending…" : "Send"}

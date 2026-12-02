@@ -367,7 +367,7 @@ export function WorkflowEditor({
               onClick={() => void save()}
               disabled={saving}
               className={cn(
-                "rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30",
+                "rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-on-ink disabled:opacity-30",
               )}
             >
               {saving ? "Saving…" : saved ? "Save changes" : "Save workflow"}

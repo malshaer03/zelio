@@ -1039,7 +1039,7 @@ export function IntegrationsPage({
               >
                 <span
                   className={cn(
-                    "absolute top-0.5 left-0.5 size-5 rounded-full bg-canvas shadow-sm transition-transform",
+                    "absolute top-0.5 left-0.5 size-5 rounded-full bg-on-ink shadow-sm transition-transform",
                     visible && "translate-x-4",
                   )}
                 />
@@ -1138,7 +1138,7 @@ export function IntegrationsPage({
                 type="button"
                 disabled={installing}
                 onClick={() => void installPi()}
-                className="rounded-lg bg-ink px-3 py-2 text-[12px] font-semibold text-canvas disabled:opacity-50"
+                className="rounded-lg bg-ink px-3 py-2 text-[12px] font-semibold text-on-ink disabled:opacity-50"
               >
                 {installing ? "Installing…" : "Install Pi"}
               </button>
@@ -1976,7 +1976,7 @@ export function AgentEditor({
                   >
                     <span
                       className={cn(
-                        "absolute top-0.5 left-0.5 size-5 rounded-full bg-canvas shadow-sm transition-transform",
+                        "absolute top-0.5 left-0.5 size-5 rounded-full bg-on-ink shadow-sm transition-transform",
                         plannerChoiceEnabled && "translate-x-4",
                       )}
                     />
@@ -2125,7 +2125,7 @@ export function SettingsPage({
             >
               <span
                 className={cn(
-                  "absolute top-0.5 left-0.5 size-5 rounded-full bg-canvas shadow-sm transition-transform",
+                  "absolute top-0.5 left-0.5 size-5 rounded-full bg-on-ink shadow-sm transition-transform",
                   (settings?.testsFirstEnabled ?? false) && "translate-x-4",
                 )}
               />
@@ -2329,7 +2329,7 @@ function ToggleRow({
       >
         <span
           className={cn(
-            "absolute top-0.5 left-0.5 size-5 rounded-full bg-canvas shadow-sm transition-transform",
+            "absolute top-0.5 left-0.5 size-5 rounded-full bg-on-ink shadow-sm transition-transform",
             on && "translate-x-4",
           )}
         />

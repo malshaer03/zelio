@@ -89,7 +89,7 @@ export function Sidebar({
                 )}
                 title={connected ? "Board is live" : "Reconnecting to the board"}
               />
-              <span className="pointer-events-none absolute top-1/2 left-[calc(100%+12px)] z-50 hidden -translate-y-1/2 rounded-lg bg-ink px-2.5 py-1.5 text-[11.5px] font-medium whitespace-nowrap text-canvas shadow-lg group-hover:block">
+              <span className="pointer-events-none absolute top-1/2 left-[calc(100%+12px)] z-50 hidden -translate-y-1/2 rounded-lg bg-ink px-2.5 py-1.5 text-[11.5px] font-medium whitespace-nowrap text-on-ink shadow-lg group-hover:block">
                 Profile
               </span>
             </button>
@@ -123,7 +123,7 @@ function RailButton({
       )}
     >
       <Icon className="size-[19px]" strokeWidth={1.8} />
-      <span className="pointer-events-none absolute top-1/2 left-[calc(100%+12px)] z-50 hidden -translate-y-1/2 rounded-lg bg-ink px-2.5 py-1.5 text-[11.5px] font-medium whitespace-nowrap text-canvas shadow-lg group-hover:block">
+      <span className="pointer-events-none absolute top-1/2 left-[calc(100%+12px)] z-50 hidden -translate-y-1/2 rounded-lg bg-ink px-2.5 py-1.5 text-[11.5px] font-medium whitespace-nowrap text-on-ink shadow-lg group-hover:block">
         {label}
       </span>
     </button>

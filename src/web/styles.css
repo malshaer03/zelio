@@ -4,18 +4,28 @@
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
 
-  --color-canvas: #ffffff;
-  --color-surface: #ffffff;
+  /* Wells inside a surface: inputs, code, quiet strips. */
+  --color-canvas: rgb(255 255 255 / 0.55);
+  /* Text and hairlines drawn on an ink fill (dark buttons, tooltips). */
+  --color-on-ink: #ffffff;
+  /*
+   * Surfaces, fills and lines are glass: translucent over the app's light
+   * beam (see body below), so every panel picks up the light behind it.
+   * Floating layers use glass-pop instead, which adds a blur and more body.
+   */
+  --color-surface: rgb(255 255 255 / 0.68);
+  /* An opaque surface, for consumers that cannot blend (the terminal canvas). */
+  --color-surface-solid: #ffffff;
   /* Page sections and hover fills sit one step away from the surface. */
-  --color-sunken: #fafafa;
-  --color-muted: #f5f5f5;
+  --color-sunken: rgb(255 255 255 / 0.4);
+  --color-muted: rgb(15 16 20 / 0.045);
   --color-ink: #1e1e1e;
   --color-ink-soft: #6b7280;
   --color-ink-faint: #9ca3af;
-  --color-line: #ececec;
-  --color-line-strong: #d9d9d9;
+  --color-line: rgb(15 16 20 / 0.08);
+  --color-line-strong: rgb(15 16 20 / 0.15);
   /* The fill behind a picked option: chosen has to read before the border. */
-  --color-picked: #f1f1f3;
+  --color-picked: rgb(15 16 20 / 0.06);
 
   /* The board's one accent, used by New Task and anything that needs a verb. */
   --color-brand: #5046e4;
@@ -48,16 +58,18 @@
  */
 [data-theme="dark"] {
   color-scheme: dark;
-  --color-canvas: #0f1013;
-  --color-surface: #181a1f;
-  --color-sunken: #131418;
-  --color-muted: #22242b;
+  --color-canvas: rgb(0 0 0 / 0.22);
+  --color-on-ink: #0f1013;
+  --color-surface: rgb(255 255 255 / 0.035);
+  --color-surface-solid: #16171c;
+  --color-sunken: rgb(0 0 0 / 0.2);
+  --color-muted: rgb(255 255 255 / 0.06);
   --color-ink: #f1f2f4;
   --color-ink-soft: #a8abb4;
   --color-ink-faint: #7c808c;
-  --color-line: #2a2c33;
-  --color-line-strong: #3d404a;
-  --color-picked: #2a2c34;
+  --color-line: rgb(255 255 255 / 0.08);
+  --color-line-strong: rgb(255 255 255 / 0.15);
+  --color-picked: rgb(255 255 255 / 0.08);
 
   --color-brand: #5046e4;
   --color-brand-hover: #453bd0;
@@ -137,7 +149,7 @@
   }
 
   body {
-    @apply bg-canvas text-ink font-sans antialiased;
+    @apply text-ink font-sans antialiased;
   }
 
   ::selection {
@@ -247,6 +259,7 @@
   --glass-shadow-hover: 0 1px 2px rgb(15 16 20 / 0.05), 0 18px 36px -22px rgb(15 16 20 / 0.35);
   --glass-chip-bg: rgb(255 255 255 / 0.55);
   --board-bg: #f4f4f6;
+  --glass-pop-bg: rgb(250 250 252 / 0.86);
   --beam-strength: 0.35;
 }
 
@@ -262,16 +275,19 @@
   --glass-shadow-hover: 0 18px 40px -20px rgb(0 0 0 / 0.85);
   --glass-chip-bg: rgb(255 255 255 / 0.03);
   --board-bg: #0d0e12;
+  --glass-pop-bg: rgb(22 23 29 / 0.84);
   --beam-strength: 1;
 }
 
 /*
- * The board's one light source: a diagonal beam from the top right, teal into
+ * The app's one light source: a diagonal beam from the top right, teal into
  * blue, violet, a warm core and amber, faded out toward the bottom left. It is
- * the scroll container's own background, so it stays put while columns scroll.
+ * the body's fixed background, so it stays put while pages and columns scroll,
+ * and every translucent surface above it picks it up.
  */
-.board-glass {
+body {
   background-color: var(--board-bg);
+  background-attachment: fixed;
   background-image:
     radial-gradient(ellipse 70% 60% at 0% 100%, var(--board-bg) 25%, transparent 75%),
     linear-gradient(
@@ -326,6 +342,19 @@
   box-shadow:
     inset 0 1px 0 var(--glass-highlight),
     var(--glass-shadow-hover);
+}
+
+/*
+ * A floating layer: drawer, dialog, menu, popover, toast. It sits over busy
+ * glass, so it takes a denser fill and a strong blur to stay readable.
+ */
+@utility glass-pop {
+  background-color: var(--glass-pop-bg);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    0 24px 60px -24px rgb(0 0 0 / 0.45);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  backdrop-filter: blur(28px) saturate(160%);
 }
 
 /* The small bordered tags on a card: harness, model, agent, cost. */
