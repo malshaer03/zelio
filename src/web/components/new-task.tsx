@@ -149,6 +149,7 @@ export function NewTaskDialog({
   plannerDefaultHarness = plannerHarness,
   plannerDefaultModel = plannerModel,
   plannerModelsFor = () => [],
+  plannerDefaultFor = () => undefined,
   onPlannerHarness,
   onPlannerModel,
   run,
@@ -190,6 +191,8 @@ export function NewTaskDialog({
   plannerDefaultModel?: string;
   /** What a harness listed, for the harness the selector is on. */
   plannerModelsFor?: (harness: string) => readonly string[] | undefined;
+  /** The model a harness runs when given none, when that can be known. */
+  plannerDefaultFor?: (harness: string) => string | undefined;
   /** Told when the selector moves, so the models of that harness get asked for. */
   onPlannerHarness?: (harness: string) => void | Promise<void>;
   onPlannerModel?: (model: string) => void | Promise<void>;
@@ -1012,6 +1015,7 @@ export function NewTaskDialog({
                 onHarnessChange={chooseHarness}
                 model={model}
                 models={plannerModelsFor(harness)}
+                defaultModelLabel={plannerDefaultFor(harness)}
                 onModelChange={(selectedModel) => {
                   setModel(selectedModel);
                   saveChoice(onPlannerModel?.(selectedModel));
@@ -1383,9 +1387,8 @@ export function CardSheet({
             }}
             model={card.model ?? ""}
             defaultModelLabel={
-              (card.developer_harness ?? run.harness) === run.harness
-                ? run.model || undefined
-                : undefined
+              ((card.developer_harness ?? run.harness) === run.harness ? run.model : "") ||
+              run.defaultFor?.(card.developer_harness ?? run.harness ?? "pi")
             }
             models={card.developer_harness ? run.modelsFor?.(card.developer_harness) : run.models}
             onModelChange={(model) =>
@@ -1480,5 +1483,7 @@ export interface RunDefaults {
   models: readonly string[];
   harness?: string;
   modelsFor?: (harness: string) => readonly string[] | undefined;
+  /** The model a harness runs when given none, when that can be known. */
+  defaultFor?: (harness: string) => string | undefined;
   onHarnessChange?: (harness: string) => void;
 }

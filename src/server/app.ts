@@ -2516,6 +2516,7 @@ export function createApp({
       models: includeHidden ? result.models : hiddenModels(command, result.models),
       hiddenModels: db.getBoardSettings().hiddenModels?.[command] ?? [],
       error: result.error,
+      defaultModel: result.defaultModel ?? null,
     });
   });
 

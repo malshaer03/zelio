@@ -657,6 +657,9 @@ export function App() {
   const trustPlannerChoice = settings?.plannerChoiceEnabled ?? true;
   const initialPlannerHarness = settings?.plannerHarness || boardHarness;
   const [modelLists, setModelLists] = useState<Record<string, string[]>>({});
+  // What each harness runs when given no model, so a picker names it rather
+  // than saying "default". Null when the harness's settings do not say.
+  const [modelDefaults, setModelDefaults] = useState<Record<string, string | null>>({});
   // Capture choices persist while the board remains mounted, even if no turn starts.
   const [plannerPick, setPlannerPick] = useState<string | null>(null);
   const [plannerModelPick, setPlannerModelPick] = useState<string | null>(null);
@@ -704,7 +707,10 @@ export function App() {
       listed.current.add(harness);
       void api
         .agentModels(harness)
-        .then((list) => setModelLists((current) => ({ ...current, [harness]: list.models })))
+        .then((list) => {
+          setModelLists((current) => ({ ...current, [harness]: list.models }));
+          setModelDefaults((current) => ({ ...current, [harness]: list.defaultModel ?? null }));
+        })
         .catch(() => setModelLists((current) => ({ ...current, [harness]: [] })));
     }
   }, [api, newTaskOpen, boardHarness, runHarness, initialPlannerHarness, plannerPick]);
@@ -715,12 +721,16 @@ export function App() {
     models: modelLists[runHarness] ?? [],
     harness: runHarness,
     modelsFor: (harness) => modelLists[harness],
+    defaultFor: (harness) => modelDefaults[harness] ?? undefined,
     onHarnessChange: (harness) => {
       if (listed.current.has(harness)) return;
       listed.current.add(harness);
       void api
         .agentModels(harness)
-        .then((list) => setModelLists((current) => ({ ...current, [harness]: list.models })))
+        .then((list) => {
+          setModelLists((current) => ({ ...current, [harness]: list.models }));
+          setModelDefaults((current) => ({ ...current, [harness]: list.defaultModel ?? null }));
+        })
         .catch(() => setModelLists((current) => ({ ...current, [harness]: [] })));
     },
   };
@@ -1250,6 +1260,7 @@ export function App() {
               plannerDefaultHarness={boardHarness}
               plannerDefaultModel=""
               plannerModelsFor={(harness) => modelLists[harness]}
+              plannerDefaultFor={(harness) => modelDefaults[harness] ?? undefined}
               onPlannerHarness={(harness) => {
                 setPlannerPick(harness);
                 const model =

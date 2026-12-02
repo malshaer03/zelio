@@ -15,13 +15,18 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 
+/** The chip's model when nothing says which one the harness will pick. */
+const HARNESS_CHOICE = "Harness choice";
+
 const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
 /**
  * One chip for what the planner runs on: harness, model and effort.
  *
- * The chip shows all three; the menu holds one submenu for each. The model
- * rows follow ModelPicker: the empty row is the harness default, and a value the
+ * The chip shows all three; the menu holds one submenu for each. The empty
+ * model row is "no override": it sends no model, so a later change to the board,
+ * profile or harness default is followed. It is labelled with what that resolves
+ * to now, and a listed model it resolves to is not listed again. A value the
  * harness no longer lists stays as its own row so the chip never claims a model
  * nobody chose.
  */
@@ -55,20 +60,24 @@ export function PlannerPicker({
   defaultModelLabel?: string;
 }) {
   const harnessName = harnesses.find((item) => item.id === harness)?.label ?? harness;
-  const modelName = model
-    ? modelLabel(model)
-    : defaultModelLabel
-      ? modelLabel(defaultModelLabel)
-      : "Default";
+  const resolved = defaultModelLabel?.trim() ?? "";
+  // A saved model equal to what the empty row resolves to is the same row.
+  const selected = model && model === resolved ? "" : model;
+  const shown = selected || resolved;
+  const modelName = shown ? modelLabel(shown) : HARNESS_CHOICE;
   const available = models ?? [];
-  const rows = ["", ...(model && !available.includes(model) ? [model] : []), ...available];
+  const rows = [
+    "",
+    ...(selected && !available.includes(selected) ? [selected] : []),
+    ...available.filter((id) => id !== resolved),
+  ];
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         disabled={disabled}
-        aria-label={`${subject}: ${harnessName}, ${model || defaultModelLabel || "default"} model, ${effort} effort`}
-        title={model || "Model chosen by the harness"}
+        aria-label={`${subject}: ${harnessName}, ${shown ? `${shown} model` : "harness's choice of model"}, ${effort} effort`}
+        title={shown || "Model chosen by the harness"}
         data-harness={harness}
         data-model={model}
         className="flex max-w-[16rem] shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] font-medium text-ink-soft hover:bg-picked disabled:opacity-30"
@@ -101,10 +110,16 @@ export function PlannerPicker({
             Model <span className="truncate text-ink-faint">{modelName}</span>
           </DropdownMenuSubTrigger>
           <DropdownMenuContent side="right" align="start" sideOffset={4} className="w-64">
-            <DropdownMenuRadioGroup value={model} onValueChange={onModelChange}>
+            <DropdownMenuRadioGroup value={selected} onValueChange={onModelChange}>
               {rows.map((id) => (
-                <DropdownMenuRadioItem key={id || "default"} value={id} data-model={id}>
-                  {id || "Chosen by the harness"}
+                <DropdownMenuRadioItem
+                  key={id || "inherited"}
+                  value={id}
+                  data-model={id}
+                  data-resolves={id ? undefined : resolved}
+                  title={id ? undefined : "Follows the default if it changes"}
+                >
+                  {id || resolved || "Chosen by the harness"}
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>

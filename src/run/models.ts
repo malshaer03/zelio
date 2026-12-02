@@ -10,6 +10,11 @@ export interface ModelList {
   models: string[];
   /** Why discovery failed, when it did. The endpoint reports it, never throws. */
   error: string | null;
+  /**
+   * The model the harness runs when it is given none, when the harness or its
+   * own settings say so. Absent means nobody can tell without starting a run.
+   */
+  defaultModel?: string | null;
 }
 
 /**

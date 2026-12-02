@@ -59,6 +59,8 @@ export interface AgentModelList {
   models: string[];
   error: string | null;
   hiddenModels?: string[];
+  /** The model the harness runs when given none, when it can be known; null when not. */
+  defaultModel?: string | null;
 }
 
 /** The machine's harness. Models are not part of setup. */
