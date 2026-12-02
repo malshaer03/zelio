@@ -96,7 +96,7 @@ export function MobileTickets({
             className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[13px] ${
               filter.size === 0
                 ? "border-line bg-surface text-ink"
-                : "border-ink bg-ink text-surface"
+                : "border-ink bg-ink text-on-ink"
             }`}
           >
             <span>Status: {filterSummary}</span>
@@ -106,7 +106,7 @@ export function MobileTickets({
             <div
               role="menu"
               aria-label="Filter tickets"
-              className="absolute top-full left-0 z-30 mt-1 w-56 rounded-lg border border-line bg-surface p-1 shadow-[0_12px_30px_-16px_rgb(0_0_0_/_0.35)]"
+              className="absolute top-full left-0 z-30 mt-1 w-56 rounded-lg border border-line glass-pop p-1"
             >
               <button
                 type="button"

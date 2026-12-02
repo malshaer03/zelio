@@ -92,7 +92,9 @@ export function TopBar({
           <kbd className="ml-0.5 hidden size-6 place-items-center rounded-md bg-white/20 text-[11px] font-semibold text-white sm:grid">
             N
           </kbd>
-          {draftWaiting && <DraftDot className="absolute -top-1 -right-1 ring-2 ring-surface" />}
+          {draftWaiting && (
+            <DraftDot className="absolute -top-1 -right-1 ring-2 ring-surface-solid" />
+          )}
         </button>
 
         <span className="hidden h-6 w-px bg-line sm:block" />

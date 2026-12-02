@@ -246,7 +246,7 @@ function palette() {
   const style = getComputedStyle(document.documentElement);
   const read = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
   return {
-    background: read("--color-surface", "#ffffff"),
+    background: read("--color-surface-solid", "#ffffff"),
     foreground: read("--color-ink", "#1e1e1e"),
     cursor: read("--color-ink-soft", "#6b7280"),
     selectionBackground: read("--color-picked", "#f1f1f3"),

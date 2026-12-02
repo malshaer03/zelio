@@ -56,7 +56,7 @@ export function TokenGate({
 
         <button
           type="submit"
-          className="w-full rounded-md bg-ink px-3 py-2 text-[14px] font-medium text-canvas"
+          className="w-full rounded-md bg-ink px-3 py-2 text-[14px] font-medium text-on-ink"
         >
           Open board
         </button>

@@ -669,7 +669,7 @@ export function NewTaskDialog({
     <div
       hidden={hidden}
       className={cn(
-        "fixed inset-0 z-50 items-stretch justify-center bg-[rgb(16_18_25/0.28)] p-0 sm:items-start sm:p-4 sm:pt-[12vh]",
+        "glass-scrim fixed inset-0 z-50 items-stretch justify-center p-0 sm:items-start sm:p-4 sm:pt-[12vh]",
         // A display class beats the `hidden` attribute, so it has to switch too.
         hidden ? "hidden" : "flex",
       )}
@@ -705,12 +705,12 @@ export function NewTaskDialog({
         aria-label="New task"
         data-stage={stage}
         className={cn(
-          "flex h-[100dvh] max-h-[100dvh] w-full max-w-none flex-col overflow-hidden border-0 bg-surface pt-[env(safe-area-inset-top)] shadow-xl transition-shadow sm:h-auto sm:max-h-[78vh] sm:max-w-xl sm:rounded-xl sm:border",
-          dragging ? "border-ink-faint ring-2 ring-ink-faint" : "border-line",
+          "glass-pop flex h-[100dvh] max-h-[100dvh] w-full max-w-none flex-col overflow-hidden border-0 pt-[env(safe-area-inset-top)] transition-shadow sm:h-auto sm:max-h-[78vh] sm:max-w-xl sm:rounded-2xl",
+          dragging && "ring-2 ring-ink-faint",
         )}
       >
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4">
-          <span className="grid size-6 place-items-center rounded-md bg-picked">
+        <header className="flex h-12 shrink-0 items-center gap-2.5 border-b border-[var(--glass-line)] px-4">
+          <span className="glass-chip grid size-6 place-items-center rounded-md">
             <Sparkles className="size-3.5 text-ink-soft" />
           </span>
           <h2 className="text-[13.5px] font-semibold text-ink">{heading(stage, cards.length)}</h2>
@@ -797,7 +797,7 @@ export function NewTaskDialog({
                 <button
                   type="submit"
                   disabled={stuck || !comment.trim()}
-                  className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+                  className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-on-ink disabled:opacity-30"
                 >
                   {working ? "Reworking…" : "Rework the draft"}
                 </button>
@@ -988,7 +988,7 @@ export function NewTaskDialog({
               <button
                 type="button"
                 onClick={() => auto(true)}
-                className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas hover:opacity-90"
+                className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-on-ink hover:opacity-90"
               >
                 Continue in Auto
               </button>
@@ -1003,7 +1003,7 @@ export function NewTaskDialog({
           )}
         </div>
 
-        <footer className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:pb-2.5">
+        <footer className="flex shrink-0 items-center gap-2 border-t border-[var(--glass-line)] bg-sunken/40 px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:pb-2.5">
           {(stage === "describe" || stage === "questions") && (
             <>
               <PlannerPicker
@@ -1097,7 +1097,7 @@ export function NewTaskDialog({
                     type="button"
                     disabled={stuck}
                     onClick={next}
-                    className="ml-auto flex items-center gap-1 rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+                    className="ml-auto flex items-center gap-1 rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-on-ink disabled:opacity-30"
                   >
                     {last ? "Continue" : "Next"}
                     <ArrowRight className="size-3.5" />
@@ -1125,7 +1125,7 @@ export function NewTaskDialog({
                     type="button"
                     disabled={stuck || cards.length === 0 || missing.length > 0}
                     onClick={() => void confirm()}
-                    className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-canvas disabled:opacity-30"
+                    className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-on-ink disabled:opacity-30"
                   >
                     {saving ? "Creating…" : "Confirm"}
                   </button>
@@ -1151,7 +1151,7 @@ export function NewTaskDialog({
           {stage === "describe" && (
             <div className="flex shrink-0 items-center" data-start-split="">
               {text.trim() && (
-                <div className="inline-flex overflow-hidden rounded-md bg-ink text-canvas shadow-sm">
+                <div className="inline-flex overflow-hidden rounded-md bg-ink text-on-ink shadow-sm">
                   <button
                     type="button"
                     disabled={stuck}
@@ -1166,7 +1166,7 @@ export function NewTaskDialog({
                     title="Skip planning"
                     disabled={blocked}
                     onClick={() => auto()}
-                    className="group grid h-8 w-8 place-items-center border-l border-canvas/25 hover:bg-ink/85 disabled:opacity-30"
+                    className="group grid h-8 w-8 place-items-center border-l border-on-ink/25 hover:bg-ink/85 disabled:opacity-30"
                   >
                     <Zap
                       className="size-3.5 group-enabled:group-hover:fill-current"

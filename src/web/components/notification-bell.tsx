@@ -117,7 +117,7 @@ export function NotificationBell({
           {unread > 0 && (
             <span
               data-notification-badge
-              className="absolute -top-1 -right-1 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-brand px-1 text-[10.5px] font-bold text-white ring-2 ring-surface"
+              className="absolute -top-1 -right-1 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-brand px-1 text-[10.5px] font-bold text-white ring-2 ring-surface-solid"
             >
               {unread > 99 ? "99+" : unread}
             </span>
@@ -136,7 +136,7 @@ export function NotificationBell({
           role={inline ? "region" : "dialog"}
           aria-label="Notifications"
           className={cn(
-            "overflow-hidden rounded-xl border border-line bg-surface",
+            "overflow-hidden rounded-xl border border-line glass-pop",
             inline
               ? "mx-auto max-w-2xl"
               : "absolute top-[calc(100%+10px)] right-0 z-50 w-[350px] shadow-[0_18px_45px_-18px_rgb(0_0_0_/_0.35)] max-sm:fixed max-sm:inset-x-3 max-sm:top-auto max-sm:right-3 max-sm:bottom-[calc(78px+env(safe-area-inset-bottom))] max-sm:max-h-[min(65dvh,520px)] max-sm:w-auto max-sm:overflow-y-auto max-sm:rounded-2xl max-sm:shadow-2xl",

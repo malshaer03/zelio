@@ -14,7 +14,7 @@ export function AlertPrompt({ onEnable, onDismiss }: AlertPromptProps) {
     <div
       role="region"
       aria-label="Alerts"
-      className="fixed inset-x-3 bottom-[calc(78px+env(safe-area-inset-bottom))] z-40 flex items-center gap-3 rounded-2xl border border-line bg-surface p-3 shadow-2xl"
+      className="fixed inset-x-3 bottom-[calc(78px+env(safe-area-inset-bottom))] z-40 flex items-center gap-3 rounded-2xl border border-line glass-pop p-3"
     >
       <Bell className="size-4 shrink-0 text-ink-soft" strokeWidth={2} />
       <p className="min-w-0 flex-1 text-[12.5px] leading-snug text-ink">

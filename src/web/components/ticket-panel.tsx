@@ -384,7 +384,7 @@ export function TicketDrawer(props: TicketPanelProps) {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[rgb(16_18_25/0.38)] p-0 sm:p-3 md:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center glass-scrim p-0 sm:p-3 md:p-6"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) props.onClose();
       }}
@@ -393,7 +393,7 @@ export function TicketDrawer(props: TicketPanelProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="ticket-panel-title"
-        className="flex h-[100dvh] min-h-0 w-full flex-col overflow-hidden border-0 bg-surface pt-[env(safe-area-inset-top)] shadow-2xl sm:h-[92vh] sm:w-[min(1400px,96vw)] sm:rounded-2xl sm:border sm:border-line sm:pt-0"
+        className="flex h-[100dvh] min-h-0 w-full flex-col overflow-hidden border-0 glass-pop pt-[env(safe-area-inset-top)] sm:h-[92vh] sm:w-[min(1400px,96vw)] sm:rounded-2xl sm:border sm:border-line sm:pt-0"
       >
         <TicketPanel {...props} />
       </div>
@@ -491,7 +491,7 @@ export function TicketPanel({
             <div
               role="dialog"
               aria-label="Ticket actions"
-              className="absolute top-full right-0 z-20 mt-1 w-64 rounded-xl border border-line bg-surface p-1.5 shadow-xl"
+              className="absolute top-full right-0 z-20 mt-1 w-64 rounded-xl border border-line glass-pop p-1.5"
             >
               <HandOffSection ticket={ticket} onHandOff={onHandOff} canWrite={canWrite} />
               <WorktreeSection onWorktree={onWorktree} />
@@ -1171,7 +1171,7 @@ function MergeControl({
               setMenuOpen(false);
             }
           }}
-          className="absolute top-full right-0 z-30 mt-1 min-w-48 rounded-lg border border-line bg-surface p-1 text-ink shadow-xl"
+          className="absolute top-full right-0 z-30 mt-1 min-w-48 rounded-lg border border-line glass-pop p-1 text-ink"
         >
           {allowed.map((available) => (
             <button
@@ -2008,7 +2008,7 @@ function CommentMessage({ comment }: { comment: Comment }) {
         className={cn(
           "mt-0.5 grid size-6 shrink-0 place-items-center rounded-full text-[10px] font-semibold",
           user
-            ? "bg-ink text-canvas"
+            ? "bg-ink text-on-ink"
             : review
               ? "bg-brand-soft text-brand-soft-ink"
               : "bg-picked text-ink-soft",

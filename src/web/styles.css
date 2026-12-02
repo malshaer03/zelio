@@ -4,18 +4,28 @@
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
 
-  --color-canvas: #ffffff;
-  --color-surface: #ffffff;
+  /* Wells inside a surface: inputs, code, quiet strips. */
+  --color-canvas: rgb(255 255 255 / 0.55);
+  /* Text and hairlines drawn on an ink fill (dark buttons, tooltips). */
+  --color-on-ink: #ffffff;
+  /*
+   * Surfaces, fills and lines are glass: translucent over the app's light
+   * beam (see body below), so every panel picks up the light behind it.
+   * Floating layers use glass-pop instead, which adds a blur and more body.
+   */
+  --color-surface: rgb(255 255 255 / 0.68);
+  /* An opaque surface, for consumers that cannot blend (the terminal canvas). */
+  --color-surface-solid: #ffffff;
   /* Page sections and hover fills sit one step away from the surface. */
-  --color-sunken: #fafafa;
-  --color-muted: #f5f5f5;
+  --color-sunken: rgb(255 255 255 / 0.4);
+  --color-muted: rgb(15 16 20 / 0.045);
   --color-ink: #1e1e1e;
   --color-ink-soft: #6b7280;
   --color-ink-faint: #9ca3af;
-  --color-line: #ececec;
-  --color-line-strong: #d9d9d9;
+  --color-line: rgb(15 16 20 / 0.08);
+  --color-line-strong: rgb(15 16 20 / 0.15);
   /* The fill behind a picked option: chosen has to read before the border. */
-  --color-picked: #f1f1f3;
+  --color-picked: rgb(15 16 20 / 0.06);
 
   /* The board's one accent, used by New Task and anything that needs a verb. */
   --color-brand: #5046e4;
@@ -48,16 +58,18 @@
  */
 [data-theme="dark"] {
   color-scheme: dark;
-  --color-canvas: #0f1013;
-  --color-surface: #181a1f;
-  --color-sunken: #131418;
-  --color-muted: #22242b;
+  --color-canvas: rgb(0 0 0 / 0.22);
+  --color-on-ink: #0f1013;
+  --color-surface: rgb(255 255 255 / 0.035);
+  --color-surface-solid: #16171c;
+  --color-sunken: rgb(0 0 0 / 0.2);
+  --color-muted: rgb(255 255 255 / 0.06);
   --color-ink: #f1f2f4;
   --color-ink-soft: #a8abb4;
   --color-ink-faint: #7c808c;
-  --color-line: #2a2c33;
-  --color-line-strong: #3d404a;
-  --color-picked: #2a2c34;
+  --color-line: rgb(255 255 255 / 0.08);
+  --color-line-strong: rgb(255 255 255 / 0.15);
+  --color-picked: rgb(255 255 255 / 0.08);
 
   --color-brand: #5046e4;
   --color-brand-hover: #453bd0;
@@ -137,7 +149,7 @@
   }
 
   body {
-    @apply bg-canvas text-ink font-sans antialiased;
+    @apply text-ink font-sans antialiased;
   }
 
   ::selection {
@@ -230,28 +242,147 @@
   color: var(--pill-ink);
 }
 
-/* The tinted column panel, from the status pill down to the last card. */
+/*
+ * Glass. Columns and cards are translucent panes over the board's backdrop:
+ * a faint fill, a hairline border, a lit top edge and a blur of whatever light
+ * sits behind them. Light and dark share the recipe; only the tokens change.
+ */
+:root {
+  --glass-col-bg: rgb(255 255 255 / 0.5);
+  --glass-col-line: rgb(15 16 20 / 0.06);
+  --glass-card-bg: rgb(255 255 255 / 0.72);
+  --glass-card-bg-hover: rgb(255 255 255 / 0.9);
+  --glass-line: rgb(15 16 20 / 0.08);
+  --glass-line-strong: rgb(15 16 20 / 0.14);
+  --glass-highlight: rgb(255 255 255 / 0.9);
+  --glass-shadow: 0 1px 2px rgb(15 16 20 / 0.04), 0 10px 28px -20px rgb(15 16 20 / 0.25);
+  --glass-shadow-hover: 0 1px 2px rgb(15 16 20 / 0.05), 0 18px 36px -22px rgb(15 16 20 / 0.35);
+  --glass-chip-bg: rgb(255 255 255 / 0.55);
+  --board-bg: #f4f4f6;
+  --glass-pop-bg: rgb(250 250 252 / 0.74);
+  --glass-pop-sheen: rgb(255 255 255 / 0.6);
+  --glass-pop-edge: rgb(255 255 255 / 0.95);
+  --glass-scrim-bg: rgb(16 18 25 / 0.18);
+  --beam-strength: 0.35;
+}
+
+[data-theme="dark"] {
+  --glass-col-bg: rgb(255 255 255 / 0.022);
+  --glass-col-line: rgb(255 255 255 / 0.05);
+  --glass-card-bg: rgb(255 255 255 / 0.04);
+  --glass-card-bg-hover: rgb(255 255 255 / 0.065);
+  --glass-line: rgb(255 255 255 / 0.08);
+  --glass-line-strong: rgb(255 255 255 / 0.16);
+  --glass-highlight: rgb(255 255 255 / 0.06);
+  --glass-shadow: 0 12px 32px -20px rgb(0 0 0 / 0.7);
+  --glass-shadow-hover: 0 18px 40px -20px rgb(0 0 0 / 0.85);
+  --glass-chip-bg: rgb(255 255 255 / 0.03);
+  --board-bg: #0d0e12;
+  --glass-pop-bg: rgb(24 25 32 / 0.66);
+  --glass-pop-sheen: rgb(255 255 255 / 0.055);
+  --glass-pop-edge: rgb(255 255 255 / 0.1);
+  --glass-scrim-bg: rgb(5 6 9 / 0.42);
+  --beam-strength: 1;
+}
+
+/*
+ * The app's one light source: a diagonal beam from the top right, teal into
+ * blue, violet, a warm core and amber, faded out toward the bottom left. It is
+ * the body's fixed background, so it stays put while pages and columns scroll,
+ * and every translucent surface above it picks it up.
+ */
+body {
+  background-color: var(--board-bg);
+  background-attachment: fixed;
+  background-image:
+    radial-gradient(ellipse 70% 60% at 0% 100%, var(--board-bg) 25%, transparent 75%),
+    linear-gradient(
+      152deg,
+      transparent 18%,
+      rgb(45 212 191 / calc(0.1 * var(--beam-strength))) 27%,
+      rgb(96 165 250 / calc(0.14 * var(--beam-strength))) 33%,
+      rgb(167 139 250 / calc(0.18 * var(--beam-strength))) 37%,
+      rgb(255 246 230 / calc(0.24 * var(--beam-strength))) 39.5%,
+      rgb(245 180 84 / calc(0.16 * var(--beam-strength))) 42%,
+      rgb(244 114 182 / calc(0.08 * var(--beam-strength))) 47%,
+      transparent 56%
+    ),
+    radial-gradient(
+      ellipse 60% 45% at 85% 0%,
+      rgb(120 160 255 / calc(0.12 * var(--beam-strength))),
+      transparent 70%
+    );
+  background-repeat: no-repeat;
+}
+
+/* A column pane: glass, with its status accent glowing faintly at the top. */
 @utility column-shell {
-  background-color: var(--column-bg);
+  background:
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--accent) 7%, transparent),
+      transparent 160px
+    ),
+    var(--glass-col-bg);
+  border: 1px solid var(--glass-col-line);
+  border-radius: 18px;
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
 }
 
 @utility card-surface {
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-card);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.03);
+  background-color: var(--glass-card-bg);
+  border: 1px solid var(--glass-line);
+  border-radius: 14px;
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    var(--glass-shadow);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
 }
 
 @utility card-surface-hover {
-  border-color: var(--color-line-strong);
-  box-shadow: 0 6px 16px -12px rgb(0 0 0 / 0.25);
+  background-color: var(--glass-card-bg-hover);
+  border-color: var(--glass-line-strong);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    var(--glass-shadow-hover);
+}
+
+/*
+ * A floating layer: drawer, dialog, menu, popover, toast. It sits over busy
+ * glass, so it takes a denser fill and a strong blur to stay readable.
+ */
+@utility glass-pop {
+  background-color: var(--glass-pop-bg);
+  background-image: linear-gradient(to bottom, var(--glass-pop-sheen), transparent 45%);
+  box-shadow:
+    inset 0 1px 0 var(--glass-pop-edge),
+    0 0 0 1px var(--glass-line),
+    0 30px 80px -30px rgb(0 0 0 / 0.55);
+  -webkit-backdrop-filter: blur(40px) saturate(170%);
+  backdrop-filter: blur(40px) saturate(170%);
+}
+
+/* The dimmed, softened page behind a modal: the board stays visible, as glass. */
+@utility glass-scrim {
+  background-color: var(--glass-scrim-bg);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+}
+
+/* The small bordered tags on a card: harness, model, agent, cost. */
+@utility glass-chip {
+  background-color: var(--glass-chip-bg);
+  border: 1px solid var(--glass-line);
 }
 
 /* Drafts are visibly not-real, so nobody mistakes a guess for a decision. */
 @utility card-draft {
-  background-color: color-mix(in oklab, var(--color-surface) 70%, var(--tint));
+  background-color: color-mix(in oklab, var(--glass-card-bg) 70%, transparent);
   border-style: dashed;
-  border-color: color-mix(in oklab, var(--color-line-strong) 80%, var(--accent));
+  border-color: color-mix(in oklab, var(--glass-line-strong) 70%, var(--accent));
 }
 
 /*

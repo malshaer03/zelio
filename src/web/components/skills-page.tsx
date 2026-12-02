@@ -172,7 +172,7 @@ export function SkillsPage({ api }: { api: ReturnType<typeof createApi> }) {
             type="button"
             onClick={() => void addSkill()}
             disabled={adding}
-            className="rounded-lg bg-ink px-3 py-1.5 text-[12.5px] font-medium text-canvas disabled:opacity-50"
+            className="rounded-lg bg-ink px-3 py-1.5 text-[12.5px] font-medium text-on-ink disabled:opacity-50"
           >
             {adding ? "Adding…" : "Add skill"}
           </button>
@@ -267,7 +267,7 @@ function SkillCard({
         >
           <span
             className={cn(
-              "absolute top-0.5 left-0.5 size-5 rounded-full bg-canvas shadow-sm transition-transform",
+              "absolute top-0.5 left-0.5 size-5 rounded-full bg-on-ink shadow-sm transition-transform",
               skill.enabled && "translate-x-4",
             )}
           />

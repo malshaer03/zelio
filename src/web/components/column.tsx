@@ -74,7 +74,7 @@ function ColumnMenu({
         <div
           role="menu"
           aria-label={`${label} options`}
-          className="absolute top-full right-0 z-30 mt-1 w-48 rounded-lg border border-line bg-surface p-1 shadow-[0_12px_30px_-16px_rgb(0_0_0_/_0.35)]"
+          className="absolute top-full right-0 z-30 mt-1 w-48 rounded-lg border border-line glass-pop p-1"
         >
           {onEditWorkflow && (
             <button
@@ -166,7 +166,6 @@ export function Column({
   /** Present only on the column that starts runs: it opens that agent's editor. */
   onEditAgent?: () => void;
 }) {
-  const Icon = column.icon;
   // A card on its way in is coming; the column is not empty for those 160ms.
   const empty = cards.length === 0 && incoming === 0;
 
@@ -174,15 +173,20 @@ export function Column({
     <section
       data-column={column.id}
       aria-label={column.label}
-      className="column-shell flex min-w-[400px] flex-1 flex-col self-start rounded-xl p-3"
+      className="column-shell flex min-w-[400px] flex-1 flex-col self-start p-3"
     >
-      <header className="flex items-center gap-3 px-1 pt-0.5 pb-1">
-        <span className="pill-tone flex items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] font-bold tracking-[0.04em] uppercase">
-          <Icon className="size-[18px]" strokeWidth={2} />
+      <header className="flex min-h-9 items-center gap-2.5 px-2 pt-1 pb-1">
+        <span className="flex items-center gap-2.5 font-mono text-[12px] font-medium tracking-[0.08em] text-ink-soft uppercase">
+          <span
+            className="accent-bg size-[7px] shrink-0 rounded-full shadow-[0_0_10px_var(--accent)]"
+            aria-hidden="true"
+          />
           {column.label}
         </span>
         {cards.length > 0 && (
-          <span className="accent-text text-[15px] font-medium tabular-nums">{cards.length}</span>
+          <span data-column-count className="font-mono text-[12px] text-ink-faint tabular-nums">
+            {cards.length}
+          </span>
         )}
         {((column.workflow && onEditWorkflow) || onArchive) && (
           <div className="ml-auto">
