@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { listFolder, resolveBoardRoot } from "../src/repo/locate.js";
 import { chooseBoardRoot } from "../src/setup/board-root.js";
-import { pickRepo, type PickRepoOptions } from "../src/setup/repo-picker.js";
+import { jumpTarget, pickRepo, type PickRepoOptions, type Row } from "../src/setup/repo-picker.js";
 
 const DOWN = "\u001B[B";
 const RIGHT = "\u001B[C";
@@ -150,6 +150,34 @@ describe("listFolder", () => {
   });
 });
 
+function rows(...names: string[]): Row[] {
+  return names.map((name) => ({
+    kind: "entry",
+    entry: { name, path: `/x/${name}`, repo: false, branch: null, empty: false, reposInside: 0 },
+  }));
+}
+
+describe("jumpTarget", () => {
+  const list = rows("apps", "Beta", "bravo", "notes", "zelio", "zelio-cloud");
+
+  it("lands on the first folder starting with a letter, ignoring case", () => {
+    expect(jumpTarget(list, 4, "b")).toBe(1);
+    expect(jumpTarget(list, 0, "Z")).toBe(4);
+  });
+
+  it("narrows with a longer prefix and cycles on a repeated letter", () => {
+    expect(jumpTarget(list, 0, "br")).toBe(2);
+    expect(jumpTarget(list, 4, "zelio-")).toBe(5);
+    expect(jumpTarget(list, 1, "bb")).toBe(2);
+    expect(jumpTarget(list, 2, "bb")).toBe(1);
+  });
+
+  it("finds nothing for a letter no folder starts with, and skips the parent's own row", () => {
+    expect(jumpTarget(list, 0, "q")).toBeNull();
+    expect(jumpTarget([{ kind: "self", path: "/x/use" }], 0, "u")).toBeNull();
+  });
+});
+
 describe("chooseBoardRoot without a terminal", () => {
   it("stops with what to do when there is no repo", async () => {
     const dir = tmp();
@@ -216,12 +244,27 @@ describe("the repo picker, reached through the startup gate", () => {
     expect(second.result).toEqual({ root: parent });
   });
 
+  it("jumps to a folder by its first letter while navigating", async () => {
+    const dir = tmp();
+    mkdirSync(join(dir, "apps"));
+    mkdirSync(join(dir, "beta"));
+    const zelio = repo(join(dir, "zelio"));
+
+    // A typed letter, not arrows, moves focus from apps to zelio. Cycling on a
+    // repeated letter is timing-bound, so jumpTarget's own tests cover it.
+    const { result } = await runGate(dir, [
+      ["type to jump", "z"],
+      ["◆ zelio", ENTER],
+    ]);
+    expect(result).toEqual({ root: zelio });
+  });
+
   it("runs git init in the current folder after a yes", async () => {
     const dir = tmp();
     mkdirSync(join(dir, "empty-project"));
 
     const { result } = await runGate(join(dir, "empty-project"), [
-      ["g git init here", "g"],
+      ["^G git init here", "\u0007"],
       ["Run git init in", "y"],
     ]);
     expect(result).toEqual({ root: join(dir, "empty-project") });

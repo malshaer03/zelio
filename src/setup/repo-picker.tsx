@@ -9,10 +9,13 @@ import { isRepo, listFolder, tildePath, type FolderEntry } from "../repo/locate.
 /** Rows the folder list shows at once. */
 const VISIBLE_ROWS = 12;
 
+/** Letters typed within this window build one prefix, as in Finder. */
+const TYPEAHEAD_MS = 800;
+
 /** Longer than Ink's render throttle, so the last frame reaches the screen. */
 const FLUSH_MS = 100;
 
-type Row = { kind: "entry"; entry: FolderEntry } | { kind: "self"; path: string };
+export type Row = { kind: "entry"; entry: FolderEntry } | { kind: "self"; path: string };
 
 export interface RepoPickerProps {
   start: string;
@@ -45,6 +48,29 @@ function hintFor(entry: FolderEntry): string {
   return parts.join(" · ");
 }
 
+/**
+ * The row a typed prefix lands on: the first folder whose name starts with it.
+ * One letter typed again ("zz") moves on to the next folder starting with it,
+ * the way Finder cycles. Null when no row matches.
+ */
+export function jumpTarget(rows: Row[], from: number, prefix: string): number | null {
+  const names = rows.map((row) => (row.kind === "entry" ? row.entry.name.toLowerCase() : null));
+  const typed = prefix.toLowerCase();
+  if (names.length === 0 || !typed) return null;
+  const first = (needle: string): number | null => {
+    const at = names.findIndex((name) => name?.startsWith(needle));
+    return at < 0 ? null : at;
+  };
+  if (typed.length > 1 && [...typed].every((char) => char === typed[0])) {
+    for (let step = 1; step <= names.length; step++) {
+      const at = (from + step) % names.length;
+      if (names[at]?.startsWith(typed[0]!)) return at;
+    }
+    return null;
+  }
+  return first(typed);
+}
+
 function gitInit(dir: string): void {
   execFileSync("git", ["init", "--quiet"], { cwd: dir, stdio: "ignore" });
 }
@@ -70,6 +96,7 @@ export function RepoPicker({
   // Keys can arrive faster than React commits; read the latest view from a ref.
   const viewRef = useRef(view);
   viewRef.current = view;
+  const typeahead = useRef({ text: "", at: 0 });
 
   const go = (dir: string, focusName?: string): void => {
     const rows = rowsFor(dir, list(dir));
@@ -77,6 +104,7 @@ export function RepoPicker({
       ? rows.findIndex((row) => row.kind === "entry" && row.entry.name === focusName)
       : -1;
     const next = { dir, rows, index: Math.max(0, found), shortlist: false };
+    typeahead.current = { text: "", at: 0 };
     viewRef.current = next;
     setView(next);
     setError(null);
@@ -104,33 +132,45 @@ export function RepoPicker({
       }
       return;
     }
-    if ((key.ctrl && input === "c") || key.escape || input === "q") {
+    if ((key.ctrl && input === "c") || key.escape) {
       onAbort();
       return;
     }
     const count = current.rows.length;
-    if ((key.upArrow || input === "k") && count > 0) {
+    if (key.upArrow && count > 0) {
       focus((current.index - 1 + count) % count);
       return;
     }
-    if ((key.downArrow || input === "j") && count > 0) {
+    if (key.downArrow && count > 0) {
       focus((current.index + 1) % count);
       return;
     }
-    if (key.leftArrow || key.backspace || key.delete || input === "h") {
+    if (key.leftArrow || key.backspace || key.delete) {
       const parent = dirname(current.dir);
       // From the nested shortlist, "back" is the parent repo's own listing.
       if (current.shortlist) go(current.dir);
       else if (parent !== current.dir) go(parent, basename(current.dir));
       return;
     }
-    if (input === "g" && !isRepo(current.dir)) {
-      setConfirmInit(true);
+    if (key.ctrl && input === "g") {
+      if (!isRepo(current.dir)) setConfirmInit(true);
+      return;
+    }
+    // Any other printable key jumps to the folder whose name starts with it.
+    if (input.length === 1 && !key.ctrl && !key.meta && /[\p{L}\p{N}._ -]/u.test(input)) {
+      const now = Date.now();
+      const fresh = now - typeahead.current.at > TYPEAHEAD_MS;
+      const joined = (fresh ? "" : typeahead.current.text) + input;
+      // A prefix that matches nothing starts over from the letter just typed.
+      const text = jumpTarget(current.rows, current.index, joined) === null ? input : joined;
+      typeahead.current = { text, at: now };
+      const target = jumpTarget(current.rows, current.index, text);
+      if (target !== null) focus(target);
       return;
     }
     const row = current.rows[current.index];
     if (!row) return;
-    if (key.rightArrow || input === "l") {
+    if (key.rightArrow) {
       if (row.kind === "entry") go(row.entry.path);
       return;
     }
@@ -191,8 +231,8 @@ export function RepoPicker({
         </Text>
       ) : (
         <Text dimColor>
-          ↑↓ move · Enter open repo / go in · → inside · ← back
-          {isRepo(dir) ? "" : " · g git init here"} · Esc quit
+          ↑↓ move · type to jump · Enter open repo / go in · → inside · ← back
+          {isRepo(dir) ? "" : " · ^G git init here"} · Esc quit
         </Text>
       )}
       {error ? <Text color="red">{error}</Text> : null}
