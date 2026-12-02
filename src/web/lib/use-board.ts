@@ -483,7 +483,7 @@ export function useBoard(token: string) {
    */
   const createTicket = useCallback(
     async (
-      card: SpecCandidate & { title: string },
+      card: SpecCandidate & { title: string; depends_on?: string[] },
       attachments: string[] = [],
       options: { quick?: boolean; conversationId?: string; plannerHarness?: string } = {},
     ): Promise<Ticket> => {
@@ -496,6 +496,7 @@ export function useBoard(token: string) {
         acceptance: card.acceptance,
         likely_files: card.likely_files,
         context: card.context ?? [],
+        depends_on: card.depends_on ?? [],
         plan: card.plan ?? null,
         verify: card.verify ?? [],
         attachments,

@@ -47,6 +47,11 @@ export interface DraftCard {
    * name is what the dialog shows.
    */
   skills?: CardSkill[];
+  /**
+   * Ids of cards in the same draft whose pull requests must be merged before
+   * this card's run can start. They become ticket ids when the cards are created.
+   */
+  depends_on?: string[];
   /** "field: what I assumed" — the things this card makes the person decide. */
   assumed: string[];
   /** "field: what the person chose" — answers, not guesses. Never mixed with `assumed`. */

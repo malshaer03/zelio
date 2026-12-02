@@ -164,6 +164,14 @@ export interface Ticket extends SpecFields {
    */
   repo?: string | null;
   /**
+   * The tickets whose pull requests must be merged before the board queues this
+   * one. It only holds a card in Todo: once the card has left, by release or by
+   * hand, the list is a record.
+   */
+  depends_on?: string[];
+  /** When the merge watcher saw this ticket's pull request merged, or null. */
+  merged_at?: string | null;
+  /**
    * Who has the ticket while it is `handed_off`: the harness the person took it
    * into and the session they resumed. The token that lets that agent write to
    * the card is stored hashed and never leaves the database.
@@ -694,6 +702,8 @@ function toTicket(row: Row): Ticket {
     archived_at:
       row.archived_at === null || row.archived_at === undefined ? null : String(row.archived_at),
     repo: row.repo === null || row.repo === undefined ? null : String(row.repo),
+    depends_on: parseContext(row.depends_on),
+    merged_at: typeof row.merged_at === "string" ? row.merged_at : null,
     handoff:
       typeof row.handed_off_at === "string" && typeof row.handoff_harness === "string"
         ? {
@@ -902,6 +912,8 @@ export interface NewTicket {
   quick?: boolean;
   /** An added repository's name, or null/absent for the home repo. */
   repo?: string | null;
+  /** Ids of the tickets that must be merged before this one is queued. */
+  depends_on?: string[];
 }
 
 /**
@@ -960,6 +972,8 @@ export class ZelioDb {
     this.ensureColumn("tickets", "handoff_session", "TEXT");
     this.ensureColumn("tickets", "handed_off_at", "TEXT");
     this.ensureColumn("tickets", "handoff_token", "TEXT");
+    this.ensureColumn("tickets", "depends_on", "TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("tickets", "merged_at", "TEXT");
     this.ensureColumn("conversations", "summary", "TEXT");
     this.ensureColumn("conversations", "summary_from", "TEXT");
     this.ensureColumn("conversations", "kind", "TEXT NOT NULL DEFAULT 'panel'");
@@ -1264,6 +1278,8 @@ export class ZelioDb {
       branch: null,
       archived_at: null,
       repo: input.repo?.trim() || null,
+      depends_on: [...new Set(input.depends_on ?? [])],
+      merged_at: null,
       created_at: now,
       updated_at: now,
       confirmed_at: state === "todo" ? now : null,
@@ -1273,8 +1289,8 @@ export class ZelioDb {
       .prepare(
         `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, context, plan, attachments,
            verify, state, profile, thinking, model, planner_harness, developer_harness, skills, blocker_kind, blocker_reason, blocker_unblock,
-           quick, prepare_error, repo, created_at, updated_at, confirmed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           quick, prepare_error, repo, depends_on, created_at, updated_at, confirmed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         ticket.id,
@@ -1300,6 +1316,7 @@ export class ZelioDb {
         ticket.quick ? 1 : 0,
         null,
         ticket.repo ?? null,
+        JSON.stringify(ticket.depends_on),
         ticket.created_at,
         ticket.updated_at,
         ticket.confirmed_at,
@@ -1391,6 +1408,19 @@ export class ZelioDb {
     this.db
       .prepare("UPDATE tickets SET prepare_error = ?, updated_at = ? WHERE id = ?")
       .run(error, now, id);
+    this.emit({ type: "ticket_updated", ticket: next });
+    return next;
+  }
+
+  /** What a ticket waits on, for cards split from one another after they exist. */
+  setDependencies(id: string, dependsOn: string[]): Ticket | null {
+    const ticket = this.getTicket(id);
+    if (!ticket) return null;
+    const now = new Date().toISOString();
+    const next = { ...ticket, depends_on: [...new Set(dependsOn)], updated_at: now };
+    this.db
+      .prepare("UPDATE tickets SET depends_on = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(next.depends_on), now, id);
     this.emit({ type: "ticket_updated", ticket: next });
     return next;
   }
@@ -1494,7 +1524,8 @@ export class ZelioDb {
     this.db
       .prepare(
         `UPDATE tickets SET state = ?, profile = ?, model = ?, blocker_kind = ?, blocker_reason = ?,
-           blocker_unblock = ?, blocker_action = ?, updated_at = ?, confirmed_at = ? WHERE id = ?`,
+           blocker_unblock = ?, blocker_action = ?, updated_at = ?, confirmed_at = ?, merged_at = ?
+         WHERE id = ?`,
       )
       .run(
         next.state,
@@ -1506,6 +1537,7 @@ export class ZelioDb {
         next.blocker_action ?? null,
         next.updated_at,
         next.confirmed_at,
+        next.merged_at ?? null,
         id,
       );
     // Leaving `handed_off` ends that agent's access; the record of who had it stays.

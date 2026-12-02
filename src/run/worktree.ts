@@ -46,6 +46,7 @@ export interface Worktree {
 
 const exec = promisify(execFile);
 const GIT_TIMEOUT_MS = 15_000;
+const FETCH_TIMEOUT_MS = 60_000;
 
 /** Ticket ids are ours (`T-` plus hex), but they end up in a path and a ref. */
 function safeId(ticketId: string): string {
@@ -178,11 +179,50 @@ async function assertCanBranch(root: string, ticketId: string): Promise<void> {
 }
 
 /**
+ * Brings the remote-tracking branches up to date, for a ticket that builds on a
+ * pull request merged on GitHub. The local branches are not touched. A repo with
+ * no `origin` has nothing to ask and answers true; false means the remote could
+ * not be read.
+ */
+export async function fetchOrigin(root: string): Promise<boolean> {
+  try {
+    await git(root, ["remote", "get-url", "origin"]);
+  } catch {
+    return true;
+  }
+  try {
+    await exec("git", ["-C", root, "fetch", "--quiet", "origin"], {
+      timeout: FETCH_TIMEOUT_MS,
+      // A background fetch has nobody to type a password.
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The ticket branch starts from main, not from whatever branch the person
  * happens to have checked out. Starting from HEAD while an unmerged feature
  * branch is open makes the ticket PR inherit that branch's commits.
+ *
+ * `needsRemote` is a ticket that waited for merges: those land on `origin/main`,
+ * so it wins whenever it holds commits the local main does not.
  */
-async function resolveBase(root: string, ticketId: string): Promise<string> {
+async function resolveBase(root: string, ticketId: string, needsRemote: boolean): Promise<string> {
+  if (needsRemote) {
+    const behind = await git(root, [
+      "rev-list",
+      "--count",
+      "refs/heads/main..refs/remotes/origin/main",
+    ]).then(
+      (count) => Number(count.trim()) > 0,
+      () => false,
+    );
+    if (behind) return "refs/remotes/origin/main";
+  }
+
   for (const ref of ["refs/heads/main", "refs/remotes/origin/main"]) {
     try {
       // Candidate order matters: the local main is the branch the person
@@ -249,6 +289,7 @@ export async function ensureWorktree(
   ticketId: string,
   title = "",
   recordedBranch?: string | null,
+  needsRemote = false,
 ): Promise<Worktree> {
   const id = safeId(ticketId);
   const path = worktreePath(root, id);
@@ -270,7 +311,7 @@ export async function ensureWorktree(
   }
 
   await assertCanBranch(root, id);
-  const base = await resolveBase(root, id);
+  const base = await resolveBase(root, id, needsRemote);
   // Callers that only know the id (older tests, a caller rebuilding a
   // checkout) keep the id-derived name; a real start always passes the title.
   const wanted = recordedBranch?.trim() || (title ? branchName(title, id) : worktreeBranch(id));
@@ -281,7 +322,14 @@ export async function ensureWorktree(
   // the branch behind, and the next start must continue it, not fail on it.
   const hasBranch = await branchExists(root, branch);
 
-  await git(root, ["worktree", "add", path, ...(hasBranch ? [branch] : ["-b", branch, base])]);
+  // `--no-track`: a branch cut from origin/main must not take it as its upstream,
+  // or a bare `git push` could aim at main.
+  await git(root, [
+    "worktree",
+    "add",
+    path,
+    ...(hasBranch ? [branch] : ["--no-track", "-b", branch, base]),
+  ]);
 
   return { path, branch, created: true };
 }

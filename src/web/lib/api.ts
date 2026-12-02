@@ -158,6 +158,10 @@ export interface Ticket {
    * before one exists. The web prints it verbatim: it never derives a name.
    */
   branch?: string | null;
+  /** Tickets whose pull requests must merge before the board queues this one. */
+  depends_on?: string[];
+  /** When the merge watcher saw this ticket's pull request merged, or null. */
+  merged_at?: string | null;
   /** Who has the ticket while it is handed off to the person's own agent. */
   handoff?: { harness: string; session: string | null; at: string } | null;
   /** When Complete took the card off the board, or null while it is still shown. */
@@ -1637,7 +1641,7 @@ export function createApi(token: string) {
     },
 
     async createTicket(
-      card: SpecCandidate & { title: string },
+      card: SpecCandidate & { title: string; depends_on?: string[] },
       attachments: string[] = [],
       options: { quick?: boolean; conversationId?: string; plannerHarness?: string } = {},
     ): Promise<Ticket> {

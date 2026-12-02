@@ -62,6 +62,7 @@ import {
   keepListedModels,
   normaliseCard,
   normaliseQuestions,
+  pruneDependencies,
   runOrchestrator,
   summarizeConversation,
   type BoardTicket,
@@ -161,10 +162,12 @@ import {
 import {
   WorktreeError,
   ensureWorktree,
+  fetchOrigin,
   retireWorktree,
   worktreePath,
   type Worktree,
 } from "../run/worktree.js";
+import { stuckReason, unmergedDependencies } from "../run/dependencies.js";
 import { createPlanner } from "../orchestrator/codex-session.js";
 import { memorySetupStore, type SetupStore } from "../setup/config.js";
 import { MAX_AUDIO_BYTES, VoiceError, createVoice, type Voice } from "../voice/index.js";
@@ -1070,7 +1073,16 @@ export function createApp({
    * but not on the card is a fact the drawer and the review cannot see.
    */
   async function checkoutFor(ticket: Ticket): Promise<Worktree> {
-    const worktree = await ensureWorktree(rootFor(ticket), ticket.id, ticket.title, ticket.branch);
+    // A card that waited for merges has to start from a main that holds them.
+    const needsRemote = Boolean(ticket.depends_on?.length);
+    if (needsRemote && !ticket.branch) await fetchOrigin(rootFor(ticket));
+    const worktree = await ensureWorktree(
+      rootFor(ticket),
+      ticket.id,
+      ticket.title,
+      ticket.branch,
+      needsRemote,
+    );
     if (!ticket.branch) db.setBranch(ticket.id, worktree.branch);
     return worktree;
   }
@@ -1106,6 +1118,16 @@ export function createApp({
       onLiveChange?.();
     },
     isBusy: (ticketId) => runs.isRunning(ticketId),
+    onSettled: (closed) => {
+      noteStuckDependencies(
+        closed
+          ? { ticket: closed, reason: "its pull request was closed without merging" }
+          : undefined,
+      );
+      void releaseWaiting()
+        .then((released) => (released ? scheduleTickets() : undefined))
+        .catch(() => {});
+    },
     resolveConflict: async (ticket, conflict) => {
       // A repair is a run like any other: it waits for a slot rather than
       // overfilling the board. `null` asks the watcher to try on a later pass.
@@ -1150,6 +1172,97 @@ export function createApp({
 
   let scheduling: Promise<void> | null = null;
   let scheduleRequested = false;
+  let releasing: Promise<unknown> = Promise.resolve();
+
+  /** A board line that is only worth saying once, however many passes see it. */
+  function noteOnce(ticketId: string, opening: string, rest: string): void {
+    const said = db
+      .listComments(ticketId)
+      .some((comment) => comment.type === "system" && comment.text.startsWith(opening));
+    if (said) return;
+    db.addComment({
+      ticket_id: ticketId,
+      type: "system",
+      author: "zelio",
+      text: `${opening}${rest}`,
+    });
+  }
+
+  /**
+   * Says on each waiting card that a dependency can no longer merge. The card
+   * stays in Todo: starting it anyway is the person's call. `gone` is a ticket
+   * just deleted, which only the caller can still name.
+   */
+  function noteStuckDependencies(gone?: { ticket: Ticket; reason: string }): void {
+    for (const ticket of db.listTickets()) {
+      if (ticket.state !== "todo") continue;
+      for (const id of ticket.depends_on ?? []) {
+        const found = db.getTicket(id);
+        const removed = gone?.ticket.id === id ? gone : null;
+        const reason = found
+          ? stuckReason(found)
+          : (removed?.reason ?? "it was removed from the board");
+        if (!reason) continue;
+        const title = (found ?? removed?.ticket)?.title;
+        noteOnce(
+          ticket.id,
+          `Still waiting on ${id}`,
+          `${title ? ` "${title}"` : ""}: ${reason}. This ticket will not start on its own.`,
+        );
+      }
+    }
+  }
+
+  /** A confirmed card whose every dependency has merged. */
+  function readyToRelease(ticket: Ticket): boolean {
+    return (
+      ticket.state === "todo" &&
+      !ticket.archived_at &&
+      Boolean(ticket.depends_on?.length) &&
+      unmergedDependencies(ticket, (id) => db.getTicket(id)).length === 0 &&
+      checkSpec(ticket).ok
+    );
+  }
+
+  /**
+   * Queues every waiting card whose dependencies have merged, once main can be
+   * fetched: a run started without the merged work would only end up blocked.
+   * Passes run one after another, so two triggers cannot release a card twice.
+   */
+  function releaseWaiting(): Promise<boolean> {
+    const pass = releasing.then(async () => {
+      let released = false;
+      for (const ticket of db.listTickets()) {
+        if (!readyToRelease(ticket)) continue;
+        // oxlint-disable-next-line no-await-in-loop
+        const fetched = await Promise.resolve()
+          .then(() => fetchOrigin(rootFor(ticket)))
+          .catch(() => false);
+        // The fetch took a moment; the person may have moved the card since.
+        const current = db.getTicket(ticket.id);
+        if (!current || !readyToRelease(current)) continue;
+        if (!fetched) {
+          noteOnce(
+            current.id,
+            "Dependencies merged, but main could not be fetched",
+            " from origin. The card stays in Todo and the board will keep trying.",
+          );
+          continue;
+        }
+        db.transition(current.id, "queued", { profile: current.profile ?? "developer" });
+        db.addComment({
+          ticket_id: current.id,
+          type: "system",
+          author: "zelio",
+          text: `Dependencies merged (${(current.depends_on ?? []).join(", ")}). Queued.`,
+        });
+        released = true;
+      }
+      return released;
+    });
+    releasing = pass.catch(() => false);
+    return pass;
+  }
 
   /** The card the planner sees while filling a parked ticket's gaps. */
   function draftOf(ticket: Ticket): DraftCard {
@@ -1198,12 +1311,12 @@ export function createApp({
    * ticket in Todo. It carries the person's original request, so each card still
    * reads as the ask it came from.
    */
-  function splitTicket(source: Ticket, card: DraftCard): void {
+  function splitTicket(source: Ticket, card: DraftCard): Ticket {
     const intent = (source.context ?? []).find((line) => line.startsWith("Original user intent: "));
     const context = [...(card.context ?? [])];
     const requested = intent ?? (source.goal ? `Original user intent: ${source.goal}` : null);
     if (requested && !context.includes(requested)) context.push(requested);
-    db.createTicket({
+    return db.createTicket({
       title: card.title.trim() || source.title,
       goal: card.goal,
       out_of_scope: card.out_of_scope,
@@ -1292,9 +1405,19 @@ export function createApp({
       // Only after the original is complete: a failed pass creates nothing, so
       // the retry on the next allocation pass cannot duplicate these cards.
       const extra = planned.filter((card) => card !== filled);
-      for (const card of extra) splitTicket(ticket, card);
+      // The split cards name each other by card id; the tickets do it by ticket id.
+      const ids = new Map<string, string>();
+      for (const card of planned) {
+        ids.set(card.id, card === filled ? ticket.id : splitTicket(ticket, card).id);
+      }
+      for (const card of planned) {
+        const waits = (card.depends_on ?? []).flatMap((id) => ids.get(id) ?? []);
+        const target = ids.get(card.id)!;
+        if (waits.length === 0) continue;
+        db.setDependencies(target, [...(db.getTicket(target)?.depends_on ?? []), ...waits]);
+      }
       if (extra.length > 0) void scheduleTickets();
-      return next;
+      return db.getTicket(ticket.id) ?? next;
     } catch (cause) {
       db.setPrepareError(ticket.id, describeError(cause));
       return db.getTicket(ticket.id) ?? ticket;
@@ -1312,6 +1435,8 @@ export function createApp({
         current = await runPrepare(current);
       }
       if (current.state !== "todo" || !checkSpec(current).ok) continue;
+      // A card with dependencies is queued by the release below, not here.
+      if (current.depends_on?.length) continue;
       try {
         // oxlint-disable-next-line no-await-in-loop
         db.transition(current.id, "queued", { profile: current.profile ?? "developer" });
@@ -1319,6 +1444,9 @@ export function createApp({
         // A card the person moved in the meantime is not this pass's business.
       }
     }
+
+    noteStuckDependencies();
+    await releaseWaiting();
 
     const queued = db.listTickets().filter((ticket) => ticket.state === "queued");
     for (const ticket of queued) {
@@ -2521,6 +2649,7 @@ export function createApp({
     await stopRun(id, "cancel");
     const removed = db.deleteTicket(id);
     if (!removed) return c.json({ error: "no such ticket" }, 404);
+    noteStuckDependencies({ ticket: removed, reason: "it was deleted from the board" });
     const checkoutRoot = retireRootFor(removed);
     if (checkoutRoot) await retireWorktree(checkoutRoot, removed.id, removed.branch);
     return c.json({ ticket: removed });
@@ -2602,6 +2731,7 @@ export function createApp({
     }
     const archived = db.archiveRepoTickets(name);
     db.removeRepo(name);
+    noteStuckDependencies();
     return c.json({ removed: name, archived: archived.length });
   });
 
@@ -2818,8 +2948,17 @@ export function createApp({
       return c.json({ error: "Unknown developer harness" }, 400);
     const originalIntent = originalIntentOf(draft.conversationId);
     const goal = asText(body.goal);
+    // Refused rather than dropped: a card that lost a dependency would start early.
+    const dependsOn: unknown = body.depends_on ?? [];
+    if (
+      !Array.isArray(dependsOn) ||
+      !dependsOn.every((id): id is string => typeof id === "string" && Boolean(db.getTicket(id)))
+    ) {
+      return c.json({ error: "depends_on must list tickets on this board" }, 400);
+    }
 
     const ticket = db.createTicket({
+      depends_on: dependsOn,
       title: body.title.trim(),
       goal,
       out_of_scope: asText(body.out_of_scope),
@@ -2921,12 +3060,13 @@ export function createApp({
 
     const confirmed = db.confirmTicket(id);
     // Confirming is permission to run, so the ticket enters the allocation
-    // queue immediately. The allocator starts it if a slot is free.
-    const queued = db.transition(confirmed.id, "queued", {
-      profile: confirmed.profile ?? "developer",
-    });
+    // queue immediately. The allocator starts it if a slot is free. A card with
+    // dependencies stays in Todo until the allocation pass finds them merged.
+    if (!confirmed.depends_on?.length) {
+      db.transition(confirmed.id, "queued", { profile: confirmed.profile ?? "developer" });
+    }
     await scheduleTickets();
-    return c.json({ ticket: db.getTicket(confirmed.id) ?? queued });
+    return c.json({ ticket: db.getTicket(confirmed.id) ?? confirmed });
   });
 
   app.get("/api/orchestrator", (c) => c.json({ conversation: db.activeConversation() }));
@@ -3299,11 +3439,26 @@ export function createApp({
         const workflowCommands = (db.getStageWorkflow("in_progress")?.checks ?? []).map(
           (check) => check.command,
         );
-        const kept = next.cards
+        const onBoard = next.cards
           .filter((card) => !card.board || included.includes(card.board))
           .map((card) =>
             card.board ? card : { ...card, verify: cardVerify(card.verify, workflowCommands) },
           );
+        // A card cannot wait for one that was dropped, and the person is told so.
+        const present = new Set(onBoard.map((card) => card.id));
+        const kept = pruneDependencies(
+          onBoard.map((card) =>
+            card.depends_on?.some((id) => !present.has(id))
+              ? {
+                  ...card,
+                  assumed: [
+                    ...card.assumed,
+                    "depends_on: a card it waited for was left out, so it will not wait for that one",
+                  ],
+                }
+              : card,
+          ),
+        );
         const cards = answered.decided.length > 0 ? applyDecided(kept, answered.decided) : kept;
         const reply =
           strays.length > 0
@@ -3578,7 +3733,8 @@ export function createApp({
         return keepListedModels({ ...conversation.plan!, cards: [card] }, developer).cards[0]!;
       }),
     );
-    const filteredPlan = { ...conversation.plan, cards: filteredCards };
+    // Removing a card also removes the others' wait on it.
+    const filteredPlan = { ...conversation.plan, cards: pruneDependencies(filteredCards) };
     return c.json({
       conversation: db.setPlan(filteredPlan, conversation.id),
     });
@@ -4019,7 +4175,10 @@ export function createApp({
     if (to === "in_progress") {
       const current = db.getTicket(id);
       if (!current) return c.json({ error: "no such ticket" }, 404);
-      if (!canTransition(current.state, "in_progress")) {
+      // A person starting a waiting card by hand overrides the wait.
+      const overriding =
+        current.state === "todo" && Boolean(current.depends_on?.length) && checkSpec(current).ok;
+      if (!overriding && !canTransition(current.state, "in_progress")) {
         throw new TransitionError(
           current.state,
           "in_progress",
@@ -4031,12 +4190,21 @@ export function createApp({
         return c.json({ error: "all agent slots are busy; queue the ticket instead" }, 409);
       }
       worktree = await checkoutFor(current);
+      // No await until the move below, so the allocator cannot take it between.
+      if (overriding && db.getTicket(id)?.state === "todo") {
+        db.transition(id, "queued", { profile: current.profile ?? "developer" });
+      }
     }
 
+    const before = db.getTicket(id);
     const moved = db.transition(id, to as State, {
       blocker_kind: (body.blocker_kind as never) ?? null,
       blocker_reason: (body.blocker_reason as never) ?? null,
       blocker_unblock: (body.blocker_unblock as never) ?? null,
+      // A waiting card queued by hand has not been given its developer yet.
+      ...(to === "queued" && before?.depends_on?.length
+        ? { profile: before.profile ?? "developer" }
+        : {}),
     });
 
     // Cancel is a board action, so it also stops the process behind it. Review
@@ -4051,6 +4219,7 @@ export function createApp({
       if (checkoutRoot) await retireWorktree(checkoutRoot, id, moved.branch);
     }
     const run = to === "in_progress" && worktree ? await runs.begin(moved, worktree) : null;
+    if (to === "cancelled" || to === "done") noteStuckDependencies();
     if (to === "queued") await scheduleTickets();
     return c.json({ ticket: db.getTicket(id) ?? moved, worktree, run });
   });
