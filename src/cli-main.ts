@@ -27,6 +27,7 @@ import { choosePort, PORT_ATTEMPTS } from "./server/port.js";
 import { seedDemoBoard } from "./server/demo.js";
 import { createKeepAwake } from "./run/keep-awake.js";
 import { parseThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "./run/thinking.js";
+import { chooseBoardRoot } from "./setup/board-root.js";
 import { ticketCommand } from "./ticket-cli.js";
 import { readPackageVersion } from "./version.js";
 import { fileSetupStore } from "./setup/config.js";
@@ -36,6 +37,8 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 
 interface Options {
   root: string;
+  /** --root was given: that folder is used as is, without the repo picker. */
+  rootExplicit: boolean;
   port: number;
   /** --port was given: a taken port is an error, not a reason to move. */
   portExplicit: boolean;
@@ -69,6 +72,7 @@ function toolBudget(flag: string, value: string | undefined): number {
 function parseArgs(argv: string[]): Options {
   const options: Options = {
     root: process.cwd(),
+    rootExplicit: false,
     port: 7400,
     portExplicit: false,
     open: true,
@@ -83,8 +87,10 @@ function parseArgs(argv: string[]): Options {
     else if (arg === "--port") {
       options.port = Number(argv[++i] ?? options.port);
       options.portExplicit = true;
-    } else if (arg === "--root") options.root = resolve(argv[++i] ?? options.root);
-    else if (arg === "--harness") options.harness = argv[++i];
+    } else if (arg === "--root") {
+      options.root = resolve(argv[++i] ?? options.root);
+      options.rootExplicit = true;
+    } else if (arg === "--harness") options.harness = argv[++i];
     else if (arg === "--planner-thinking") options.plannerThinking = thinkingLevel(arg, argv[++i]);
     else if (arg === "--planner-budget") options.plannerBudget = toolBudget(arg, argv[++i]);
     else if (arg === "--help" || arg === "-h") {
@@ -109,7 +115,8 @@ function usage(): string {
     "       zelio logout",
     "",
     "  --port <n>     port for the local board (default 7400, else the next free one)",
-    "  --root <dir>   repo the board belongs to (default: cwd)",
+    "  --root <dir>   repo the board belongs to (default: the repo you are in;",
+    "                 outside one, a folder picker asks)",
     "  --harness <cmd>  agent command to run: pi, codex or claude (default: ZELIO_HARNESS or pi)",
     "  --planner-thinking <level>  planner thinking (default: high)",
     "  --planner-budget <n>  tool calls a planning turn may make (panel 10, new task 30; 0 off)",
@@ -380,6 +387,18 @@ if (argv[0] === "logout") {
 }
 
 const options = parseArgs(argv);
+
+// The repository first: setup writes `.zelio/` into it, the registry and the
+// one-board check key on it, and login sends the browser to its board. Login is
+// per machine, so asking here costs a signed-in person nothing.
+if (!options.rootExplicit && !options.demo) {
+  const chosen = await chooseBoardRoot({ cwd: options.root, isTTY: Boolean(process.stdin.isTTY) });
+  if ("error" in chosen) {
+    console.error(`\n  ${chosen.error}\n`);
+    process.exit(1);
+  }
+  options.root = chosen.root;
+}
 
 // One board per repository. A second shares `.zelio/board.json`, dials the same
 // cloud socket, and the two evict each other, so Pair phone fails half the time.
