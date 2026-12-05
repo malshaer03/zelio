@@ -43,6 +43,11 @@ export interface BoardRelay {
   start(): void;
   stop(): void;
   /**
+   * Tries to connect now instead of at the next scheduled retry. Called after a
+   * sign-in from the board, so Pair phone does not wait out the login backoff.
+   */
+  retry(): void;
+  /**
    * Registers a fresh one-time code with the DO and returns the link the QR
    * encodes. Null means the tunnel is not connected; a code nobody can reach is
    * worse than an honest "not yet".
@@ -65,12 +70,15 @@ export function createBoardRelay(options: BoardRelayOptions): BoardRelay {
   const log = options.log ?? console;
   const fetchImpl = options.fetchImpl ?? fetch;
   const credentialsFile = options.credentialsFile ?? defaultCredentialsPath(env);
-  const apiUrl = (
-    options.apiUrl ??
-    env.ZELIO_API_URL ??
-    loadCredentials(credentialsFile)?.apiUrl ??
-    DEFAULT_API_URL
-  ).replace(/\/+$/, "");
+  // Read per attempt: the board starts signed out, and a later sign-in writes
+  // the API it chose into the credentials file.
+  const currentApiUrl = () =>
+    (
+      options.apiUrl ??
+      env.ZELIO_API_URL ??
+      loadCredentials(credentialsFile)?.apiUrl ??
+      DEFAULT_API_URL
+    ).replace(/\/+$/, "");
   const boardFile = join(options.zelioDir, "board.json");
   const secret = loadOrCreateTunnelSecret(options.zelioDir);
 
@@ -112,7 +120,7 @@ export function createBoardRelay(options: BoardRelayOptions): BoardRelay {
           issuer: stored.issuer,
           clientId: stored.clientId,
           resource: stored.resource,
-          apiUrl,
+          apiUrl: currentApiUrl(),
         },
         env,
       );
@@ -157,6 +165,15 @@ export function createBoardRelay(options: BoardRelayOptions): BoardRelay {
     start() {
       if (!stopped && (client || retryTimer || preparing)) return;
       stopped = false;
+      void prepare();
+    },
+
+    retry() {
+      if (stopped || client || preparing) return;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
       void prepare();
     },
 

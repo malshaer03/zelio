@@ -22,12 +22,10 @@ or error. Missing acknowledgements time out after ten seconds. Disconnection,
 invalid results, no enabled devices and push failures all produce an unavailable
 alert in Zelio while leaving the planner question usable.
 
-The companion cloud PRs, malshaer03/zelio-cloud#6 and #7, are merged. Inspection
-of the cloud default branch on 2026-11-13 confirms commit
-`6507c79541a9afd15fc180b0dca5eada450376a8` implements this acknowledgement.
-`answerPlannerQuestion` awaits `sendNudges`, returns accepted and failed counts,
-and replies on the requesting socket. Exceptions produce an error result.
-The earlier missing-acknowledgement blocker is resolved in the cloud source.
+The cloud side lives in Zelio Cloud, the hosted relay, which is a separate and
+closed-source service. As of 2026-11-13 it awaits the push attempts, returns the
+accepted and failed counts, and replies on the requesting socket; an exception
+produces an error result.
 
 The local tests cover App → board endpoint → tunnel → simulated cloud result,
 including push-service acceptance, failures, and missing acknowledgements.

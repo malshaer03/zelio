@@ -21,7 +21,7 @@ import {
 import { reviewRunWithManager } from "./run/retro.js";
 import { ZelioDb } from "./db/db.js";
 import { newTaskTurns, summariseTurns } from "./metrics.js";
-import { createApp } from "./server/app.js";
+import { createApp, type CloudSignIn } from "./server/app.js";
 import { loadOrCreateToken } from "./server/auth.js";
 import { choosePort, PORT_ATTEMPTS } from "./server/port.js";
 import { seedDemoBoard } from "./server/demo.js";
@@ -109,7 +109,7 @@ function usage(): string {
     "       zelio setup [--root <dir>]",
     "       zelio reset [--root <dir>] [--yes]",
     "       zelio metrics [--root <dir>] [--limit <n>] [--json]",
-    "       zelio login [--issuer <url>] [--client-id <id>] [--resource <url>] [--api-url <url>] [--no-open]",
+    "       zelio login [--no-open]",
     "       zelio pair [--root <dir>] [--api-url <url>]",
     "       zelio whoami",
     "       zelio logout",
@@ -126,7 +126,7 @@ function usage(): string {
     "  --no-open      don't try to open a browser",
     "  --version, -v  print the version and exit",
     "",
-    "  The board opens only after a login: a first run signs you in, then starts it.",
+    "  The board runs locally with no account. Signing in is only for pairing a phone.",
     "",
     "zelio setup      choose the harness for this machine",
     "",
@@ -137,18 +137,11 @@ function usage(): string {
     "  --limit <n>    how many turns to read (default 200)",
     "  --json         print the numbers, not a table",
     "",
-    "zelio login      sign in with the browser and store credentials for sync",
-    "  Discovers issuer and client id from <api-url>/v1/config unless you set them.",
-    "  --issuer <url>   Auth URL of your Neon branch (default: ZELIO_AUTH_ISSUER, else discovered)",
-    "  --client-id <id> OAuth client id (default: ZELIO_CLIENT_ID, else discovered)",
-    "  --resource <url> API audience (default: the discovered resource)",
-    "  --api-url <url>  API base (default: the remembered API, else the production API)",
+    "zelio login      sign in to Zelio Cloud, needed only to pair a phone",
+    "                 (Pair phone on the board can do this for you)",
     "  --no-open        print the URL instead of opening a browser",
-    "  ZELIO_CONFIG_DIR keeps a separate login (dev/prod); the default is the",
-    "  platform config directory: XDG on Linux, Application Support on macOS, APPDATA on Windows.",
     "",
-    "zelio pair       print a QR that opens this board on a phone",
-    "  --api-url <url>  API base for the link (default: ZELIO_API_URL)",
+    "zelio pair       print a QR that opens this board on a phone (needs a login)",
     "",
     "zelio whoami     show the signed-in account",
     "zelio logout     delete stored credentials",
@@ -460,9 +453,40 @@ const webRoot = join(here, "web");
 // for a local server; an explicit env var wins when a packager has a better one.
 const build =
   process.env.ZELIO_BUILD_HASH?.trim() || (await readHead(options.root))?.slice(0, 12) || "dev";
-// The pair route asks this for a fresh one-time code. The tunnel is created
-// after login so it can use the API the login actually chose.
+// The pair route asks this for a fresh one-time code. Both read the login from
+// disk on every attempt, so a sign-in from the board needs no restart.
+const presence = createBoardPresence({ root: options.root, zelioDir });
 let relay: ReturnType<typeof createBoardRelay> | null = null;
+const url = `http://127.0.0.1:${options.port}/?t=${token}`;
+
+// The board runs signed out. A sign-in starts only from Pair phone, the one
+// feature that needs the cloud. One at a time: a second click while the
+// browser tab is open joins the first.
+let signingIn: Promise<number> | null = null;
+async function signInFromBoard(): Promise<CloudSignIn> {
+  const connect = async () => {
+    await presence.checkIn();
+    relay?.retry();
+  };
+  const stored = await checkStoredLogin(argv);
+  if (stored.kind === "plan_required") return { status: "plan_required", message: stored.message };
+  if (stored.kind === "usable") {
+    void connect();
+    return { status: "signed_in" };
+  }
+  // Someone clicked a button in a browser, so the browser opens even when the
+  // board itself was started with --no-open.
+  const loginArgv = argv.filter((arg) => arg !== "--no-open");
+  signingIn ??= loginCommand(loginArgv, { openBrowser, returnTo: url })
+    .then(async (code) => {
+      if (code === 0) await connect();
+      return code;
+    })
+    .finally(() => {
+      signingIn = null;
+    });
+  return { status: "started" };
+}
 const app = createApp({
   db,
   token,
@@ -514,6 +538,7 @@ const app = createApp({
       if (!relay) throw new Error("Phone alert unavailable: cloud relay is disconnected");
       await relay.plannerQuestion(id);
     },
+    signIn: signInFromBoard,
   },
   onLiveChange: () => relay?.notifyChange(db.revision()),
   onRunsChange: keepAwake
@@ -524,10 +549,6 @@ const app = createApp({
   indexOnStart: true,
 });
 
-const url = `http://127.0.0.1:${options.port}/?t=${token}`;
-
-// Listen before the login so the callback can redirect straight into this
-// board. Nothing is opened yet: the panel still waits for a working session.
 await new Promise<void>((ready, reject) => {
   const server = serve({ fetch: app.fetch, port: options.port, hostname: "127.0.0.1" }, () =>
     ready(),
@@ -537,25 +558,8 @@ await new Promise<void>((ready, reject) => {
 // Listening, so another board can file a card here from now on.
 registerBoard(boardRegistry, { root: options.root, port: options.port, pid: process.pid });
 
-// The board is the panel; do not open it for someone who is not signed in.
-// A usable login is reused, so only a first run, an expired session, or a
-// change of API pays for the browser trip. Login flags such as --api-url and
-// --no-open pass through with the same argv. On success the callback tab is
-// sent to `url`, so the login tab becomes the board instead of a dead end.
-let redirected = false;
-const storedLogin = await checkStoredLogin(argv);
-if (storedLogin.kind === "plan_required") {
-  console.error(`\n  ${storedLogin.message}\n`);
-  process.exit(1);
-}
-if (storedLogin.kind === "login") {
-  const code = await loginCommand(argv, { openBrowser, returnTo: url });
-  if (code !== 0) process.exit(code);
-  redirected = true;
-}
-
-// Built after login so they capture the API the login actually chose.
-const presence = createBoardPresence({ root: options.root, zelioDir });
+// No login here: the board is local and works signed out. The relay waits
+// quietly for credentials and connects once someone signs in to pair a phone.
 relay = createBoardRelay({
   zelioDir,
   port: options.port,
@@ -583,7 +587,7 @@ if (keepAwake) {
       : "  --keep-awake holds a sleep assertion on macOS only; ignored on this platform.\n",
   );
 }
-if (options.open && !redirected) openBrowser(url);
+if (options.open) openBrowser(url);
 
 const shutdown = () => {
   unregisterBoard(boardRegistry, { root: options.root, pid: process.pid });

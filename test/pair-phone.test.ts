@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { createApi } from "../src/web/lib/api.js";
+import { BoardError, type createApi } from "../src/web/lib/api.js";
 import { PairPhoneDialog } from "../src/web/components/pair-phone.js";
 
 type Api = ReturnType<typeof createApi>;
@@ -116,5 +116,83 @@ describe("the Pair your phone dialog", () => {
     if (dialog().textContent?.includes("Could not copy")) {
       expect(dialog().textContent).not.toContain("link above");
     }
+  });
+});
+
+describe("the Pair your phone dialog on a signed-out board", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  function render(api: Api) {
+    act(() => {
+      root.render(createElement(PairPhoneDialog, { api, onClose: () => undefined }));
+    });
+  }
+
+  const signInButton = () =>
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => nameOf(button) === "Sign in to pair",
+    );
+
+  it("offers a sign-in, then shows the QR once the login and tunnel finish", async () => {
+    let signedIn = false;
+    const cloudSignIn = vi.fn(async () => {
+      signedIn = true;
+      return { status: "started" as const };
+    });
+    render({
+      pairPhone: () =>
+        signedIn
+          ? Promise.resolve({
+              url: URL_WITH_CODE,
+              expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+              qr: "data:image/png;base64,qr",
+            })
+          : Promise.reject(new BoardError("Sign in to continue.", 409, { code: "signed_out" })),
+      cloudSignIn,
+    } as unknown as Api);
+
+    await vi.waitFor(() => expect(signInButton()).toBeTruthy(), { timeout: 15_000 });
+    expect(dialog().querySelector("img")).toBeNull();
+
+    await act(async () => {
+      signInButton()!.click();
+    });
+    expect(cloudSignIn).toHaveBeenCalledTimes(1);
+    expect(dialog().querySelector("[data-pair-waiting]")).toBeTruthy();
+
+    await vi.waitFor(() => expect(dialog().querySelector("img")).toBeTruthy(), {
+      timeout: 15_000,
+    });
+    expect(dialog().querySelector("[data-pair-signed-out]")).toBeNull();
+  });
+
+  it("shows the plan message instead of waiting on a sign-in that cannot pair", async () => {
+    render({
+      pairPhone: () =>
+        Promise.reject(new BoardError("Sign in to continue.", 409, { code: "signed_out" })),
+      cloudSignIn: async () => ({ status: "plan_required", message: "No active Zelio plan." }),
+    } as unknown as Api);
+
+    await vi.waitFor(() => expect(signInButton()).toBeTruthy(), { timeout: 15_000 });
+    await act(async () => {
+      signInButton()!.click();
+    });
+    await vi.waitFor(() => expect(dialog().textContent).toContain("No active Zelio plan."), {
+      timeout: 15_000,
+    });
+    expect(dialog().querySelector("[data-pair-waiting]")).toBeNull();
   });
 });

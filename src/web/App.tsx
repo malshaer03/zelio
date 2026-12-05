@@ -204,6 +204,12 @@ export function App() {
     [api],
   );
   const [page, navigate] = usePage();
+  // Profile is the Zelio Cloud account. Signed out (null, not the undefined of
+  // "not read yet") there is no such page, so a saved link or a logout in a
+  // terminal lands on the board instead of an empty Profile.
+  useEffect(() => {
+    if (page === "profile" && account === null) navigate("board");
+  }, [page, account, navigate]);
   const [panelOpen, setPanelOpen] = usePanelOpen();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -977,6 +983,7 @@ export function App() {
             onNavigate={navigate}
             connected={connected}
             avatarUrl={account?.avatarUrl ?? null}
+            signedIn={Boolean(account)}
             onPairPhone={() => setPairOpen(true)}
           />
 
@@ -1193,7 +1200,7 @@ export function App() {
                 onSearch={() => setSearchOpen(true)}
               />
             )}
-            {page === "more" && <MobileMore onNavigate={navigate} />}
+            {page === "more" && <MobileMore onNavigate={navigate} signedIn={Boolean(account)} />}
             {page === "inbox" && (
               <NotificationBell
                 inline
@@ -1235,7 +1242,7 @@ export function App() {
               <IntegrationsPage api={api} canManage={capabilities.includes("config:write")} />
             )}
             {page === "skills" && <SkillsPage api={api} />}
-            {page === "profile" && <ProfilePage account={account} />}
+            {page === "profile" && account && <ProfilePage account={account} />}
             {page === "settings" && (
               <SettingsPage api={api} settings={settings} onSettings={applyPageSettings} />
             )}

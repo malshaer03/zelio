@@ -42,7 +42,7 @@ Run it inside your repo. A board opens in the browser. Your code, keys and model
 - **Review on the card.** Mention `@reviewer` for a second opinion or `@developer` to send work back. Merge from the board.
 - **A safe ceiling.** 2 to 6 agents at once (your choice), because nobody can review ten diffs in parallel.
 - **Take over any time.** Hand a ticket to your own terminal and resume the agent's session there.
-- **On your phone.** `npx zelio-cli pair` shows a QR code. Get a push when an agent is blocked or done.
+- **On your phone.** Choose Pair phone on the board and scan the QR code. Get a push when an agent is blocked or done. This is the one feature that needs a Zelio account: the phone reaches your machine through the hosted Zelio Cloud relay, so pairing asks you to sign in.
 - **Several repos, one board.** Add projects and file tickets on any of them.
 - **Local dictation.** Talk instead of typing. The speech model runs on your machine.
 
@@ -57,7 +57,7 @@ cd your-repo
 npx zelio-cli
 ```
 
-The first run signs you in to Zelio and walks you through picking the harness and models. Change them later with `npx zelio-cli setup`. Run `npx zelio-cli --help` for every option.
+No account needed. The first run walks you through picking the harness and models. Change them later with `npx zelio-cli setup`. Run `npx zelio-cli --help` for every option.
 
 > **Heads up:** agents run with your user's permissions and are not sandboxed by default. An experimental, opt-in macOS sandbox exists, with real limits. Review what you merge.
 

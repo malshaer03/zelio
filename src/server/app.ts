@@ -204,7 +204,19 @@ export interface SummaryRequest {
 export interface PhonePairing {
   pair(): { url: string; expiresAt: string } | null;
   plannerQuestion?: (conversationId: string) => Promise<void>;
+  /**
+   * Signs this Mac in to Zelio Cloud from the Pair phone dialog. The board runs
+   * signed out; a phone is the one feature that needs the cloud, so this is the
+   * only place a sign-in starts. "started" means a browser tab is finishing it.
+   */
+  signIn?: () => Promise<CloudSignIn>;
 }
+
+/** What the board's Sign in button gets back. */
+export type CloudSignIn =
+  | { status: "started" }
+  | { status: "signed_in" }
+  | { status: "plan_required"; message: string };
 
 /** Runs an intake's research questions as read-only scouts; see `startResearch`. */
 export type ResearchRunner = (
@@ -2377,6 +2389,16 @@ export function createApp({
   app.post("/api/cloud/pair", async (c) => {
     const link = phone?.pair() ?? null;
     if (!link) {
+      const signedIn = account ? await account().catch(() => null) : null;
+      if (!signedIn) {
+        return c.json(
+          {
+            error: "Pairing a phone needs a Zelio Cloud account. Sign in to continue.",
+            code: "signed_out",
+          },
+          409,
+        );
+      }
       return c.json(
         {
           error:
@@ -2389,6 +2411,23 @@ export function createApp({
 
     const qr = await QRCode.toDataURL(link.url, { margin: 1, width: 320 });
     return c.json({ ...link, qr });
+  });
+
+  /**
+   * The Pair phone dialog's Sign in button. Local only: the tunnel allowlist
+   * does not carry it, and a phone is refused here too.
+   */
+  app.post("/api/cloud/login", async (c) => {
+    if (c.get("principal").kind !== "local") return c.json({ error: "Not available" }, 403);
+    if (!phone?.signIn) return c.json({ error: "Sign-in is not available on this board" }, 501);
+    try {
+      return c.json(await phone.signIn());
+    } catch (cause) {
+      return c.json(
+        { error: cause instanceof Error ? cause.message : "Could not start the sign-in" },
+        500,
+      );
+    }
   });
 
   app.get("/api/profiles", (c) => c.json({ profiles: db.listProfiles() }));
@@ -3620,6 +3659,11 @@ export function createApp({
     const conversation = id ? db.getConversation(id) : null;
     if (!conversation?.plan?.questions.some((question) => question.options.length > 0)) {
       return c.json({ error: "No planner option is waiting" }, 409);
+    }
+    // A board nobody signed in has no phone to alert. That is the normal case,
+    // not a failure worth a warning on every planner question.
+    if (account && !(await account().catch(() => null))) {
+      return c.json({ status: "skipped", reason: "signed_out" });
     }
     try {
       if (!phone?.plannerQuestion)

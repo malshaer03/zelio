@@ -26,11 +26,20 @@ export const NAV: { id: Page; label: string; icon: LucideIcon }[] = [
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
+/**
+ * The pages a person can reach. Profile is the Zelio Cloud account, and the
+ * board runs without one, so a signed-out board has no Profile anywhere.
+ */
+export function navFor(signedIn: boolean): typeof NAV {
+  return signedIn ? NAV : NAV.filter((item) => item.id !== "profile");
+}
+
 export function Sidebar({
   page,
   onNavigate,
   connected,
   avatarUrl,
+  signedIn = false,
   compact = false,
   onPairPhone,
 }: {
@@ -39,12 +48,14 @@ export function Sidebar({
   connected: boolean;
   /** The account's picture; absent or broken shows the "Z" letter. */
   avatarUrl?: string | null;
+  /** Signed in to Zelio Cloud. Signed out, there is no Profile to open. */
+  signedIn?: boolean;
   /** A phone gets the board, not the Mac's settings rail. */
   compact?: boolean;
   /** Absent on a phone: pairing is a Mac action. */
   onPairPhone?: () => void;
 }) {
-  const items = compact ? NAV.filter((item) => item.id === "board") : NAV;
+  const items = compact ? NAV.filter((item) => item.id === "board") : navFor(signedIn);
   return (
     <aside className="sidebar h-full w-16 shrink-0 border-r border-line bg-surface">
       <div className="flex h-full flex-col items-center py-4">
@@ -73,7 +84,13 @@ export function Sidebar({
           {onPairPhone ? (
             <RailButton label="Pair phone" icon={Smartphone} active={false} onClick={onPairPhone} />
           ) : null}
-          {compact ? null : (
+          {compact ? null : !signedIn ? (
+            <span
+              className={cn("size-2.5 rounded-full", connected ? "bg-emerald-500" : "bg-amber-400")}
+              title={connected ? "Board is live" : "Reconnecting to the board"}
+              data-board-status
+            />
+          ) : (
             <button
               type="button"
               onClick={() => onNavigate("profile")}

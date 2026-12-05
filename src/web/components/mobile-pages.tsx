@@ -1,7 +1,7 @@
 import { ArrowRight, Search } from "lucide-react";
 import type { Ticket } from "../lib/api";
 import type { Page } from "../lib/pages";
-import { NAV } from "./sidebar";
+import { navFor } from "./sidebar";
 
 export function MobileHome({
   tickets,
@@ -45,24 +45,32 @@ export function MobileHome({
   );
 }
 
-export function MobileMore({ onNavigate }: { onNavigate: (page: Page) => void }) {
+export function MobileMore({
+  onNavigate,
+  signedIn = false,
+}: {
+  onNavigate: (page: Page) => void;
+  signedIn?: boolean;
+}) {
   return (
     <main className="min-h-0 flex-1 overflow-y-auto p-4" aria-label="More">
       <div className="mx-auto max-w-2xl">
         <h1 className="text-2xl font-semibold tracking-tight text-ink">More</h1>
         <div className="mt-5 overflow-hidden rounded-xl border border-line bg-surface">
-          {NAV.filter((item) => item.id !== "board").map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => onNavigate(id)}
-              className="flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left text-sm font-medium text-ink last:border-b-0 hover:bg-muted"
-            >
-              <Icon className="size-5 text-ink-soft" />
-              <span className="flex-1">{label}</span>
-              <ArrowRight className="size-4 text-ink-faint" />
-            </button>
-          ))}
+          {navFor(signedIn)
+            .filter((item) => item.id !== "board")
+            .map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => onNavigate(id)}
+                className="flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left text-sm font-medium text-ink last:border-b-0 hover:bg-muted"
+              >
+                <Icon className="size-5 text-ink-soft" />
+                <span className="flex-1">{label}</span>
+                <ArrowRight className="size-4 text-ink-faint" />
+              </button>
+            ))}
         </div>
       </div>
     </main>

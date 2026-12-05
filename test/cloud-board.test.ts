@@ -345,8 +345,9 @@ describe("board presence", () => {
     await presence.checkIn();
 
     expect(api.calls).toHaveLength(0);
+    // Signed out is the normal state of a local board, not something to report.
     expect(log.warn).not.toHaveBeenCalled();
-    expect(log.log).toHaveBeenCalledTimes(1);
+    expect(log.log).not.toHaveBeenCalled();
   });
 
   it("reuses the saved board when the repo has no remote", async () => {

@@ -234,12 +234,15 @@ export function createBoardPresence(options: BoardPresenceOptions): BoardPresenc
   // The login remembers the API it came from; a bare ZELIO_API_URL is only an
   // override. Reading the file here keeps the default URL honest even when the
   // shell exports nothing.
-  const apiUrl = (
-    options.apiUrl ??
-    env.ZELIO_API_URL ??
-    loadCredentials(credentialsFile)?.apiUrl ??
-    DEFAULT_API_URL
-  ).replace(/\/+$/, "");
+  // Read per check-in: the board starts signed out, and a sign-in from the
+  // board writes the API it chose after this loop has started.
+  const currentApiUrl = () =>
+    (
+      options.apiUrl ??
+      env.ZELIO_API_URL ??
+      loadCredentials(credentialsFile)?.apiUrl ??
+      DEFAULT_API_URL
+    ).replace(/\/+$/, "");
   const intervalMs = options.intervalMs ?? HEARTBEAT_INTERVAL_MS;
   const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const stateFile = join(options.zelioDir, "board.json");
@@ -262,10 +265,10 @@ export function createBoardPresence(options: BoardPresenceOptions): BoardPresenc
       return { name: name || basename(resolve(options.root)) || "board" };
     })());
 
+  // Signed out is the normal state of a local board, so it says nothing: the
+  // cloud only matters to someone who signs in to pair a phone.
   const noteOff = () => {
-    if (status === "off") return;
     status = "off";
-    log.log("  Board presence is off; run `zelio login` to show this board in the cloud.");
   };
 
   const noteLive = (name: string) => {
@@ -349,7 +352,7 @@ export function createBoardPresence(options: BoardPresenceOptions): BoardPresenc
         ),
         credentials: stored,
         credentialsFile,
-        apiUrl,
+        apiUrl: currentApiUrl(),
         timeoutMs: requestTimeoutMs,
         fetchImpl,
       };

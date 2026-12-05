@@ -1288,6 +1288,7 @@ describe("pairing route", () => {
       token,
       port: PORT,
       runtime: idleRuntime(),
+      account: async () => SIGNED_IN,
       phone: { pair: () => null },
     });
 
@@ -1295,4 +1296,88 @@ describe("pairing route", () => {
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ code: "tunnel_offline" });
   });
+
+  it("asks a signed-out board to sign in, since the board itself needs no account", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      runtime: idleRuntime(),
+      account: async () => null,
+      phone: { pair: () => null },
+    });
+
+    const response = await post(app, "/api/cloud/pair", token, {});
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "signed_out" });
+  });
+
+  it("starts the sign-in from the board and passes its answer through", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const signIn = vi.fn(async () => ({ status: "started" as const }));
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      runtime: idleRuntime(),
+      account: async () => null,
+      phone: { pair: () => null, signIn },
+    });
+
+    const response = await post(app, "/api/cloud/login", token, {});
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: "started" });
+    expect(signIn).toHaveBeenCalledTimes(1);
+
+    // Without the shell token it is refused like every other write.
+    expect((await post(app, "/api/cloud/login", undefined, {})).status).toBe(401);
+    expect(signIn).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips the phone alert quietly when nobody is signed in", async () => {
+    const db = new ZelioDb(":memory:");
+    const token = generateToken();
+    const plannerQuestion = vi.fn(async () => undefined);
+    const conversation = db.newTaskConversation();
+    db.setPlan(
+      {
+        reply: "Choose",
+        cards: [],
+        questions: [
+          {
+            id: "q1",
+            text: "Which?",
+            derived: false,
+            options: [{ id: "a", label: "A", cost: "", recommended: false }],
+          },
+        ],
+      },
+      conversation.id,
+    );
+    const app = createApp({
+      db,
+      token,
+      port: PORT,
+      runtime: idleRuntime(),
+      account: async () => null,
+      phone: { pair: () => null, plannerQuestion },
+    });
+
+    const response = await post(app, "/api/orchestrator/planner-question", token, {
+      conversationId: conversation.id,
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: "skipped", reason: "signed_out" });
+    expect(plannerQuestion).not.toHaveBeenCalled();
+  });
 });
+
+const SIGNED_IN = {
+  id: "user-1",
+  name: "Test Person",
+  email: "person@example.test",
+  avatarUrl: null,
+};

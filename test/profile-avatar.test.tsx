@@ -204,14 +204,14 @@ describe("the signed-in account, through App", () => {
     expect(pageText()).not.toContain("Test Person");
     expect(pageTile()?.textContent).toBe("Z");
 
+    // A logout leaves no Profile to show: the page goes back to the board.
     current = null;
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
     });
-    await vi.waitFor(() => expect(pageText()).toContain("Not signed in to Zelio Cloud"), {
-      timeout: 15_000,
-    });
-    expect(pageText()).not.toContain("other@example.test");
+    await vi.waitFor(() => expect(window.location.hash).toBe("#/board"), { timeout: 15_000 });
+    expect(document.querySelector("[data-profile-account]")).toBeNull();
+    expect(document.body.textContent).not.toContain("other@example.test");
   });
 
   it("asks for a fresh sign-in when the login shared no name, email or picture", async () => {
@@ -222,5 +222,51 @@ describe("the signed-in account, through App", () => {
       timeout: 15_000,
     });
     expect(pageText()).toContain("Zelio Cloud account");
+  });
+
+  describe("signed out", () => {
+    /** The board needs no account, so a signed-out board has no Profile anywhere. */
+    async function openSignedOut(hash: "#/board" | "#/profile" | "#/more") {
+      stubApi(() => null);
+      window.location.hash = hash;
+      await act(async () => {
+        root.render(createElement(App));
+      });
+      await vi.waitFor(() => expect(document.querySelector("[data-board-status]")).toBeTruthy(), {
+        timeout: 15_000,
+      });
+    }
+
+    const profileLinks = () =>
+      [...document.querySelectorAll<HTMLButtonElement>("button")].filter(
+        (button) =>
+          button.getAttribute("aria-label") === "Profile" ||
+          button.textContent?.trim() === "Profile",
+      );
+
+    it("shows no Profile in the rail, only the connection dot", async () => {
+      await openSignedOut("#/board");
+      expect(profileLinks()).toHaveLength(0);
+      expect(document.querySelector("[data-board-status]")?.getAttribute("title")).toMatch(
+        /^(Board is live|Reconnecting to the board)$/,
+      );
+      // The rest of the rail is still there.
+      expect(document.querySelector('button[aria-label="Pair phone"]')).toBeTruthy();
+    });
+
+    it("sends a saved Profile link back to the board", async () => {
+      await openSignedOut("#/profile");
+      await vi.waitFor(() => expect(window.location.hash).toBe("#/board"), { timeout: 15_000 });
+      expect(document.querySelector("[data-profile-account]")).toBeNull();
+    });
+
+    it("leaves Profile out of the phone-sized More list", async () => {
+      await openSignedOut("#/more");
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="More"]')).toBeTruthy(), {
+        timeout: 15_000,
+      });
+      expect(document.querySelector('[aria-label="More"]')?.textContent).toContain("Settings");
+      expect(profileLinks()).toHaveLength(0);
+    });
   });
 });

@@ -923,13 +923,35 @@ export function createApi(token: string) {
     async pairPhone(): Promise<{ url: string; expiresAt: string; qr: string }> {
       const response = await write("/api/cloud/pair", { method: "POST", headers });
       if (!response.ok) {
-        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        const body = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          code?: string;
+        };
         throw new BoardError(
           body.error ?? `could not create a pairing link (${response.status})`,
           response.status,
+          { code: body.code ?? null },
         );
       }
       return (await response.json()) as { url: string; expiresAt: string; qr: string };
+    },
+
+    /** Starts the Zelio Cloud sign-in that pairing a phone needs. */
+    async cloudSignIn(): Promise<
+      { status: "started" } | { status: "signed_in" } | { status: "plan_required"; message: string }
+    > {
+      const response = await write("/api/cloud/login", { method: "POST", headers });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not start sign-in (${response.status})`,
+          response.status,
+        );
+      }
+      return (await response.json()) as
+        | { status: "started" }
+        | { status: "signed_in" }
+        | { status: "plan_required"; message: string };
     },
 
     /** One ticket with its timeline and its latest stored run. */
