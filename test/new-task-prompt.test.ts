@@ -37,6 +37,9 @@ describe("what both planners share", () => {
     expect(PLANNING_METHOD).toContain("Name the proof path");
     expect(PLANNING_METHOD).toContain("Open what the scout cites");
     expect(PLANNING_METHOD).toContain("`explore`");
+    expect(PLANNING_METHOD).toContain("## Bug reports");
+    expect(PLANNING_METHOD).toContain("Explain when it does not happen");
+    expect(PLANNING_METHOD).toContain("Acceptance starts with a reproduction");
   });
 
   it("authorizes supporting verification and preserves integration ownership", () => {
