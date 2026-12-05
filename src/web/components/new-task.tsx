@@ -35,7 +35,8 @@ import {
 import { isCoarsePointer } from "../lib/pointer";
 import { cn } from "../lib/utils";
 import type { Dictation } from "../lib/voice";
-import { PlannerPicker } from "./planner-picker";
+import { modelLabel } from "./model-picker";
+import { HARNESS_CHOICE, PlannerPicker } from "./planner-picker";
 import { SpecDocument } from "./spec-document";
 import { ActionList, TurnLine } from "./turn-line";
 import { VoiceButton } from "./voice-button";
@@ -152,6 +153,7 @@ export function NewTaskDialog({
   plannerDefaultFor = () => undefined,
   onPlannerHarness,
   onPlannerModel,
+  onPlannerThinking,
   run,
   onStart,
   onAnswer,
@@ -196,6 +198,8 @@ export function NewTaskDialog({
   /** Told when the selector moves, so the models of that harness get asked for. */
   onPlannerHarness?: (harness: string) => void | Promise<void>;
   onPlannerModel?: (model: string) => void | Promise<void>;
+  /** Told when the effort changes, so the board remembers it like the harness and model. */
+  onPlannerThinking?: (level: ThinkingLevel) => void | Promise<void>;
   /**
    * What a card's developer run would use unless the card says otherwise, and
    * the models its harness listed. Absent hides the per-card run controls.
@@ -252,8 +256,8 @@ export function NewTaskDialog({
 }) {
   const [stage, setStage] = useState<WizardStage>("describe");
   const [text, setText] = useState("");
-  // Capture-scoped, not a board default: the person can spend more or less on
-  // this one description without changing what the next wizard starts with.
+  // Starts from the board's saved planner effort. Picking one here saves it as that
+  // board setting (onPlannerThinking), so the next New task and Settings show it.
   const [thinking, setThinking] = useState<ThinkingLevel>(defaultThinking);
   // The planner's model for this capture. Starting it from the saved one means
   // the chip shows what will actually run, not a blank that also means "saved".
@@ -588,7 +592,9 @@ export function NewTaskDialog({
     setSaving(true);
     setLocal(null);
     try {
-      await onConfirm(session, cards, uploaded.current, { plannerHarness: harness });
+      // With planner choice off the developer agent runs, so no card keeps a harness or model.
+      const outgoing = run && !run.plannerChoice ? cards.map(withoutDeveloperPick) : cards;
+      await onConfirm(session, outgoing, uploaded.current, { plannerHarness: harness });
       onClose();
     } catch (cause) {
       setLocal(message(cause, "could not create those tickets"));
@@ -1022,7 +1028,10 @@ export function NewTaskDialog({
                 }}
                 effort={thinking}
                 defaultEffort={defaultThinking}
-                onEffortChange={setThinking}
+                onEffortChange={(level) => {
+                  setThinking(level);
+                  saveChoice(onPlannerThinking?.(level));
+                }}
                 disabled={stuck}
               />
             </>
@@ -1369,7 +1378,15 @@ export function CardSheet({
           </select>
         </label>
       )}
-      {run && (
+      {run && !run.plannerChoice && (
+        <p
+          data-testid="card-run-note"
+          className="mb-2 border-b border-line pb-2 text-[11.5px] leading-snug text-ink-soft"
+        >
+          {`Planner choice is off, so the developer agent's choice overrides the planner's. This card runs with ${developerRunLabel(run)}.`}
+        </p>
+      )}
+      {run?.plannerChoice && (
         <div
           data-testid="card-run"
           className="mb-2 flex flex-wrap items-center gap-2 border-b border-line pb-2"
@@ -1475,6 +1492,11 @@ export function CardSheet({
 
 /** What a card's developer run uses when the card does not choose. */
 export interface RunDefaults {
+  /**
+   * Whether the planner's choice is on. Off, the developer agent's choice
+   * overrides it: a card shows a note naming that run instead of a picker.
+   */
+  plannerChoice: boolean;
   /** The developer profile's model; empty is the harness default. */
   model: string;
   /** The developer profile's thinking level. */
@@ -1486,4 +1508,20 @@ export interface RunDefaults {
   /** The model a harness runs when given none, when that can be known. */
   defaultFor?: (harness: string) => string | undefined;
   onHarnessChange?: (harness: string) => void;
+}
+
+/**
+ * A card with planner choice off keeps no harness, model or effort of its own:
+ * the developer agent's profile runs, so the note's three names are what runs.
+ */
+function withoutDeveloperPick(card: DraftCard): DraftCard {
+  return { ...card, developer_harness: undefined, model: undefined, thinking: undefined };
+}
+
+/** The harness, model and effort the developer agent runs, as the override note names them. */
+function developerRunLabel(run: RunDefaults): string {
+  const harness = run.harness ?? "pi";
+  const harnessName = PLANNER_HARNESSES.find((item) => item.id === harness)?.label ?? harness;
+  const model = run.model || run.defaultFor?.(harness) || "";
+  return `${harnessName} · ${model ? modelLabel(model) : HARNESS_CHOICE} · ${run.thinking}`;
 }
