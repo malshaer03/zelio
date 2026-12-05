@@ -1,15 +1,12 @@
 import { ChevronDown } from "lucide-react";
 
-import { THINKING_LEVELS, type ThinkingLevel } from "../../run/thinking.js";
 import { HarnessIcon } from "./harness-icon";
 import { modelLabel } from "./model-picker";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
@@ -18,12 +15,11 @@ import {
 /** The chip's model when nothing says which one the harness will pick. */
 export const HARNESS_CHOICE = "Harness choice";
 
-const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
-
 /**
- * One chip for what the planner runs on: harness, model and effort.
+ * One chip for what the planner runs on: harness and model. Effort is its own
+ * control (`ThinkingSlider`), because it changes far more often than these two.
  *
- * The chip shows all three; the menu holds one submenu for each. The empty
+ * The menu holds one submenu for each. The empty
  * model row is "no override": it sends no model, so a later change to the board,
  * profile or harness default is followed. It is labelled with what that resolves
  * to now, and a listed model it resolves to is not listed again. A value the
@@ -37,9 +33,6 @@ export function PlannerPicker({
   model,
   models,
   onModelChange,
-  effort,
-  defaultEffort,
-  onEffortChange,
   disabled = false,
   subject = "Planner",
   defaultModelLabel,
@@ -52,9 +45,6 @@ export function PlannerPicker({
   /** Undefined while discovery is pending; an empty list means it finished without models. */
   models: readonly string[] | undefined;
   onModelChange: (model: string) => void;
-  effort: ThinkingLevel;
-  defaultEffort: ThinkingLevel;
-  onEffortChange: (level: ThinkingLevel) => void;
   disabled?: boolean;
   subject?: string;
   defaultModelLabel?: string;
@@ -76,7 +66,7 @@ export function PlannerPicker({
     <DropdownMenu>
       <DropdownMenuTrigger
         disabled={disabled}
-        aria-label={`${subject}: ${harnessName}, ${shown ? `${shown} model` : "harness's choice of model"}, ${effort} effort`}
+        aria-label={`${subject}: ${harnessName}, ${shown ? `${shown} model` : "harness's choice of model"}`}
         title={shown || "Model chosen by the harness"}
         data-harness={harness}
         data-model={model}
@@ -85,7 +75,6 @@ export function PlannerPicker({
         <HarnessIcon harness={harness} className="size-3.5 shrink-0" />
         <span className="truncate">{harnessName}</span>
         <span className="truncate text-ink-faint">{`· ${modelName}`}</span>
-        <span className="text-ink-faint">{`· ${effort}`}</span>
         <ChevronDown className="size-3.5 shrink-0 text-ink-faint" strokeWidth={2} />
       </DropdownMenuTrigger>
 
@@ -132,28 +121,6 @@ export function PlannerPicker({
                 No models available from this harness.
               </p>
             ) : null}
-          </DropdownMenuContent>
-        </DropdownMenuSub>
-
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
-            Effort <span className="text-ink-faint">{effort}</span>
-          </DropdownMenuSubTrigger>
-          <DropdownMenuContent side="right" align="start" sideOffset={4}>
-            <DropdownMenuRadioGroup
-              value={effort}
-              onValueChange={(level) => onEffortChange(level as ThinkingLevel)}
-            >
-              {THINKING_LEVELS.map((level) => (
-                <DropdownMenuRadioItem key={level} value={level} data-effort={level}>
-                  {capitalize(level)}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => onEffortChange(defaultEffort)}>
-              Reset to {defaultEffort}
-            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenuSub>
       </DropdownMenuContent>
