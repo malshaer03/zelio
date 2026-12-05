@@ -235,6 +235,30 @@ describe("New Task model and effort through App", () => {
   const pickHarness = (id: string) =>
     choose("Harness", `[role="menuitemradio"][data-harness="${id}"]`);
   const pickModel = (id: string) => choose("Model", `[role="menuitemradio"][data-model="${id}"]`);
+  const effort = () => button('button[aria-label^="Planner effort:"]');
+  /** Moves an open effort slider to a level, the way a drag or an arrow key does. */
+  const slideTo = (level: string) => {
+    const input = document.querySelector<HTMLInputElement>('input[type="range"]')!;
+    const index = input.dataset.levels!.split(",").indexOf(level);
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(input, String(index));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  /** Opens the effort slider beside the chip, picks a level, and closes it again. */
+  const chooseEffort = async (level: string) => {
+    press(effort()!);
+    await vi.waitFor(() => expect(document.querySelector('input[type="range"]')).toBeTruthy(), {
+      timeout: 15_000,
+    });
+    slideTo(level);
+    press(effort()!);
+    await vi.waitFor(() => expect(effort()?.getAttribute("aria-expanded")).toBe("false"), {
+      timeout: 15_000,
+    });
+  };
+
   const primary = () => document.querySelector<HTMLButtonElement>("[data-start-split] button")!;
   const skip = () =>
     document.querySelector<HTMLButtonElement>('button[aria-label="Skip planning"]')!;
@@ -257,10 +281,7 @@ describe("New Task model and effort through App", () => {
     });
     // The chip starts on the saved planner model, and the list is the harness's.
     await vi.waitFor(
-      () =>
-        expect(
-          button('button[aria-label="Planner: Codex, codex-small model, high effort"]'),
-        ).toBeTruthy(),
+      () => expect(button('button[aria-label="Planner: Codex, codex-small model"]')).toBeTruthy(),
       { timeout: 15_000 },
     );
     await vi.waitFor(() => expect(listed).toContain("codex"), { timeout: 15_000 });
@@ -296,7 +317,9 @@ describe("New Task model and effort through App", () => {
     await vi.waitFor(() => expect(entry("Harness")).toBeTruthy(), { timeout: 15_000 });
     expect(entry("Harness")?.textContent).toContain("Codex");
     expect(entry("Model")?.textContent).toContain("codex-small");
-    expect(entry("Effort")?.textContent).toContain("high");
+    // Effort is its own control beside the chip, not an entry in its menu.
+    expect(entry("Effort")).toBeUndefined();
+    expect(effort()?.textContent).toContain("High");
     await pickModel("codex-big");
     expect(chip()?.textContent).toContain("codex-big");
 
@@ -308,10 +331,10 @@ describe("New Task model and effort through App", () => {
     expect(settingWrites).toContainEqual({ plannerHarness: "codex", plannerModel: "codex-big" });
   });
 
-  it("sends the effort picked in the combined menu and shows it on the chip", async () => {
+  it("sends the effort picked on the slider and shows it on the effort chip", async () => {
     await open();
-    await choose("Effort", '[role="menuitemradio"][data-effort="low"]');
-    expect(chip()?.textContent).toContain("low");
+    await chooseEffort("low");
+    expect(effort()?.getAttribute("aria-label")).toBe("Planner effort: Low");
 
     await describeTask("Rework the lock");
 
@@ -320,7 +343,7 @@ describe("New Task model and effort through App", () => {
 
   it("remembers the effort picked after the empty dialog closes and reopens", async () => {
     await open();
-    await choose("Effort", '[role="menuitemradio"][data-effort="low"]');
+    await chooseEffort("low");
     await vi.waitFor(() => expect(settingWrites).toContainEqual({ plannerThinking: "low" }), {
       timeout: 15_000,
     });
@@ -334,10 +357,7 @@ describe("New Task model and effort through App", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
     });
     await vi.waitFor(
-      () =>
-        expect(chip()?.getAttribute("aria-label")).toBe(
-          "Planner: Codex, codex-small model, low effort",
-        ),
+      () => expect(effort()?.getAttribute("aria-label")).toBe("Planner effort: Low"),
       { timeout: 15_000 },
     );
 
@@ -347,7 +367,7 @@ describe("New Task model and effort through App", () => {
 
   it("opens with the saved effort after a reload", async () => {
     await open();
-    await choose("Effort", '[role="menuitemradio"][data-effort="low"]');
+    await chooseEffort("low");
     await vi.waitFor(() => expect(boardSettings.plannerThinking).toBe("low"), { timeout: 15_000 });
 
     act(() => root.unmount());
@@ -360,17 +380,14 @@ describe("New Task model and effort through App", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
     });
     await vi.waitFor(
-      () =>
-        expect(chip()?.getAttribute("aria-label")).toBe(
-          "Planner: Codex, codex-small model, low effort",
-        ),
+      () => expect(effort()?.getAttribute("aria-label")).toBe("Planner effort: Low"),
       { timeout: 15_000 },
     );
   });
 
   it("follows an effort changed on the Settings page after a New task pick", async () => {
     await open();
-    await choose("Effort", '[role="menuitemradio"][data-effort="low"]');
+    await chooseEffort("low");
     await vi.waitFor(() => expect(settingWrites).toContainEqual({ plannerThinking: "low" }), {
       timeout: 15_000,
     });
@@ -401,10 +418,7 @@ describe("New Task model and effort through App", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
     });
     await vi.waitFor(
-      () =>
-        expect(chip()?.getAttribute("aria-label")).toBe(
-          "Planner: Codex, codex-small model, max effort",
-        ),
+      () => expect(effort()?.getAttribute("aria-label")).toBe("Planner effort: Max"),
       { timeout: 15_000 },
     );
   });
@@ -412,16 +426,14 @@ describe("New Task model and effort through App", () => {
   it("shows the save error and keeps the picked effort when the board refuses it", async () => {
     await open();
     failSettingWrite = true;
-    await choose("Effort", '[role="menuitemradio"][data-effort="low"]');
+    await chooseEffort("low");
     await vi.waitFor(
       () => expect(container.textContent).toContain("could not save settings (500)"),
       {
         timeout: 15_000,
       },
     );
-    expect(chip()?.getAttribute("aria-label")).toBe(
-      "Planner: Codex, codex-small model, low effort",
-    );
+    expect(effort()?.getAttribute("aria-label")).toBe("Planner effort: Low");
   });
 
   it("shows the Codex logo right before the harness name on the chip", async () => {
@@ -430,9 +442,7 @@ describe("New Task model and effort through App", () => {
     const icon = chip()!.firstElementChild!;
     expect(icon.getAttribute("data-brand")).toBe("codex");
     expect(icon.nextElementSibling?.textContent).toBe("Codex");
-    expect(chip()?.getAttribute("aria-label")).toBe(
-      "Planner: Codex, codex-small model, high effort",
-    );
+    expect(chip()?.getAttribute("aria-label")).toBe("Planner: Codex, codex-small model");
   });
 
   it("swaps the chip's logo and name for Claude's, keeping the model and effort", async () => {
@@ -444,7 +454,7 @@ describe("New Task model and effort through App", () => {
     expect(chip()!.querySelector('[data-brand="codex"]')).toBeNull();
     expect(icon.nextElementSibling?.textContent).toBe("Claude Code");
     expect(chip()?.textContent).toContain("Harness choice");
-    expect(chip()?.textContent).toContain("high");
+    expect(effort()?.textContent).toContain("High");
   });
 
   it("shows the generic code icon and the name for a harness with no logo", async () => {
@@ -462,7 +472,7 @@ describe("New Task model and effort through App", () => {
     await vi.waitFor(
       () =>
         expect(
-          button('button[aria-label="Planner: aider, harness\'s choice of model, high effort"]'),
+          button('button[aria-label="Planner: aider, harness\'s choice of model"]'),
         ).toBeTruthy(),
       { timeout: 15_000 },
     );
@@ -505,9 +515,7 @@ describe("New Task model and effort through App", () => {
     // A model belongs to one harness, so the chip is back on the harness default.
     await vi.waitFor(
       () =>
-        expect(
-          button('button[aria-label="Planner: Pi, harness\'s choice of model, high effort"]'),
-        ).toBeTruthy(),
+        expect(button('button[aria-label="Planner: Pi, harness\'s choice of model"]')).toBeTruthy(),
       { timeout: 15_000 },
     );
     await openEntry("Model");
@@ -545,8 +553,7 @@ describe("New Task model and effort through App", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
     });
     await vi.waitFor(
-      () =>
-        expect(button('button[aria-label="Planner: Pi, pi-deep model, high effort"]')).toBeTruthy(),
+      () => expect(button('button[aria-label="Planner: Pi, pi-deep model"]')).toBeTruthy(),
       { timeout: 15_000 },
     );
     await describeTask("Rework the lock");
@@ -584,16 +591,13 @@ describe("New Task model and effort through App", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
     });
     await vi.waitFor(
-      () =>
-        expect(button('button[aria-label="Planner: Pi, pi-deep model, high effort"]')).toBeTruthy(),
+      () => expect(button('button[aria-label="Planner: Pi, pi-deep model"]')).toBeTruthy(),
       { timeout: 15_000 },
     );
     await pickHarness("codex");
     // The board's saved model belongs to Pi, so Codex starts on its default,
     // named for what it is.
-    expect(chip()?.getAttribute("aria-label")).toBe(
-      "Planner: Codex, codex-small model, high effort",
-    );
+    expect(chip()?.getAttribute("aria-label")).toBe("Planner: Codex, codex-small model");
     await describeTask("Rework the lock");
 
     expect(intents).toEqual([expect.objectContaining({ thinking: "high" })]);
@@ -627,27 +631,21 @@ describe("New Task model and effort through App", () => {
     expect(String(turns[0]!.text)).toContain("Comment: Shorter goal");
   });
 
-  it("hides Plan and the skip lightning for an empty description", async () => {
+  it("shows Plan and the skip lightning disabled until there is a description", async () => {
     await open();
 
-    expect(
-      document.querySelector('[data-start-split] button:not([aria-label="Skip planning"])'),
-    ).toBeNull();
-    expect(skip()).toBeNull();
-    typeTask("Rework the lock");
     expect(primary().textContent).toBe("Plan");
+    expect(primary().disabled).toBe(true);
+    expect(skip().disabled).toBe(true);
+    typeTask("Rework the lock");
     expect(primary().disabled).toBe(false);
     expect(skip().disabled).toBe(false);
     typeTask("");
-    expect(
-      document.querySelector('[data-start-split] button:not([aria-label="Skip planning"])'),
-    ).toBeNull();
-    expect(skip()).toBeNull();
+    expect(primary().disabled).toBe(true);
+    expect(skip().disabled).toBe(true);
     typeTask("   ");
-    expect(
-      document.querySelector('[data-start-split] button:not([aria-label="Skip planning"])'),
-    ).toBeNull();
-    expect(skip()).toBeNull();
+    expect(primary().disabled).toBe(true);
+    expect(skip().disabled).toBe(true);
     expect(intents).toEqual([]);
     expect(created).toEqual([]);
   });
@@ -750,6 +748,33 @@ describe("New Task model and effort through App", () => {
     await vi.waitFor(() => expect(created).toHaveLength(1), { timeout: 15_000 });
     expect(created[0]).toMatchObject({ developer_harness: "pi" });
     expect(created[0]?.model).toBeUndefined();
+  });
+
+  it("picks the card's run effort on its own slider and creates the ticket with it", async () => {
+    await open();
+    await describeTask("Rework the lock");
+    const runEffort = () => button('button[aria-label^="Run effort:"]')!;
+    // The run chip names the harness and model only; effort sits beside it.
+    expect(button('button[aria-label^="Run:"]')?.getAttribute("aria-label")).not.toContain(
+      "effort",
+    );
+
+    press(runEffort());
+    await vi.waitFor(() => expect(document.querySelector('input[type="range"]')).toBeTruthy(), {
+      timeout: 15_000,
+    });
+    slideTo("max");
+    await vi.waitFor(() => expect(runEffort().getAttribute("aria-label")).toBe("Run effort: Max"), {
+      timeout: 15_000,
+    });
+    press(runEffort());
+
+    const confirm = [...document.querySelectorAll("button")].find(
+      (item) => item.textContent === "Confirm",
+    )!;
+    await act(async () => confirm.click());
+    await vi.waitFor(() => expect(created).toHaveLength(1), { timeout: 15_000 });
+    expect(created[0]).toMatchObject({ thinking: "max" });
   });
 
   const modelRows = () =>

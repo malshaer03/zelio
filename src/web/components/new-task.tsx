@@ -5,7 +5,6 @@ import {
   ImagePlus,
   MessageSquare,
   NotebookPen,
-  Plus,
   Sparkles,
   Trash2,
   X,
@@ -37,6 +36,7 @@ import { cn } from "../lib/utils";
 import type { Dictation } from "../lib/voice";
 import { modelLabel } from "./model-picker";
 import { HARNESS_CHOICE, PlannerPicker } from "./planner-picker";
+import { ThinkingSlider, effortLevelsFor } from "./thinking-slider";
 import { SpecDocument } from "./spec-document";
 import { ActionList, TurnLine } from "./turn-line";
 import { VoiceButton } from "./voice-button";
@@ -827,8 +827,7 @@ export function NewTaskDialog({
                 void start();
               }}
             >
-              <label className="flex items-start gap-2">
-                <Plus className="mt-2 size-4 shrink-0 text-ink-faint" />
+              <label className="flex items-start">
                 <textarea
                   ref={field}
                   rows={6}
@@ -857,7 +856,7 @@ export function NewTaskDialog({
               </label>
 
               {shots.length > 0 && (
-                <ul aria-label="Attached screenshots" className="mt-1 flex flex-wrap gap-2 pl-6">
+                <ul aria-label="Attached screenshots" className="mt-1 flex flex-wrap gap-2">
                   {shots.map((shot, index) => (
                     <li key={shot.url} className="relative">
                       <img
@@ -1021,9 +1020,13 @@ export function NewTaskDialog({
                   setModel(selectedModel);
                   saveChoice(onPlannerModel?.(selectedModel));
                 }}
-                effort={thinking}
-                defaultEffort={defaultThinking}
-                onEffortChange={(level) => {
+                disabled={stuck}
+              />
+              <ThinkingSlider
+                value={thinking}
+                defaultValue={defaultThinking}
+                levels={effortLevelsFor(harness)}
+                onChange={(level) => {
                   setThinking(level);
                   saveChoice(onPlannerThinking?.(level));
                 }}
@@ -1158,14 +1161,17 @@ export function NewTaskDialog({
           {/* Outside the scrolling strip so it stays at the footer's right edge on mobile. */}
           {(stage === "describe" || (working && stage === "questions")) && (
             <div className="flex shrink-0 items-center" data-start-split="">
-              {text.trim() && (
+              {/* Always on the right, so the dialog's next step is never hidden; it
+              wakes up once there is something to plan. */}
+              {(stage === "describe" || text.trim()) && (
                 <div className="inline-flex overflow-hidden rounded-md bg-ink text-on-ink shadow-sm">
                   {stage === "describe" && (
                     <button
                       type="button"
-                      disabled={stuck}
+                      disabled={blocked}
                       onClick={() => void start()}
-                      className="inline-flex h-8 items-center px-3 text-[13px] font-medium hover:bg-ink/85 disabled:opacity-30"
+                      title="Plan (Enter)"
+                      className="inline-flex h-8 items-center px-3 text-[13px] font-medium enabled:hover:bg-ink/85 disabled:opacity-30"
                     >
                       Plan
                     </button>
@@ -1414,9 +1420,14 @@ export function CardSheet({
                 model: model || undefined,
               })
             }
-            effort={card.thinking ?? run.thinking}
-            defaultEffort={run.thinking}
-            onEffortChange={(level) => onChange({ thinking: level })}
+          />
+          <ThinkingSlider
+            subject="Run"
+            direction="down"
+            value={card.thinking ?? run.thinking}
+            defaultValue={run.thinking}
+            levels={effortLevelsFor(card.developer_harness ?? run.harness)}
+            onChange={(level) => onChange({ thinking: level })}
           />
         </div>
       )}

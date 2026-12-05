@@ -139,10 +139,8 @@ describe("the new-task wizard", () => {
     expect(html).toContain('aria-label="Attach a screenshot"');
     expect(html).toContain('aria-label="Dictate the description"');
     // No resolved default reached this dialog, so the chip names the harness's choice.
-    expect(html).toMatch(
-      /aria-label="Planner: [^"]+, harness(?:'|&#x27;)s choice of model, high effort"/,
-    );
-    expect(html).toContain("· high");
+    expect(html).toMatch(/aria-label="Planner: [^"]+, harness(?:'|&#x27;)s choice of model"/);
+    expect(html).toContain('aria-label="Planner effort: High"');
   });
 
   it("knows when a keystroke belongs to something else", () => {
