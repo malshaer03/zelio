@@ -716,6 +716,7 @@ export function App() {
   }, [api, newTaskOpen, boardHarness, runHarness, initialPlannerHarness, plannerPick]);
   // An empty model is the harness's own default; the machine setup names none.
   const runDefaults: RunDefaults = {
+    plannerChoice: trustPlannerChoice,
     model: trustPlannerChoice ? "" : developerProfile?.model.trim() || "",
     thinking: developerProfile?.thinking ?? "low",
     models: modelLists[runHarness] ?? [],

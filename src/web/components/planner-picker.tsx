@@ -16,7 +16,7 @@ import {
 } from "./ui/dropdown-menu";
 
 /** The chip's model when nothing says which one the harness will pick. */
-const HARNESS_CHOICE = "Harness choice";
+export const HARNESS_CHOICE = "Harness choice";
 
 const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 

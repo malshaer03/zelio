@@ -273,8 +273,12 @@ describe("New Task model and effort through App", () => {
     await act(async () => {
       field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
+    // The card's run line: the picker, or the note when planner choice is off.
     await vi.waitFor(
-      () => expect(document.querySelector('[data-testid="card-run"]')).toBeTruthy(),
+      () =>
+        expect(
+          document.querySelector('[data-testid="card-run"], [data-testid="card-run-note"]'),
+        ).toBeTruthy(),
       {
         timeout: 15_000,
       },
@@ -583,30 +587,19 @@ describe("New Task model and effort through App", () => {
     expect(intents).toEqual([]);
   });
 
-  it("shows the card's run model and effort, and creates the ticket with what the person left", async () => {
+  const note = () => document.querySelector<HTMLElement>('[data-testid="card-run-note"]');
+
+  it("notes the developer agent's run on a card with planner choice off, and creates the ticket with no pick", async () => {
     developerModel = "codex-small";
     boardSettings.plannerChoiceEnabled = false;
     await open();
     await describeTask("Rework the lock");
 
-    // The planner's choice for the run arrives on the card, editable.
-    expect(button('button[aria-label="Run: Codex, codex-big model, high effort"]')).toBeTruthy();
-    expect(
-      button('button[aria-label="Run: Codex, codex-big model, high effort"]')?.textContent,
-    ).toContain("high");
-
-    // Back to the developer profile's own model.
-    click(button('button[aria-label^="Run:"]')!);
-    click(
-      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) =>
-        item.textContent?.includes("Model"),
-      )!,
-    );
-    click(row("")!);
-    const inherited = button('button[aria-label="Run: Codex, codex-small model, high effort"]');
-    expect(inherited).toBeTruthy();
-    expect(inherited?.textContent).toContain("codex-small");
-    expect(inherited?.textContent).not.toContain("Default");
+    // No per-card picker: the note names the developer agent's harness and model.
+    expect(document.querySelector('[data-testid="card-run"]')).toBeNull();
+    await vi.waitFor(() => expect(note()?.textContent).toContain("Codex · codex-small · low"), {
+      timeout: 15_000,
+    });
 
     const confirm = [...document.querySelectorAll("button")].find(
       (item) => item.textContent === "Confirm",
@@ -615,8 +608,11 @@ describe("New Task model and effort through App", () => {
       confirm.click();
     });
     await vi.waitFor(() => expect(created).toHaveLength(1), { timeout: 15_000 });
-    expect(created[0]).toMatchObject({ title: card.title, thinking: "high" });
-    expect(created[0]!.model).toBeUndefined();
+    expect(created[0]).toMatchObject({ title: card.title });
+    // The planner's picks on the card (codex-big, high effort) do not reach the ticket.
+    expect(created[0]).not.toHaveProperty("developer_harness");
+    expect(created[0]).not.toHaveProperty("model");
+    expect(created[0]).not.toHaveProperty("thinking");
   });
 
   it("lets the person choose a different developer harness without changing the planner", async () => {
@@ -681,49 +677,27 @@ describe("New Task model and effort through App", () => {
     expect(row("")?.getAttribute("aria-checked")).toBe("true");
   });
 
-  it("names the run's resolved model and lists it once in Run with", async () => {
+  it("names the developer agent's resolved model in the note, not the planner's", async () => {
     developerModel = "codex-big";
     boardSettings.plannerChoiceEnabled = false;
     harnessDefaults = { codex: "codex-small" };
     await open();
     await describeTask("Rework the lock");
-    const runChip = () => button('button[aria-label^="Run:"]')!;
-
-    press(runChip());
-    await vi.waitFor(() => expect(entry("Model")).toBeTruthy(), { timeout: 15_000 });
-    press(entry("Model")!);
-    await vi.waitFor(() => expect(row("")).toBeTruthy(), { timeout: 15_000 });
-    // The profile's model is what an empty card model runs, shown once.
-    expect(modelRows()).toEqual(["codex-big", "codex-small"]);
-    expect(row("codex-big")).toBeNull();
-    expect(row("")?.getAttribute("aria-checked")).toBe("true");
+    await vi.waitFor(() => expect(note()?.textContent).toContain("Codex · codex-big"), {
+      timeout: 15_000,
+    });
+    expect(note()?.textContent).not.toContain("codex-small");
     expect(document.body.textContent).not.toMatch(/\bDefault\b/);
-    press(row("codex-small")!);
-    await vi.waitFor(
-      () => expect(runChip().getAttribute("aria-label")).toContain("codex-small model"),
-      { timeout: 15_000 },
-    );
   });
 
-  it("names the harness's own default on the run when the profile sets no model", async () => {
+  it("names the harness's own default in the note when the profile sets no model", async () => {
     boardSettings.plannerChoiceEnabled = false;
     await open();
     await describeTask("Rework the lock");
-    const runChip = () => button('button[aria-label^="Run:"]')!;
-    press(runChip());
-    await vi.waitFor(() => expect(entry("Model")).toBeTruthy(), { timeout: 15_000 });
-    press(entry("Model")!);
-    await vi.waitFor(() => expect(row("")).toBeTruthy(), { timeout: 15_000 });
-    expect(modelRows()).toEqual(["codex-small", "codex-big"]);
-    press(row("")!);
-    await vi.waitFor(
-      () =>
-        expect(runChip().getAttribute("aria-label")).toBe(
-          "Run: Codex, codex-small model, high effort",
-        ),
-      { timeout: 15_000 },
-    );
-    expect(runChip().textContent).not.toContain("Default");
+    await vi.waitFor(() => expect(note()?.textContent).toContain("Codex · codex-small"), {
+      timeout: 15_000,
+    });
+    expect(note()?.textContent).not.toContain("Default");
   });
 
   it("requires an explicit repo choice when the board has no home and several repos", async () => {
