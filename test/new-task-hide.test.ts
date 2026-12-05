@@ -326,7 +326,7 @@ describe("hiding the new-task dialog through App", () => {
     expect(dots()).toEqual([false, false]);
   });
 
-  it.each(["Cancel planning", "Continue in Auto", "Skip planning"])(
+  it.each(["Finish in auto", "Stop, then Discard", "Skip planning"])(
     "%s after a reopen closes and resets",
     async (choice) => {
       await render();
@@ -339,11 +339,12 @@ describe("hiding the new-task dialog through App", () => {
       await press("Escape");
       await click(topButton());
 
-      await click(
-        choice === "Skip planning"
-          ? find<HTMLElement>('button[aria-label="Skip planning"]')!
-          : named(choice),
-      );
+      if (choice === "Stop, then Discard") {
+        await click(named("Stop"));
+        await click(named("Discard"));
+      } else {
+        await click(find<HTMLElement>(`button[aria-label="${choice}"]`)!);
+      }
 
       expect(dialog()).toBeNull();
       // A ticket these exits file takes the Todo column's empty-state button away.

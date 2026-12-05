@@ -127,6 +127,8 @@ describe("Auto through App", () => {
         switch (path) {
           case "/api/orchestrator/intent":
             return planner;
+          case "/api/orchestrator/messages":
+            return new Promise<Response>(() => undefined);
           case "/api/orchestrator/planner-question":
             alerts.push(JSON.parse(String(init?.body)).conversationId);
             return phoneAvailable
@@ -331,7 +333,30 @@ describe("Auto through App", () => {
     },
   );
 
-  it.each(["Continue in Auto", "Cancel planning"])(
+  it("finishes in auto from an answer turn through App", async () => {
+    await openAndClickAuto("Ship the widget", true);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Which option?"), {
+      timeout: 15_000,
+    });
+    act(() =>
+      [...document.querySelectorAll("button")]
+        .find((button) => button.textContent === "Not sure")!
+        .click(),
+    );
+    await vi.waitFor(
+      () => expect(document.querySelector('button[aria-label="Finish in auto"]')).not.toBeNull(),
+      { timeout: 15_000 },
+    );
+    act(() =>
+      document.querySelector<HTMLButtonElement>('button[aria-label="Finish in auto"]')!.click(),
+    );
+
+    expect(document.querySelector('[role="dialog"][aria-label="New task"]')).toBeNull();
+    await vi.waitFor(() => expect(confirmed).toHaveLength(1), { timeout: 15_000 });
+    expect(created).toEqual([expect.objectContaining({ title: "Ship the widget", quick: true })]);
+  });
+
+  it.each(["Finish in auto", "Stop, then Discard"])(
     "leaves a pending planner through App with %s",
     async (choice) => {
       let release!: (response: Response) => void;
@@ -339,11 +364,20 @@ describe("Auto through App", () => {
         release = resolve;
       });
       await openAndClickAuto("Ship the widget", true);
-      act(() =>
-        [...document.querySelectorAll("button")]
-          .find((button) => button.textContent === choice)!
-          .click(),
-      );
+      const dialogButton = (text: string) =>
+        [
+          ...document.querySelectorAll<HTMLButtonElement>(
+            '[role="dialog"][aria-label="New task"] button',
+          ),
+        ].find((button) => button.textContent === text)!;
+      if (choice === "Finish in auto")
+        act(() =>
+          document.querySelector<HTMLButtonElement>('button[aria-label="Finish in auto"]')!.click(),
+        );
+      else {
+        act(() => dialogButton("Stop").click());
+        act(() => dialogButton("Discard").click());
+      }
       expect(document.querySelector('[role="dialog"][aria-label="New task"]')).toBeNull();
       await act(async () =>
         release(
@@ -361,9 +395,9 @@ describe("Auto through App", () => {
           }),
         ),
       );
-      if (choice === "Continue in Auto")
+      if (choice === "Finish in auto")
         await vi.waitFor(() => expect(confirmed).toHaveLength(1), { timeout: 15_000 });
-      expect(created).toHaveLength(choice === "Continue in Auto" ? 1 : 0);
+      expect(created).toHaveLength(choice === "Finish in auto" ? 1 : 0);
       expect(alerts).toEqual([]);
     },
   );
