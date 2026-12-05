@@ -21,6 +21,11 @@ export interface ReadOnlyConsultOptions {
   onText?: (text: string) => void;
   /** Observe consult tool calls without recording their potentially large output. */
   onTool?: (tool: string, label: string) => void;
+  /**
+   * Told why the run did not end cleanly: it could not start, timed out, broke
+   * its stream, or exited with an error. The answer itself is still returned.
+   */
+  onFailure?: (reason: string) => void;
 }
 
 /** A fence longer than any backtick run in the text, so the text cannot close it early. */
@@ -87,7 +92,10 @@ export async function readOnlyAnswer(
       ...(command ? { command } : {}),
       ...(model ? { model } : {}),
     });
-  } catch {
+  } catch (error) {
+    options.onFailure?.(
+      `could not start: ${error instanceof Error ? error.message : String(error)}`,
+    );
     return null;
   }
 
@@ -100,7 +108,15 @@ export async function readOnlyAnswer(
           options.onText?.(text.slice(-3000));
         }
         if (event.type === "tool_start") options.onTool?.(event.tool, event.label);
-        if (event.type === "exit") break;
+        if (event.type === "exit") {
+          if (event.spawnError || (event.code !== null && event.code !== 0)) {
+            const stderr = event.stderr.trim().slice(-300);
+            options.onFailure?.(
+              `exited with code ${event.code ?? "none"}${stderr ? `: ${stderr}` : ""}`,
+            );
+          }
+          break;
+        }
       }
       return "done";
     } catch {
@@ -116,6 +132,11 @@ export async function readOnlyAnswer(
   try {
     const outcome = await Promise.race([reading, timedOut]);
     if (outcome !== "done") {
+      options.onFailure?.(
+        outcome === "timeout"
+          ? `timed out after ${Math.round(options.timeoutMs / 1000)}s`
+          : "its output stream broke",
+      );
       run.abort();
       return null;
     }

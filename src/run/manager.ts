@@ -477,6 +477,10 @@ async function currentBranch(cwd: string): Promise<string> {
 
 const seconds = (ms: number): string => (ms / 1000).toFixed(1);
 
+/** " (reason)" for a review that said why it had no answer; nothing for an older consultant's null. */
+const unusableReason = (verdict: { reason: string } | null): string =>
+  verdict ? ` (${verdict.reason})` : "";
+
 /**
  * How many times one ticket may be tried, and when the board stops trying.
  * The numbers are a product decision: a ticket that runs out of room twice will
@@ -1811,8 +1815,10 @@ export class RunManager {
       verdict = null;
     }
     if (!this.isLive(ticketId, active)) return { kind: "skip" };
-    if (!verdict) {
-      note("The test review gave no usable answer, so the board approves the tests unreviewed.");
+    if (!verdict || verdict.verdict === "none") {
+      note(
+        `The test review gave no usable answer${unusableReason(verdict)}, so the board approves the tests unreviewed.`,
+      );
       return null;
     }
     if (verdict.verdict === "pass") {
@@ -1897,8 +1903,10 @@ export class RunManager {
     }
     if (!this.isLive(ticketId, active)) return { kind: "skip" };
 
-    if (!verdict) {
-      note("The automatic review gave no usable answer, so this ticket goes to Review unreviewed.");
+    if (!verdict || verdict.verdict === "none") {
+      note(
+        `The automatic review gave no usable answer${unusableReason(verdict)}, so this ticket goes to Review unreviewed.`,
+      );
       return null;
     }
     if (verdict.verdict === "pass") {

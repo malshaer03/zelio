@@ -225,4 +225,17 @@ describe("the automatic review stands between passing checks and Review", () => 
       "The automatic review gave no usable answer, so this ticket goes to Review unreviewed.",
     );
   }, 45_000);
+
+  it("says why the review gave no usable answer when the reviewer knows", async () => {
+    const { db, ticket, start, reviewerComments, notes } = setup([
+      { verdict: "none", reason: "the reviewer exited with code 1: API Error: 529 overloaded" },
+    ]);
+    expect((await start()).status).toBe(200);
+    await waitFor(() => db.getTicket(ticket.id)?.state === "review");
+
+    expect(reviewerComments()).toHaveLength(0);
+    expect(notes()).toContain(
+      "The automatic review gave no usable answer (the reviewer exited with code 1: API Error: 529 overloaded), so this ticket goes to Review unreviewed.",
+    );
+  }, 45_000);
 });

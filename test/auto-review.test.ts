@@ -105,7 +105,7 @@ describe("readReviewVerdict", () => {
   });
 });
 
-function fakeRuntime(mode: "answer" | "hang", text = "") {
+function fakeRuntime(mode: "answer" | "hang" | "fail", text = "") {
   const spawns: { cwd: string; prompt: string; options: AgentSpawnOptions | undefined }[] = [];
   const runtime: AgentRuntime = {
     spawn(cwd, prompt, options) {
@@ -124,6 +124,10 @@ function fakeRuntime(mode: "answer" | "hang", text = "") {
             return;
           }
           yield { type: "text", text };
+          if (mode === "fail") {
+            yield { type: "exit", code: 1, stderr: "API Error: 529 overloaded", timedOut: false };
+            return;
+          }
           yield { type: "exit", code: 0, stderr: "", timedOut: false };
         })(),
       };
@@ -196,8 +200,38 @@ describe("consultReviewer", () => {
     });
   });
 
-  it("returns null when the reviewer never answers in time", async () => {
+  it("says the reviewer timed out when it never answers in time", async () => {
     const fake = fakeRuntime("hang");
-    expect(await consultReviewer(input, { runtime: fake.runtime, timeoutMs: 20 })).toBeNull();
+    expect(await consultReviewer(input, { runtime: fake.runtime, timeoutMs: 1000 })).toEqual({
+      verdict: "none",
+      reason: "the reviewer timed out after 1s",
+    });
+  });
+
+  it("says the reviewer exited with an error, with its stderr", async () => {
+    const fake = fakeRuntime("fail");
+    expect(await consultReviewer(input, { runtime: fake.runtime })).toEqual({
+      verdict: "none",
+      reason: "the reviewer exited with code 1: API Error: 529 overloaded",
+    });
+  });
+
+  it("says why an answer it could not read was unusable", async () => {
+    const reasonFor = async (text: string) => {
+      const verdict = await consultReviewer(input, {
+        runtime: fakeRuntime("answer", text).runtime,
+      });
+      return verdict?.verdict === "none" ? verdict.reason : null;
+    };
+    expect(await reasonFor("")).toBe("the reviewer returned an empty answer");
+    expect(await reasonFor("Looks fine to me.")).toBe(
+      'the answer had no JSON verdict (it ended: "Looks fine to me.")',
+    );
+    expect(await reasonFor(fenced({ verdict: "maybe" }))).toBe(
+      'the verdict was "maybe", not "pass" or "changes"',
+    );
+    expect(await reasonFor(fenced({ verdict: "changes", findings: "x".repeat(3001) }))).toBe(
+      "the findings ran to 3001 characters, over the 3000 limit",
+    );
   });
 });

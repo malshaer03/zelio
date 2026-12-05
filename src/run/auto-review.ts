@@ -48,7 +48,9 @@ export interface ReviewInput {
 
 export type ReviewVerdict =
   | { verdict: "pass"; summary: string }
-  | { verdict: "changes"; findings: string };
+  | { verdict: "changes"; findings: string }
+  /** No usable answer, and why, so the board's note can say what went wrong. */
+  | { verdict: "none"; reason: string };
 
 export type ReviewConsultant = (input: ReviewInput) => Promise<ReviewVerdict | null>;
 
@@ -150,6 +152,20 @@ export function reviewPacket(input: ReviewInput): string {
   ].join("\n");
 }
 
+/** Why an answer that readReviewVerdict refused is unusable, in a few words. */
+export function unreadableReason(text: string): string {
+  const record = lastJsonObject(text);
+  if (!text.trim()) return "the reviewer returned an empty answer";
+  if (!record) return `the answer had no JSON verdict (it ended: "${text.trim().slice(-160)}")`;
+  if (record.verdict !== "pass" && record.verdict !== "changes") {
+    return `the verdict was ${JSON.stringify(record.verdict ?? null)}, not "pass" or "changes"`;
+  }
+  const [field, max] = record.verdict === "pass" ? ["summary", 1500] : ["findings", 3000];
+  const value = record[field];
+  if (typeof value !== "string" || !value.trim()) return `the ${field} was empty`;
+  return `the ${field} ran to ${value.trim().length} characters, over the ${max} limit`;
+}
+
 export function readReviewVerdict(text: string): ReviewVerdict | null {
   const record = lastJsonObject(text);
   if (!record) return null;
@@ -164,7 +180,7 @@ export function readReviewVerdict(text: string): ReviewVerdict | null {
   return null;
 }
 
-/** One read-only review. Never throws; no usable answer is null. */
+/** One read-only review. Never throws; no usable answer is a "none" verdict with the reason. */
 export async function consultReviewer(
   input: ReviewInput,
   options: {
@@ -175,6 +191,7 @@ export async function consultReviewer(
     timeoutMs?: number;
   },
 ): Promise<ReviewVerdict | null> {
+  let failure: string | null = null;
   const text = await readOnlyAnswer(input.worktreePath, reviewPacket(input), {
     runtime: options.runtime,
     systemPrompt: input.focus === "tests" ? TEST_REVIEW_PROMPT : AUTO_REVIEW_PROMPT,
@@ -182,6 +199,11 @@ export async function consultReviewer(
     timeoutMs: options.timeoutMs ?? REVIEW_TIMEOUT_MS,
     ...(options.command ? { command: options.command } : {}),
     ...(options.model ? { model: options.model } : {}),
+    onFailure: (reason) => {
+      failure = `the reviewer ${reason}`;
+    },
   });
-  return text === null ? null : readReviewVerdict(text);
+  const verdict = text === null ? null : readReviewVerdict(text);
+  if (verdict) return verdict;
+  return { verdict: "none", reason: failure ?? unreadableReason(text ?? "") };
 }
