@@ -17,9 +17,14 @@
   ],
   "homepage": "https://zelio.tenorlabs.dev",
   "bugs": {
+    "url": "https://github.com/malshaer03/zelio/issues",
     "email": "malshaer@tenorlabs.dev"
   },
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/malshaer03/zelio.git"
+  },
   "bin": {
     "zelio": "dist/cli.js"
   },
