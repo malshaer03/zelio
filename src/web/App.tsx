@@ -279,7 +279,12 @@ export function App() {
   }, [api, token, remote]);
 
   const selectedRun = selectedTicketId ? runStatuses[selectedTicketId] : undefined;
-  const finishedRun = selectedRun?.phase === "running" ? undefined : selectedRun;
+  // A string, not the run object: the board hands out a fresh RunStatus on every
+  // refresh, and an object dependency would refetch (and flash) the diff each time.
+  const finishedRunKey =
+    selectedRun && selectedRun.phase !== "running"
+      ? `${selectedRun.runId}:${selectedRun.phase}`
+      : undefined;
 
   // The changes card is lazy: opening a ticket should not pay for its diff, and
   // a reviewer run can be newer than the developer run that actually changed it.
@@ -289,7 +294,8 @@ export function App() {
       return;
     }
     let live = true;
-    setTicketDiff(null);
+    // A refetch for the same ticket keeps the diff on screen until the new one lands.
+    setTicketDiff((current) => (current?.ticketId === selectedTicketId ? current : null));
     api
       .ticketDiff(selectedTicketId)
       .then((loaded) => {
@@ -301,7 +307,7 @@ export function App() {
     return () => {
       live = false;
     };
-  }, [api, selectedTicketId, finishedRun]);
+  }, [api, selectedTicketId, finishedRunKey]);
 
   // A run finishing while the ticket is open is exactly when the card has
   // something new to show.
