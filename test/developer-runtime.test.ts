@@ -82,6 +82,9 @@ describe("developer runtime support", () => {
     expect(VERIFIED_CODING_AGENT_PROMPT).toContain("If the ticket includes a planner handoff");
     expect(CODING_AGENT_PROMPT).toContain("Acceptance is the contract for behaviour");
     expect(CODING_AGENT_PROMPT).toContain("## The smallest change that works");
+    expect(VERIFIED_CODING_AGENT_PROMPT).toContain("## The smallest change that works");
+    expect(VERIFIED_CODING_AGENT_PROMPT).toContain("the language's standard library");
+    expect(VERIFIED_CODING_AGENT_PROMPT).toContain("a write of the same value is still a write");
     expect(CODING_AGENT_PROMPT).toContain("## Prove it before you report it");
     expect(CODING_AGENT_PROMPT).toContain("## Report what happened");
     expect(CODING_AGENT_PROMPT).toContain("A clause with no observed evidence is not done");

@@ -97,6 +97,13 @@ describe("readReviewVerdict", () => {
   });
 
   it("tells the reviewer to judge the request, open screenshots and not nitpick", () => {
+    expect(AUTO_REVIEW_PROMPT).toContain("find every writer of that value");
+    expect(AUTO_REVIEW_PROMPT).toContain("Read the code to see what they built");
+    expect(AUTO_REVIEW_PROMPT).toContain(
+      "introduced by this change, not already on the base branch",
+    );
+    expect(AUTO_REVIEW_PROMPT).toContain("If you are not sure an issue is real, leave it out");
+    expect(AUTO_REVIEW_PROMPT).toContain("Name only the ones still open");
     expect(AUTO_REVIEW_PROMPT).toContain("does this change give the person what they asked for?");
     expect(AUTO_REVIEW_PROMPT).toContain("Open every screenshot before you judge");
     expect(AUTO_REVIEW_PROMPT).toContain("are not reasons to send it back");

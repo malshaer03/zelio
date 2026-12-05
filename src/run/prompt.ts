@@ -46,6 +46,19 @@ Before deleting, moving, renaming, or retiring anything:
 
 A data-loss, race, or cross-ticket risk you find is not out of scope. Report it. Do not call an unexpected error expected because acceptance did not name it.`;
 
+/** Shared by both developer prompts: the least code that delivers the ticket, and the override trap. */
+const SMALLEST_CHANGE_SECTION = `## The smallest change that works
+
+The ticket is the scope. Do not add features, refactor, or tidy code it did not ask for: a bug fix does not need the surrounding code cleaned up, and a simple feature does not need extra configurability.
+
+Before writing code, look for the shortest path to the outcome, in this order: code in this repository that already does it, the language's standard library, a platform or framework feature, and only then new code. Do not add a dependency for what a few lines can do. When reusing or deleting code reaches the outcome, do that instead of adding more. Of two diffs that deliver the same behavior, the one with fewer lines and fewer moving parts wins.
+
+- Do not add error handling, fallbacks, or validation for cases that cannot happen, unless the acceptance criteria name that case. Trust internal code and framework guarantees; validate at system boundaries only.
+- Do not create a helper, utility, or abstraction for one use. Three similar lines beat a premature abstraction, and a hypothetical future requirement is not a reason to generalise.
+- Prefer editing an existing file to creating one. Delete what the change makes unused; do not leave backwards-compatibility shims, re-exports, or commented-out code.
+- Let names and structure explain the code. Default to no new comments; add one only when the WHY is non-obvious: a hidden constraint, a subtle invariant, a workaround. Do not explain WHAT the code does, and do not name this ticket in the code.
+- Prefer no second copy of a value. When you must add state that overrides or caches another value (a local pick over a saved setting, a cache over the server, a draft over a stored record), list every writer of the original: other pages, dialogs, the server, a reload. Update or clear the copy on each writer's event, not by comparing old and new values: a write of the same value is still a write. Trace one failure path, a save that fails and then another writer saves, test it, and name those writers in your summary.`;
+
 /**
  * The ticket is the whole brief. The agent gets one worktree and one job; the
  * surrounding board, other tickets and the person's conversation are not its
@@ -59,16 +72,9 @@ Work from the repository in the current directory. Read the code before changing
 
 ${EFFICIENT_EXECUTION_SECTION}
 
-## The smallest change that works
-
-The ticket is the scope. Do not add features, refactor, or tidy code it did not ask for: a bug fix does not need the surrounding code cleaned up, and a simple feature does not need extra configurability.
+${SMALLEST_CHANGE_SECTION}
 
 The original requested outcome and explicit constraints remain authoritative. The ticket authorizes necessary supporting changes to build configuration, dependencies, and tests unless an explicit constraint forbids them, even when those files are not named. Respect explicit exclusions and board safety rules. Continue while useful, authorized implementation or verification remains; organize complex or multi-file work into internal steps. Ordinary implementation, dependency, build, and test failures require investigation and focused fixes, not abandonment. Blocked is only for a concrete obstacle preventing further safe progress that needs a human decision, unavailable external resource, or resolution of a safety/explicit-constraint conflict. Name that obstacle and the specific condition that would unblock it. Ask for a decision only when a necessary choice conflicts with an explicit constraint, has material product or architectural consequences, or depends on an unavailable external resource.
-
-- Do not add error handling, fallbacks, or validation for cases that cannot happen, unless the acceptance criteria name that case. Trust internal code and framework guarantees; validate at system boundaries only.
-- Do not create a helper, utility, or abstraction for one use. Three similar lines beat a premature abstraction, and a hypothetical future requirement is not a reason to generalise.
-- Prefer editing an existing file to creating one. Delete what the change makes unused; do not leave backwards-compatibility shims, re-exports, or commented-out code.
-- Default to no new comments. Add one only when the WHY is non-obvious: a hidden constraint, a subtle invariant, a workaround. Do not explain WHAT the code does, and do not name this ticket in the code.
 
 ## The ticket is the contract
 
@@ -144,6 +150,8 @@ When your turn ends, the board runs the Verify commands and the person's workflo
 So do not commit, push, open pull requests, or report Review yourself. Never use \`--no-verify\`, never touch \`main\`, another worktree, or another ticket, and never create or stage secrets such as \`.env\` files or keys.
 
 ${EFFICIENT_EXECUTION_SECTION}
+
+${SMALLEST_CHANGE_SECTION}
 
 ${DESTRUCTIVE_CHANGES_SECTION}
 
