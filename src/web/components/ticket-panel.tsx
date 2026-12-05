@@ -788,7 +788,12 @@ function Overview({
           </dl>
         </section>
         {ticket.state === "review" && ticket.pr_url && onLoadChecks && (
-          <ChecksSection loadChecks={onLoadChecks} fixCheck={onFixCheck} refreshKey={refreshKey} />
+          <ChecksSection
+            loadChecks={onLoadChecks}
+            fixCheck={onFixCheck}
+            refreshKey={refreshKey}
+            busy={run?.phase === "running"}
+          />
         )}
         <TicketActivity
           comments={comments}
@@ -883,16 +888,28 @@ function ChecksSection({
   loadChecks,
   fixCheck,
   refreshKey,
+  busy = false,
 }: {
   loadChecks: () => Promise<PullRequestCheck[]>;
   fixCheck?: (name: string) => Promise<void>;
   refreshKey?: number;
+  /**
+   * A run is live on the card. The server refuses to read checks until it ends
+   * (a conflict repair or a reviewer run keeps the card in Review), so the
+   * section waits instead of reporting that refusal as a GitHub failure.
+   */
+  busy?: boolean;
 }) {
   const [reading, setReading] = useState<ChecksReading>({ status: "loading" });
   const [fixing, setFixing] = useState<string | null>(null);
   const [fixError, setFixError] = useState<string | null>(null);
 
   useEffect(() => {
+    // An earlier reading (often the refusal itself) is stale once the run ends.
+    if (busy) {
+      setReading({ status: "loading" });
+      return;
+    }
     let live = true;
     loadChecks().then(
       (checks) => {
@@ -910,7 +927,7 @@ function ChecksSection({
     return () => {
       live = false;
     };
-  }, [loadChecks, refreshKey]);
+  }, [loadChecks, refreshKey, busy]);
 
   const fix = async (name: string) => {
     if (!fixCheck) return;
@@ -928,18 +945,23 @@ function ChecksSection({
   return (
     <section aria-label="Checks" data-ticket-checks="" className="border-t border-line pt-5">
       <h2 className="mb-3 text-[14px] font-semibold text-ink">Checks</h2>
-      {reading.status === "loading" && (
+      {busy && (
+        <p data-checks-waiting="" className="text-[13px] text-ink-faint">
+          A run is in progress on this ticket. Checks will show when it finishes.
+        </p>
+      )}
+      {!busy && reading.status === "loading" && (
         <p className="text-[13px] text-ink-faint">Reading checks…</p>
       )}
-      {reading.status === "error" && (
+      {!busy && reading.status === "error" && (
         <p role="alert" className="text-[13px] text-danger-ink">
           GitHub checks could not be read. {reading.message}
         </p>
       )}
-      {reading.status === "ready" && reading.checks.length === 0 && (
+      {!busy && reading.status === "ready" && reading.checks.length === 0 && (
         <p className="text-[13px] text-ink-faint">No checks are reported on this pull request.</p>
       )}
-      {reading.status === "ready" && reading.checks.length > 0 && (
+      {!busy && reading.status === "ready" && reading.checks.length > 0 && (
         <ul className="space-y-2">
           {reading.checks.map((check) => {
             const shown = CHECK_STATE[check.state];
