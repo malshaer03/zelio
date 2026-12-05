@@ -43,6 +43,7 @@ describe("New Task model and effort through App", () => {
   let setup: Record<string, unknown>;
   let boardSettings: Record<string, unknown>;
   let settingWrites: Array<Record<string, unknown>>;
+  let failSettingWrite = false;
   let repoHome: { name: string; root: string } | null;
   let addedRepos: Array<{ name: string; root: string; added_at: string }>;
   let pendingModels: Promise<Response> | null;
@@ -57,6 +58,7 @@ describe("New Task model and effort through App", () => {
     turns = [];
     listed = [];
     settingWrites = [];
+    failSettingWrite = false;
     developerModel = "";
     repoHome = { name: "zelio", root: "/repo" };
     addedRepos = [];
@@ -82,6 +84,7 @@ describe("New Task model and effort through App", () => {
         const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
         if (path === "/api/settings" && init?.method === "PUT") {
           settingWrites.push(body);
+          if (failSettingWrite) return new Response("failed", { status: 500 });
           Object.assign(boardSettings, body);
           return json({ settings: boardSettings });
         }
@@ -309,6 +312,112 @@ describe("New Task model and effort through App", () => {
     await describeTask("Rework the lock");
 
     expect(intents).toEqual([expect.objectContaining({ thinking: "low" })]);
+  });
+
+  it("remembers the effort picked after the empty dialog closes and reopens", async () => {
+    await open();
+    await choose("Effort", '[role="menuitemradio"][data-effort="low"]');
+    await vi.waitFor(() => expect(settingWrites).toContainEqual({ plannerThinking: "low" }), {
+      timeout: 15_000,
+    });
+
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await vi.waitFor(() => expect(chip()).toBeNull(), { timeout: 15_000 });
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+    });
+    await vi.waitFor(
+      () =>
+        expect(chip()?.getAttribute("aria-label")).toBe(
+          "Planner: Codex, codex-small model, low effort",
+        ),
+      { timeout: 15_000 },
+    );
+
+    await describeTask("Rework the lock");
+    expect(intents).toEqual([expect.objectContaining({ thinking: "low" })]);
+  });
+
+  it("opens with the saved effort after a reload", async () => {
+    await open();
+    await choose("Effort", '[role="menuitemradio"][data-effort="low"]');
+    await vi.waitFor(() => expect(boardSettings.plannerThinking).toBe("low"), { timeout: 15_000 });
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    await act(async () => {
+      root.render(createElement(App));
+    });
+    await vi.waitFor(() => expect(container.textContent).toContain("To Do"), { timeout: 15_000 });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+    });
+    await vi.waitFor(
+      () =>
+        expect(chip()?.getAttribute("aria-label")).toBe(
+          "Planner: Codex, codex-small model, low effort",
+        ),
+      { timeout: 15_000 },
+    );
+  });
+
+  it("follows an effort changed on the Settings page after a New task pick", async () => {
+    await open();
+    await choose("Effort", '[role="menuitemradio"][data-effort="low"]');
+    await vi.waitFor(() => expect(settingWrites).toContainEqual({ plannerThinking: "low" }), {
+      timeout: 15_000,
+    });
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await vi.waitFor(() => expect(chip()).toBeNull(), { timeout: 15_000 });
+
+    window.location.hash = "#/settings";
+    await vi.waitFor(
+      () => expect(document.querySelector('select[aria-label="Planner thinking"]')).toBeTruthy(),
+      { timeout: 15_000 },
+    );
+    const select = document.querySelector<HTMLSelectElement>(
+      'select[aria-label="Planner thinking"]',
+    )!;
+    act(() => {
+      select.value = "max";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() => expect(settingWrites).toContainEqual({ plannerThinking: "max" }), {
+      timeout: 15_000,
+    });
+
+    window.location.hash = "#/board";
+    await vi.waitFor(() => expect(container.textContent).toContain("To Do"), { timeout: 15_000 });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+    });
+    await vi.waitFor(
+      () =>
+        expect(chip()?.getAttribute("aria-label")).toBe(
+          "Planner: Codex, codex-small model, max effort",
+        ),
+      { timeout: 15_000 },
+    );
+  });
+
+  it("shows the save error and keeps the picked effort when the board refuses it", async () => {
+    await open();
+    failSettingWrite = true;
+    await choose("Effort", '[role="menuitemradio"][data-effort="low"]');
+    await vi.waitFor(
+      () => expect(container.textContent).toContain("could not save settings (500)"),
+      {
+        timeout: 15_000,
+      },
+    );
+    expect(chip()?.getAttribute("aria-label")).toBe(
+      "Planner: Codex, codex-small model, low effort",
+    );
   });
 
   it("shows the Codex logo right before the harness name on the chip", async () => {

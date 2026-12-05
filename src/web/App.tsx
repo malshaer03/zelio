@@ -663,13 +663,14 @@ export function App() {
   // Capture choices persist while the board remains mounted, even if no turn starts.
   const [plannerPick, setPlannerPick] = useState<string | null>(null);
   const [plannerModelPick, setPlannerModelPick] = useState<string | null>(null);
+  const [plannerThinkingPick, setPlannerThinkingPick] = useState<ThinkingLevel | null>(null);
   const plannerSaveQueue = useRef(Promise.resolve());
   const plannerSaveSequence = useRef(0);
-  const persistPlannerChoice = (harness: string, model: string) => {
+  const persistPlannerChoice = (patch: Partial<BoardSettings>) => {
     const sequence = ++plannerSaveSequence.current;
     const operation = plannerSaveQueue.current
       .catch(() => undefined)
-      .then(() => api.saveSettings({ plannerHarness: harness, plannerModel: model }));
+      .then(() => api.saveSettings(patch));
     plannerSaveQueue.current = operation.then(
       (saved) => {
         if (sequence === plannerSaveSequence.current) {
@@ -686,6 +687,13 @@ export function App() {
       },
     );
     return operation;
+  };
+  // A saved effort that a page changes (Settings, Edit agents) is the board's current
+  // one, so it supersedes the effort picked in New task. A failed New task save leaves
+  // its pick in place: only a change to the saved value clears it.
+  const applyPageSettings = (saved: BoardSettings) => {
+    if (saved.plannerThinking !== settings?.plannerThinking) setPlannerThinkingPick(null);
+    setSettings(saved);
   };
   const runHarness =
     (trustPlannerChoice ? (plannerPick ?? initialPlannerHarness) : "") ||
@@ -1222,7 +1230,7 @@ export function App() {
             {page === "skills" && <SkillsPage api={api} />}
             {page === "profile" && <ProfilePage account={account} />}
             {page === "settings" && (
-              <SettingsPage api={api} settings={settings} onSettings={setSettings} />
+              <SettingsPage api={api} settings={settings} onSettings={applyPageSettings} />
             )}
 
             {/*
@@ -1254,7 +1262,7 @@ export function App() {
               homeRepoName={homeName}
               repoOptions={reposLoaded && repoList.home === null ? addedNames : undefined}
               workflow={stageWorkflow("in_progress")}
-              defaultThinking={settings?.plannerThinking ?? "high"}
+              defaultThinking={plannerThinkingPick ?? settings?.plannerThinking ?? "high"}
               plannerModel={plannerModelPick ?? settings?.plannerModel ?? ""}
               plannerHarness={plannerPick ?? initialPlannerHarness}
               plannerDefaultHarness={boardHarness}
@@ -1266,13 +1274,20 @@ export function App() {
                 const model =
                   harness === settings?.plannerHarness ? (settings.plannerModel ?? "") : "";
                 setPlannerModelPick(model);
-                return persistPlannerChoice(harness, model).then(() => undefined);
+                return persistPlannerChoice({ plannerHarness: harness, plannerModel: model }).then(
+                  () => undefined,
+                );
               }}
               onPlannerModel={(model) => {
                 setPlannerModelPick(model);
-                return persistPlannerChoice(plannerPick ?? initialPlannerHarness, model).then(
-                  () => undefined,
-                );
+                return persistPlannerChoice({
+                  plannerHarness: plannerPick ?? initialPlannerHarness,
+                  plannerModel: model,
+                }).then(() => undefined);
+              }}
+              onPlannerThinking={(level) => {
+                setPlannerThinkingPick(level);
+                return persistPlannerChoice({ plannerThinking: level }).then(() => undefined);
               }}
               run={runDefaults}
               onStart={startTask}
@@ -1314,7 +1329,7 @@ export function App() {
               api={api}
               profiles={profiles}
               settings={settings}
-              onSettings={setSettings}
+              onSettings={applyPageSettings}
               effectiveHarness={setup?.effectiveHarness ?? setup?.harness ?? "pi"}
               onSave={saveProfile}
               onClose={() => {

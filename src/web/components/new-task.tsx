@@ -152,6 +152,7 @@ export function NewTaskDialog({
   plannerDefaultFor = () => undefined,
   onPlannerHarness,
   onPlannerModel,
+  onPlannerThinking,
   run,
   onStart,
   onAnswer,
@@ -196,6 +197,8 @@ export function NewTaskDialog({
   /** Told when the selector moves, so the models of that harness get asked for. */
   onPlannerHarness?: (harness: string) => void | Promise<void>;
   onPlannerModel?: (model: string) => void | Promise<void>;
+  /** Told when the effort changes, so the board remembers it like the harness and model. */
+  onPlannerThinking?: (level: ThinkingLevel) => void | Promise<void>;
   /**
    * What a card's developer run would use unless the card says otherwise, and
    * the models its harness listed. Absent hides the per-card run controls.
@@ -252,8 +255,8 @@ export function NewTaskDialog({
 }) {
   const [stage, setStage] = useState<WizardStage>("describe");
   const [text, setText] = useState("");
-  // Capture-scoped, not a board default: the person can spend more or less on
-  // this one description without changing what the next wizard starts with.
+  // Starts from the board's saved planner effort. Picking one here saves it as that
+  // board setting (onPlannerThinking), so the next New task and Settings show it.
   const [thinking, setThinking] = useState<ThinkingLevel>(defaultThinking);
   // The planner's model for this capture. Starting it from the saved one means
   // the chip shows what will actually run, not a blank that also means "saved".
@@ -1022,7 +1025,10 @@ export function NewTaskDialog({
                 }}
                 effort={thinking}
                 defaultEffort={defaultThinking}
-                onEffortChange={setThinking}
+                onEffortChange={(level) => {
+                  setThinking(level);
+                  saveChoice(onPlannerThinking?.(level));
+                }}
                 disabled={stuck}
               />
             </>

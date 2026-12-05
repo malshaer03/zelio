@@ -2202,8 +2202,7 @@ export function SettingsPage({
         <section className="rounded-2xl border border-line bg-surface p-5" data-settings-planner="">
           <h2 className="text-[14px] font-semibold text-ink">Planner</h2>
           <p className="mt-1 text-[12.5px] text-ink-soft">
-            The default effort for planning turns. A new-task capture can override it for that
-            description without changing this.
+            The default effort for planning turns. Picking an effort in New task saves it here too.
           </p>
           <label className="mt-4 flex items-center justify-between gap-4">
             <span className="text-[12.5px] text-ink-soft">Thinking</span>
