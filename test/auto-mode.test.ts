@@ -170,6 +170,31 @@ describe("Auto task mode", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("Finish in auto is the lightning while a turn runs, and files the typed text", async () => {
+    const onStart = vi.fn(async (..._args: unknown[]) => new Promise<never>(() => undefined));
+    const onQuick = vi.fn();
+    const onClose = vi.fn();
+    mount(dialog({ onStart, onQuick, onClose }));
+    type("Ship the widget");
+    await act(async () => primary().click());
+    await vi.waitFor(() => expect(onStart).toHaveBeenCalledOnce());
+
+    const finish = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Finish in auto"]',
+    )!;
+    expect(finish.title).toBe("Finish in auto");
+    expect(finish.disabled).toBe(false);
+    expect(skip()).toBeNull();
+    expect(primary().disabled).toBe(true);
+    act(() => finish.click());
+    expect(onQuick).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Ship the widget", goal: "Ship the widget" }),
+      [],
+      "pi",
+    );
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it("shows the prepare status sticker on Todo quick tickets", () => {
     // A happy-dom file cannot import the db: `node:sqlite` does not bundle for
     // the client environment on Node 22, which is what CI runs.

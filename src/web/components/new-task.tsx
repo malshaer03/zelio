@@ -285,6 +285,8 @@ export function NewTaskDialog({
   const [at, setAt] = useState(0);
   const [picks, setPicks] = useState<Record<string, PlanPick | undefined>>({});
   const [working, setWorking] = useState(false);
+  // Set by Stop and cleared by the next turn: a stopped turn offers only Discard.
+  const [stopped, setStopped] = useState(false);
   const [saving, setSaving] = useState(false);
   /**
    * Bumped by Stop. A turn remembers the generation it started in, so a result
@@ -452,6 +454,7 @@ export function NewTaskDialog({
     if (!said || stuck) return;
     const mine = generation.current;
     setWorking(true);
+    setStopped(false);
     setLocal(null);
     try {
       const attachments = await uploadShots();
@@ -473,6 +476,7 @@ export function NewTaskDialog({
   const stop = () => {
     generation.current += 1;
     setWorking(false);
+    setStopped(true);
     setLocal(null);
   };
 
@@ -485,6 +489,7 @@ export function NewTaskDialog({
       : picksPayload(questions, picks);
     const mine = generation.current;
     setWorking(true);
+    setStopped(false);
     setLocal(null);
     try {
       advance(
@@ -519,6 +524,7 @@ export function NewTaskDialog({
     if (!said || stuck || !session) return;
     const mine = generation.current;
     setWorking(true);
+    setStopped(false);
     setLocal(null);
     try {
       if (onSavePlan) await onSavePlan(session, cards);
@@ -958,7 +964,7 @@ export function NewTaskDialog({
             </div>
           )}
 
-          {working && (
+          {(working || (stopped && stage !== "review")) && (
             <div className="pt-2">
               {/*
                * What the turn is doing, not a sentence about what it is doing.
@@ -968,9 +974,9 @@ export function NewTaskDialog({
                */}
               <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1">
-                  <TurnLine status={status} indexing={indexing} />
+                  {working && <TurnLine status={status} indexing={indexing} />}
                 </div>
-                {!saving && (
+                {working && !saving && (
                   <button
                     type="button"
                     onClick={stop}
@@ -980,8 +986,17 @@ export function NewTaskDialog({
                     Stop
                   </button>
                 )}
+                {!working && (
+                  <button
+                    type="button"
+                    onClick={() => cancelPlanning()}
+                    className="shrink-0 rounded-md border border-line px-2.5 py-1 text-[12.5px] text-ink-soft hover:bg-picked hover:text-ink"
+                  >
+                    Discard
+                  </button>
+                )}
               </div>
-              <ActionList actions={status?.actions} />
+              {working && <ActionList actions={status?.actions} />}
             </div>
           )}
 
@@ -989,26 +1004,6 @@ export function NewTaskDialog({
             <p className="mt-2 rounded-md border border-danger-line bg-danger-soft px-2.5 py-2 text-[12.5px] text-danger-ink">
               {local}
             </p>
-          )}
-          {/* Closing only hides, so a running turn offers its two real exits here.
-          A board status can trail a landed draft; that draft has its own Discard. */}
-          {!saving && (working || (busy && stage !== "review")) && (
-            <div role="group" aria-label="Leave planning" className="flex flex-wrap gap-2 py-2">
-              <button
-                type="button"
-                onClick={() => auto(true)}
-                className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-on-ink hover:opacity-90"
-              >
-                Continue in Auto
-              </button>
-              <button
-                type="button"
-                onClick={() => cancelPlanning()}
-                className="rounded-md border border-line px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-picked"
-              >
-                Cancel planning
-              </button>
-            </div>
           )}
         </div>
 
@@ -1161,25 +1156,30 @@ export function NewTaskDialog({
             </div>
           </div>
           {/* Outside the scrolling strip so it stays at the footer's right edge on mobile. */}
-          {stage === "describe" && (
+          {(stage === "describe" || (working && stage === "questions")) && (
             <div className="flex shrink-0 items-center" data-start-split="">
               {text.trim() && (
                 <div className="inline-flex overflow-hidden rounded-md bg-ink text-on-ink shadow-sm">
+                  {stage === "describe" && (
+                    <button
+                      type="button"
+                      disabled={stuck}
+                      onClick={() => void start()}
+                      className="inline-flex h-8 items-center px-3 text-[13px] font-medium hover:bg-ink/85 disabled:opacity-30"
+                    >
+                      Plan
+                    </button>
+                  )}
                   <button
                     type="button"
-                    disabled={stuck}
-                    onClick={() => void start()}
-                    className="inline-flex h-8 items-center px-3 text-[13px] font-medium hover:bg-ink/85 disabled:opacity-30"
-                  >
-                    Plan
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Skip planning"
-                    title="Skip planning"
-                    disabled={blocked}
-                    onClick={() => auto()}
-                    className="group grid h-8 w-8 place-items-center border-l border-on-ink/25 hover:bg-ink/85 disabled:opacity-30"
+                    aria-label={working ? "Finish in auto" : "Skip planning"}
+                    title={working ? "Finish in auto" : "Skip planning"}
+                    disabled={blocked && !working}
+                    onClick={() => auto(working)}
+                    className={cn(
+                      "group grid h-8 w-8 place-items-center hover:bg-ink/85 disabled:opacity-30",
+                      stage === "describe" && "border-l border-on-ink/25",
+                    )}
                   >
                     <Zap
                       className="size-3.5 group-enabled:group-hover:fill-current"

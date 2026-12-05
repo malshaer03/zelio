@@ -81,6 +81,30 @@ const refusal = () =>
   );
 const stopButton = () =>
   panel()?.querySelector<HTMLButtonElement>('button[aria-label="Stop the planner"]');
+const named = (text: string) =>
+  [...(panel()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+    (button) => button.textContent === text,
+  );
+const attach = () => {
+  const picker = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const file = new File(["png"], "shot.png", { type: "image/png" });
+  Object.defineProperty(picker, "files", { value: [file], configurable: true });
+  act(() => {
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+};
+const asked: Plan = {
+  reply: "Choose",
+  cards: [],
+  questions: [
+    {
+      id: "q",
+      text: "Which?",
+      derived: false,
+      options: [{ id: "a", label: "A", cost: "", recommended: false }],
+    },
+  ],
+};
 
 const type = (value: string) => {
   const field = description();
@@ -106,6 +130,11 @@ describe("stopping a planner turn from the new-task dialog", () => {
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: () => "blob:shot",
+      revokeObjectURL: () => undefined,
+    });
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
@@ -147,14 +176,17 @@ describe("stopping a planner turn from the new-task dialog", () => {
     type("weekly digests");
     await submit();
 
+    const row = stopButton()!.parentElement;
     act(() => stopButton()!.click());
 
     expect(stopButton()).toBeFalsy();
+    expect(named("Discard")?.parentElement).toBe(row);
     expect(description()?.value).toBe("weekly digests");
     expect(refusal()).toBeUndefined();
 
     await submit();
     expect(onStart).toHaveBeenCalledTimes(2);
+    expect(named("Discard")).toBeUndefined();
     expect(panel()?.getAttribute("data-stage")).toBe("empty");
   });
 
@@ -206,5 +238,70 @@ describe("stopping a planner turn from the new-task dialog", () => {
     expect(panel()?.getAttribute("data-stage")).toBe("describe");
     expect(panel()?.textContent).not.toContain("Ghost card");
     expect(description()?.value).toBe("weekly digests");
+  });
+
+  it("Discard after Stop drops the planning session and its uploads, then closes", async () => {
+    const reply = deferred<TaskTurn>();
+    const onAnswer = vi.fn(() => reply.promise);
+    const onDiscard = vi.fn(async () => undefined);
+    const onForget = vi.fn(async () => undefined);
+    const onClose = vi.fn();
+    mount({
+      onStart: async () => ({ id: "s1", plan: asked }),
+      onAnswer,
+      onDiscard,
+      onForget,
+      onClose,
+      onUpload: async () => ".zelio/attachments/x.png",
+    });
+    attach();
+    type("weekly digests");
+    await submit();
+    expect(panel()?.getAttribute("data-stage")).toBe("questions");
+
+    act(() => named("Not sure")!.click());
+    expect(onAnswer).toHaveBeenCalledOnce();
+    act(() => stopButton()!.click());
+    act(() => named("Discard")!.click());
+
+    expect(onDiscard).toHaveBeenCalledWith("s1", []);
+    expect(onForget).toHaveBeenCalledWith([".zelio/attachments/x.png"]);
+    expect(onClose).toHaveBeenCalledOnce();
+
+    act(() => root.render(null));
+    mount();
+    expect(description()?.value).toBe("");
+    expect(stopButton()).toBeFalsy();
+    expect(named("Discard")).toBeUndefined();
+  });
+
+  it("Discard after Stop on a first turn drops its uploads and the result that lands later", async () => {
+    const late = deferred<TaskTurn>();
+    const onQuestion = vi.fn();
+    const onDiscard = vi.fn(async () => undefined);
+    const onForget = vi.fn(async () => undefined);
+    const onClose = vi.fn();
+    mount({
+      onStart: () => late.promise,
+      onQuestion,
+      onDiscard,
+      onForget,
+      onClose,
+      onUpload: async () => ".zelio/attachments/x.png",
+    });
+    attach();
+    type("weekly digests");
+    await submit();
+
+    act(() => stopButton()!.click());
+    act(() => named("Discard")!.click());
+
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onForget).toHaveBeenCalledWith([".zelio/attachments/x.png"]);
+    expect(onDiscard).not.toHaveBeenCalled();
+
+    await act(async () => late.resolve({ id: "late", plan: asked }));
+    expect(onQuestion).not.toHaveBeenCalled();
+    expect(onDiscard).toHaveBeenCalledWith("late", []);
   });
 });
