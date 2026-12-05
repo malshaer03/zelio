@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
 import { createApp } from "../src/server/app.js";
@@ -24,6 +24,7 @@ function tempDir(prefix = "zelio-profiles-"): string {
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -214,11 +215,14 @@ describe("discovering a harness's models", () => {
       // Nothing is hidden on a fresh board; Providers hides models per harness.
       hiddenModels: [],
       error: null,
+      defaultModel: null,
     });
   });
 
   it("returns qualified Pi model IDs through the discovery endpoint", async () => {
-    const harness = join(tempDir(), "pi");
+    const dir = tempDir();
+    vi.stubEnv("PI_CODING_AGENT_DIR", dir);
+    const harness = join(dir, "pi");
     writeFileSync(
       harness,
       [
@@ -241,6 +245,7 @@ describe("discovering a harness's models", () => {
       models: ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro", "google/gemini-2.5-pro"],
       hiddenModels: [],
       error: null,
+      defaultModel: null,
     });
   });
 
