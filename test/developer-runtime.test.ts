@@ -85,6 +85,12 @@ describe("developer runtime support", () => {
     expect(VERIFIED_CODING_AGENT_PROMPT).toContain("## The smallest change that works");
     expect(VERIFIED_CODING_AGENT_PROMPT).toContain("the language's standard library");
     expect(VERIFIED_CODING_AGENT_PROMPT).toContain("a write of the same value is still a write");
+    for (const prompt of [CODING_AGENT_PROMPT, VERIFIED_CODING_AGENT_PROMPT]) {
+      expect(prompt).toContain("Finish what your change breaks");
+      expect(prompt).toContain("shortcut: <the limit>, <when to upgrade>");
+      expect(prompt).toContain("## Fixing a bug");
+      expect(prompt).toContain("The cause must explain when the bug does not happen");
+    }
     expect(CODING_AGENT_PROMPT).toContain("## Prove it before you report it");
     expect(CODING_AGENT_PROMPT).toContain("## Report what happened");
     expect(CODING_AGENT_PROMPT).toContain("A clause with no observed evidence is not done");

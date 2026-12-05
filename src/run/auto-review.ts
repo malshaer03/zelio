@@ -78,6 +78,8 @@ Independently identify existing workflows affected by the change and challenge t
 
 When the change adds state that overrides or caches a saved or shared value, find every writer of that value and check that each one updates or clears the copy, including a write of the same value and a write after a failed save. A writer the copy ignores is a "changes" finding.
 
+When the ticket is a bug, check that the fix changes the cause the code shows, not only the symptom: a debounce, delay, retry or hidden indicator that makes the symptom go away is a "changes" finding unless the ticket asked for it. Check too that a test reaches the bug the way a person does and would fail without the fix.
+
 ## What earns a finding
 
 Send the ticket back only for something the developer would fix at once if they knew. A finding must be:

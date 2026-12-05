@@ -104,6 +104,7 @@ describe("readReviewVerdict", () => {
     );
     expect(AUTO_REVIEW_PROMPT).toContain("If you are not sure an issue is real, leave it out");
     expect(AUTO_REVIEW_PROMPT).toContain("Name only the ones still open");
+    expect(AUTO_REVIEW_PROMPT).toContain("changes the cause the code shows, not only the symptom");
     expect(AUTO_REVIEW_PROMPT).toContain("does this change give the person what they asked for?");
     expect(AUTO_REVIEW_PROMPT).toContain("Open every screenshot before you judge");
     expect(AUTO_REVIEW_PROMPT).toContain("are not reasons to send it back");
