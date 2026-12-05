@@ -4,6 +4,13 @@ import { Check, ChevronRight } from "lucide-react";
 
 import { cn } from "../../lib/utils";
 
+/**
+ * Where menus portal to. A modal drawer turns off pointer events on the page
+ * and traps focus inside itself, so a menu opened in one must render inside it
+ * to be pressable; `DrawerContent` provides its own element here.
+ */
+export const MenuPortalContainer = React.createContext<HTMLElement | null>(null);
+
 function DropdownMenu({ ...props }: MenuPrimitive.Root.Props) {
   return <MenuPrimitive.Root data-slot="dropdown-menu" {...props} />;
 }
@@ -21,8 +28,9 @@ function DropdownMenuContent({
   ...props
 }: MenuPrimitive.Popup.Props &
   Pick<MenuPrimitive.Positioner.Props, "side" | "align" | "sideOffset">) {
+  const container = React.useContext(MenuPortalContainer);
   return (
-    <MenuPrimitive.Portal>
+    <MenuPrimitive.Portal container={container ?? undefined}>
       <MenuPrimitive.Positioner
         side={side}
         align={align}

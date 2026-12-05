@@ -170,6 +170,48 @@ describe("agent editor through App", () => {
     vi.unstubAllGlobals();
   });
 
+  const press = (element: Element) =>
+    act(() => {
+      for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+        element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+      }
+    });
+  const chip = () => document.querySelector<HTMLButtonElement>('button[aria-label^="Developer:"]');
+  const effortChip = () =>
+    document.querySelector<HTMLButtonElement>('button[aria-label^="Developer effort:"]');
+  const entry = (name: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+      item.textContent?.startsWith(name),
+    );
+  /** Opens the developer's chip, then the named submenu, and presses a row in it. */
+  const choose = async (name: string, selector: string) => {
+    press(chip()!);
+    await vi.waitFor(() => expect(entry(name)).toBeTruthy(), { timeout: 15_000 });
+    press(entry(name)!);
+    await vi.waitFor(() => expect(document.querySelector(selector)).toBeTruthy(), {
+      timeout: 15_000,
+    });
+    press(document.querySelector(selector)!);
+    if (chip()?.getAttribute("aria-expanded") === "true") press(chip()!);
+  };
+  /** Opens the effort slider and moves it to a level, the way a drag does. */
+  const slideTo = async (level: string) => {
+    press(effortChip()!);
+    const input = await vi.waitFor(
+      () => {
+        const found = document.querySelector<HTMLInputElement>('input[type="range"]');
+        expect(found).not.toBeNull();
+        return found!;
+      },
+      { timeout: 15_000 },
+    );
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(input, String(input.dataset.levels!.split(",").indexOf(level)));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+
   async function open() {
     await act(async () => root.render(createElement(App)));
     await vi.waitFor(
@@ -206,7 +248,8 @@ describe("agent editor through App", () => {
     await vi.waitFor(() => expect(document.querySelector("[data-agents-editor]")).not.toBeNull(), {
       timeout: 15_000,
     });
-    expect(document.querySelector('[aria-label="developer model"]')).not.toBeNull();
+    expect(chip()).not.toBeNull();
+    expect(effortChip()).not.toBeNull();
   });
 
   it("edits the developer and shows the reviewer on the planner setup", async () => {
@@ -223,50 +266,31 @@ describe("agent editor through App", () => {
     await vi.waitFor(() => expect(document.querySelector("[data-agents-editor]")).not.toBeNull(), {
       timeout: 15_000,
     });
-    // No model is chosen, so the select shows the harness default, not a setup model.
-    expect(
-      document.querySelector<HTMLSelectElement>('select[aria-label="developer model"]')?.value,
-    ).toBe("");
-    const effort = document.querySelector<HTMLButtonElement>(
-      'button[aria-label="developer thinking medium"]',
-    )!;
-    await act(async () => effort.click());
+    // No harness or model is saved, so the chip follows the machine default.
+    expect(chip()?.dataset.harness).toBe("codex");
+    expect(chip()?.dataset.model).toBe("");
+    expect(chip()?.querySelector('[data-brand="codex"]')).not.toBeNull();
+    expect(effortChip()?.textContent).toBe("Low");
+    await slideTo("medium");
+    expect(effortChip()?.textContent).toBe("Medium");
     // The reviewer has no setup of its own: it shows the planner's harness and model.
     const reviewerCard = document.querySelector<HTMLElement>('[data-agent-card="reviewer"]')!;
-    for (const field of ["harness", "model", "advanced thinking"]) {
-      expect(reviewerCard.querySelector(`select[aria-label="reviewer ${field}"]`)).toBeNull();
-    }
+    expect(reviewerCard.querySelector('button[aria-label^="Reviewer"]')).toBeNull();
     expect(reviewerCard.querySelector('[data-run-harness="claude"]')?.textContent).toContain(
       "sonnet",
     );
     expect(reviewerCard.querySelector("[data-reviewer-planner-note]")?.textContent).toContain(
       "lead and watchdog",
     );
-    const developerCard = document.querySelector<HTMLElement>('[data-agent-card="developer"]')!;
-    const harnessIcon = developerCard.querySelector(
-      '[data-run-harness="codex"] [data-brand="codex"]',
-    )!;
-    expect(harnessIcon.getAttribute("data-brand")).toBe("codex");
     for (const image of document.querySelectorAll<HTMLImageElement>(
       "[data-agents-editor] img[data-brand]",
     )) {
       expect(image.getAttribute("src")).toMatch(/^(data:image\/|\/.*assets\/)/);
     }
-    const harnessSelect = developerCard.querySelector<HTMLSelectElement>(
-      'select[aria-label="developer harness"]',
-    )!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set?.call(
-        harnessSelect,
-        "claude",
-      );
-      harnessSelect.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    const changedIcon = developerCard.querySelector(
-      '[data-run-harness="claude"] [data-brand="claude"]',
-    )!;
-    expect(changedIcon.getAttribute("data-brand")).toBe("claude");
-    expect(developerCard.textContent).toContain("Claude Code");
+    await choose("Harness", '[role="menuitemradio"][data-harness="claude"]');
+    await vi.waitFor(() => expect(chip()?.dataset.harness).toBe("claude"), { timeout: 15_000 });
+    expect(chip()?.querySelector('[data-brand="claude"]')).not.toBeNull();
+    expect(chip()?.textContent).toContain("Claude Code");
     const save = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent?.trim() === "Save changes",
     )!;
@@ -302,12 +326,24 @@ describe("agent editor through App", () => {
       timeout: 15_000,
     });
 
-    expect(
-      document.querySelector<HTMLSelectElement>('select[aria-label="developer harness"]')?.value,
-    ).toBe("__default__");
-    expect(
-      document.querySelector<HTMLSelectElement>('select[aria-label="developer model"]')?.value,
-    ).toBe("");
+    expect(chip()?.dataset.harness).toBe("codex");
+    expect(chip()?.textContent).toContain("Harness choice");
+    press(chip()!);
+    await vi.waitFor(() => expect(entry("Harness")).toBeTruthy(), { timeout: 15_000 });
+    press(entry("Harness")!);
+    const followRow = await vi.waitFor(
+      () => {
+        const found = document.querySelector<HTMLElement>(
+          '[role="menuitemradio"][data-harness=""]',
+        );
+        expect(found).not.toBeNull();
+        return found!;
+      },
+      { timeout: 15_000 },
+    );
+    expect(followRow.textContent).toContain("machine default");
+    expect(followRow.getAttribute("aria-checked")).toBe("true");
+    press(chip()!);
 
     const saveAgent = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent?.trim() === "Save changes",
