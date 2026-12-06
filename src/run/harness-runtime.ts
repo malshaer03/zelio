@@ -2,6 +2,7 @@ import { basename } from "node:path";
 
 import { ClaudeRuntime } from "./claude-runtime.js";
 import { CODEX_INSTRUCTION_FILES, CodexRuntime } from "./codex-runtime.js";
+import { OPENCODE_INSTRUCTION_FILES, OpencodeRuntime } from "./opencode-runtime.js";
 import { PiRpcRuntime } from "./pi-rpc.js";
 import type { AgentRun, AgentRuntime, AgentSpawnOptions } from "./types.js";
 
@@ -18,11 +19,15 @@ export class HarnessRuntime implements AgentRuntime {
   constructor(private readonly options: { timeoutMs?: number } = {}) {}
 
   sessionIdFromHarness(command?: string): boolean {
-    return basename(command?.trim() || "") === "codex";
+    const name = basename(command?.trim() || "");
+    return name === "codex" || name === "opencode";
   }
 
   instructionFilesFromHarness(command?: string): readonly string[] {
-    return basename(command?.trim() || "") === "codex" ? CODEX_INSTRUCTION_FILES : [];
+    const name = basename(command?.trim() || "");
+    if (name === "codex") return CODEX_INSTRUCTION_FILES;
+    if (name === "opencode") return OPENCODE_INSTRUCTION_FILES;
+    return [];
   }
 
   spawn(cwd: string, prompt: string, options: AgentSpawnOptions = {}): AgentRun {
@@ -36,6 +41,13 @@ export class HarnessRuntime implements AgentRuntime {
     }
     if (basename(command) === "codex") {
       return new CodexRuntime({ command, timeoutMs: this.options.timeoutMs }).spawn(
+        cwd,
+        prompt,
+        options,
+      );
+    }
+    if (basename(command) === "opencode") {
+      return new OpencodeRuntime({ command, timeoutMs: this.options.timeoutMs }).spawn(
         cwd,
         prompt,
         options,

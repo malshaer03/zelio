@@ -68,6 +68,7 @@ describe("harness registry", () => {
       { id: "pi", label: "pi", command: "pi", installed: true, version: "1.4.0" },
       { id: "codex", label: "Codex", command: "codex", installed: false, version: null },
       { id: "claude", label: "Claude Code", command: "claude", installed: false, version: null },
+      { id: "opencode", label: "OpenCode", command: "opencode", installed: false, version: null },
     ]);
   });
 

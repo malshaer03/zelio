@@ -42,7 +42,7 @@ export function claudeSessionExists(id: string, configDir: string): boolean {
   }
 }
 
-class EventQueue {
+export class EventQueue {
   private readonly items: AgentEvent[] = [];
   private wake: (() => void) | undefined;
   private done = false;

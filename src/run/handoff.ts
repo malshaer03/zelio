@@ -3,11 +3,11 @@ import { basename } from "node:path";
 import type { Ticket } from "../db/db.js";
 
 /** The harnesses whose sessions a person can resume in their own terminal. */
-export type HandoffHarness = "claude" | "codex";
+export type HandoffHarness = "claude" | "codex" | "opencode";
 
 export function handoffHarness(command: string | null | undefined): HandoffHarness | null {
   const name = basename(command?.trim() || "");
-  return name === "claude" || name === "codex" ? name : null;
+  return name === "claude" || name === "codex" || name === "opencode" ? name : null;
 }
 
 /** POSIX single quoting: safe in zsh and bash for any text, newlines included. */
@@ -72,10 +72,19 @@ export function handoffCommand(input: HandoffCommandInput): string {
     `ZELIO_TICKET_TOKEN=${shellQuote(input.token)}`,
   ];
   if (input.agentPath) env.push(`PATH=${shellQuote(input.agentPath)}:"$PATH"`);
-  const resume = input.session
-    ? input.harness === "claude"
-      ? `claude --resume ${shellQuote(input.session)}`
-      : `codex resume ${shellQuote(input.session)}`
-    : input.harness;
-  return `cd ${shellQuote(input.worktree)} && ${env.join(" ")} ${resume} ${shellQuote(input.brief)}`;
+  const brief = shellQuote(input.brief);
+  let agent: string;
+  if (input.harness === "opencode") {
+    // OpenCode's positional argument is a directory, so the brief is --prompt.
+    const session = input.session ? ` --session ${shellQuote(input.session)}` : "";
+    agent = `opencode${session} --prompt ${brief}`;
+  } else {
+    const resume = input.session
+      ? input.harness === "claude"
+        ? `claude --resume ${shellQuote(input.session)}`
+        : `codex resume ${shellQuote(input.session)}`
+      : input.harness;
+    agent = `${resume} ${brief}`;
+  }
+  return `cd ${shellQuote(input.worktree)} && ${env.join(" ")} ${agent}`;
 }

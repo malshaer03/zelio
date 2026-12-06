@@ -447,6 +447,23 @@ function unknownHarness(value: unknown): string | null {
 }
 
 /**
+ * A harness that runs developer agents but has no planner session. OpenCode
+ * runs tickets; planning on it would fall through to the Pi planner protocol.
+ */
+const NON_PLANNER_HARNESSES = new Set(["opencode"]);
+
+/** Why a planner turn cannot use this harness: unknown, or known but unable to plan. */
+function plannerHarnessError(value: unknown): string | null {
+  const unknown = unknownHarness(value);
+  if (unknown) return `unknown harness: ${unknown}`;
+  if (typeof value !== "string") return null;
+  const id = value.trim();
+  return NON_PLANNER_HARNESSES.has(basename(id))
+    ? `${id} runs tickets but cannot plan; pick another planner harness`
+    : null;
+}
+
+/**
  * The bottom panel's shells are local only: a pseudoterminal is a shell on the
  * Mac, so the tunnel allowlist does not carry these routes, and the routes
  * refuse a tunnel principal even if one is ever let through by mistake.
@@ -650,8 +667,13 @@ export function createApp({
     harness?.trim() || process.env.ZELIO_HARNESS?.trim() || setupStore.read().harness || "pi";
   // The planner is the board's: the harness and model the person picked in the
   // New task dialog. The machine setup never chooses a planner.
-  const boardPlannerHarness = (): string =>
-    db.getBoardSettings().plannerHarness?.trim() || effectiveHarness();
+  // A machine harness with no planner session (OpenCode) plans on pi instead.
+  const boardPlannerHarness = (): string => {
+    const saved = db.getBoardSettings().plannerHarness?.trim();
+    if (saved && !NON_PLANNER_HARNESSES.has(basename(saved))) return saved;
+    const machine = effectiveHarness();
+    return NON_PLANNER_HARNESSES.has(basename(machine)) ? "pi" : machine;
+  };
   // A model belongs to the harness it was saved under, so a model picked on
   // another harness never falls back to the saved one.
   const plannerModelFor = (command: string): string => {
@@ -1920,6 +1942,7 @@ export function createApp({
       deepseek,
       googleSubscription,
       googleApiKey,
+      opencode,
     ] = await Promise.all([
       checkHarnessAuth("claude"),
       checkHarnessAuth("codex"),
@@ -1928,6 +1951,7 @@ export function createApp({
       checkPiModelAuth("deepseek/deepseek-chat"),
       checkPiModelAuth("google-gemini-cli/gemini-2.5-pro"),
       checkPiModelAuth("google/gemini-2.5-pro"),
+      checkHarnessAuth("opencode"),
     ]);
     return c.json({
       providers: {
@@ -1940,6 +1964,7 @@ export function createApp({
         deepseek,
         googleSubscription,
         googleApiKey,
+        opencode,
       },
     });
   });
@@ -2005,8 +2030,8 @@ export function createApp({
     if (body.plannerHarness !== undefined) {
       if (typeof body.plannerHarness !== "string")
         return c.json({ error: "plannerHarness must be a string" }, 400);
-      const invalidHarness = unknownHarness(body.plannerHarness);
-      if (invalidHarness) return c.json({ error: `unknown harness: ${invalidHarness}` }, 400);
+      const invalidHarness = plannerHarnessError(body.plannerHarness);
+      if (invalidHarness) return c.json({ error: invalidHarness }, 400);
       patch.plannerHarness = body.plannerHarness.trim();
     }
     if (body.hiddenModels !== undefined) {
@@ -3047,9 +3072,9 @@ export function createApp({
         if (source?.kind === "task") return source.plannerHarness ?? null;
         if (body.quick === true) {
           const requested = typeof draft.plannerHarness === "string" ? draft.plannerHarness : "";
-          if (requested && !unknownHarness(requested)) return requested.trim();
+          if (requested && !plannerHarnessError(requested)) return requested.trim();
           const saved = db.getBoardSettings().plannerHarness ?? "";
-          return saved && !unknownHarness(saved) ? saved : null;
+          return saved && !plannerHarnessError(saved) ? saved : null;
         }
         return null;
       })(),
@@ -3619,11 +3644,11 @@ export function createApp({
       );
     const text = typeof body.text === "string" ? body.text.trim() : "";
     const thinking = asThinking(body.thinking);
-    const badHarness = unknownHarness(body.harness);
+    const badHarness = plannerHarnessError(body.harness);
 
     if (!text) return c.json({ error: "text is required" }, 400);
     if (thinking === null) return c.json({ error: "unknown thinking level" }, 400);
-    if (badHarness) return c.json({ error: `unknown harness: ${badHarness}` }, 400);
+    if (badHarness) return c.json({ error: badHarness }, 400);
     if (text.length > MAX_MESSAGE_CHARS) return c.json({ error: "message too long" }, 400);
     const attachments = attachmentPaths(body.attachments);
     if (!attachments) return c.json({ error: "those screenshots are not the board's" }, 400);
@@ -3699,11 +3724,11 @@ export function createApp({
       );
     const text = typeof body.text === "string" ? body.text.trim() : "";
     const thinking = asThinking(body.thinking);
-    const badHarness = unknownHarness(body.harness);
+    const badHarness = plannerHarnessError(body.harness);
 
     if (!text) return c.json({ error: "a description is required" }, 400);
     if (thinking === null) return c.json({ error: "unknown thinking level" }, 400);
-    if (badHarness) return c.json({ error: `unknown harness: ${badHarness}` }, 400);
+    if (badHarness) return c.json({ error: badHarness }, 400);
     if (text.length > MAX_MESSAGE_CHARS) {
       return c.json({ error: "that description is too long" }, 400);
     }
@@ -4174,7 +4199,7 @@ export function createApp({
       return c.json(
         {
           error:
-            "only Claude Code and Codex sessions can be taken over in a terminal; this ticket runs on another harness",
+            "only Claude Code, Codex and OpenCode sessions can be taken over in a terminal; this ticket runs on another harness",
         },
         409,
       );

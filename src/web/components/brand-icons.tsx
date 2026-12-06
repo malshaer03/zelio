@@ -1,4 +1,4 @@
-import { Cpu, FileCode2 } from "lucide-react";
+import { Cpu, FileCode2, SquareTerminal } from "lucide-react";
 import claudeLogo from "../assets/logos/claude.svg?inline";
 import codexLightLogo from "../assets/logos/codex-light.png?inline";
 import codexDarkLogo from "../assets/logos/codex-dark.png?inline";
@@ -16,12 +16,22 @@ const LOGOS: Record<string, string> = {
 const HARNESS_BRANDS: Record<string, string> = {
   claude: "claude",
   codex: "codex",
+  opencode: "opencode",
   pi: "pi",
 };
 
 export function HarnessIcon({ harness, className }: { harness: string; className?: string }) {
   const brand = HARNESS_BRANDS[harness.trim().toLowerCase()];
   if (!brand) return <FileCode2 className={className ?? "size-3.5 shrink-0"} aria-hidden="true" />;
+  if (brand === "opencode") {
+    return (
+      <SquareTerminal
+        className={className ?? "size-3.5 shrink-0"}
+        data-brand="opencode"
+        aria-hidden="true"
+      />
+    );
+  }
   if (brand === "codex") {
     return (
       <span className={className ?? "size-3.5 shrink-0"} data-brand={brand} aria-hidden="true">

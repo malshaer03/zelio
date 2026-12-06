@@ -7,7 +7,7 @@ import { listCodexModels } from "./codex-client.js";
 import { listAgentModels, type ModelList } from "./models.js";
 
 export interface HarnessDefinition {
-  id: "pi" | "codex" | "claude";
+  id: "pi" | "codex" | "claude" | "opencode";
   label: string;
   command: string;
   install: string[];
@@ -32,6 +32,12 @@ export const HARNESSES: readonly HarnessDefinition[] = [
     command: "claude",
     install: ["install", "-g", "@anthropic-ai/claude-code"],
   },
+  {
+    id: "opencode",
+    label: "OpenCode",
+    command: "opencode",
+    install: ["install", "-g", "opencode-ai"],
+  },
 ];
 
 export interface HarnessDetection {
@@ -55,6 +61,7 @@ interface AuthDeps {
   loginStatus?: (command: string) => Promise<{ stdout: string; stderr: string }>;
   piAuthCheck?: (command: string, model: string) => Promise<string>;
   claudeAuthStatus?: (command: string) => Promise<string>;
+  opencodeAuthList?: (command: string) => Promise<string>;
   resolve?: (id: string) => Promise<string | null>;
 }
 
@@ -66,6 +73,7 @@ export interface PiProviderAuth {
 interface ModelDeps {
   listFlag?: (command: string) => Promise<ModelList>;
   listCodex?: (command: string) => Promise<ModelList>;
+  listOpencode?: (command: string) => Promise<string>;
   /** Reads a harness settings file; a missing or unreadable one is undefined. */
   readSettings?: (path: string) => unknown;
   env?: NodeJS.ProcessEnv;
@@ -108,6 +116,33 @@ function piDefaultModel(deps: ModelDeps): string | null {
   if (!model) return null;
   const provider = textField(settings, "defaultProvider");
   return provider && !model.includes("/") ? `${provider}/${model}` : model;
+}
+
+/**
+ * OpenCode's `model` from its global config (`OPENCODE_CONFIG` names another
+ * file). A project's own opencode.json may override it per worktree; that one
+ * only the run can see.
+ */
+function opencodeDefaultModel(deps: ModelDeps): string | null {
+  const env = deps.env ?? process.env;
+  const path =
+    env.OPENCODE_CONFIG?.trim() ||
+    join(
+      env.XDG_CONFIG_HOME?.trim() || join(deps.home ?? homedir(), ".config"),
+      "opencode",
+      "opencode.json",
+    );
+  return textField((deps.readSettings ?? readJson)(path), "model") || null;
+}
+
+/** `opencode models` prints one `provider/model` per line. */
+export function parseOpencodeModels(stdout: string): string[] {
+  const seen = new Set<string>();
+  for (const line of stdout.split("\n")) {
+    const id = line.trim();
+    if (/^[\w.@-]+\/\S+$/.test(id)) seen.add(id);
+  }
+  return [...seen];
 }
 
 function run(command: string, args: string[]): Promise<string> {
@@ -155,7 +190,8 @@ async function npmGlobalBin(): Promise<string | null> {
 
 /**
  * A command may be found on PATH, or in the npm global bin right after an
- * install, or in the standalone installer's home-dir bin. The returned path is
+ * install, or in a standalone installer's home-dir bin (~/.local/bin, or
+ * ~/.<command>/bin as OpenCode's installer uses). The returned path is
  * absolute; the setup file still stores the harness id, not a path that rots.
  */
 export async function resolveHarnessCommand(idOrCommand: string): Promise<string | null> {
@@ -179,7 +215,11 @@ export async function resolveHarnessCommand(idOrCommand: string): Promise<string
   }
 
   const local = join(homedir(), ".local", "bin", command);
-  return executable(local) ? local : null;
+  if (executable(local)) return local;
+
+  // OpenCode's own installer puts the binary under ~/.opencode/bin.
+  const ownBin = join(homedir(), `.${command}`, "bin", command);
+  return executable(ownBin) ? ownBin : null;
 }
 
 /**
@@ -330,7 +370,37 @@ async function checkClaudeAuth(command: string, deps: AuthDeps): Promise<Harness
   }
 }
 
+const OPENCODE_AUTH_MESSAGE =
+  "OpenCode is installed but has no provider connected. Run opencode auth login.";
+
+function runOpencodeAuthList(command: string): Promise<string> {
+  return run(command, ["auth", "list"]);
+}
+
+/**
+ * `opencode auth list` prints one row per connected provider, stored or read
+ * from the environment. No row means no model can answer a run.
+ */
+async function checkOpencodeAuth(command: string, deps: AuthDeps): Promise<HarnessAuth> {
+  try {
+    const output = await (deps.opencodeAuthList ?? runOpencodeAuthList)(command);
+    const rows = output
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => /\b(stored|environment)\s*$/i.test(line));
+    return rows.length > 0
+      ? { ok: true, method: "none" }
+      : { ok: false, message: OPENCODE_AUTH_MESSAGE };
+  } catch {
+    return { ok: false, message: OPENCODE_AUTH_MESSAGE };
+  }
+}
+
 export async function checkHarnessAuth(id: string, deps: AuthDeps = {}): Promise<HarnessAuth> {
+  if (id === "opencode") {
+    const command = (await (deps.resolve ?? resolveHarnessCommand)("opencode")) ?? "opencode";
+    return checkOpencodeAuth(command, deps);
+  }
   if (id === "pi") {
     const providers = await checkPiProviderAuth(deps);
     return providers.claude.ok || providers.codex.ok
@@ -371,6 +441,22 @@ const CLAUDE_MODEL_ALIASES = ["fable", "opus", "sonnet", "haiku"] as const;
 export async function listHarnessModels(command: string, deps: ModelDeps = {}): Promise<ModelList> {
   if (basename(command) === "codex") {
     return (deps.listCodex ?? listCodexModels)(command);
+  }
+  if (basename(command) === "opencode") {
+    try {
+      const stdout = await (deps.listOpencode ?? ((value) => run(value, ["models"])))(command);
+      return {
+        models: parseOpencodeModels(stdout),
+        error: null,
+        defaultModel: opencodeDefaultModel(deps),
+      };
+    } catch (cause) {
+      return {
+        models: [],
+        error: cause instanceof Error ? cause.message : "opencode models failed",
+        defaultModel: opencodeDefaultModel(deps),
+      };
+    }
   }
   if (basename(command) === "claude") {
     return {
