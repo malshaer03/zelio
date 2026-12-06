@@ -9,7 +9,11 @@ const argv = process.argv.slice(2);
 if (capture) {
   appendFileSync(
     capture,
-    JSON.stringify({ argv, token: process.env.ZELIO_TICKET_TOKEN ?? null }) + "\n",
+    JSON.stringify({
+      argv,
+      token: process.env.ZELIO_TICKET_TOKEN ?? null,
+      config: process.env.OPENCODE_CONFIG_CONTENT ?? null,
+    }) + "\n",
   );
 }
 
@@ -23,9 +27,7 @@ if (mode === "fail") {
   write("error", { error: { type: "provider.quota", message: "Insufficient Balance" } });
   process.exit(1);
 }
-if (mode === "hang") {
-  setInterval(() => undefined, 1_000);
-} else {
+const finishTurn = () => {
   write("tool_use", {
     part: {
       type: "tool",
@@ -51,4 +53,12 @@ if (mode === "hang") {
       tokens: { input: 100, output: 20, reasoning: 5, cache: { read: 30, write: 0 } },
     },
   });
+};
+
+if (mode === "hang") {
+  setInterval(() => undefined, 1_000);
+} else if (mode === "slow") {
+  setTimeout(finishTurn, 400);
+} else {
+  finishTurn();
 }

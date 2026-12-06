@@ -8,6 +8,7 @@ import {
   modelFitsHarness,
   parseOpencodeModels,
 } from "../src/run/harnesses.js";
+import { createPlanner } from "../src/orchestrator/codex-session.js";
 import { createApp } from "../src/server/app.js";
 import { generateToken } from "../src/server/auth.js";
 
@@ -101,43 +102,21 @@ describe("OpenCode handoff", () => {
   });
 });
 
-describe("OpenCode is not a planner", () => {
-  const post = (app: ReturnType<typeof createApp>, path: string, token: string, body: unknown) =>
-    app.request(`http://${HOST}${path}`, {
-      method: "POST",
-      headers: { host: HOST, "x-zelio-token": token, "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
+describe("OpenCode as the planner", () => {
+  it("builds an OpenCode planner session for an opencode command", () => {
+    expect(createPlanner("/Users/me/.opencode/bin/opencode")).toBeTypeOf("function");
+  });
 
-  it("refuses a planner turn or a saved planner on OpenCode, before planning", async () => {
+  it("saves OpenCode as the board's planner harness", async () => {
     const db = new ZelioDb(":memory:");
     const token = generateToken();
-    let planned = 0;
-    const app = createApp({
-      db,
-      token,
-      port: PORT,
-      plan: async () => {
-        planned += 1;
-        return { reply: "Drafted it.", questions: [], cards: [] };
-      },
-    });
-
-    const intent = await post(app, "/api/orchestrator/intent", token, {
-      text: "digests",
-      harness: "opencode",
-    });
-    expect(intent.status).toBe(400);
-    expect(await intent.json()).toEqual({
-      error: "opencode runs tickets but cannot plan; pick another planner harness",
-    });
-
+    const app = createApp({ db, token, port: PORT });
     const saved = await app.request(`http://${HOST}/api/settings`, {
       method: "PUT",
       headers: { host: HOST, "x-zelio-token": token, "content-type": "application/json" },
       body: JSON.stringify({ plannerHarness: "opencode" }),
     });
-    expect(saved.status).toBe(400);
-    expect(planned).toBe(0);
+    expect(saved.status).toBe(200);
+    expect(db.getBoardSettings().plannerHarness).toBe("opencode");
   });
 });

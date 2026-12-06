@@ -68,6 +68,7 @@ const PLANNER_HARNESSES = [
   { id: "pi", label: "Pi" },
   { id: "codex", label: "Codex" },
   { id: "claude", label: "Claude Code" },
+  { id: "opencode", label: "OpenCode" },
 ] as const;
 
 /**
