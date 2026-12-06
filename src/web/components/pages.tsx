@@ -100,6 +100,7 @@ const AGENT_HARNESSES = [
   { id: "pi", label: "Pi" },
   { id: "codex", label: "Codex" },
   { id: "claude", label: "Claude Code" },
+  { id: "opencode", label: "OpenCode" },
 ] as const;
 
 /**
@@ -771,7 +772,7 @@ export function IntegrationsPage({
 
   useEffect(() => {
     void refresh();
-    for (const harness of ["claude", "codex", "pi"])
+    for (const harness of ["claude", "codex", "opencode", "pi"])
       void api
         .agentModels(harness, true)
         .then((list) => {
@@ -855,7 +856,7 @@ export function IntegrationsPage({
   };
 
   /** One pill switch per discovered model, shown inside that harness's own box. */
-  const harnessModelList = (harness: "claude" | "codex" | "pi") => {
+  const harnessModelList = (harness: "claude" | "codex" | "opencode" | "pi") => {
     const models = harnessModels[harness];
     const hidden = hiddenModels[harness] ?? [];
     if (models === undefined || models.length === 0) {
@@ -975,6 +976,21 @@ export function IntegrationsPage({
                 />
               ) : undefined
             }
+          />
+        </ProviderRow>
+        <ProviderRow
+          name="OpenCode"
+          models={harnessModelList("opencode")}
+          subtitle="An open-source agent that runs any provider OpenCode connects."
+          status={statusLabel(providers?.opencode, providers?.installed.opencode)}
+          loading={!providers}
+          onRefresh={() => void refresh()}
+        >
+          <ProviderMethod
+            label="OpenCode providers"
+            status={authLabel(providers?.opencode)}
+            instruction="Run `opencode auth login` in a terminal on the board machine."
+            onCopy={copy}
           />
         </ProviderRow>
         <ProviderRow

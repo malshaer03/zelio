@@ -304,6 +304,34 @@ describe("agent editor through App", () => {
     ]);
   });
 
+  it("picks OpenCode for the developer from Edit agents and saves it", async () => {
+    await open();
+    const menuButton = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="In Progress options"]',
+    )!;
+    await act(async () => menuButton.click());
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (entry) => entry.textContent?.trim() === "Edit agents",
+    )!;
+    await act(async () => item.click());
+    await vi.waitFor(() => expect(document.querySelector("[data-agents-editor]")).not.toBeNull(), {
+      timeout: 15_000,
+    });
+    await choose("Harness", '[role="menuitemradio"][data-harness="opencode"]');
+    await vi.waitFor(() => expect(chip()?.dataset.harness).toBe("opencode"), { timeout: 15_000 });
+    expect(chip()?.querySelector('[data-brand="opencode"]')).not.toBeNull();
+    expect(chip()?.textContent).toContain("OpenCode");
+    const save = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => button.textContent?.trim() === "Save changes",
+    )!;
+    await act(async () => save.click());
+    await vi.waitFor(() => expect(profileUpdates).toHaveLength(1), { timeout: 15_000 });
+    expect(profileUpdates[0]).toMatchObject({
+      role: "developer",
+      body: { harness: "opencode" },
+    });
+  });
+
   it("shows the harness default for an agent with no model", async () => {
     await open();
 

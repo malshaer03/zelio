@@ -88,6 +88,8 @@ export interface ProviderStatuses {
   deepseek: ProviderAuthStatus;
   googleSubscription: ProviderAuthStatus;
   googleApiKey: ProviderAuthStatus;
+  /** Whether OpenCode has any provider connected (`opencode auth list`). */
+  opencode?: ProviderAuthStatus;
 }
 
 export type State =
@@ -104,7 +106,7 @@ export type State =
 /** What the person pastes into a terminal to continue a ticket in their own agent. */
 export interface HandoffResult {
   ticket: Ticket;
-  harness: "claude" | "codex";
+  harness: "claude" | "codex" | "opencode";
   session: string | null;
   worktree: string;
   command: string;

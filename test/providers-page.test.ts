@@ -274,6 +274,23 @@ describe("provider integrations through App", () => {
     expect(toggle.getAttribute("aria-checked")).toBe("true");
   });
 
+  it("shows OpenCode's box with its connection, sign-in instruction and models", async () => {
+    providers = {
+      ...idleProviders(),
+      installed: { ...idleProviders().installed, opencode: true },
+      opencode: { ok: true, method: "none" },
+    };
+    await act(async () => root.render(createElement(App)));
+    await vi.waitFor(() => expect(modelSwitches("opencode")).toHaveLength(2), {
+      timeout: 15_000,
+    });
+    const box = modelSwitches("opencode")[0]!.closest("details")!;
+    expect(box.querySelector("summary")?.textContent).toContain("OpenCode");
+    expect(box.querySelector("summary")?.textContent).toContain("Credentials found");
+    await openBox("OpenCode");
+    expect(box.textContent).toContain("OpenCode providers");
+  });
+
   it("names the rail entry Providers with a server glyph and opens a page eyebrowed Providers", async () => {
     window.location.hash = "#/board";
     await act(async () => root.render(createElement(App)));
@@ -331,7 +348,8 @@ describe("provider integrations through App", () => {
     await vi.waitFor(() => expect(container.textContent).toContain("Claude Code"));
 
     expect(buttons("Sign in")).toHaveLength(2);
-    expect(buttons("Copy instructions")).toHaveLength(3);
+    // Pi's two subscriptions and OpenCode's `opencode auth login` keep a copy step.
+    expect(buttons("Copy instructions")).toHaveLength(4);
     expect(container.textContent).not.toContain("Run `claude auth login` in a terminal");
     expect(container.querySelectorAll('input[type="password"]')).toHaveLength(4);
     expect(container.querySelector('input[aria-label="DeepSeek API key"]')).toBeTruthy();

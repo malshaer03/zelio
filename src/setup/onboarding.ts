@@ -58,7 +58,10 @@ function knownHarness(command: string) {
   return HARNESSES.find((item) => item.id === command || item.command === name) ?? null;
 }
 
-function signedInLine(id: "codex" | "claude", method: string): string {
+type SignInHarness = "codex" | "claude" | "opencode";
+
+function signedInLine(id: SignInHarness, method: string): string {
+  if (id === "opencode") return "OpenCode: a provider is connected.";
   if (id === "codex") {
     return method === "api-key"
       ? "Codex: signed in with an API key."
@@ -69,10 +72,10 @@ function signedInLine(id: "codex" | "claude", method: string): string {
   return "Claude Code: signed in.";
 }
 
-/** Codex and Claude Code both wait on the person to sign in, then check again. */
+/** Codex, Claude Code and OpenCode wait on the person to sign in, then check again. */
 async function waitForSignIn(
   options: EnsureSetupOptions,
-  id: "codex" | "claude",
+  id: SignInHarness,
   allowRetry: boolean,
 ): Promise<void> {
   const { ui } = options;
@@ -135,7 +138,7 @@ async function readyHarness(
     if (!checkHarnessVersion(chosen.version)) throw new Error(manualUpgrade());
   }
 
-  if (chosen.id === "codex" || chosen.id === "claude") {
+  if (chosen.id === "codex" || chosen.id === "claude" || chosen.id === "opencode") {
     await waitForSignIn(options, chosen.id, allowPrompt);
   }
   return chosen;

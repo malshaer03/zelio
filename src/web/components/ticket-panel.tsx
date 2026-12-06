@@ -1410,7 +1410,11 @@ function DiffPatch({ file, maxLines }: { file: DiffFile; maxLines?: number }) {
   );
 }
 
-const HARNESS_LABEL: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
+const HARNESS_LABEL: Record<string, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+};
 
 /** One action row in the ticket actions menu. */
 const MENU_ROW =
@@ -1574,7 +1578,7 @@ export function HandOffSection({
           }}
           confirmData={{ "data-handoff-confirm": "" }}
         >
-          Stop the board's agent and continue in your own Claude Code or Codex?
+          Stop the board's agent and continue in your own Claude Code, Codex or OpenCode?
         </MenuConfirm>
       ) : (
         <button

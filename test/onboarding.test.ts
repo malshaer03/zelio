@@ -390,7 +390,7 @@ describe("terminal setup", () => {
 
   it("refuses a non-TTY first run without an explicit harness", async () => {
     await expect(ensureSetup(base({ isTTY: false }))).rejects.toThrow(
-      "Use --harness <pi|codex|claude> or ZELIO_HARNESS.",
+      "Use --harness <pi|codex|claude|opencode> or ZELIO_HARNESS.",
     );
   });
 
