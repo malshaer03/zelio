@@ -41,20 +41,73 @@ export function opencodeSessionId(seed?: string): string {
   return `ses_${body || randomBytes(13).toString("hex")}`;
 }
 
+/** The inline agent every Zelio run uses, defined through OPENCODE_CONFIG_CONTENT. */
+export const OPENCODE_AGENT = "zelio";
+
+/**
+ * What the run may do. `write` keeps OpenCode's own defaults; `read` denies
+ * edits, the shell and subagents (which could edit); `none` denies every tool,
+ * for a planner turn that only answers. Built-in `plan` is not used: it denies
+ * edits but still allows the shell.
+ */
+export type OpencodeAccess = "write" | "read" | "none";
+
+const ACCESS_PERMISSIONS: Record<OpencodeAccess, Record<string, string>> = {
+  write: {},
+  read: { edit: "deny", bash: "deny", task: "deny" },
+  none: { "*": "deny" },
+};
+
+/**
+ * The environment that defines the `zelio` agent: the board's system prompt
+ * (OpenCode has no flag for one) and the run's permissions. A config the
+ * person already passes inline is kept, with the agent added to it.
+ */
+export function opencodeAgentEnv(input: {
+  systemPrompt: string;
+  access: OpencodeAccess;
+  inherited?: string;
+}): Record<string, string> {
+  let base: Json = {};
+  try {
+    base = asObject(JSON.parse(input.inherited ?? "{}")) ?? {};
+  } catch {
+    base = {};
+  }
+  const agents = asObject(base.agent) ?? {};
+  const config = {
+    ...base,
+    agent: {
+      ...agents,
+      [OPENCODE_AGENT]: {
+        mode: "primary",
+        description: "Zelio board run",
+        prompt: input.systemPrompt,
+        permission: ACCESS_PERMISSIONS[input.access],
+      },
+    },
+  };
+  return { OPENCODE_CONFIG_CONTENT: JSON.stringify(config) };
+}
+
 export function opencodeArgs(input: {
   sessionId: string;
   model?: string;
-  readOnly?: boolean;
   message: string;
+  /** Files attached to this message, such as a planner turn's images. */
+  files?: readonly string[];
+  /** Keep the session out of OpenCode's own session list. */
+  archived?: boolean;
 }): string[] {
   // --standalone gives the run its own server, so the shell tools inherit this
   // process's cwd and env (the ticket token) instead of the shared service's.
   const args = ["run", "--standalone", "--format", "json", "--session", input.sessionId];
   if (input.model) args.push("--model", input.model);
-  // The plan agent cannot edit; the build agent needs --auto so a permission
-  // prompt does not stall a run nobody is watching.
-  if (input.readOnly) args.push("--agent", "plan");
-  else args.push("--auto");
+  // --auto approves only what the agent does not deny, so a permission prompt
+  // never stalls a run nobody is watching and a read-only run stays read-only.
+  args.push("--agent", OPENCODE_AGENT, "--auto");
+  if (input.archived) args.push("--archived");
+  for (const file of input.files ?? []) args.push("--file", file);
   // A message that starts with a dash would read as a flag.
   args.push(input.message.startsWith("-") ? ` ${input.message}` : input.message);
   return args;
@@ -205,6 +258,7 @@ interface OpencodeRuntimeOptions {
  * OpenCode over `opencode run --format json`. The CLI answers one message per
  * process, so each turn is a process on the same session id: the first carries
  * the board's prompt, a continuation or a queued message starts the next. The
+ * system prompt and permissions ride on the inline `zelio` agent. The
  * board seeds the session id and reports it, so a restart reopens the session.
  * `tools`, `shellGuard` and `reporting` are not supported on this harness; the
  * board runs its own gate, as it does for Codex and Claude Code.
@@ -228,11 +282,15 @@ export class OpencodeRuntime implements AgentRuntime {
 
   spawn(cwd: string, prompt: string, options: AgentSpawnOptions = {}): AgentRun {
     const queue = new EventQueue();
-    const resumed = Boolean(options.sessionId?.trim());
     const sessionId = opencodeSessionId(options.sessionId);
     const model = options.model?.trim() || undefined;
     const command = this.command;
     const pending: string[] = [];
+    const agentEnv = opencodeAgentEnv({
+      systemPrompt: options.systemPrompt ?? CODING_AGENT_PROMPT,
+      access: options.readOnly ? "read" : "write",
+      inherited: options.env?.OPENCODE_CONFIG_CONTENT ?? process.env.OPENCODE_CONFIG_CONTENT,
+    });
 
     let aborted = false;
     let finished = false;
@@ -285,11 +343,11 @@ export class OpencodeRuntime implements AgentRuntime {
       const mapper = new OpencodeStreamMapper();
       let stdoutBuffer = "";
       let stderr = "";
-      const args = opencodeArgs({ sessionId, model, readOnly: options.readOnly, message });
+      const args = opencodeArgs({ sessionId, model, message });
       const turn = spawn(command, args, {
         cwd,
         stdio: "pipe",
-        env: { ...process.env, ...options.env },
+        env: { ...process.env, ...options.env, ...agentEnv },
       });
       child = turn;
 
@@ -363,10 +421,7 @@ export class OpencodeRuntime implements AgentRuntime {
     };
 
     queue.push({ type: "session", id: sessionId });
-    // OpenCode has no system-prompt flag, so a fresh session reads the board's
-    // instructions ahead of its first message. A resumed one already has them.
-    const system = options.systemPrompt ?? CODING_AGENT_PROMPT;
-    runTurn(resumed || !system.trim() ? prompt : `${system}\n\n---\n\n${prompt}`);
+    runTurn(prompt);
 
     return {
       events: queue.events,

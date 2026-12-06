@@ -3,6 +3,7 @@ import { basename } from "node:path";
 import { CodexClient, type CodexNotification } from "../run/codex-client.js";
 import { codexPlannerConfig } from "../run/codex-planner-config.js";
 import { createClaudePlanner } from "./claude-session.js";
+import { createOpencodePlanner } from "./opencode-session.js";
 import { PiPlannerSession } from "./pi-session.js";
 import type { PlannerFactory, PlannerRequest, PlannerSession } from "./session.js";
 import type { AgentEvent } from "../run/types.js";
@@ -360,6 +361,7 @@ export function createCodexPlanner(command: string, model?: string): PlannerFact
 export function createPlanner(command: string, model?: string): PlannerFactory {
   if (basename(command) === "codex") return createCodexPlanner(command, model);
   if (basename(command) === "claude") return createClaudePlanner(command, model);
+  if (basename(command) === "opencode") return createOpencodePlanner(command, model);
   return (request) =>
     new PiPlannerSession({
       ...request,

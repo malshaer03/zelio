@@ -531,6 +531,23 @@ describe("New Task model and effort through App", () => {
     ]);
   });
 
+  it("plans on OpenCode when it is picked as the planner harness", async () => {
+    await open();
+    await pickHarness("opencode");
+    await vi.waitFor(
+      () =>
+        expect(
+          button('button[aria-label="Planner: OpenCode, harness\'s choice of model"]'),
+        ).toBeTruthy(),
+      { timeout: 15_000 },
+    );
+    expect(chip()!.querySelector('[data-brand="opencode"]')).not.toBeNull();
+
+    await describeTask("Rework the lock");
+
+    expect(intents).toEqual([expect.objectContaining({ harness: "opencode" })]);
+  });
+
   it("saves capture choices before close and restores them after an App remount", async () => {
     await open();
     await pickHarness("pi");

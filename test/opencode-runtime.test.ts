@@ -8,6 +8,7 @@ import { HarnessRuntime } from "../src/run/harness-runtime.js";
 import {
   OpencodeRuntime,
   OpencodeStreamMapper,
+  opencodeAgentEnv,
   opencodeArgs,
   opencodeSessionId,
 } from "../src/run/opencode-runtime.js";
@@ -39,12 +40,15 @@ function setup(mode?: string) {
   };
   if (mode !== undefined) env.OPENCODE_FIXTURE_MODE = mode;
   const runtime = new OpencodeRuntime({ command: FAKE, timeoutMs: 20_000 });
-  const calls = (): { argv: string[]; token: string | null }[] =>
+  const calls = (): { argv: string[]; token: string | null; config: string | null }[] =>
     existsSync(capture)
       ? readFileSync(capture, "utf8")
           .split("\n")
           .filter((line) => line.trim() !== "")
-          .map((line) => JSON.parse(line) as { argv: string[]; token: string | null })
+          .map(
+            (line) =>
+              JSON.parse(line) as { argv: string[]; token: string | null; config: string | null },
+          )
       : [];
   return { dir, env, runtime, calls };
 }
@@ -93,9 +97,12 @@ describe("OpenCode ticket runtime", () => {
     expect(call!.argv.slice(0, 4)).toEqual(["run", "--standalone", "--format", "json"]);
     expect(valueAfter(call!.argv, "--session")).toBe(id);
     expect(valueAfter(call!.argv, "--model")).toBe("a/b");
+    expect(valueAfter(call!.argv, "--agent")).toBe("zelio");
     expect(call!.argv).toContain("--auto");
-    // A fresh session reads the board's prompt ahead of the message.
-    expect(call!.argv.at(-1)).toBe(`${CODING_AGENT_PROMPT}\n\n---\n\nname the file`);
+    expect(call!.argv.at(-1)).toBe("name the file");
+    // The board's prompt rides on the inline agent, with OpenCode's own permissions.
+    const agent = JSON.parse(call!.config!).agent.zelio;
+    expect(agent).toMatchObject({ mode: "primary", prompt: CODING_AGENT_PROMPT, permission: {} });
   });
 
   it("runs a continuation as a second process on the same session", async () => {
@@ -117,7 +124,6 @@ describe("OpenCode ticket runtime", () => {
       "ses_existing0001",
       "ses_existing0001",
     ]);
-    // A resumed session already has the board's prompt.
     expect(argvs[0]!.at(-1)).toBe("start");
     expect(argvs[1]!.at(-1)).toBe("keep going");
   });
@@ -159,11 +165,37 @@ describe("OpenCode ticket runtime", () => {
 });
 
 describe("OpenCode arguments and session ids", () => {
-  it("runs read-only jobs on the plan agent without auto-approval", () => {
-    const args = opencodeArgs({ sessionId: "ses_x", readOnly: true, message: "look" });
-    expect(args).toContain("--agent");
-    expect(valueAfter(args, "--agent")).toBe("plan");
-    expect(args).not.toContain("--auto");
+  it("runs a read-only job on an agent that denies edits, the shell and subagents", async () => {
+    const { env, runtime, calls, dir } = setup();
+    await collect(runtime.spawn(dir, "look", { env, readOnly: true, systemPrompt: "Review." }));
+    const agent = JSON.parse(calls()[0]!.config!).agent.zelio;
+    expect(agent).toMatchObject({
+      prompt: "Review.",
+      permission: { edit: "deny", bash: "deny", task: "deny" },
+    });
+  });
+
+  it("keeps an inline config the person already passes, adding the agent", () => {
+    const env = opencodeAgentEnv({
+      systemPrompt: "P",
+      access: "none",
+      inherited: JSON.stringify({ theme: "x", agent: { mine: { mode: "subagent" } } }),
+    });
+    const config = JSON.parse(env.OPENCODE_CONFIG_CONTENT!);
+    expect(config.theme).toBe("x");
+    expect(Object.keys(config.agent)).toEqual(["mine", "zelio"]);
+    expect(config.agent.zelio.permission).toEqual({ "*": "deny" });
+  });
+
+  it("attaches files and archives the session when asked", () => {
+    const args = opencodeArgs({
+      sessionId: "ses_x",
+      message: "hi",
+      files: ["/tmp/a.png"],
+      archived: true,
+    });
+    expect(valueAfter(args, "--file")).toBe("/tmp/a.png");
+    expect(args).toContain("--archived");
   });
 
   it("keeps a message that starts with a dash from reading as a flag", () => {
