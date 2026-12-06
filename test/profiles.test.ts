@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZelioDb } from "../src/db/db.js";
 import { createApp } from "../src/server/app.js";
@@ -24,6 +24,7 @@ function tempDir(prefix = "zelio-profiles-"): string {
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -214,6 +215,7 @@ describe("discovering a harness's models", () => {
       // Nothing is hidden on a fresh board; Providers hides models per harness.
       hiddenModels: [],
       error: null,
+      defaultModel: null,
     });
   });
 
@@ -229,6 +231,9 @@ describe("discovering a harness's models", () => {
       ].join("\n"),
     );
     chmodSync(harness, 0o755);
+    // Pi's default comes from its settings file; point it at an empty dir so
+    // the person's own ~/.pi settings do not leak into the answer.
+    vi.stubEnv("PI_CODING_AGENT_DIR", tempDir());
     const { app, token } = setup();
     const response = await request(
       app,
@@ -241,6 +246,7 @@ describe("discovering a harness's models", () => {
       models: ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro", "google/gemini-2.5-pro"],
       hiddenModels: [],
       error: null,
+      defaultModel: null,
     });
   });
 
