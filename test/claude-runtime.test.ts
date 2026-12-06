@@ -264,6 +264,9 @@ describe("Claude ticket runtime", () => {
       for (let next = await events.next(); !next.done; next = await events.next())
         last = next.value;
       expect(last).toEqual(expect.objectContaining({ type: "exit", timedOut: true }));
+      // Let the SIGKILL fallback fire while the clock is still fake: dropped, it
+      // left the fake CLI writing into the temp dir as afterEach removed it.
+      await vi.advanceTimersByTimeAsync(2_001);
     } finally {
       vi.useRealTimers();
     }

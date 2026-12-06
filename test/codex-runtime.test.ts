@@ -640,6 +640,8 @@ describe("Codex ticket runtime", () => {
     await expect(listCodexModels(fixture)).resolves.toEqual({
       models: ["gpt-6-astra"],
       error: null,
+      // The fixture marks no model as the default.
+      defaultModel: null,
     });
   });
 });
