@@ -255,8 +255,6 @@ describe("hiding the new-task dialog through App", () => {
     expect(dots()).toEqual([false, false]);
     await click(named("Plan"));
     await vi.waitFor(() => expect(planner).toHaveLength(1), { timeout: 15_000 });
-    const chip = find('button[aria-label^="Planner:"]')!.getAttribute("aria-label");
-
     await press("Escape");
     expect(hidden()).toBe(true);
     expect(dots()).toEqual([true, true]);
@@ -266,7 +264,7 @@ describe("hiding the new-task dialog through App", () => {
     expect(dots()).toEqual([false, false]);
     expect(description().value).toBe("weekly digests");
     expect(find('img[alt="shot.png"]')).not.toBeNull();
-    expect(find('button[aria-label^="Planner:"]')!.getAttribute("aria-label")).toBe(chip);
+    expect(find('button[aria-label^="Planner:"]')).toBeNull();
     expect(find('button[aria-label="Stop the planner"]')).not.toBeNull();
 
     // The questions arrive while nobody is looking, and the alert still goes out.

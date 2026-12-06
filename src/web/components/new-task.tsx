@@ -1008,7 +1008,7 @@ export function NewTaskDialog({
         </div>
 
         <footer className="flex shrink-0 items-center gap-2 border-t border-[var(--glass-line)] bg-sunken/40 px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:pb-2.5">
-          {(stage === "describe" || stage === "questions") && (
+          {!working && (stage === "describe" || stage === "questions") && (
             <>
               <PlannerPicker
                 harness={harness}
@@ -1042,7 +1042,7 @@ export function NewTaskDialog({
                   Mac offline. The draft is kept; starting is disabled.
                 </span>
               ) : null}
-              {stage === "describe" && (
+              {stage === "describe" && !working && (
                 <>
                   <button
                     type="button"
@@ -1083,7 +1083,7 @@ export function NewTaskDialog({
                 </>
               )}
 
-              {stage === "questions" && (
+              {stage === "questions" && !working && (
                 <>
                   <button
                     type="button"
@@ -1166,7 +1166,7 @@ export function NewTaskDialog({
               wakes up once there is something to plan. */}
               {(stage === "describe" || text.trim()) && (
                 <div className="inline-flex overflow-hidden rounded-md bg-ink text-on-ink shadow-sm">
-                  {stage === "describe" && (
+                  {stage === "describe" && !working && (
                     <button
                       type="button"
                       disabled={blocked}
@@ -1185,7 +1185,7 @@ export function NewTaskDialog({
                     onClick={() => auto(working)}
                     className={cn(
                       "group grid h-8 w-8 place-items-center hover:bg-ink/85 disabled:opacity-30",
-                      stage === "describe" && "border-l border-on-ink/25",
+                      stage === "describe" && !working && "border-l border-on-ink/25",
                     )}
                   >
                     <Zap
