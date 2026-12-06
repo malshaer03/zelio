@@ -832,18 +832,13 @@ export function IntegrationsPage({
     }
   };
 
-  /** Saves one model's visibility; the switch follows the saved list, never an unsaved choice. */
-  const setModelVisible = (harness: string, model: string, visible: boolean) => {
+  /** Saves one harness's hidden list; the switches follow the saved list, never an unsaved choice. */
+  const saveHiddenModels = (harness: string, nextHidden: (current: string[]) => string[]) => {
     modelSaveQueue.current = modelSaveQueue.current.then(async () => {
       try {
         const settings = await api.settings();
         const current = settings.hiddenModels ?? {};
-        const next = {
-          ...current,
-          [harness]: visible
-            ? (current[harness] ?? []).filter((item) => item !== model)
-            : [...new Set([...(current[harness] ?? []), model])],
-        };
+        const next = { ...current, [harness]: nextHidden(current[harness] ?? []) };
         const saved = await api.saveSettings({ hiddenModels: next });
         setHiddenModels(saved.hiddenModels ?? next);
         setError(null);
@@ -854,6 +849,15 @@ export function IntegrationsPage({
       }
     });
   };
+
+  const setModelVisible = (harness: string, model: string, visible: boolean) =>
+    saveHiddenModels(harness, (hidden) =>
+      visible ? hidden.filter((item) => item !== model) : [...new Set([...hidden, model])],
+    );
+
+  /** Hides every discovered model, or clears the list so they all show again. */
+  const setAllModelsVisible = (harness: string, models: string[], visible: boolean) =>
+    saveHiddenModels(harness, () => (visible ? [] : models));
 
   /** One pill switch per discovered model, shown inside that harness's own box. */
   const harnessModelList = (harness: "claude" | "codex" | "opencode" | "pi") => {
@@ -870,36 +874,49 @@ export function IntegrationsPage({
         </p>
       );
     }
+    const anyOn = models.some((model) => !hidden.includes(model));
     return (
-      <div aria-label={`${harness} models`} className="mb-3 flex flex-col divide-y divide-line">
-        {models.map((model) => {
-          const visible = !hidden.includes(model);
-          return (
-            <div key={model} className="flex items-center justify-between gap-4 py-2.5">
-              <span className="min-w-0 truncate text-[12.5px] text-ink">{model}</span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={visible}
-                aria-label={model}
-                disabled={!canManage}
-                onClick={() => setModelVisible(harness, model, !visible)}
-                className={cn(
-                  "relative h-6 w-10 shrink-0 rounded-full transition-colors disabled:opacity-40",
-                  visible ? "bg-ink" : "bg-line-strong",
-                )}
-              >
-                <span
+      <>
+        <div className="mb-1 flex justify-end">
+          <button
+            type="button"
+            disabled={!canManage}
+            onClick={() => setAllModelsVisible(harness, models, !anyOn)}
+            className="text-[11px] font-medium text-ink-faint hover:text-ink disabled:opacity-40"
+          >
+            {anyOn ? "Deselect all" : "Select all"}
+          </button>
+        </div>
+        <div aria-label={`${harness} models`} className="mb-3 flex flex-col divide-y divide-line">
+          {models.map((model) => {
+            const visible = !hidden.includes(model);
+            return (
+              <div key={model} className="flex items-center justify-between gap-4 py-2.5">
+                <span className="min-w-0 truncate text-[12.5px] text-ink">{model}</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={visible}
+                  aria-label={model}
+                  disabled={!canManage}
+                  onClick={() => setModelVisible(harness, model, !visible)}
                   className={cn(
-                    "absolute top-0.5 left-0.5 size-5 rounded-full bg-on-ink shadow-sm transition-transform",
-                    visible && "translate-x-4",
+                    "relative h-6 w-10 shrink-0 rounded-full transition-colors disabled:opacity-40",
+                    visible ? "bg-ink" : "bg-line-strong",
                   )}
-                />
-              </button>
-            </div>
-          );
-        })}
-      </div>
+                >
+                  <span
+                    className={cn(
+                      "absolute top-0.5 left-0.5 size-5 rounded-full bg-on-ink shadow-sm transition-transform",
+                      visible && "translate-x-4",
+                    )}
+                  />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </>
     );
   };
 

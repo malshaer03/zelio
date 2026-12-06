@@ -68,6 +68,7 @@ describe("provider integrations through App", () => {
   let modelDiscoveryFails = false;
   let modelDiscoveryEmpty = false;
   let modelDiscoveryRejects = false;
+  let modelDiscoveryPending = false;
   let settingsSaveFails = false;
 
   const buttons = (text: string) =>
@@ -84,6 +85,7 @@ describe("provider integrations through App", () => {
     modelDiscoveryFails = false;
     modelDiscoveryEmpty = false;
     modelDiscoveryRejects = false;
+    modelDiscoveryPending = false;
     settingsSaveFails = false;
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
@@ -148,6 +150,7 @@ describe("provider integrations through App", () => {
             });
           case "/api/agent-models": {
             if (modelDiscoveryRejects) throw new Error("network unavailable");
+            if (modelDiscoveryPending) await new Promise(() => {});
             const harness =
               new URL(String(input), window.location.href).searchParams.get("harness") ?? "claude";
             return json({
@@ -195,6 +198,17 @@ describe("provider integrations through App", () => {
         .querySelector(`[aria-label="${harness} models"]`)
         ?.querySelectorAll('[role="switch"]') ?? []),
     ] as HTMLButtonElement[];
+
+  /** The Deselect all / Select all button inside one harness's box. */
+  const bulkButton = (harness: string) =>
+    [
+      ...container
+        .querySelector(`[aria-label="${harness} models"]`)!
+        .closest("details")!
+        .querySelectorAll("button"),
+    ].find(
+      (button) => button.textContent === "Deselect all" || button.textContent === "Select all",
+    );
 
   /** Opens a harness box the way a person does: by its summary row. */
   const openBox = async (name: string) => {
@@ -272,6 +286,100 @@ describe("provider integrations through App", () => {
     );
     expect(hiddenModels).toEqual({});
     expect(toggle.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("turns one harness's models all off and back on from its box, leaving the other harness alone across reload", async () => {
+    hiddenModels = { codex: ["model-hidden"] };
+    await act(async () => root.render(createElement(App)));
+    await vi.waitFor(() => expect(container.textContent).toContain("model-hidden"));
+    await openBox("Claude Code");
+    await openBox("OpenAI Codex");
+
+    await act(async () => bulkButton("claude")!.click());
+    await vi.waitFor(() => expect(bulkButton("claude")!.textContent).toBe("Select all"));
+    expect(hiddenModels).toEqual({
+      claude: ["model-visible", "model-hidden"],
+      codex: ["model-hidden"],
+    });
+    expect(modelSwitches("claude").map((item) => item.getAttribute("aria-checked"))).toEqual([
+      "false",
+      "false",
+    ]);
+    expect(modelSwitches("codex").map((item) => item.getAttribute("aria-checked"))).toEqual([
+      "true",
+      "false",
+    ]);
+    expect(bulkButton("codex")!.textContent).toBe("Deselect all");
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    await act(async () => root.render(createElement(App)));
+    await vi.waitFor(() => expect(container.textContent).toContain("model-hidden"));
+    await openBox("Claude Code");
+    await vi.waitFor(() => expect(bulkButton("claude")!.textContent).toBe("Select all"));
+    expect(modelSwitches("claude").map((item) => item.getAttribute("aria-checked"))).toEqual([
+      "false",
+      "false",
+    ]);
+
+    await act(async () => bulkButton("claude")!.click());
+    await vi.waitFor(() => expect(bulkButton("claude")!.textContent).toBe("Deselect all"));
+    expect(hiddenModels).toEqual({ claude: [], codex: ["model-hidden"] });
+    expect(modelSwitches("claude").map((item) => item.getAttribute("aria-checked"))).toEqual([
+      "true",
+      "true",
+    ]);
+
+    await act(async () => modelSwitches("claude")[0]!.click());
+    await vi.waitFor(() =>
+      expect(modelSwitches("claude")[0]!.getAttribute("aria-checked")).toBe("false"),
+    );
+    expect(bulkButton("claude")!.textContent).toBe("Deselect all");
+    await act(async () => modelSwitches("claude")[1]!.click());
+    await vi.waitFor(() => expect(bulkButton("claude")!.textContent).toBe("Select all"));
+  });
+
+  it("leaves every switch and the bulk button as they were when the save fails", async () => {
+    await act(async () => root.render(createElement(App)));
+    await vi.waitFor(() => expect(container.textContent).toContain("model-visible"));
+    await openBox("Claude Code");
+    settingsSaveFails = true;
+    await act(async () => bulkButton("claude")!.click());
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("could not save settings (500)"),
+    );
+    expect(hiddenModels).toEqual({});
+    expect(modelSwitches("claude").map((item) => item.getAttribute("aria-checked"))).toEqual([
+      "true",
+      "true",
+    ]);
+    expect(bulkButton("claude")!.textContent).toBe("Deselect all");
+  });
+
+  it("offers no Deselect all / Select all button while a harness's models are loading, empty or failed", async () => {
+    modelDiscoveryPending = true;
+    await act(async () => root.render(createElement(App)));
+    await vi.waitFor(() => expect(container.textContent).toContain("Loading models…"));
+    expect(buttons("Deselect all")).toHaveLength(0);
+    expect(buttons("Select all")).toHaveLength(0);
+    act(() => root.unmount());
+
+    modelDiscoveryPending = false;
+    modelDiscoveryEmpty = true;
+    root = createRoot(container);
+    await act(async () => root.render(createElement(App)));
+    await vi.waitFor(() => expect(container.textContent).toContain("No models available"));
+    expect(buttons("Deselect all")).toHaveLength(0);
+    expect(buttons("Select all")).toHaveLength(0);
+    act(() => root.unmount());
+
+    modelDiscoveryEmpty = false;
+    modelDiscoveryFails = true;
+    root = createRoot(container);
+    await act(async () => root.render(createElement(App)));
+    await vi.waitFor(() => expect(container.textContent).toContain("Could not list models"));
+    expect(buttons("Deselect all")).toHaveLength(0);
+    expect(buttons("Select all")).toHaveLength(0);
   });
 
   it("shows OpenCode's box with its connection, sign-in instruction and models", async () => {
