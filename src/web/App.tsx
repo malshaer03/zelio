@@ -869,9 +869,12 @@ export function App() {
     }
   }, [api]);
   // The board tick moves whenever the revision does, and a repo change bumps it.
+  // A phone never asks: the tunnel allowlist does not carry GET /api/repos, and
+  // sessionChecked holds the first call until /api/me says which kind of tab this is.
   useEffect(() => {
+    if (!sessionChecked || remote) return;
     void refreshRepos();
-  }, [refreshRepos, boardTick]);
+  }, [refreshRepos, boardTick, sessionChecked, remote]);
   const addRepo = useCallback(
     async (path: string) => {
       await api.addRepo(path);
@@ -893,7 +896,14 @@ export function App() {
     (repoList.added.length === 1 ? repoList.added[0]!.name : undefined) ||
     repo?.name ||
     "Zelio";
-  const addedNames = useMemo(() => repoList.added.map((item) => item.name), [repoList.added]);
+  // A phone has no repo list, so the repos its tickets name stand in for it.
+  const addedNames = useMemo(
+    () =>
+      remote
+        ? [...new Set(tickets.flatMap((ticket) => (ticket.repo ? [ticket.repo] : [])))].toSorted()
+        : repoList.added.map((item) => item.name),
+    [remote, repoList.added, tickets],
+  );
   const fallbackRepoName =
     repoList.home === null && repoList.added.length === 1 ? repoList.added[0]!.name : null;
   const forBoard = useCallback(

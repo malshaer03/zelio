@@ -9,6 +9,10 @@ class QuietEventSource {
   addEventListener(): void {}
   close(): void {}
 }
+class QuietWebSocket {
+  addEventListener(): void {}
+  close(): void {}
+}
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -51,6 +55,8 @@ interface Fixture {
   home?: { name: string; root: string } | null;
   reposError?: boolean;
   malformedRepos?: boolean;
+  /** A phone reached through the cloud relay: /api/me answers with a tunnel principal. */
+  remote?: boolean;
   tickets: Array<Record<string, unknown>>;
   /** The answer to POST /api/repos; defaults to adding the repo. */
   addResponse?: (body: { path: string }) => Response;
@@ -74,6 +80,7 @@ describe("added repos, through App", () => {
     fixture = { repos: [], tickets: [] };
     vi.stubGlobal("indexedDB", undefined);
     vi.stubGlobal("EventSource", QuietEventSource);
+    vi.stubGlobal("WebSocket", QuietWebSocket);
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -94,7 +101,13 @@ describe("added repos, through App", () => {
         if (init?.method === "POST") return json({});
         switch (path) {
           case "/api/me":
-            return json({ principal: { kind: "local" }, capabilities: [], build: "test" });
+            return fixture.remote
+              ? json({
+                  principal: { kind: "tunnel", boardId: "board-1" },
+                  capabilities: [],
+                  build: "test",
+                })
+              : json({ principal: { kind: "local" }, capabilities: [], build: "test" });
           case "/api/repos":
             return fixture.reposError
               ? json({ error: "unavailable" }, 500)
@@ -129,7 +142,10 @@ describe("added repos, through App", () => {
               settings: { maxAgents: 2, plannerThinking: "high", testsFirstEnabled: true },
             });
           case "/api/repo":
-            return json({ name: "zelio", indexing: false, index: null });
+            // The tunnel allowlist does not carry /api/repo, so a phone is refused.
+            return fixture.remote
+              ? json({ error: "not served through the tunnel" }, 403)
+              : json({ name: "zelio", indexing: false, index: null });
           case "/api/voice":
             return json({
               ready: false,
@@ -181,6 +197,19 @@ describe("added repos, through App", () => {
     [...container.querySelectorAll("button")].find((item) =>
       item.textContent?.includes("Pick a folder to add it to Repositories."),
     );
+
+  const filterOptions = () =>
+    [...container.querySelectorAll<HTMLOptionElement>("#repo-filter option")].map(
+      (option) => option.value,
+    );
+
+  /** How many times the app asked the Mac for GET /api/repos. */
+  const repoReads = () =>
+    vi
+      .mocked(fetch)
+      .mock.calls.filter(
+        ([input]) => new URL(String(input), window.location.href).pathname === "/api/repos",
+      ).length;
 
   const typeInto = (field: HTMLInputElement, value: string) => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
@@ -442,5 +471,81 @@ describe("added repos, through App", () => {
     });
     expect(container.querySelector("[data-repo-chip]")).toBeNull();
     expect(container.querySelector("#repo-filter")).toBeNull();
+  });
+
+  it("still asks a local board for its repo list", async () => {
+    fixture.repos = [addedApi];
+    await mount("#/board");
+
+    await vi.waitFor(() => expect(filterOptions()).toContain("api"), { timeout: 15_000 });
+    expect(repoReads()).toBeGreaterThan(0);
+  });
+
+  it("builds a phone's repo filter from its tickets and never asks for the repo list", async () => {
+    window.sessionStorage.removeItem("zelio.token");
+    fixture.remote = true;
+    fixture.reposError = true;
+    fixture.tickets = [
+      ticket({ id: "T-1", title: "Home ticket" }),
+      ticket({ id: "T-2", title: "Cloud ticket", repo: "zelio-cloud" }),
+    ];
+    await mount("#/board");
+
+    await vi.waitFor(() => expect(filterOptions()).toEqual(["all", "Zelio", "zelio-cloud"]), {
+      timeout: 15_000,
+    });
+    expect(container.textContent).not.toContain("Could not load repositories");
+
+    fixture.tickets = [...fixture.tickets, ticket({ id: "T-3", title: "Later ticket" })];
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await vi.waitFor(() => expect(container.textContent).toContain("Later ticket"), {
+      timeout: 15_000,
+    });
+    expect(repoReads()).toBe(0);
+    expect(container.textContent).not.toContain("Could not load repositories");
+  });
+
+  it("shows a phone only the tickets of the repo picked from its filter", async () => {
+    window.sessionStorage.removeItem("zelio.token");
+    fixture.remote = true;
+    fixture.tickets = [
+      ticket({ id: "T-1", title: "Home ticket" }),
+      ticket({ id: "T-2", title: "Cloud ticket", repo: "zelio-cloud" }),
+    ];
+    await mount("#/board");
+
+    await vi.waitFor(() => expect(container.textContent).toContain("Home ticket"), {
+      timeout: 15_000,
+    });
+    const filter = container.querySelector<HTMLSelectElement>("#repo-filter")!;
+    act(() => {
+      filter.value = "zelio-cloud";
+      filter.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    await vi.waitFor(() => expect(container.textContent).not.toContain("Home ticket"), {
+      timeout: 15_000,
+    });
+    expect(container.textContent).toContain("Cloud ticket");
+  });
+
+  it.each([
+    ["no tickets", []],
+    ["only tickets with no repo", [ticket({ id: "T-1", title: "Home ticket" })]],
+  ])("renders no repo filter and no banner on a phone with %s", async (_label, tickets) => {
+    window.sessionStorage.removeItem("zelio.token");
+    fixture.remote = true;
+    fixture.reposError = true;
+    fixture.tickets = tickets;
+    await mount("#/board");
+
+    await vi.waitFor(() => expect(container.textContent).toContain("Last updated"), {
+      timeout: 15_000,
+    });
+    expect(container.querySelector("#repo-filter")).toBeNull();
+    expect(container.textContent).not.toContain("Could not load repositories");
+    expect(repoReads()).toBe(0);
   });
 });
