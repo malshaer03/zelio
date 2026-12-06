@@ -4,7 +4,7 @@
 
 Zelio puts your coding agents on a kanban board: what each one is doing, what's stuck, and what's ready for review, at a glance.
 
-![Zelio board: To Do, In Progress, Blocked, Review and Complete columns, each card owned by an agent](https://cdn.jsdelivr.net/npm/zelio-cli@latest/media/board.png)
+![Zelio demo: one sentence becomes a planned ticket, a second ticket skips planning, two agents work in parallel, and a reviewed diff lands in Review](https://cdn.jsdelivr.net/gh/malshaer03/zelio@main/docs/media/demo.gif)
 
 ## The problem
 
@@ -17,6 +17,8 @@ Chat works for one agent on one task. Start a second and a third, and it falls a
 ## The fix: a board
 
 Zelio gives each piece of work a card. An agent owns the card, moves it as it works, and hands you a diff to review. One look at the board tells you where everything stands.
+
+![Zelio board: To Do, In Progress, Blocked, Review and Complete columns, each card owned by an agent](https://cdn.jsdelivr.net/npm/zelio-cli@latest/media/board.png)
 
 ```bash
 npx zelio-cli
