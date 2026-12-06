@@ -179,7 +179,11 @@ describe("Auto task mode", () => {
     expect(finish.title).toBe("Finish in auto");
     expect(finish.disabled).toBe(false);
     expect(skip()).toBeNull();
-    expect(primary().disabled).toBe(true);
+    expect(
+      [...container.querySelectorAll("footer button")].map((button) =>
+        button.getAttribute("aria-label"),
+      ),
+    ).toEqual(["Finish in auto"]);
     act(() => finish.click());
     expect(onQuick).toHaveBeenCalledWith(
       expect.objectContaining({ title: "Ship the widget", goal: "Ship the widget" }),

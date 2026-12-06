@@ -295,6 +295,92 @@ describe("dismissing the new-task dialog", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  const footer = () => panel()!.querySelector("footer")!;
+  const footerButtons = () =>
+    [...footer().querySelectorAll("button")].map(
+      (button) => button.getAttribute("aria-label") ?? button.textContent,
+    );
+  const named = (text: string) =>
+    [...panel()!.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => button.textContent === text,
+    );
+  const control = (selector: string) => footer().querySelector<HTMLButtonElement>(selector);
+  const stopButton = () =>
+    panel()!.querySelector<HTMLButtonElement>('button[aria-label="Stop the planner"]');
+  const idleControls = ["Attach a screenshot", "Dictate the description", "Plan", "Skip planning"];
+
+  it("leaves only the lightning in the footer while a planner turn runs, and the controls return after Stop", async () => {
+    const turn = deferred<TaskTurn>();
+    mount({ onStart: () => turn.promise });
+    type("weekly digests");
+    expect(footerButtons()).toEqual(expect.arrayContaining(idleControls));
+
+    await act(async () => {
+      named("Plan")!.click();
+    });
+    expect(footerButtons()).toEqual(["Finish in auto"]);
+    expect(control('button[aria-label="Finish in auto"]')?.disabled).toBe(false);
+
+    act(() => stopButton()!.click());
+    expect(named("Discard")).toBeTruthy();
+    expect(footer().contains(named("Discard")!)).toBe(false);
+    expect(footerButtons()).toEqual(expect.arrayContaining(idleControls));
+    for (const selector of [
+      'button[aria-label^="Planner:"]',
+      'button[aria-label^="Planner effort:"]',
+      'button[aria-label="Attach a screenshot"]',
+      'button[aria-label="Dictate the description"]',
+      'button[title="Plan (Enter)"]',
+    ]) {
+      expect(control(selector)?.disabled).toBe(false);
+    }
+  });
+
+  it("while an answer turn runs, the footer is the lightning alone, and Stop brings the questions controls back", async () => {
+    const answer = deferred<TaskTurn>();
+    const plan: Plan = {
+      reply: "Choose",
+      cards: [],
+      questions: [
+        {
+          id: "q1",
+          text: "Which?",
+          derived: false,
+          options: [{ id: "a", label: "A", cost: "", recommended: false }],
+        },
+        {
+          id: "q2",
+          text: "How big?",
+          derived: false,
+          options: [{ id: "b", label: "B", cost: "", recommended: false }],
+        },
+      ],
+    };
+    mount({ onStart: async () => ({ id: "s1", plan }), onAnswer: () => answer.promise });
+    type("original description");
+    await act(async () => {
+      description()!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(panel()?.getAttribute("data-stage")).toBe("questions");
+    const questionControls = ["Back", "Not sure", "Next"];
+    expect(footerButtons()).toEqual(expect.arrayContaining(questionControls));
+
+    act(() => named("Not sure")!.click());
+    expect(footerButtons()).toEqual(["Finish in auto"]);
+
+    act(() => stopButton()!.click());
+    expect(named("Discard")).toBeTruthy();
+    expect(footerButtons()).toEqual(expect.arrayContaining(questionControls));
+  });
+
+  it("keeps the offline note in the footer, with the idle controls beside it", () => {
+    mount({ mode: offline });
+    expect(footer().textContent).toContain("Mac offline. The draft is kept; starting is disabled.");
+    expect(footerButtons()).toEqual(expect.arrayContaining(idleControls));
+  });
+
   it("Finish in auto is offered while an answer turn runs and files the description", async () => {
     const answer = deferred<TaskTurn>();
     const onQuick = vi.fn();
