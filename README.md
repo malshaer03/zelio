@@ -4,7 +4,7 @@
 
 Zelio puts your coding agents on a kanban board: what each one is doing, what's stuck, and what's ready for review, at a glance.
 
-![Zelio demo: one sentence becomes a planned ticket, a second ticket skips planning, two agents work in parallel, and a reviewed diff lands in Review](https://cdn.jsdelivr.net/gh/malshaer03/zelio@main/docs/media/demo.gif)
+![Zelio demo: one sentence becomes a planned ticket, a second ticket skips planning, two agents work in parallel, and a reviewed diff lands in Review](https://raw.githubusercontent.com/malshaer03/zelio/main/docs/media/demo.gif)
 
 ## The problem
 
