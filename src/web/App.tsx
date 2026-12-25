@@ -21,6 +21,7 @@ import {
   type RepoStatus,
   type SetupConfig,
   type State,
+  type ThreadSummary,
 } from "./lib/api";
 import { isTextEntry } from "./lib/capture";
 import { cardsForColumn } from "./lib/move-motion";
@@ -50,6 +51,7 @@ import {
   SettingsPage,
   WorkflowsPage,
 } from "./components/pages";
+import { ChatPage } from "./components/chat-page";
 import { PlanPanel } from "./components/plan-panel";
 import { SkillsPage } from "./components/skills-page";
 import { SearchPalette } from "./components/search-palette";
@@ -210,9 +212,88 @@ export function App() {
   useEffect(() => {
     if (page === "profile" && account === null) navigate("board");
   }, [page, account, navigate]);
+  // Entering chat re-reads the thread list: titles and recency move with turns
+  // sent from the (hidden) panel, and a thread minted elsewhere should appear.
+  useEffect(() => {
+    if (page !== "chat") return;
+    void api
+      .threads()
+      .then(setThreads)
+      .catch(() => undefined);
+  }, [api, page]);
   const [panelOpen, setPanelOpen] = usePanelOpen();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [plan, setPlan] = useState<Plan | null>(null);
+  // Chat mode's thread list and selection. The panel (board page) writes into
+  // the server's active conversation; chat addresses threads explicitly by id,
+  // and this selection is also what the panel's turns land in while chat is
+  // open — both surfaces are the same planner, seen two ways.
+  const [threads, setThreads] = useState<ThreadSummary[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(() =>
+    window.localStorage.getItem("zelio.activeThread"),
+  );
+  const threadLoadGeneration = useRef(0);
+  const refreshThreads = useCallback(() => {
+    void api
+      .threads()
+      .then(setThreads)
+      .catch(() => undefined);
+  }, [api]);
+  const selectThread = useCallback(
+    (id: string) => {
+      const generation = ++threadLoadGeneration.current;
+      setActiveThreadId(id);
+      window.localStorage.setItem("zelio.activeThread", id);
+      setMessages([]);
+      setPlan(null);
+      void api
+        .conversation(id)
+        .then((conversation) => {
+          if (generation !== threadLoadGeneration.current) return;
+          setMessages(conversation.messages);
+          setPlan(conversation.plan);
+        })
+        .catch(() => undefined);
+    },
+    [api],
+  );
+  const newThread = useCallback(async () => {
+    try {
+      const conversation = await api.newThread();
+      threadLoadGeneration.current += 1;
+      setActiveThreadId(conversation.id);
+      window.localStorage.setItem("zelio.activeThread", conversation.id);
+      setMessages(conversation.messages);
+      setPlan(conversation.plan);
+      refreshThreads();
+    } catch {
+      // The chat surface shows the failure on the next send; nothing to select yet.
+    }
+  }, [api, refreshThreads]);
+  const threadMeta = useCallback(
+    (id: string, patch: { title?: string; pinned?: boolean; archived?: boolean }) => {
+      void api
+        .threadMeta(id, patch)
+        .then((summary) => {
+          setThreads((current) =>
+            current.map((thread) => (thread.id === summary.id ? summary : thread)),
+          );
+          if (patch.archived && id === activeThreadId) {
+            const next = threads.find((t) => t.id !== id && !t.archived_at && t.id !== summary.id);
+            if (next) selectThread(next.id);
+            else {
+              threadLoadGeneration.current += 1;
+              setActiveThreadId(null);
+              window.localStorage.removeItem("zelio.activeThread");
+              setMessages([]);
+              setPlan(null);
+            }
+          }
+        })
+        .catch(() => undefined);
+    },
+    [api, activeThreadId, selectThread, threads],
+  );
   const [planning, setPlanning] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);
   const [repo, setRepo] = useState<RepoStatus | null>(null);
@@ -330,12 +411,14 @@ export function App() {
   useEffect(() => {
     if (!token) return;
     let live = true;
+    const storedThread = window.localStorage.getItem("zelio.activeThread");
     api
-      .conversation()
+      .conversation(storedThread ?? undefined)
       .then((conversation) => {
         if (!live) return;
         setMessages(conversation.messages);
         setPlan(conversation.plan);
+        if (conversation.id) setActiveThreadId(conversation.id);
       })
       .catch(() => {
         // An empty panel is a fine fallback; sending will surface the real error.
@@ -473,7 +556,9 @@ export function App() {
   };
 
   const send = (text: string, answers?: PlanAnswer[]) => {
-    void runTurn(text, () => api.send(text, answers)).catch(() => undefined);
+    void runTurn(text, () => api.send(text, answers, activeThreadId ?? undefined))
+      .then(() => refreshThreads())
+      .catch(() => undefined);
   };
 
   /**
@@ -621,16 +706,20 @@ export function App() {
     setPlan(null);
     setPlanError(null);
     try {
-      const conversation = await api.newChat();
+      const conversation = await api.newThread();
+      threadLoadGeneration.current += 1;
+      setActiveThreadId(conversation.id);
+      window.localStorage.setItem("zelio.activeThread", conversation.id);
       setMessages(conversation.messages);
       setPlan(conversation.plan);
+      refreshThreads();
     } catch (cause) {
       setPlanError(cause instanceof Error ? cause.message : "could not start a new chat");
     }
   };
 
   const savePlan = async (cards: DraftCard[]) => {
-    const conversation = await api.savePlan(cards);
+    const conversation = await api.savePlan(cards, activeThreadId ?? undefined);
     setPlan(conversation.plan);
   };
 
@@ -651,7 +740,11 @@ export function App() {
     }
 
     const created = items.filter((item) => item.checked).length;
-    const conversation = await api.planConfirmed({ created, kept: items.length - created });
+    const conversation = await api.planConfirmed(
+      { created, kept: items.length - created },
+      activeThreadId ?? undefined,
+    );
+    refreshThreads();
     setMessages(conversation.messages);
     setPlan(conversation.plan);
   };
@@ -1042,6 +1135,8 @@ export function App() {
                   onSearch={() => setSearchOpen(true)}
                   onNewTask={openNewTask}
                   draftWaiting={newTaskHidden}
+                  view="board"
+                  onView={(next) => navigate(next)}
                   notifications={{
                     items: notifications.items,
                     unread: notifications.unread,
@@ -1203,6 +1298,27 @@ export function App() {
               </>
             )}
 
+            {page === "chat" && (
+              <ChatPage
+                threads={threads}
+                activeThreadId={activeThreadId}
+                messages={messages}
+                plan={plan}
+                busy={planning || turnStatus !== null}
+                error={planError}
+                repo={repo}
+                status={turnStatus}
+                canWrite={canWrite}
+                onSelectThread={selectThread}
+                onNewThread={() => void newThread()}
+                onThreadMeta={threadMeta}
+                onSend={send}
+                onConfirm={confirm}
+                onSavePlan={savePlan}
+                onReset={() => void reset()}
+                onNavigateBoard={() => navigate("board")}
+              />
+            )}
             {page === "home" && (
               <MobileHome
                 tickets={tickets}

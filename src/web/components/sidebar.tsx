@@ -2,6 +2,7 @@ import {
   ChartNoAxesColumnIncreasing,
   FolderGit2,
   LayoutDashboard,
+  MessagesSquare,
   NotebookPen,
   Server,
   Settings,
@@ -17,6 +18,7 @@ import { ProfileAvatar } from "./profile-avatar";
 
 export const NAV: { id: Page; label: string; icon: LucideIcon }[] = [
   { id: "board", label: "Board", icon: LayoutDashboard },
+  { id: "chat", label: "Chat", icon: MessagesSquare },
   { id: "projects", label: "Repos", icon: FolderGit2 },
   { id: "workflows", label: "Workflows", icon: NotebookPen },
   { id: "insights", label: "Insights", icon: ChartNoAxesColumnIncreasing },

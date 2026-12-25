@@ -1,0 +1,162 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { App } from "../src/web/App.js";
+import type { Snapshot } from "../src/web/lib/api.js";
+
+const snapshot: Snapshot = {
+  rev: 1,
+  tickets: [],
+  archived: [],
+  runs: {},
+  costs: {},
+  turnStatus: null,
+  runStatuses: [],
+  serverTime: "2026-12-25T00:00:00.000Z",
+};
+
+const threads = [
+  {
+    id: "thread-a",
+    title: "Fix the auth timeout",
+    pinned: true,
+    archived_at: null,
+    created_at: "2026-12-25T00:00:00.000Z",
+    updated_at: "2026-12-25T01:00:00.000Z",
+    messages: 2,
+  },
+  {
+    id: "thread-b",
+    title: "Landing page copy",
+    pinned: false,
+    archived_at: null,
+    created_at: "2026-12-25T00:00:00.000Z",
+    updated_at: "2026-12-25T00:30:00.000Z",
+    messages: 2,
+  },
+];
+
+function conversation(id: string) {
+  return {
+    id,
+    messages: [
+      { role: "user", content: "hello there", kind: "message" },
+      { role: "assistant", content: `reply in ${id}`, kind: "message" },
+    ],
+    plan: null,
+  };
+}
+
+class QuietEventSource {
+  addEventListener(): void {}
+  close(): void {}
+}
+
+function json(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "content-type": "application/json", ...headers() },
+  });
+}
+function headers() {
+  return {};
+}
+
+describe("chat mode, through App at #/chat", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let requests: string[];
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    window.sessionStorage.setItem("zelio.token", "test-token");
+    window.localStorage.clear();
+    window.location.hash = "#/chat";
+    vi.stubGlobal("indexedDB", undefined);
+    vi.stubGlobal("EventSource", QuietEventSource);
+    requests = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const raw = String(input);
+        requests.push(raw);
+        const url = new URL(raw, window.location.href);
+        switch (url.pathname) {
+          case "/api/me":
+            return Promise.resolve(
+              json({ principal: { kind: "local" }, capabilities: ["board:write"], build: "test" }),
+            );
+          case "/api/snapshot":
+            return Promise.resolve(json(snapshot));
+          case "/api/profiles":
+            return Promise.resolve(json({ profiles: [] }));
+          case "/api/orchestrator/threads":
+            return Promise.resolve(json({ conversations: threads }));
+          case "/api/orchestrator": {
+            const id = url.searchParams.get("conversationId") ?? "thread-a";
+            return Promise.resolve(json({ conversation: conversation(id) }));
+          }
+          case "/api/workflows":
+            return Promise.resolve(json({ workflows: {} }));
+          case "/api/settings":
+            return Promise.resolve(json({ settings: { maxAgents: 2 } }));
+          case "/api/repo":
+            return Promise.resolve(json({ name: "zelio", indexing: false, index: null }));
+          default:
+            return Promise.resolve(json({}));
+        }
+      }),
+    );
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    window.sessionStorage.clear();
+    window.localStorage.clear();
+    window.location.hash = "";
+    vi.unstubAllGlobals();
+  });
+
+  it("lists threads, loads the active one, and switches on click", async () => {
+    await act(async () => {
+      root.render(createElement(App));
+    });
+
+    await vi.waitFor(
+      () => {
+        if (!container.textContent?.includes("Fix the auth timeout")) {
+          throw new Error("thread list has not rendered");
+        }
+      },
+      { timeout: 15_000 },
+    );
+    expect(container.textContent).toContain("Landing page copy");
+    await vi.waitFor(() => expect(container.textContent).toContain("reply in thread-a"), {
+      timeout: 15_000,
+    });
+    // The New thread affordance is on the chat surface, not buried in a menu.
+    const newThread = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("New thread"),
+    );
+    expect(newThread).toBeTruthy();
+
+    const row = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Landing page copy"),
+    );
+    expect(row).toBeTruthy();
+    await act(async () => {
+      row?.click();
+    });
+    await vi.waitFor(() => expect(container.textContent).toContain("reply in thread-b"), {
+      timeout: 15_000,
+    });
+    expect(requests.some((r) => r.includes("conversationId=thread-b"))).toBe(true);
+    expect(window.localStorage.getItem("zelio.activeThread")).toBe("thread-b");
+  });
+});

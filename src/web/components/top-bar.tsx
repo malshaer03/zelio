@@ -20,6 +20,8 @@ export function TopBar({
   onNewTask,
   draftWaiting = false,
   notifications,
+  view,
+  onView,
 }: {
   connected: boolean;
   /** The git repo this board was opened from; the phone has no separate title. */
@@ -30,6 +32,9 @@ export function TopBar({
   /** A hidden new-task dialog is waiting behind the button. */
   draftWaiting?: boolean;
   notifications: Omit<NotificationBellProps, "connected">;
+  /** Board ⇄ Chat segmented control; rendered only when the host wires it. */
+  view?: "board" | "chat";
+  onView?: (next: "board" | "chat") => void;
 }) {
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 sm:h-[72px] sm:gap-4 sm:px-6">
@@ -63,6 +68,29 @@ export function TopBar({
             ))}
           </select>
         </>
+      )}
+
+      {view && onView && (
+        <div
+          role="group"
+          aria-label="View"
+          className="flex shrink-0 items-center gap-0.5 rounded-lg border border-line bg-muted p-0.5"
+        >
+          {(["board", "chat"] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={view === mode}
+              aria-label={`${mode === "board" ? "Board" : "Chat"} view`}
+              onClick={() => onView(mode)}
+              className={`rounded-md px-2.5 py-1 text-[12px] font-semibold capitalize transition-colors ${
+                view === mode ? "bg-surface text-ink shadow-sm" : "text-ink-faint hover:text-ink"
+              }`}
+            >
+              {mode === "board" ? "Board" : "Chat"}
+            </button>
+          ))}
+        </div>
       )}
 
       <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-3">

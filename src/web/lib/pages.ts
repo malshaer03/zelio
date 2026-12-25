@@ -3,6 +3,7 @@ export type Page =
   | "inbox"
   | "more"
   | "board"
+  | "chat"
   | "projects"
   | "workflows"
   | "insights"
@@ -16,6 +17,7 @@ export const PAGES: readonly Page[] = [
   "inbox",
   "more",
   "board",
+  "chat",
   "projects",
   "workflows",
   "insights",

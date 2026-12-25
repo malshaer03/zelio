@@ -1,0 +1,380 @@
+import { useMemo, useState } from "react";
+import { Archive, ArchiveRestore, MessageSquarePlus, Pin, PinOff, Search } from "lucide-react";
+
+import type { DraftCard, Plan, PlanAnswer, TurnStatus } from "../../orchestrator/types.js";
+import type { RepoStatus, ThreadSummary } from "../lib/api";
+import { cn } from "../lib/utils";
+import { PlanPanel } from "./plan-panel";
+
+/**
+ * Chat mode: planner threads as a full page, not a docked panel.
+ *
+ * The rail is pi-gui's sidebar grammar — pinned first, then by recency, archived
+ * folded away — because that is what makes twenty threads manageable. The main
+ * surface is the board's own `PlanPanel`, fluid and keyed by thread, so a switch
+ * swaps transcript and draft state atomically and a queued follow-up typed in one
+ * thread can never fire into another.
+ */
+
+function relativeTime(iso: string): string {
+  const at = new Date(iso).getTime();
+  if (Number.isNaN(at)) return "";
+  const seconds = Math.max(0, Math.floor((Date.now() - at) / 1000));
+  if (seconds < 45) return "now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d`;
+  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function isToday(iso: string): boolean {
+  const date = new Date(iso);
+  const now = new Date();
+  return (
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  );
+}
+
+export function ChatPage({
+  threads,
+  activeThreadId,
+  messages,
+  plan,
+  busy,
+  error,
+  repo,
+  status,
+  canWrite,
+  onSelectThread,
+  onNewThread,
+  onThreadMeta,
+  onSend,
+  onConfirm,
+  onSavePlan,
+  onReset,
+  onNavigateBoard,
+}: {
+  threads: ThreadSummary[];
+  activeThreadId: string | null;
+  messages: PlanPanelProps["messages"];
+  plan: Plan | null;
+  busy: boolean;
+  error: string | null;
+  repo: RepoStatus | null;
+  status: TurnStatus | null;
+  canWrite: boolean;
+  onSelectThread: (id: string) => void;
+  onNewThread: () => void;
+  onThreadMeta: (
+    id: string,
+    patch: { title?: string; pinned?: boolean; archived?: boolean },
+  ) => void;
+  onSend: (text: string, answers?: PlanAnswer[]) => void;
+  onConfirm: (cards: { card: DraftCard; checked: boolean }[]) => Promise<void>;
+  onSavePlan: (cards: DraftCard[]) => Promise<void>;
+  onReset: () => void;
+  onNavigateBoard: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [railOpen, setRailOpen] = useState(false);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q ? threads.filter((t) => t.title.toLowerCase().includes(q)) : threads;
+  }, [threads, query]);
+
+  const active = visible.filter((t) => !t.archived_at);
+  const pinned = active.filter((t) => t.pinned);
+  const today = active.filter((t) => !t.pinned && isToday(t.updated_at));
+  const earlier = active.filter((t) => !t.pinned && !isToday(t.updated_at));
+  const archived = visible.filter((t) => t.archived_at);
+
+  const row = (thread: ThreadSummary) => {
+    const selected = thread.id === activeThreadId;
+    const archivedRow = Boolean(thread.archived_at);
+    return (
+      <li key={thread.id}>
+        <div
+          className={cn(
+            "group flex items-start gap-1 rounded-lg px-2 py-2",
+            selected ? "bg-picked" : "hover:bg-muted",
+          )}
+        >
+          <button
+            type="button"
+            aria-current={selected ? "true" : undefined}
+            onClick={() => {
+              onSelectThread(thread.id);
+              setRailOpen(false);
+            }}
+            className="min-w-0 flex-1 text-left"
+          >
+            <span className="flex items-center gap-1.5">
+              {thread.pinned && <Pin className="size-3 shrink-0 text-ink-faint" aria-hidden />}
+              <span
+                className="truncate text-[13px] font-medium text-ink"
+                title="Double-click to rename"
+                onDoubleClick={() => {
+                  setRenaming(thread.id);
+                  setRenameDraft(thread.title === "New thread" ? "" : thread.title);
+                }}
+              >
+                {thread.title}
+              </span>
+            </span>
+            <span className="mt-0.5 block text-[11px] text-ink-faint">
+              {relativeTime(thread.updated_at)}
+              {selected && busy ? " · working" : ""}
+            </span>
+          </button>
+          <span className="flex shrink-0 items-center">
+            <button
+              type="button"
+              aria-label={`${thread.pinned ? "Unpin" : "Pin"} thread ${thread.title}`}
+              title={thread.pinned ? "Unpin" : "Pin"}
+              onClick={() => onThreadMeta(thread.id, { pinned: !thread.pinned })}
+              className="hidden rounded p-1 text-ink-faint hover:bg-surface hover:text-ink group-hover:block"
+            >
+              {thread.pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
+            </button>
+            {archivedRow ? (
+              <button
+                type="button"
+                aria-label={`Restore thread ${thread.title}`}
+                title="Restore thread"
+                onClick={() => onThreadMeta(thread.id, { archived: false })}
+                className="hidden rounded p-1 text-ink-faint hover:bg-surface hover:text-ink group-hover:block"
+              >
+                <ArchiveRestore className="size-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                aria-label={`Archive thread ${thread.title}`}
+                title="Archive thread"
+                onClick={() => onThreadMeta(thread.id, { archived: true })}
+                className="hidden rounded p-1 text-ink-faint hover:bg-surface hover:text-ink group-hover:block"
+              >
+                <Archive className="size-3.5" />
+              </button>
+            )}
+          </span>
+        </div>
+        {renaming === thread.id && (
+          <form
+            className="px-2 pb-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (renameDraft.trim()) onThreadMeta(thread.id, { title: renameDraft.trim() });
+              setRenaming(null);
+            }}
+          >
+            <input
+              autoFocus
+              value={renameDraft}
+              onChange={(event) => setRenameDraft(event.target.value)}
+              onBlur={() => setRenaming(null)}
+              aria-label={`Rename thread ${thread.title}`}
+              className="h-8 w-full rounded-md border border-line bg-surface px-2 text-[12.5px] text-ink outline-none focus:border-line-strong"
+            />
+          </form>
+        )}
+      </li>
+    );
+  };
+
+  const section = (label: string, items: ThreadSummary[]) =>
+    items.length > 0 ? (
+      <section aria-label={label} className="mt-4 first:mt-0">
+        <h3 className="px-2 pb-1 text-[11px] font-bold tracking-wide text-ink-faint uppercase">
+          {label}
+        </h3>
+        <ul className="space-y-0.5">{items.map(row)}</ul>
+      </section>
+    ) : null;
+
+  const rail = (
+    <div className="flex h-full flex-col">
+      <div className="shrink-0 space-y-2 border-b border-line p-3">
+        <button
+          type="button"
+          onClick={() => {
+            onNewThread();
+            setRailOpen(false);
+          }}
+          className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-ink text-[13px] font-semibold text-on-ink transition-opacity hover:opacity-85"
+        >
+          <MessageSquarePlus className="size-4" />
+          New thread
+        </button>
+        <label className="relative block">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-ink-faint" />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search threads"
+            aria-label="Search threads"
+            className="h-8 w-full rounded-lg border border-line bg-surface pr-2 pl-8 text-[12.5px] text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+          />
+        </label>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        {visible.length === 0 ? (
+          <p className="px-2 py-6 text-center text-[12.5px] text-ink-faint">
+            {query.trim() ? `No threads match “${query.trim()}”` : "No threads yet."}
+          </p>
+        ) : (
+          <>
+            {section("Pinned", pinned)}
+            {section("Today", today)}
+            {section("Earlier", earlier)}
+            {archived.length > 0 && (
+              <section aria-label="Archived" className="mt-4">
+                <button
+                  type="button"
+                  aria-expanded={archivedOpen}
+                  onClick={() => setArchivedOpen((open) => !open)}
+                  className="px-2 pb-1 text-[11px] font-bold tracking-wide text-ink-faint uppercase hover:text-ink"
+                >
+                  Archived ({archived.length})
+                </button>
+                {archivedOpen && <ul className="space-y-0.5">{archived.map(row)}</ul>}
+              </section>
+            )}
+          </>
+        )}
+      </div>
+      <p className="shrink-0 border-t border-line px-3 py-2 text-[11px] text-ink-faint">
+        Double-click a thread title to rename it.
+      </p>
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-0 flex-1" data-chat-page="">
+      {/* Desktop rail */}
+      <aside
+        aria-label="Threads"
+        className="hidden w-64 shrink-0 border-r border-line bg-surface md:block"
+      >
+        {rail}
+      </aside>
+
+      {/* Mobile rail drawer */}
+      {railOpen && (
+        <div className="fixed inset-0 z-40 md:hidden">
+          <button
+            type="button"
+            aria-label="Close threads"
+            className="absolute inset-0 bg-black/30"
+            onClick={() => setRailOpen(false)}
+          />
+          <aside
+            aria-label="Threads"
+            className="absolute inset-y-0 left-0 w-72 max-w-[85vw] border-r border-line bg-surface shadow-xl"
+          >
+            {rail}
+          </aside>
+        </div>
+      )}
+
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 md:hidden">
+          <button
+            type="button"
+            onClick={() => setRailOpen(true)}
+            className="rounded-md px-2 py-1 text-[12.5px] font-medium text-ink hover:bg-picked"
+          >
+            Threads
+          </button>
+          <button
+            type="button"
+            onClick={onNavigateBoard}
+            className="ml-auto rounded-md px-2 py-1 text-[12.5px] font-medium text-ink-faint hover:bg-picked hover:text-ink"
+          >
+            Board
+          </button>
+        </div>
+
+        <div
+          role="group"
+          aria-label="View"
+          className="hidden shrink-0 items-center gap-0.5 self-start px-3 pt-3 md:flex"
+        >
+          <button
+            type="button"
+            onClick={onNavigateBoard}
+            className="rounded-md px-2.5 py-1 text-[12px] font-semibold text-ink-faint transition-colors hover:text-ink"
+          >
+            Board
+          </button>
+          <span
+            aria-pressed="true"
+            className="rounded-md bg-picked px-2.5 py-1 text-[12px] font-semibold text-ink"
+          >
+            Chat
+          </span>
+        </div>
+
+        {!canWrite && (
+          <p
+            role="status"
+            className="mx-3 mt-3 shrink-0 rounded-lg border border-line bg-canvas px-3 py-2 text-[12px] text-ink-soft"
+          >
+            Read-only right now — the board is unreachable, so starting a turn is disabled.
+          </p>
+        )}
+
+        <div className="min-h-0 flex-1">
+          {activeThreadId ? (
+            <PlanPanel
+              key={activeThreadId}
+              fluid
+              threadId={activeThreadId}
+              title="Chat"
+              messages={messages}
+              plan={plan}
+              busy={busy}
+              composerDisabled={!canWrite}
+              error={error}
+              repo={repo}
+              status={status}
+              onSend={onSend}
+              onConfirm={onConfirm}
+              onSavePlan={onSavePlan}
+              onReset={onReset}
+            />
+          ) : (
+            <div className="grid h-full place-items-center p-6 text-center">
+              <div>
+                <p className="text-[14px] font-medium text-ink">No thread selected</p>
+                <p className="mt-1 text-[12.5px] text-ink-faint">
+                  Start a new thread to talk to the planner.
+                </p>
+                <button
+                  type="button"
+                  onClick={onNewThread}
+                  className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-lg bg-ink px-4 text-[13px] font-semibold text-on-ink hover:opacity-85"
+                >
+                  <MessageSquarePlus className="size-4" />
+                  New thread
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type PlanPanelProps = React.ComponentProps<typeof PlanPanel>;

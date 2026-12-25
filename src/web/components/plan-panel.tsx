@@ -53,6 +53,10 @@ export function PlanPanel({
   onSavePlan,
   onReset,
   onMinimize,
+  fluid = false,
+  threadId,
+  title = "Orchestrator",
+  composerDisabled = false,
 }: {
   messages: ChatMessage[];
   plan: Plan | null;
@@ -65,9 +69,20 @@ export function PlanPanel({
   onConfirm: (cards: { card: DraftCard; checked: boolean }[]) => Promise<void>;
   onSavePlan: (cards: DraftCard[]) => Promise<void>;
   onReset: () => void;
-  onMinimize: () => void;
+  onMinimize?: () => void;
+  /** Full-page chat surface instead of the 400px docked panel. */
+  fluid?: boolean;
+  /** Chat thread this panel shows; namespaces the persisted composer draft. */
+  threadId?: string;
+  title?: string;
+  /** Read-only surface (offline/remote): the composer explains itself instead of failing on send. */
+  composerDisabled?: boolean;
 }) {
-  const [draft, setDraft] = useState("");
+  const draftKey = threadId ? `zelio.chatDraft.${threadId}` : null;
+  const [draft, setDraft] = useState(() =>
+    draftKey ? (window.localStorage.getItem(draftKey) ?? "") : "",
+  );
+  const [queued, setQueued] = useState<string[]>([]);
   const [cards, setCards] = useState<DraftCard[]>(() => plan?.cards ?? []);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
@@ -79,6 +94,30 @@ export function PlanPanel({
   const saveTimer = useRef<number | undefined>(undefined);
   const latest = useRef<DraftCard[]>(cards);
   latest.current = cards;
+
+  // Per-thread composer drafts: switching threads must not lose typed words
+  // (pi-gui keeps them per thread too). Persisted on change, cleared on send.
+  useEffect(() => {
+    if (!draftKey) return;
+    if (draft) window.localStorage.setItem(draftKey, draft);
+    else window.localStorage.removeItem(draftKey);
+  }, [draft, draftKey]);
+
+  // Queued follow-ups belong to the thread they were typed in; a switch drops
+  // them rather than firing them into the newly selected conversation.
+  useEffect(() => {
+    setQueued([]);
+  }, [threadId]);
+
+  // When a turn settles, the next queued follow-up goes. Busy is the host's
+  // word for "a turn is in flight", so this never races the server's one-turn
+  // lock.
+  useEffect(() => {
+    if (busy || queued.length === 0) return;
+    const [next, ...rest] = queued;
+    setQueued(rest);
+    if (next) onSend(next);
+  }, [busy, queued, onSend]);
 
   // A chat that does not follow its own tail is a chat you scroll by hand.
   useEffect(() => {
@@ -165,8 +204,13 @@ export function PlanPanel({
 
   const send = () => {
     const text = draft.trim();
-    if (!text || busy) return;
+    if (!text || composerDisabled) return;
     setDraft("");
+    if (busy) {
+      // pi-gui's Enter-mid-run: queue it, visibly, above the composer.
+      setQueued((current) => [...current, text]);
+      return;
+    }
     onSend(text);
   };
 
@@ -181,14 +225,18 @@ export function PlanPanel({
 
   return (
     <aside
-      className="flex w-[400px] shrink-0 flex-col border-l border-line bg-surface min-h-0 max-[820px]:w-[86vw]"
-      aria-label="Orchestrator"
+      className={
+        fluid
+          ? "flex h-full w-full min-h-0 min-w-0 flex-col bg-surface"
+          : "flex w-[400px] shrink-0 flex-col border-l border-line bg-surface min-h-0 max-[820px]:w-[86vw]"
+      }
+      aria-label={title}
     >
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
         <span className="grid size-6 place-items-center rounded-md bg-picked">
           <Sparkles className="size-3.5 text-ink-soft" />
         </span>
-        <h2 className="text-[13.5px] font-semibold text-ink">Orchestrator</h2>
+        <h2 className="text-[13.5px] font-semibold text-ink">{title}</h2>
 
         <button
           type="button"
@@ -204,15 +252,17 @@ export function PlanPanel({
          * folded into a rail rather than dismissed, so the icon says "collapse"
          * and the way back stays visible on the board's right edge.
          */}
-        <button
-          type="button"
-          onClick={onMinimize}
-          className="rounded-md p-1 text-ink-faint hover:bg-picked hover:text-ink"
-          aria-label="Minimize orchestrator"
-          title="Minimize"
-        >
-          <ChevronsRight className="size-4" />
-        </button>
+        {!fluid && onMinimize && (
+          <button
+            type="button"
+            onClick={onMinimize}
+            className="rounded-md p-1 text-ink-faint hover:bg-picked hover:text-ink"
+            aria-label="Minimize orchestrator"
+            title="Minimize"
+          >
+            <ChevronsRight className="size-4" />
+          </button>
+        )}
       </header>
 
       <RepoStrip repo={repo} />
@@ -253,10 +303,40 @@ export function PlanPanel({
         </div>
       )}
 
+      {queued.length > 0 && (
+        <div
+          aria-label="Queued follow-ups"
+          className="max-h-28 shrink-0 overflow-y-auto border-t border-line bg-canvas px-3 py-2"
+        >
+          <p className="pb-1 text-[11px] font-medium text-ink-faint">
+            Queued — sends when the current turn settles
+          </p>
+          <ul className="space-y-1">
+            {queued.map((item, index) => (
+              <li
+                key={`${index}-${item.slice(0, 24)}`}
+                className="flex items-center gap-2 rounded-md border border-line bg-surface px-2 py-1 text-[12.5px] text-ink-soft"
+              >
+                <span className="min-w-0 flex-1 truncate">{item}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove queued message: ${item}`}
+                  onClick={() => setQueued((current) => current.filter((_, i) => i !== index))}
+                  className="grid size-5 shrink-0 place-items-center rounded text-ink-faint hover:bg-picked hover:text-ink"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <footer className="shrink-0 border-t border-line p-2.5">
         <div className="rounded-2xl border border-line bg-surface p-2 transition-colors focus-within:border-ink-faint">
           <textarea
             ref={input}
+            disabled={composerDisabled}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
@@ -267,7 +347,11 @@ export function PlanPanel({
             }}
             rows={2}
             placeholder={
-              plan?.questions?.length ? "Answer the questions…" : "Tell me what should be built…"
+              composerDisabled
+                ? "Read-only while the board is unreachable"
+                : plan?.questions?.length
+                  ? "Answer the questions…"
+                  : "Tell me what should be built…"
             }
             className="w-full resize-none bg-transparent px-1 py-1 text-[13.5px] text-ink outline-none placeholder:text-ink-faint"
           />
@@ -289,11 +373,12 @@ export function PlanPanel({
               <button
                 type="button"
                 onClick={send}
-                disabled={busy || !draft.trim()}
-                aria-label="Send"
+                disabled={!draft.trim() || composerDisabled}
+                aria-label={busy && draft.trim() ? "Queue follow-up" : "Send"}
+                title={busy && draft.trim() ? "Queue follow-up" : undefined}
                 className="grid size-7 place-items-center rounded-full bg-ink text-on-ink disabled:opacity-30"
               >
-                {busy ? (
+                {busy && !draft.trim() ? (
                   <Loader2 className="size-3.5 animate-spin" />
                 ) : (
                   <ArrowUp className="size-4" />
