@@ -236,4 +236,8 @@ export interface Conversation {
   /** Actual planner runtime used for its latest turn, persisted for attribution. */
   plannerHarness?: string | null;
   plannerModel?: string | null;
+  /** Chat thread title, auto-set from the first user message; null until then. */
+  title?: string | null;
+  pinned?: boolean;
+  archivedAt?: string | null;
 }

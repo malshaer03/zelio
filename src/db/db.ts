@@ -623,6 +623,24 @@ export interface PlannerTurn {
   started_at: string;
 }
 
+/** One chat thread in the sidebar: a panel conversation plus its list facts. */
+export interface ThreadSummary {
+  id: string;
+  title: string;
+  pinned: boolean;
+  archived_at: string | null;
+  created_at: string;
+  updated_at: string;
+  messages: number;
+}
+
+/** A thread's title is its first user line, capped so the sidebar stays scannable. */
+function threadTitleFrom(content: string): string {
+  const firstLine = content.split("\n")[0]?.trim() ?? "";
+  const capped = firstLine.slice(0, 72).trimEnd();
+  return capped || "New thread";
+}
+
 /** A reusable piece of agent guidance. Off skills are kept, just not offered. */
 export interface Skill {
   name: string;
@@ -979,6 +997,9 @@ export class ZelioDb {
     this.ensureColumn("conversations", "kind", "TEXT NOT NULL DEFAULT 'panel'");
     this.ensureColumn("conversations", "planner_harness", "TEXT");
     this.ensureColumn("conversations", "planner_model", "TEXT");
+    this.ensureColumn("conversations", "title", "TEXT");
+    this.ensureColumn("conversations", "pinned", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("conversations", "archived_at", "TEXT");
     this.ensureColumn("orchestrator_messages", "kind", "TEXT NOT NULL DEFAULT 'message'");
     this.ensureColumn("comments", "blocker_kind", "TEXT");
     this.ensureColumn("comments", "reply_to", "TEXT");
@@ -1823,6 +1844,19 @@ export class ZelioDb {
          VALUES (?, ?, ?, ?, ?, ?)`,
       )
       .run(randomUUID(), id, role, content, kind, now);
+    // The first user message titles a thread (pi-gui titles on read; storing it
+    // means a rename is just an UPDATE, and older threads title the same way).
+    if (role === "user") {
+      const current = this.db.prepare("SELECT title FROM conversations WHERE id = ?").get(id) as
+        | { title: string | null }
+        | undefined;
+      if (current && !(typeof current.title === "string" && current.title.trim())) {
+        const title = threadTitleFrom(content);
+        if (title !== "New thread") {
+          this.db.prepare("UPDATE conversations SET title = ? WHERE id = ?").run(title, id);
+        }
+      }
+    }
     this.touch(id, now);
     return this.readConversation(id);
   }
@@ -1896,7 +1930,74 @@ export class ZelioDb {
         typeof row.planner_model === "string" && row.planner_model.trim()
           ? row.planner_model
           : null,
+      title: typeof row.title === "string" && row.title.trim() ? row.title : null,
+      pinned: row.pinned === 1 || row.pinned === true,
+      archivedAt: typeof row.archived_at === "string" && row.archived_at ? row.archived_at : null,
     };
+  }
+
+  /**
+   * The sidebar's view of a panel conversation. Wizard (`task`) sessions are
+   * drafts in progress, never threads a person manages, so they never list.
+   */
+  listThreads(): ThreadSummary[] {
+    const rows = this.db
+      .prepare(
+        `SELECT c.id, c.title, c.pinned, c.archived_at, c.created_at, c.updated_at,
+                (SELECT COUNT(*) FROM orchestrator_messages m WHERE m.conversation_id = c.id) AS messages
+         FROM conversations c
+         WHERE c.kind = 'panel'
+         ORDER BY c.pinned DESC, c.updated_at DESC, c.rowid DESC`,
+      )
+      .all() as Row[];
+    const firstUser = this.db.prepare(
+      "SELECT content FROM orchestrator_messages WHERE conversation_id = ? AND role = 'user' ORDER BY created_at ASC, rowid ASC LIMIT 1",
+    );
+    return rows.map((row) => {
+      const stored = typeof row.title === "string" && row.title.trim() ? row.title.trim() : null;
+      const first = firstUser.get(String(row.id)) as { content: string } | undefined;
+      return {
+        id: String(row.id),
+        title: stored ?? (first ? threadTitleFrom(first.content) : "New thread"),
+        pinned: row.pinned === 1 || row.pinned === true,
+        archived_at:
+          typeof row.archived_at === "string" && row.archived_at ? row.archived_at : null,
+        created_at: String(row.created_at),
+        updated_at: String(row.updated_at),
+        messages: Number(row.messages ?? 0),
+      };
+    });
+  }
+
+  /** Rename / pin / archive one thread. Null when the id is not a thread. */
+  setThreadMeta(
+    id: string,
+    patch: { title?: string; pinned?: boolean; archived?: boolean },
+  ): ThreadSummary | null {
+    const row = this.db
+      .prepare("SELECT id FROM conversations WHERE kind = 'panel' AND id = ?")
+      .get(id) as { id: string } | undefined;
+    if (!row) return null;
+    const sets: string[] = [];
+    const values: unknown[] = [];
+    if (patch.title !== undefined) {
+      sets.push("title = ?");
+      values.push(patch.title.trim() ? patch.title.trim() : null);
+    }
+    if (patch.pinned !== undefined) {
+      sets.push("pinned = ?");
+      values.push(patch.pinned ? 1 : 0);
+    }
+    if (patch.archived !== undefined) {
+      sets.push("archived_at = ?");
+      values.push(patch.archived ? new Date().toISOString() : null);
+    }
+    if (sets.length > 0) {
+      this.db
+        .prepare(`UPDATE conversations SET ${sets.join(", ")} WHERE id = ?`)
+        .run(...values, id);
+    }
+    return this.listThreads().find((thread) => thread.id === id) ?? null;
   }
 
   /**
