@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertCircle,
@@ -57,6 +57,7 @@ export function PlanPanel({
   threadId,
   title = "Orchestrator",
   composerDisabled = false,
+  controls,
 }: {
   messages: ChatMessage[];
   plan: Plan | null;
@@ -77,6 +78,8 @@ export function PlanPanel({
   title?: string;
   /** Read-only surface (offline/remote): the composer explains itself instead of failing on send. */
   composerDisabled?: boolean;
+  /** Composer controls (model picker, thinking, context) rendered above the box. */
+  controls?: ReactNode;
 }) {
   const draftKey = threadId ? `zelio.chatDraft.${threadId}` : null;
   const [draft, setDraft] = useState(() =>
@@ -333,6 +336,7 @@ export function PlanPanel({
       )}
 
       <footer className="shrink-0 border-t border-line p-2.5">
+        {controls && <div className="flex flex-wrap items-center gap-2 px-1 pb-2">{controls}</div>}
         <div className="rounded-2xl border border-line bg-surface p-2 transition-colors focus-within:border-ink-faint">
           <textarea
             ref={input}

@@ -1,10 +1,53 @@
 import { useMemo, useState } from "react";
 import { Archive, ArchiveRestore, MessageSquarePlus, Pin, PinOff, Search } from "lucide-react";
 
-import type { DraftCard, Plan, PlanAnswer, TurnStatus } from "../../orchestrator/types.js";
+import type {
+  ChatMessage,
+  DraftCard,
+  Plan,
+  PlanAnswer,
+  TurnStatus,
+} from "../../orchestrator/types.js";
+import type { ThinkingLevel } from "../../run/thinking.js";
 import type { RepoStatus, ThreadSummary } from "../lib/api";
 import { cn } from "../lib/utils";
 import { PlanPanel } from "./plan-panel";
+import { PlannerPicker } from "./planner-picker";
+import { ThinkingSlider, effortLevelsFor } from "./thinking-slider";
+
+/** Harnesses the chat picker offers; same list New Task and Settings repeat. */
+const CHAT_HARNESSES = [
+  { id: "pi", label: "Pi" },
+  { id: "codex", label: "Codex" },
+  { id: "claude", label: "Claude Code" },
+  { id: "opencode", label: "OpenCode" },
+] as const;
+
+/**
+ * How full this thread's context looks. Zelio stores no per-message token
+ * counts for planner turns, so this estimates (~4 chars/token) and says so;
+ * the bar is against a nominal 200k window, labelled approximate. When agent
+ * sessions land here, real usage from the run replaces the estimate.
+ */
+function ContextIndicator({ messages }: { messages: ChatMessage[] }) {
+  const chars = messages.reduce((sum, message) => sum + message.content.length, 0);
+  const tokens = Math.ceil(chars / 4);
+  const WINDOW = 200_000;
+  const pct = Math.min(100, (tokens / WINDOW) * 100);
+  const label = tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : `${tokens}`;
+  return (
+    <span
+      aria-label={`Estimated context: ~${tokens} tokens`}
+      title={`Estimated context ~${tokens} tokens of ~${WINDOW.toLocaleString()} (from thread length, ~4 chars/token)`}
+      className="ml-auto inline-flex items-center gap-1.5 text-[11.5px] text-ink-faint"
+    >
+      <span aria-hidden className="h-1.5 w-16 overflow-hidden rounded-full bg-line">
+        <span className="block h-full rounded-full bg-ink-faint" style={{ width: `${pct}%` }} />
+      </span>
+      ~{label} context
+    </span>
+  );
+}
 
 /**
  * Chat mode: planner threads as a full page, not a docked panel.
@@ -58,6 +101,14 @@ export function ChatPage({
   onSavePlan,
   onReset,
   onNavigateBoard,
+  harness,
+  model,
+  models,
+  defaultModelLabel,
+  thinking,
+  onHarnessChange,
+  onModelChange,
+  onThinkingChange,
 }: {
   threads: ThreadSummary[];
   activeThreadId: string | null;
@@ -79,6 +130,15 @@ export function ChatPage({
   onSavePlan: (cards: DraftCard[]) => Promise<void>;
   onReset: () => void;
   onNavigateBoard: () => void;
+  /** Composer controls: the same persisted choice New Task uses, for now. */
+  harness: string;
+  model: string;
+  models: readonly string[] | undefined;
+  defaultModelLabel?: string;
+  thinking: ThinkingLevel;
+  onHarnessChange: (harness: string) => void;
+  onModelChange: (model: string) => void;
+  onThinkingChange: (level: ThinkingLevel) => void;
 }) {
   const [query, setQuery] = useState("");
   const [railOpen, setRailOpen] = useState(false);
@@ -352,6 +412,29 @@ export function ChatPage({
               onConfirm={onConfirm}
               onSavePlan={onSavePlan}
               onReset={onReset}
+              controls={
+                <>
+                  <PlannerPicker
+                    subject="Chat"
+                    harness={harness}
+                    harnesses={CHAT_HARNESSES}
+                    onHarnessChange={onHarnessChange}
+                    model={model}
+                    models={models}
+                    defaultModelLabel={defaultModelLabel}
+                    onModelChange={onModelChange}
+                    disabled={busy || !canWrite}
+                  />
+                  <ThinkingSlider
+                    subject="Chat"
+                    value={thinking}
+                    levels={effortLevelsFor(harness)}
+                    onChange={onThinkingChange}
+                    disabled={busy || !canWrite}
+                  />
+                  <ContextIndicator messages={messages} />
+                </>
+              }
             />
           ) : (
             <div className="grid h-full place-items-center p-6 text-center">

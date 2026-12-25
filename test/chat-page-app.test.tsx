@@ -145,6 +145,13 @@ describe("chat mode, through App at #/chat", () => {
       b.textContent?.includes("New thread"),
     );
     expect(newThread).toBeTruthy();
+    // The composer carries pi-gui's per-thread controls: harness/model picker,
+    // thinking level, and a context indicator for this thread.
+    expect(container.querySelector('button[aria-label^="Chat:"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label^="Chat effort"]')).not.toBeNull();
+    const context = container.querySelector('[aria-label^="Estimated context"]');
+    expect(context).not.toBeNull();
+    expect(context?.getAttribute("aria-label")).toContain("tokens");
 
     const row = [...container.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("Landing page copy"),

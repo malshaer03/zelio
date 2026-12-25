@@ -822,7 +822,7 @@ export function App() {
   // the list does not change while the dialog is open and closed again.
   const listed = useRef(new Set<string>());
   useEffect(() => {
-    if (!newTaskOpen) return;
+    if (!newTaskOpen && page !== "chat") return;
     const harnesses = new Set([
       boardHarness,
       runHarness,
@@ -840,7 +840,7 @@ export function App() {
         })
         .catch(() => setModelLists((current) => ({ ...current, [harness]: [] })));
     }
-  }, [api, newTaskOpen, boardHarness, runHarness, initialPlannerHarness, plannerPick]);
+  }, [api, newTaskOpen, page, boardHarness, runHarness, initialPlannerHarness, plannerPick]);
   // An empty model is the harness's own default; the machine setup names none.
   const runDefaults: RunDefaults = {
     plannerChoice: trustPlannerChoice,
@@ -1331,6 +1331,30 @@ export function App() {
                 onSavePlan={savePlan}
                 onReset={() => void reset()}
                 onNavigateBoard={() => navigate("board")}
+                harness={plannerPick ?? initialPlannerHarness}
+                model={plannerModelPick ?? settings?.plannerModel ?? ""}
+                models={modelLists[plannerPick ?? initialPlannerHarness]}
+                defaultModelLabel={modelDefaults[plannerPick ?? initialPlannerHarness] ?? undefined}
+                thinking={plannerThinkingPick ?? settings?.plannerThinking ?? "high"}
+                onHarnessChange={(harness) => {
+                  setPlannerPick(harness);
+                  runDefaults.onHarnessChange(harness);
+                  const model =
+                    harness === settings?.plannerHarness ? (settings.plannerModel ?? "") : "";
+                  setPlannerModelPick(model);
+                  void persistPlannerChoice({ plannerHarness: harness, plannerModel: model });
+                }}
+                onModelChange={(model) => {
+                  setPlannerModelPick(model);
+                  void persistPlannerChoice({
+                    plannerHarness: plannerPick ?? initialPlannerHarness,
+                    plannerModel: model,
+                  });
+                }}
+                onThinkingChange={(level) => {
+                  setPlannerThinkingPick(level);
+                  void persistPlannerChoice({ plannerThinking: level });
+                }}
               />
             )}
             {page === "home" && (
