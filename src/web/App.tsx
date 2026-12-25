@@ -421,7 +421,21 @@ export function App() {
         if (conversation.id) setActiveThreadId(conversation.id);
       })
       .catch(() => {
-        // An empty panel is a fine fallback; sending will surface the real error.
+        if (!live) return;
+        // A stored thread the server no longer knows (reset board, other
+        // machine) must not strand chat on a dead id: fall back to active.
+        if (!storedThread) return;
+        window.localStorage.removeItem("zelio.activeThread");
+        setActiveThreadId(null);
+        void api
+          .conversation()
+          .then((conversation) => {
+            if (!live) return;
+            setMessages(conversation.messages);
+            setPlan(conversation.plan);
+            if (conversation.id) setActiveThreadId(conversation.id);
+          })
+          .catch(() => undefined);
       });
     return () => {
       live = false;
