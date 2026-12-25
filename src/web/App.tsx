@@ -1338,7 +1338,7 @@ export function App() {
                 thinking={plannerThinkingPick ?? settings?.plannerThinking ?? "high"}
                 onHarnessChange={(harness) => {
                   setPlannerPick(harness);
-                  runDefaults.onHarnessChange(harness);
+                  runDefaults.onHarnessChange?.(harness);
                   const model =
                     harness === settings?.plannerHarness ? (settings.plannerModel ?? "") : "";
                   setPlannerModelPick(model);
