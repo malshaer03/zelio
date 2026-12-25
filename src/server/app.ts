@@ -3112,7 +3112,45 @@ export function createApp({
     return c.json({ ticket: db.getTicket(confirmed.id) ?? confirmed });
   });
 
-  app.get("/api/orchestrator", (c) => c.json({ conversation: db.activeConversation() }));
+  app.get("/api/orchestrator", (c) => {
+    const id = asConversationId(c.req.query("conversationId"));
+    if (!id) return c.json({ conversation: db.activeConversation() });
+    const conversation = db.getConversation(id);
+    if (!conversation) return c.json({ error: "no such conversation" }, 404);
+    return c.json({ conversation });
+  });
+
+  /** Chat mode's thread list: panel conversations only, wizard sessions never list. */
+  app.get("/api/orchestrator/threads", (c) => c.json({ conversations: db.listThreads() }));
+
+  app.post("/api/orchestrator/threads", (c) => c.json({ conversation: db.newConversation() }));
+
+  app.post("/api/orchestrator/threads/meta", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const id = asConversationId(body.conversationId);
+    if (!id) return c.json({ error: "conversationId is required" }, 400);
+    const patch: { title?: string; pinned?: boolean; archived?: boolean } = {};
+    if (body.title !== undefined) {
+      if (typeof body.title !== "string" || !body.title.trim()) {
+        return c.json({ error: "title must be a non-empty string" }, 400);
+      }
+      patch.title = body.title.trim().slice(0, 200);
+    }
+    if (body.pinned !== undefined) {
+      if (typeof body.pinned !== "boolean")
+        return c.json({ error: "pinned must be a boolean" }, 400);
+      patch.pinned = body.pinned;
+    }
+    if (body.archived !== undefined) {
+      if (typeof body.archived !== "boolean") {
+        return c.json({ error: "archived must be a boolean" }, 400);
+      }
+      patch.archived = body.archived;
+    }
+    const conversation = db.setThreadMeta(id, patch);
+    if (!conversation) return c.json({ error: "no such thread" }, 404);
+    return c.json({ conversation });
+  });
 
   app.get("/api/repo", async (c) => c.json(await repoStatus()));
 

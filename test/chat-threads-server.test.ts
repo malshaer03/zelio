@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vitest";
+
+import { ZelioDb } from "../src/db/db.js";
+import { createApp } from "../src/server/app.js";
+import { generateToken } from "../src/server/auth.js";
+
+const PORT = 7400;
+const HOST = `127.0.0.1:${PORT}`;
+
+function setup() {
+  const db = new ZelioDb(":memory:");
+  const token = generateToken();
+  const app = createApp({ db, token, port: PORT });
+  const headers = { host: HOST, "x-zelio-token": token, "content-type": "application/json" };
+  const post = (path: string, body: unknown) =>
+    app.request(`http://${HOST}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+  const get = (path: string) => app.request(`http://${HOST}${path}`, { headers });
+  return { db, token, app, post, get };
+}
+
+describe("orchestrator thread routes", () => {
+  it("creates a thread and lists it", async () => {
+    const { post, get } = setup();
+    const created = await post("/api/orchestrator/threads", {});
+    expect(created.status).toBe(200);
+    const { conversation } = (await created.json()) as { conversation: { id: string } };
+    const listed = await get("/api/orchestrator/threads");
+    const body = (await listed.json()) as {
+      conversations: { id: string; title: string; pinned: boolean }[];
+    };
+    expect(body.conversations.map((t) => t.id)).toContain(conversation.id);
+    expect(body.conversations[0]?.title).toBe("New thread");
+  });
+
+  it("reads one thread by id and 404s an unknown id", async () => {
+    const { db, get } = setup();
+    const thread = db.newConversation();
+    const found = await get(`/api/orchestrator?conversationId=${thread.id}`);
+    expect(found.status).toBe(200);
+    const missing = await get("/api/orchestrator?conversationId=does-not-exist");
+    expect(missing.status).toBe(404);
+  });
+
+  it("pins, renames and archives through meta, and 404s unknown threads", async () => {
+    const { db, post } = setup();
+    const thread = db.newConversation();
+    const meta = await post("/api/orchestrator/threads/meta", {
+      conversationId: thread.id,
+      pinned: true,
+      title: "Billing chat",
+    });
+    expect(meta.status).toBe(200);
+    const body = (await meta.json()) as {
+      conversation: { pinned: boolean; title: string; archived_at: string | null };
+    };
+    expect(body.conversation).toMatchObject({ pinned: true, title: "Billing chat" });
+    const archived = await post("/api/orchestrator/threads/meta", {
+      conversationId: thread.id,
+      archived: true,
+    });
+    const archivedBody = (await archived.json()) as {
+      conversation: { archived_at: string | null };
+    };
+    expect(archivedBody.conversation.archived_at).not.toBeNull();
+    const missing = await post("/api/orchestrator/threads/meta", {
+      conversationId: "nope",
+      pinned: true,
+    });
+    expect(missing.status).toBe(404);
+    const blank = await post("/api/orchestrator/threads/meta", {
+      conversationId: thread.id,
+      title: "   ",
+    });
+    expect(blank.status).toBe(400);
+  });
+});

@@ -112,6 +112,17 @@ export interface HandoffResult {
   command: string;
 }
 
+/** One chat thread in the sidebar: a panel conversation plus its list facts. */
+export interface ThreadSummary {
+  id: string;
+  title: string;
+  pinned: boolean;
+  archived_at: string | null;
+  created_at: string;
+  updated_at: string;
+  messages: number;
+}
+
 /** Where a ticket's checkout is on this Mac, and the `cd` that takes a person there. */
 export interface TicketWorktree {
   path: string;
@@ -1506,8 +1517,11 @@ export function createApi(token: string) {
     },
 
     /** The transcript and the plan under review, as the server has them. */
-    async conversation(): Promise<Conversation> {
-      const response = await fetch("/api/orchestrator", { headers });
+    async conversation(conversationId?: string): Promise<Conversation> {
+      const path = conversationId
+        ? `/api/orchestrator?conversationId=${encodeURIComponent(conversationId)}`
+        : "/api/orchestrator";
+      const response = await fetch(path, { headers });
       if (!response.ok) {
         throw new BoardError(
           `could not load the conversation (${response.status})`,
@@ -1515,6 +1529,42 @@ export function createApi(token: string) {
         );
       }
       return ((await response.json()) as { conversation: Conversation }).conversation;
+    },
+
+    /** Chat mode's thread list: panel conversations with their sidebar facts. */
+    async threads(): Promise<ThreadSummary[]> {
+      const response = await fetch("/api/orchestrator/threads", { headers });
+      if (!response.ok) {
+        throw new BoardError(`could not list threads (${response.status})`, response.status);
+      }
+      return ((await response.json()) as { conversations: ThreadSummary[] }).conversations;
+    },
+
+    async newThread(): Promise<Conversation> {
+      const response = await write("/api/orchestrator/threads", { method: "POST", headers });
+      if (!response.ok) {
+        throw new BoardError(`could not start a new thread (${response.status})`, response.status);
+      }
+      return ((await response.json()) as { conversation: Conversation }).conversation;
+    },
+
+    async threadMeta(
+      conversationId: string,
+      patch: { title?: string; pinned?: boolean; archived?: boolean },
+    ): Promise<ThreadSummary> {
+      const response = await write("/api/orchestrator/threads/meta", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ conversationId, ...patch }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not update the thread (${response.status})`,
+          response.status,
+        );
+      }
+      return ((await response.json()) as { conversation: ThreadSummary }).conversation;
     },
 
     /**
