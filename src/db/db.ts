@@ -1979,7 +1979,7 @@ export class ZelioDb {
       .get(id) as { id: string } | undefined;
     if (!row) return null;
     const sets: string[] = [];
-    const values: unknown[] = [];
+    const values: (string | number | null)[] = [];
     if (patch.title !== undefined) {
       sets.push("title = ?");
       values.push(patch.title.trim() ? patch.title.trim() : null);
@@ -1995,7 +1995,7 @@ export class ZelioDb {
     if (sets.length > 0) {
       this.db
         .prepare(`UPDATE conversations SET ${sets.join(", ")} WHERE id = ?`)
-        .run(...values, id);
+        .run(...values, id as string);
     }
     return this.listThreads().find((thread) => thread.id === id) ?? null;
   }
