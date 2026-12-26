@@ -43,6 +43,13 @@ describe("chat mode stream", () => {
       plan: { cards: unknown[]; questions: unknown[] } | null;
     };
     const assistant = conversation.messages.filter((m) => m.role === "assistant");
+    // The fake harness made two tool calls before replying; they persist on
+    // the turn so the transcript can show its expandable activity card.
+    const lastAssistant = assistant.at(-1) as unknown as {
+      actions?: { tool: string; label: string }[];
+    };
+    expect(lastAssistant.actions?.length).toBeGreaterThanOrEqual(2);
+    expect(lastAssistant.actions?.[0]?.tool).toBe("read");
     expect(assistant.length).toBeGreaterThan(0);
     // Separation: a chat turn converses. It never drafts board cards.
     expect(conversation.plan?.cards ?? []).toEqual([]);

@@ -51,6 +51,7 @@ function conversation(id: string) {
         content: `reply in ${id} **bold**`,
         kind: "message",
         durationMs: 66_000,
+        actions: [{ tool: "read", label: "Reading README.md" }],
       },
     ],
     plan: null,
@@ -214,6 +215,13 @@ describe("chat mode, through App at #/chat", () => {
     ).toBe(true);
     // Assistant prose renders as Markdown, not raw asterisks.
     expect(container.querySelector("strong")?.textContent).toBe("bold");
+    // Ghost composer chips (pi-gui shape), a context ring, and the expandable
+    // per-turn tool-activity card.
+    expect(picker?.classList.contains("border-transparent")).toBe(true);
+    expect(container.querySelector("[data-context-ring]")).not.toBeNull();
+    const activity = container.querySelector("details");
+    expect(activity?.textContent).toContain("Reading README.md");
+    expect(activity?.textContent).toContain("tool calls");
     await vi.waitFor(() => expect(container.textContent).toContain("reply in thread-a"), {
       timeout: 15_000,
     });

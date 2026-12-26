@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import {
   AlertCircle,
   ArrowUp,
+  ChevronRight,
   ChevronsRight,
   ListChecks,
   Loader2,
@@ -370,7 +371,7 @@ export function PlanPanel({
             data-composer-box=""
             className={
               fluid
-                ? "rounded-3xl border border-line bg-surface p-2 shadow-[0_10px_36px_-16px_rgb(0_0_0/0.18)] transition-colors focus-within:border-ink-faint"
+                ? "rounded-[20px] border border-line bg-surface p-2 transition-colors focus-within:border-ink-faint"
                 : "rounded-2xl border border-line bg-surface p-2 transition-colors focus-within:border-ink-faint"
             }
           >
@@ -431,7 +432,11 @@ export function PlanPanel({
                   disabled={!draft.trim() || composerDisabled}
                   aria-label={busy && draft.trim() ? "Queue follow-up" : "Send"}
                   title={busy && draft.trim() ? "Queue follow-up" : undefined}
-                  className="grid size-7 place-items-center rounded-full bg-ink text-on-ink disabled:opacity-30"
+                  className={
+                    fluid
+                      ? "grid h-7 w-8 shrink-0 place-items-center rounded-lg bg-ink text-on-ink disabled:opacity-30"
+                      : "grid size-7 place-items-center rounded-full bg-ink text-on-ink disabled:opacity-30"
+                  }
                 >
                   {busy && !draft.trim() ? (
                     <Loader2 className="size-3.5 animate-spin" />
@@ -829,9 +834,26 @@ export function Turn({ message }: { message: ChatMessage }) {
   }
 
   const worked = message.durationMs ? workedFor(message.durationMs) : null;
+  const failed = message.actions?.filter((action) => action.isError).length ?? 0;
   return (
-    <div className="space-y-1 text-[13px] leading-relaxed">
+    <div className="space-y-1.5 text-[13px] leading-relaxed">
       <Markdown text={message.content} />
+      {message.actions && message.actions.length > 0 && (
+        <details className="group text-[12px] text-ink-faint">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 hover:text-ink-soft [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="size-3.5 shrink-0 transition-transform group-open:rotate-90" />
+            {message.actions.length} tool calls
+            {failed > 0 && <span className="text-danger-ink">· {failed} failed</span>}
+          </summary>
+          <ul className="mt-1 space-y-0.5 pl-5">
+            {message.actions.map((action, index) => (
+              <li key={index} className={action.isError ? "text-danger-ink" : undefined}>
+                {action.label}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {worked && <p className="text-[11px] text-ink-faint">Worked for {worked}</p>}
     </div>
   );

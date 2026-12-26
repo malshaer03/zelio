@@ -188,6 +188,7 @@ export function ThinkingSlider({
   subject = "Planner",
   direction = "up",
   className,
+  ghost = false,
 }: {
   value: ThinkingLevel;
   /** Reset target: the board's saved default. */
@@ -199,6 +200,8 @@ export function ThinkingSlider({
   subject?: string;
   direction?: "up" | "down";
   className?: string;
+  /** Borderless chip for composers (pi-gui shape). */
+  ghost?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -244,7 +247,11 @@ export function ThinkingSlider({
         aria-label={`${subject} effort: ${label(shown)}`}
         title={`${subject} effort`}
         data-thinking={value}
-        className="flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] font-medium text-ink-soft hover:bg-picked disabled:opacity-30"
+        className={
+          ghost
+            ? "flex shrink-0 items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 text-[12px] font-medium text-ink-soft hover:bg-picked disabled:opacity-30"
+            : "flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] font-medium text-ink-soft hover:bg-picked disabled:opacity-30"
+        }
       >
         <Gauge filled={filled} />
         {label(shown)}

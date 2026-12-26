@@ -44,15 +44,40 @@ function ContextIndicator({ messages }: { messages: ChatMessage[] }) {
   const WINDOW = 200_000;
   const pct = Math.min(100, (tokens / WINDOW) * 100);
   const label = tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : `${tokens}`;
+  const circumference = 2 * Math.PI * 6.5;
   return (
     <span
       aria-label={`Estimated context: ~${tokens} tokens`}
       title={`Estimated context ~${tokens} tokens of ~${WINDOW.toLocaleString()} (from thread length, ~4 chars/token)`}
-      className="ml-auto inline-flex items-center gap-1.5 text-[11.5px] text-ink-faint"
+      className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-ink-faint"
     >
-      <span aria-hidden className="h-1.5 w-16 overflow-hidden rounded-full bg-line">
-        <span className="block h-full rounded-full bg-ink-faint" style={{ width: `${pct}%` }} />
-      </span>
+      <svg
+        data-context-ring
+        viewBox="0 0 16 16"
+        className="size-4 shrink-0 -rotate-90"
+        aria-hidden="true"
+      >
+        <circle
+          cx="8"
+          cy="8"
+          r="6.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          className="opacity-25"
+        />
+        <circle
+          cx="8"
+          cy="8"
+          r="6.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={circumference * (1 - pct / 100)}
+        />
+      </svg>
       ~{label} context
     </span>
   );
@@ -459,6 +484,7 @@ export function ChatPage({
               controls={
                 <>
                   <PlannerPicker
+                    ghost
                     subject="Chat"
                     harness={harness}
                     harnesses={CHAT_HARNESSES}
@@ -470,6 +496,7 @@ export function ChatPage({
                     disabled={busy || !canWrite}
                   />
                   <ThinkingSlider
+                    ghost
                     subject="Chat"
                     value={thinking}
                     levels={effortLevelsFor(harness)}
@@ -484,7 +511,7 @@ export function ChatPage({
                         ? "Environment is locked once the agent starts — it keeps coding where it started"
                         : "Where the agent runs: this checkout (Local) or a fresh worktree"
                     }
-                    className="inline-flex items-center gap-0.5 rounded-lg border border-line bg-muted p-0.5"
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-md p-0.5"
                   >
                     {(["local", "worktree"] as const).map((mode) => (
                       <button
@@ -496,7 +523,7 @@ export function ChatPage({
                         onClick={() => onEnvironmentChange(mode)}
                         className={`rounded-md px-2 py-1 text-[11.5px] font-semibold capitalize transition-colors disabled:opacity-50 ${
                           environment === mode
-                            ? "bg-surface text-ink shadow-sm"
+                            ? "bg-picked text-ink"
                             : "text-ink-faint hover:text-ink"
                         }`}
                       >

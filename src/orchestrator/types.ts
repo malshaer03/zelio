@@ -178,6 +178,8 @@ export interface ChatMessage {
   kind?: "message" | "note";
   /** How long the turn that produced this worked, when the server recorded it. */
   durationMs?: number;
+  /** Tool calls the turn made, for the transcript's expandable activity card. */
+  actions?: { tool: string; label: string; isError?: boolean }[];
 }
 
 /**

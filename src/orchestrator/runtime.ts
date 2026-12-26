@@ -90,6 +90,8 @@ export interface TurnStats {
   toolBudget: number;
   /** How the budget or the clock ended the turn, or null when neither had to. */
   capped: BudgetStop | null;
+  /** Tool calls the turn made, as the transcript's activity card shows them. */
+  actions?: { tool: string; label: string; isError?: boolean }[];
 }
 
 /**
@@ -1066,6 +1068,11 @@ export async function runPlannerSession(
     outputChars: text.length,
     toolBudget: budget,
     capped: capped(),
+    actions: actions.map((action) => ({
+      tool: action.tool ?? "tool",
+      label: action.label,
+      ...(action.state === "failed" || action.state === "timed_out" ? { isError: true } : {}),
+    })),
   });
   const report = (label: string, tool: string | null): void => {
     options.onStatus?.({ label, tool, actions });

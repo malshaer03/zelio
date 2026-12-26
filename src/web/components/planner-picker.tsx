@@ -45,6 +45,7 @@ export function PlannerPicker({
   harnessDefault,
   onCustomHarness,
   onCustomModel,
+  ghost = false,
 }: {
   harness: string;
   harnesses: readonly { id: string; label: string }[];
@@ -61,6 +62,8 @@ export function PlannerPicker({
   harnessDefault?: string;
   onCustomHarness?: () => void;
   onCustomModel?: () => void;
+  /** Borderless chip for composers (pi-gui shape); the box around it is the surface. */
+  ghost?: boolean;
 }) {
   const nameOf = (id: string) => harnesses.find((item) => item.id === id)?.label ?? id;
   const runs = harness || harnessDefault || "";
@@ -86,7 +89,11 @@ export function PlannerPicker({
         title={shown || "Model chosen by the harness"}
         data-harness={runs}
         data-model={model}
-        className="flex max-w-[16rem] shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] font-medium text-ink-soft hover:bg-picked disabled:opacity-30"
+        className={
+          ghost
+            ? "flex max-w-[16rem] shrink-0 items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 text-[12px] font-medium text-ink-soft hover:bg-picked disabled:opacity-30"
+            : "flex max-w-[16rem] shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] font-medium text-ink-soft hover:bg-picked disabled:opacity-30"
+        }
       >
         <HarnessIcon harness={runs} className="size-3.5 shrink-0" />
         <span className="truncate">{harnessName}</span>

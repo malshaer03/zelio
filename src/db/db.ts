@@ -642,6 +642,23 @@ export interface ThreadSummary {
   messages: number;
 }
 
+/** Tolerant read of a message's stored tool actions; malformed is no actions. */
+function parseMessageActions(raw: string): ChatMessage["actions"] {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is { tool: string; label: string; isError?: boolean } =>
+        typeof item === "object" &&
+        item !== null &&
+        typeof (item as { tool?: unknown }).tool === "string" &&
+        typeof (item as { label?: unknown }).label === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
 /** A thread's title is its first user line, capped so the sidebar stays scannable. */
 function threadTitleFrom(content: string): string {
   const firstLine = content.split("\n")[0]?.trim() ?? "";
@@ -1016,6 +1033,7 @@ export class ZelioDb {
     this.ensureColumn("conversations", "environment", "TEXT NOT NULL DEFAULT 'local'");
     this.ensureColumn("orchestrator_messages", "kind", "TEXT NOT NULL DEFAULT 'message'");
     this.ensureColumn("orchestrator_messages", "duration_ms", "INTEGER");
+    this.ensureColumn("orchestrator_messages", "actions", "TEXT");
     this.ensureColumn("comments", "blocker_kind", "TEXT");
     this.ensureColumn("comments", "reply_to", "TEXT");
     this.ensureColumn("comments", "run_id", "TEXT");
@@ -1855,15 +1873,26 @@ export class ZelioDb {
     conversationId?: string,
     /** How long the turn that produced this message worked, when known. */
     durationMs?: number | null,
+    /** Tool calls the turn made, stored for the transcript's activity card. */
+    actions?: ChatMessage["actions"] | null,
   ): Conversation {
     const id = conversationId ?? this.activeConversation().id;
     const now = new Date().toISOString();
     this.db
       .prepare(
-        `INSERT INTO orchestrator_messages (id, conversation_id, role, content, kind, duration_ms, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO orchestrator_messages (id, conversation_id, role, content, kind, duration_ms, actions, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(randomUUID(), id, role, content, kind, durationMs ?? null, now);
+      .run(
+        randomUUID(),
+        id,
+        role,
+        content,
+        kind,
+        durationMs ?? null,
+        actions && actions.length > 0 ? JSON.stringify(actions) : null,
+        now,
+      );
     // The first user message titles a thread (pi-gui titles on read; storing it
     // means a rename is just an UPDATE, and older threads title the same way).
     if (role === "user") {
@@ -1980,9 +2009,15 @@ export class ZelioDb {
     const row = this.db.prepare("SELECT * FROM conversations WHERE id = ?").get(id) as Row;
     const messages = this.db
       .prepare(
-        "SELECT role, content, kind, duration_ms FROM orchestrator_messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC",
+        "SELECT role, content, kind, duration_ms, actions FROM orchestrator_messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC",
       )
-      .all(id) as { role: string; content: string; kind: string; duration_ms: number | null }[];
+      .all(id) as {
+      role: string;
+      content: string;
+      kind: string;
+      duration_ms: number | null;
+      actions: string | null;
+    }[];
 
     return {
       id,
@@ -1991,6 +2026,7 @@ export class ZelioDb {
         content: message.content,
         kind: message.kind === "note" ? "note" : "message",
         ...(typeof message.duration_ms === "number" ? { durationMs: message.duration_ms } : {}),
+        ...(message.actions ? { actions: parseMessageActions(message.actions) } : {}),
       })),
       plan: this.readPlan(row.plan),
       kind: row.kind === "task" ? "task" : "panel",

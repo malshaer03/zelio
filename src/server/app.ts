@@ -3587,7 +3587,14 @@ export function createApp({
             : next.reply;
         // The assistant turn is the prose. Questions live in `plan` and are drawn as cards.
         if (reply)
-          db.appendMessage("assistant", reply, "message", conversation.id, Date.now() - startedAt);
+          db.appendMessage(
+            "assistant",
+            reply,
+            "message",
+            conversation.id,
+            Date.now() - startedAt,
+            stats.actions ?? null,
+          );
         const saved = db.setPlan(
           {
             reply,
