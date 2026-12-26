@@ -27,6 +27,7 @@ const threads = [
     updated_at: "2026-12-25T01:00:00.000Z",
     messages: 2,
     environment: "local",
+    repo: null,
     pr_url: "https://github.com/o/r/pull/42",
   },
   {
@@ -38,6 +39,7 @@ const threads = [
     updated_at: "2026-12-25T00:30:00.000Z",
     messages: 2,
     environment: "local",
+    repo: "cloud",
   },
 ];
 
@@ -136,6 +138,7 @@ describe("chat mode, through App at #/chat", () => {
                   created_at: "2026-12-25T00:00:00.000Z",
                   updated_at: "2026-12-25T01:00:00.000Z",
                   messages: 0,
+                  repo: null,
                   environment: body.environment ?? "local",
                 },
               }),
@@ -155,6 +158,16 @@ describe("chat mode, through App at #/chat", () => {
             return Promise.resolve(json({ settings: { maxAgents: 2 } }));
           case "/api/repo":
             return Promise.resolve(json({ name: "zelio", indexing: false, index: null }));
+          case "/api/repos":
+            return Promise.resolve(
+              json({
+                home: { name: "zelio", root: "/tmp/zelio" },
+                repos: [
+                  { name: "cloud", root: "/tmp/cloud", added_at: "2026-12-25T00:00:00.000Z" },
+                ],
+                folderPicker: false,
+              }),
+            );
           default:
             return Promise.resolve(json({}));
         }
@@ -266,6 +279,34 @@ describe("chat mode, through App at #/chat", () => {
     });
     expect(requests.some((r) => r.includes("conversationId=thread-b"))).toBe(true);
     expect(window.localStorage.getItem("zelio.activeThread")).toBe("thread-b");
+
+    // Pick project: threads group under their project, and a new thread is
+    // created dedicated to the project picked in the dropdown.
+    const projectPick = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Pick project"]',
+    );
+    expect(projectPick).not.toBeNull();
+    expect([...(projectPick?.options ?? [])].map((o) => o.textContent)).toContain("cloud");
+    // The active thread here is thread-b, dedicated to the cloud project.
+    expect(container.querySelector("[data-active-project]")?.textContent).toContain("cloud");
+    await act(async () => {
+      if (projectPick) projectPick.value = "cloud";
+      projectPick?.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const dedicated = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("New thread"),
+    );
+    await act(async () => {
+      dedicated?.click();
+    });
+    await vi.waitFor(
+      () => {
+        if (!requests.some((r) => r.includes('"repo":"cloud"'))) {
+          throw new Error("new thread did not carry the picked project");
+        }
+      },
+      { timeout: 15_000 },
+    );
 
     // On a fresh thread the pick is open: choose Worktree before anything runs.
     const fresh = [...container.querySelectorAll("button")].find((b) =>

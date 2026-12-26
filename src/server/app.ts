@@ -1726,10 +1726,12 @@ export function createApp({
       turnModel?: string,
       turnHarness?: string,
       onText?: (delta: string) => void,
+      /** A thread dedicated to an attached repo runs there, not in the home folder. */
+      threadRoot?: string,
     ) => {
       const choice = plannerChoice(turnHarness, turnModel);
       return runOrchestrator({
-        repoRoot: root,
+        repoRoot: threadRoot ?? root,
         messages,
         brief,
         plan: draft,
@@ -3134,7 +3136,17 @@ export function createApp({
     if (environment !== "local" && environment !== "worktree") {
       return c.json({ error: "environment must be local or worktree" }, 400);
     }
-    return c.json({ conversation: db.newConversation(undefined, "panel", environment) });
+    // The project picked for this thread: null is the home folder, a name must
+    // be a repo already attached to this board (add one via POST /api/repos).
+    const repoInput = body.repo === undefined ? null : body.repo;
+    if (repoInput !== null && (typeof repoInput !== "string" || !repoInput.trim())) {
+      return c.json({ error: "repo must be a repository name or null" }, 400);
+    }
+    const repo = typeof repoInput === "string" ? repoInput.trim() : null;
+    if (repo !== null && !db.listRepos().some((item) => item.name === repo)) {
+      return c.json({ error: `no such repository: ${repo}` }, 400);
+    }
+    return c.json({ conversation: db.newConversation(undefined, "panel", environment, repo) });
   });
 
   app.post("/api/orchestrator/threads/fork", async (c) => {
@@ -3453,7 +3465,12 @@ export function createApp({
         // session hands off as a wizard session: the continuation is still not
         // the panel's chat.
         db.setSummary(ended.id, summary, null);
-        const fresh = db.newConversation({ summary, from: ended.id }, ended.kind ?? "panel");
+        const fresh = db.newConversation(
+          { summary, from: ended.id },
+          ended.kind ?? "panel",
+          ended.environment ?? "local",
+          ended.repo ?? null,
+        );
         db.appendMessage(
           "assistant",
           `Continuing in a new chat — ${count} messages carried over.`,
@@ -3529,6 +3546,11 @@ export function createApp({
           turnChoice.model,
           turnChoice.command,
           options.onDelta,
+          // A repo-dedicated thread spawns (and its tools read) in that repo;
+          // a repo detached since creation falls back to the home folder.
+          target.repo
+            ? (db.listRepos().find((item) => item.name === target.repo)?.root ?? root)
+            : undefined,
         );
         conversation = db.setConversationPlannerChoice(
           conversation.id,

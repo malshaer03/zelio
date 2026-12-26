@@ -32,6 +32,22 @@ describe("orchestrator thread routes", () => {
     expect(body.conversations[0]?.title).toBe("New thread");
   });
 
+  it("creates a thread dedicated to an attached repo, and refuses other repos", async () => {
+    const { db, post } = setup();
+    db.addRepo({ name: "cloud", root: "/tmp/cloud" });
+    const bad = await post("/api/orchestrator/threads", { repo: "nope" });
+    expect(bad.status).toBe(400);
+    const blank = await post("/api/orchestrator/threads", { repo: "  " });
+    expect(blank.status).toBe(400);
+    const created = await post("/api/orchestrator/threads", { repo: "cloud" });
+    expect(created.status).toBe(200);
+    const { conversation } = (await created.json()) as { conversation: { repo: string | null } };
+    expect(conversation.repo).toBe("cloud");
+    const home = await post("/api/orchestrator/threads", { repo: null });
+    const homeBody = (await home.json()) as { conversation: { repo: string | null } };
+    expect(homeBody.conversation.repo).toBeNull();
+  });
+
   it("reads one thread by id and 404s an unknown id", async () => {
     const { db, get } = setup();
     const thread = db.newConversation();

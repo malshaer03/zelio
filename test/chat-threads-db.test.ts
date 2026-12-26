@@ -15,6 +15,18 @@ describe("chat threads", () => {
     expect(threads[0]?.archived_at).toBeNull();
   });
 
+  it("dedicates a thread to a project repo at creation, and forks keep it", () => {
+    const db = new ZelioDb(":memory:");
+    const home = db.newConversation();
+    expect(db.listThreads().find((t) => t.id === home.id)?.repo).toBeNull();
+    const dedicated = db.newConversation(undefined, "panel", "local", "cloud");
+    expect(db.getConversation(dedicated.id)?.repo).toBe("cloud");
+    expect(db.listThreads().find((t) => t.id === dedicated.id)?.repo).toBe("cloud");
+    const fork = db.forkConversation(dedicated.id);
+    expect(fork?.repo).toBe("cloud");
+    expect(db.listThreads().find((t) => t.id === fork?.id)?.repo).toBe("cloud");
+  });
+
   it("titles a thread from its first user message, first line only", () => {
     const db = new ZelioDb(":memory:");
     const thread = db.newConversation();

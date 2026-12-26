@@ -635,6 +635,8 @@ export interface ThreadSummary {
   pinned: boolean;
   archived_at: string | null;
   environment: ThreadEnvironment;
+  /** Project repo this thread is dedicated to; null is the board's home folder. */
+  repo: string | null;
   /** Latest PR opened by a ticket confirmed from this thread, if any. */
   pr_url: string | null;
   created_at: string;
@@ -1031,6 +1033,7 @@ export class ZelioDb {
     this.ensureColumn("conversations", "pinned", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("conversations", "archived_at", "TEXT");
     this.ensureColumn("conversations", "environment", "TEXT NOT NULL DEFAULT 'local'");
+    this.ensureColumn("conversations", "repo", "TEXT");
     this.ensureColumn("orchestrator_messages", "kind", "TEXT NOT NULL DEFAULT 'message'");
     this.ensureColumn("orchestrator_messages", "duration_ms", "INTEGER");
     this.ensureColumn("orchestrator_messages", "actions", "TEXT");
@@ -1832,15 +1835,26 @@ export class ZelioDb {
     handoff?: { summary: string; from: string },
     kind: ConversationKind = "panel",
     environment: ThreadEnvironment = "local",
+    repo: string | null = null,
   ): Conversation {
     const now = new Date().toISOString();
     const id = randomUUID();
     this.db
       .prepare(
-        `INSERT INTO conversations (id, plan, summary, summary_from, kind, environment, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO conversations (id, plan, summary, summary_from, kind, environment, repo, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, null, handoff?.summary ?? null, handoff?.from ?? null, kind, environment, now, now);
+      .run(
+        id,
+        null,
+        handoff?.summary ?? null,
+        handoff?.from ?? null,
+        kind,
+        environment,
+        repo,
+        now,
+        now,
+      );
     return this.readConversation(id);
   }
 
@@ -1967,8 +1981,8 @@ export class ZelioDb {
     try {
       this.db
         .prepare(
-          `INSERT INTO conversations (id, plan, summary, summary_from, kind, planner_harness, planner_model, title, pinned, environment, created_at, updated_at)
-           VALUES (?, ?, ?, ?, 'panel', ?, ?, ?, 0, ?, ?, ?)`,
+          `INSERT INTO conversations (id, plan, summary, summary_from, kind, planner_harness, planner_model, title, pinned, environment, repo, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'panel', ?, ?, ?, 0, ?, ?, ?, ?)`,
         )
         .run(
           forkId,
@@ -1979,6 +1993,7 @@ export class ZelioDb {
           source.plannerModel ?? null,
           title,
           source.environment ?? "local",
+          source.repo ?? null,
           now,
           now,
         );
@@ -2047,6 +2062,7 @@ export class ZelioDb {
       pinned: row.pinned === 1 || row.pinned === true,
       archivedAt: typeof row.archived_at === "string" && row.archived_at ? row.archived_at : null,
       environment: row.environment === "worktree" ? "worktree" : "local",
+      repo: typeof row.repo === "string" && row.repo ? row.repo : null,
     };
   }
 
@@ -2057,7 +2073,7 @@ export class ZelioDb {
   listThreads(): ThreadSummary[] {
     const rows = this.db
       .prepare(
-        `SELECT c.id, c.title, c.pinned, c.archived_at, c.environment,
+        `SELECT c.id, c.title, c.pinned, c.archived_at, c.environment, c.repo,
                 (SELECT pr_url FROM tickets t WHERE t.conversation_id = c.id AND t.pr_url IS NOT NULL ORDER BY t.updated_at DESC LIMIT 1) AS pr_url,
                 c.created_at, c.updated_at,
                 (SELECT COUNT(*) FROM orchestrator_messages m WHERE m.conversation_id = c.id) AS messages
@@ -2079,6 +2095,7 @@ export class ZelioDb {
         archived_at:
           typeof row.archived_at === "string" && row.archived_at ? row.archived_at : null,
         environment: row.environment === "worktree" ? "worktree" : "local",
+        repo: typeof row.repo === "string" && row.repo ? row.repo : null,
         pr_url: typeof row.pr_url === "string" && row.pr_url ? row.pr_url : null,
         created_at: String(row.created_at),
         updated_at: String(row.updated_at),

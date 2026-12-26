@@ -107,15 +107,13 @@ function relativeTime(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-function isToday(iso: string): boolean {
-  const date = new Date(iso);
-  const now = new Date();
-  return (
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate()
-  );
+/** One entry in the Pick project dropdown: a repo name, or null for the home folder. */
+export interface ChatProjectOption {
+  label: string;
+  repo: string | null;
 }
+
+const NEW_FOLDER = "__new_folder__";
 
 export function ChatPage({
   threads,
@@ -146,6 +144,11 @@ export function ChatPage({
   onThinkingChange,
   environment,
   onEnvironmentChange,
+  projects,
+  homeLabel,
+  project,
+  onProjectChange,
+  onNewFolder,
 }: {
   threads: ThreadSummary[];
   activeThreadId: string | null;
@@ -185,6 +188,15 @@ export function ChatPage({
   /** Assumed local until the user picks otherwise; locked once the thread starts. */
   environment: ThreadSummary["environment"];
   onEnvironmentChange: (environment: ThreadSummary["environment"]) => void;
+  /** Projects the next thread can act on; the first entry is usually the home folder. */
+  projects: ChatProjectOption[];
+  /** Label for a thread with no repo (the home folder, or an older thread). */
+  homeLabel: string;
+  /** Project picked for the next new thread (null = home folder). */
+  project: string | null;
+  onProjectChange: (repo: string | null) => void;
+  /** Picks a folder and adds it as a repo; resolves to its name, or null if cancelled. */
+  onNewFolder: (() => Promise<string | null>) | null;
 }) {
   const [query, setQuery] = useState("");
   const [railOpen, setRailOpen] = useState(false);
@@ -192,16 +204,33 @@ export function ChatPage({
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
 
+  const projectLabel = (thread: ThreadSummary) => thread.repo ?? homeLabel;
+  const pendingLabel = projects.find((p) => p.repo === project)?.label ?? project ?? homeLabel;
+
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? threads.filter((t) => t.title.toLowerCase().includes(q)) : threads;
-  }, [threads, query]);
+    return q
+      ? threads.filter(
+          (t) =>
+            t.title.toLowerCase().includes(q) || (t.repo ?? homeLabel).toLowerCase().includes(q),
+        )
+      : threads;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threads, query, homeLabel]);
 
   const active = visible.filter((t) => !t.archived_at);
   const pinned = active.filter((t) => t.pinned);
-  const today = active.filter((t) => !t.pinned && isToday(t.updated_at));
-  const earlier = active.filter((t) => !t.pinned && !isToday(t.updated_at));
+  // Unpinned threads group under the project they were created for.
+  const unpinned = active.filter((t) => !t.pinned);
+  const projectGroups: { label: string; items: ThreadSummary[] }[] = [];
+  for (const thread of unpinned) {
+    const label = projectLabel(thread);
+    const group = projectGroups.find((g) => g.label === label);
+    if (group) group.items.push(thread);
+    else projectGroups.push({ label, items: [thread] });
+  }
   const archived = visible.filter((t) => t.archived_at);
+  const activeThread = threads.find((t) => t.id === activeThreadId) ?? null;
 
   const row = (thread: ThreadSummary) => {
     const selected = thread.id === activeThreadId;
@@ -237,7 +266,7 @@ export function ChatPage({
               </span>
             </span>
             <span className="mt-0.5 block text-[11px] text-ink-faint">
-              {relativeTime(thread.updated_at)}
+              {relativeTime(thread.updated_at)} · {projectLabel(thread)}
               {selected && busy ? " · working" : ""}
             </span>
           </button>
@@ -319,9 +348,9 @@ export function ChatPage({
     );
   };
 
-  const section = (label: string, items: ThreadSummary[]) =>
+  const section = (label: string, items: ThreadSummary[], key?: string) =>
     items.length > 0 ? (
-      <section aria-label={label} className="mt-4 first:mt-0">
+      <section key={key} aria-label={label} className="mt-4 first:mt-0">
         <h3 className="px-2 pb-1 text-[11px] font-bold tracking-wide text-ink-faint uppercase">
           {label}
         </h3>
@@ -332,6 +361,35 @@ export function ChatPage({
   const rail = (
     <div className="flex h-full flex-col">
       <div className="shrink-0 space-y-2 border-b border-line p-3">
+        <label className="block">
+          <span className="pb-1 block text-[11px] font-bold tracking-wide text-ink-faint uppercase">
+            Pick project
+          </span>
+          <select
+            aria-label="Pick project"
+            value={project ?? ""}
+            disabled={!canWrite}
+            onChange={(event) => {
+              if (event.target.value === NEW_FOLDER) {
+                void onNewFolder?.();
+                return;
+              }
+              onProjectChange(event.target.value ? event.target.value : null);
+            }}
+            className="h-9 w-full rounded-lg border border-line bg-surface px-2 text-[13px] text-ink outline-none focus:border-line-strong disabled:opacity-50"
+          >
+            {projects.length > 0 ? (
+              projects.map((option) => (
+                <option key={option.label} value={option.repo ?? ""}>
+                  {option.label}
+                </option>
+              ))
+            ) : (
+              <option value="">{homeLabel}</option>
+            )}
+            {onNewFolder && <option value={NEW_FOLDER}>New folder…</option>}
+          </select>
+        </label>
         <button
           type="button"
           onClick={() => {
@@ -363,8 +421,7 @@ export function ChatPage({
         ) : (
           <>
             {section("Pinned", pinned)}
-            {section("Today", today)}
-            {section("Earlier", earlier)}
+            {projectGroups.map((group) => section(group.label, group.items, group.label))}
             {archived.length > 0 && (
               <section aria-label="Archived" className="mt-4">
                 <button
@@ -451,6 +508,15 @@ export function ChatPage({
           >
             Chat
           </span>
+          {activeThread && (
+            <span
+              data-active-project=""
+              className="ml-1 rounded-md border border-line px-2 py-1 text-[12px] text-ink-faint"
+              title="This thread acts on this project folder"
+            >
+              {projectLabel(activeThread)}
+            </span>
+          )}
         </div>
 
         {!canWrite && (
@@ -540,7 +606,7 @@ export function ChatPage({
               <div>
                 <p className="text-[14px] font-medium text-ink">No thread selected</p>
                 <p className="mt-1 text-[12.5px] text-ink-faint">
-                  Start a new thread to talk to the planner.
+                  Start a new thread to talk to the planner — acting on {pendingLabel}.
                 </p>
                 <button
                   type="button"

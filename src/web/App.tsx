@@ -51,7 +51,7 @@ import {
   SettingsPage,
   WorkflowsPage,
 } from "./components/pages";
-import { ChatPage } from "./components/chat-page";
+import { ChatPage, type ChatProjectOption } from "./components/chat-page";
 import { PlanPanel } from "./components/plan-panel";
 import { SkillsPage } from "./components/skills-page";
 import { SearchPalette } from "./components/search-palette";
@@ -236,6 +236,17 @@ export function App() {
   // The active thread's environment, from its loaded conversation; the thread
   // list summary is the fallback before a load lands.
   const [activeEnvironment, setActiveEnvironment] = useState<"local" | "worktree">("local");
+  // Project picked for the next new thread (null = home folder); selecting a
+  // thread re-points it at that thread's project, so New thread starts there.
+  const [chatProject, setChatProject] = useState<string | null>(() => {
+    const saved = window.localStorage.getItem("zelio.chatProject");
+    return saved && saved.trim() ? saved : null;
+  });
+  const chooseChatProject = useCallback((repo: string | null) => {
+    setChatProject(repo);
+    if (repo) window.localStorage.setItem("zelio.chatProject", repo);
+    else window.localStorage.removeItem("zelio.chatProject");
+  }, []);
   const refreshThreads = useCallback(() => {
     void api
       .threads()
@@ -256,16 +267,17 @@ export function App() {
           setMessages(conversation.messages);
           setPlan(conversation.plan);
           setActiveEnvironment(conversation.environment ?? "local");
+          chooseChatProject(conversation.repo ?? null);
         })
         .catch(() => undefined);
     },
-    [api],
+    [api, chooseChatProject],
   );
   const newThread = useCallback(async () => {
     try {
       const lastEnvironment =
         window.localStorage.getItem("zelio.chatEnvironment") === "worktree" ? "worktree" : "local";
-      const conversation = await api.newThread(lastEnvironment);
+      const conversation = await api.newThread(lastEnvironment, chatProject);
       threadLoadGeneration.current += 1;
       setActiveThreadId(conversation.id);
       window.localStorage.setItem("zelio.activeThread", conversation.id);
@@ -276,7 +288,7 @@ export function App() {
     } catch {
       // The chat surface shows the failure on the next send; nothing to select yet.
     }
-  }, [api, refreshThreads]);
+  }, [api, chatProject, refreshThreads]);
   const forkThread = useCallback(
     (id: string) => {
       void api
@@ -839,7 +851,7 @@ export function App() {
     try {
       const lastEnvironment =
         window.localStorage.getItem("zelio.chatEnvironment") === "worktree" ? "worktree" : "local";
-      const conversation = await api.newThread(lastEnvironment);
+      const conversation = await api.newThread(lastEnvironment, chatProject);
       threadLoadGeneration.current += 1;
       setActiveThreadId(conversation.id);
       window.localStorage.setItem("zelio.activeThread", conversation.id);
@@ -1118,7 +1130,28 @@ export function App() {
     },
     [api, refreshRepos],
   );
+  // Chat's "New folder…": pick a folder, add it as a repo (the same flow as
+  // Repositories), and select it so the next thread acts on it.
+  const pickNewProject = useCallback(async (): Promise<string | null> => {
+    if (!repoList.folderPicker) return null;
+    try {
+      const path = await api.pickRepoFolder();
+      if (!path) return null;
+      const addedRepo = await api.addRepo(path);
+      await refreshRepos();
+      chooseChatProject(addedRepo.name);
+      return addedRepo.name;
+    } catch {
+      await refreshRepos();
+      return null;
+    }
+  }, [api, chooseChatProject, refreshRepos, repoList.folderPicker]);
 
+  const chatProjects: ChatProjectOption[] = [
+    ...(repoList.home ? [{ label: repoList.home.name, repo: null as string | null }] : []),
+    ...repoList.added.map((item) => ({ label: item.name, repo: item.name as string | null })),
+  ];
+  const chatHomeLabel = repoList.home?.name ?? repo?.name ?? "This folder";
   const homeName =
     repoList.home?.name ||
     (repoList.added.length === 1 ? repoList.added[0]!.name : undefined) ||
@@ -1136,6 +1169,9 @@ export function App() {
     repoList.home === null && repoList.added.length === 1 ? repoList.added[0]!.name : null;
   const forBoard = useCallback(
     (card: DraftCard): DraftCard => {
+      // A card drafted from a repo-dedicated thread belongs to that repo.
+      const threadRepo = threads.find((t) => t.id === activeThreadId)?.repo ?? null;
+      if (!card.board && threadRepo) return { ...card, board: threadRepo };
       if (repoList.home) return card;
       if (remote && !reposLoaded) return card;
       if (!reposLoaded) throw new Error("Still checking repositories. Try again in a moment.");
@@ -1148,7 +1184,7 @@ export function App() {
         throw new Error("Use Plan and choose a repository for each card before creating tickets.");
       throw new Error("Add a repository before creating tickets.");
     },
-    [fallbackRepoName, remote, repoList.added, repoList.home, reposLoaded],
+    [activeThreadId, fallbackRepoName, remote, repoList.added, repoList.home, reposLoaded, threads],
   );
   const repoScope = useMemo<RepoScope>(() => ({ homeName, addedNames }), [homeName, addedNames]);
   // A saved filter naming a repo that is gone (or a single-repo board) shows all.
@@ -1473,6 +1509,11 @@ export function App() {
                     plannerModel: model,
                   });
                 }}
+                projects={chatProjects}
+                homeLabel={chatHomeLabel}
+                project={chatProject}
+                onProjectChange={chooseChatProject}
+                onNewFolder={repoList.folderPicker ? pickNewProject : null}
                 environment={
                   threads.find((t) => t.id === activeThreadId)?.environment ?? activeEnvironment
                 }

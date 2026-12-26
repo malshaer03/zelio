@@ -246,4 +246,6 @@ export interface Conversation {
   archivedAt?: string | null;
   /** Where this thread's agent runs: the user's checkout, or its own worktree. */
   environment?: ThreadEnvironment;
+  /** Project repo (from project_repos) this thread is dedicated to; null/absent is the home folder. */
+  repo?: string | null;
 }

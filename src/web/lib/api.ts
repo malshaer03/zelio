@@ -119,6 +119,8 @@ export interface ThreadSummary {
   pinned: boolean;
   archived_at: string | null;
   environment: "local" | "worktree";
+  /** Project repo this thread is dedicated to; null is the home folder. */
+  repo: string | null;
   pr_url: string | null;
   created_at: string;
   updated_at: string;
@@ -1542,11 +1544,17 @@ export function createApi(token: string) {
       return ((await response.json()) as { conversations: ThreadSummary[] }).conversations;
     },
 
-    async newThread(environment?: "local" | "worktree"): Promise<Conversation> {
+    async newThread(
+      environment?: "local" | "worktree",
+      repo?: string | null,
+    ): Promise<Conversation> {
       const response = await write("/api/orchestrator/threads", {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify(environment ? { environment } : {}),
+        body: JSON.stringify({
+          ...(environment ? { environment } : {}),
+          ...(repo !== undefined ? { repo } : {}),
+        }),
       });
       if (!response.ok) {
         throw new BoardError(`could not start a new thread (${response.status})`, response.status);
@@ -1718,7 +1726,10 @@ export function createApi(token: string) {
         onDelta: (delta: string) => void;
       },
     ): Promise<Conversation> {
-      const response = await write("/api/orchestrator/chat/stream", {
+      // Not write(): chat is its own surface, not a board mutation — no
+      // idempotency key, no 30s board-write timeout, no board wording on
+      // failure. A coding turn may legitimately run for minutes.
+      const response = await fetch("/api/orchestrator/chat/stream", {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify({
