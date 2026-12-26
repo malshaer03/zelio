@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import {
   Archive,
   ArchiveRestore,
+  ChevronDown,
+  ChevronRight,
   GitFork,
   GitPullRequest,
   MessageSquarePlus,
@@ -169,6 +171,7 @@ export function ChatPage({
       pinned?: boolean;
       archived?: boolean;
       environment?: ThreadSummary["environment"];
+      repo?: string | null;
     },
   ) => void;
   onSend: (text: string, answers?: PlanAnswer[]) => void;
@@ -201,6 +204,14 @@ export function ChatPage({
   const [query, setQuery] = useState("");
   const [railOpen, setRailOpen] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(new Set());
+  const toggleGroup = (groupKey: string) =>
+    setCollapsedGroups((current) => {
+      const next = new Set(current);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
 
@@ -348,54 +359,138 @@ export function ChatPage({
     );
   };
 
-  const section = (label: string, items: ThreadSummary[], key?: string) =>
-    items.length > 0 ? (
+  const section = (label: string, items: ThreadSummary[], key?: string, collapsible = false) => {
+    if (items.length === 0) return null;
+    const groupKey = key ?? label;
+    // Searching always shows matching rows, even in a collapsed group.
+    const collapsed = collapsible && !query.trim() && collapsedGroups.has(groupKey);
+    return (
       <section key={key} aria-label={label} className="mt-4 first:mt-0">
-        <h3 className="px-2 pb-1 text-[11px] font-bold tracking-wide text-ink-faint uppercase">
-          {label}
-        </h3>
-        <ul className="space-y-0.5">{items.map(row)}</ul>
-      </section>
-    ) : null;
-
-  // Shared by the rail and the no-thread empty state, so picking a project
-  // is possible wherever the New thread button is.
-  const projectPicker = () => (
-    <label className="block">
-      <span className="pb-1 block text-[11px] font-bold tracking-wide text-ink-faint uppercase">
-        Pick project
-      </span>
-      <select
-        aria-label="Pick project"
-        value={project ?? ""}
-        disabled={!canWrite}
-        onChange={(event) => {
-          if (event.target.value === NEW_FOLDER) {
-            void onNewFolder?.();
-            return;
-          }
-          onProjectChange(event.target.value ? event.target.value : null);
-        }}
-        className="h-9 w-full rounded-lg border border-line bg-surface px-2 text-[13px] text-ink outline-none focus:border-line-strong disabled:opacity-50"
-      >
-        {projects.length > 0 ? (
-          projects.map((option) => (
-            <option key={option.label} value={option.repo ?? ""}>
-              {option.label}
-            </option>
-          ))
+        {collapsible ? (
+          // The whole title row is the toggle: clicking the label, the
+          // count, or anywhere in the row collapses/expands the group,
+          // with the chevron pinned to the end of the container.
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            aria-label={`${collapsed ? "Expand" : "Collapse"} ${label} threads`}
+            title={`${collapsed ? "Expand" : "Collapse"} ${label} threads`}
+            onClick={() => toggleGroup(groupKey)}
+            className="flex w-full items-center gap-1.5 rounded px-2 pt-0 pb-1 text-left hover:bg-muted"
+          >
+            <span className="text-[11px] font-bold tracking-wide text-ink-faint uppercase">
+              {label}
+            </span>
+            <span className="text-[10px] text-ink-faint">({items.length})</span>
+            <span className="ml-auto text-ink-faint">
+              {collapsed ? (
+                <ChevronRight className="size-3.5" aria-hidden />
+              ) : (
+                <ChevronDown className="size-3.5" aria-hidden />
+              )}
+            </span>
+          </button>
         ) : (
-          <option value="">{homeLabel}</option>
+          <div className="flex items-center gap-1 px-2 pb-1">
+            <h3 className="text-[11px] font-bold tracking-wide text-ink-faint uppercase">
+              {label}
+            </h3>
+          </div>
         )}
-        {onNewFolder && <option value={NEW_FOLDER}>New folder…</option>}
-      </select>
-    </label>
-  );
+        {!collapsed && <ul className="space-y-0.5">{items.map(row)}</ul>}
+      </section>
+    );
+  };
+
+  // Pick project lives where a new thread starts: in place of the empty
+  // state's "Describe what to build" pill, and as a pill in the composer
+  // controls beside Local/Worktree. Picking on a thread that has not sent
+  // yet re-dedicates that thread (same lock as environment: once messages
+  // exist the project is fixed and the picker disables); with no thread
+  // open it only sets the project the next New thread will act on.
+  const threadStarted = messages.length > 0;
+  const handleProject = (picked: string | null) => {
+    onProjectChange(picked);
+    if (activeThreadId && !threadStarted) onThreadMeta(activeThreadId, { repo: picked });
+  };
+  const projectSelect = (variant: "empty" | "composer") => {
+    const value = (activeThread && threadStarted ? activeThread.repo : project) ?? "";
+    const selectedLabel =
+      projects.find((option) => option.repo === (value || null))?.label ?? value ?? homeLabel;
+    const isEmpty = variant === "empty";
+    const textClasses = isEmpty
+      ? "h-9 pr-9 pl-4 text-[13px] font-medium"
+      : "h-7 pr-6 pl-2 text-[11.5px] font-semibold";
+    // The invisible label sizes the wrapper to the selected text alone
+    // (field-sizing does the same where supported), so the pill hugs the
+    // project name instead of stretching to the longest option.
+    return (
+      <span
+        data-project-picker=""
+        className={cn(
+          "inline-grid max-w-full items-center",
+          isEmpty && "mt-4",
+          !isEmpty && "max-w-[220px]",
+        )}
+      >
+        <span
+          aria-hidden="true"
+          data-project-picker-label=""
+          className={cn(
+            "invisible col-start-1 row-start-1 flex items-center truncate whitespace-nowrap",
+            textClasses,
+          )}
+        >
+          {selectedLabel}
+        </span>
+        <select
+          aria-label="Pick project"
+          title="Project folder this thread acts on"
+          value={value}
+          disabled={!canWrite || busy || (variant === "composer" && threadStarted)}
+          onChange={(event) => {
+            if (event.target.value === NEW_FOLDER) {
+              void onNewFolder?.().then((name) => {
+                if (name) handleProject(name);
+              });
+              return;
+            }
+            handleProject(event.target.value ? event.target.value : null);
+          }}
+          className={cn(
+            "col-start-1 row-start-1 h-full w-full appearance-none truncate rounded-full outline-none [field-sizing:content]",
+            textClasses,
+            isEmpty
+              ? "border border-line bg-surface text-ink shadow-sm focus:border-line-strong"
+              : "border border-transparent bg-picked text-ink-soft",
+            "disabled:opacity-50",
+          )}
+        >
+          {projects.length > 0 ? (
+            projects.map((option) => (
+              <option key={option.label} value={option.repo ?? ""}>
+                {option.label}
+              </option>
+            ))
+          ) : (
+            <option value="">{homeLabel}</option>
+          )}
+          {onNewFolder && <option value={NEW_FOLDER}>New folder…</option>}
+        </select>
+        <ChevronDown
+          aria-hidden
+          className={cn(
+            "pointer-events-none col-start-1 row-start-1 justify-self-end text-ink-faint",
+            isEmpty ? "mr-3 size-4" : "mr-1.5 size-3.5",
+          )}
+        />
+      </span>
+    );
+  };
 
   const rail = (
     <div className="flex h-full flex-col">
       <div className="shrink-0 space-y-2 border-b border-line p-3">
-        {projectPicker()}
         <button
           type="button"
           onClick={() => {
@@ -426,17 +521,24 @@ export function ChatPage({
           </p>
         ) : (
           <>
-            {section("Pinned", pinned)}
-            {projectGroups.map((group) => section(group.label, group.items, group.label))}
+            {section("Pinned", pinned, "Pinned", true)}
+            {projectGroups.map((group) => section(group.label, group.items, group.label, true))}
             {archived.length > 0 && (
               <section aria-label="Archived" className="mt-4">
                 <button
                   type="button"
                   aria-expanded={archivedOpen}
                   onClick={() => setArchivedOpen((open) => !open)}
-                  className="px-2 pb-1 text-[11px] font-bold tracking-wide text-ink-faint uppercase hover:text-ink"
+                  className="flex w-full items-center gap-1.5 rounded px-2 pt-0 pb-1 text-left text-[11px] font-bold tracking-wide text-ink-faint uppercase hover:bg-muted hover:text-ink"
                 >
-                  Archived ({archived.length})
+                  <span>Archived ({archived.length})</span>
+                  <span className="ml-auto">
+                    {archivedOpen ? (
+                      <ChevronDown className="size-3.5" aria-hidden />
+                    ) : (
+                      <ChevronRight className="size-3.5" aria-hidden />
+                    )}
+                  </span>
                 </button>
                 {archivedOpen && <ul className="space-y-0.5">{archived.map(row)}</ul>}
               </section>
@@ -546,6 +648,7 @@ export function ChatPage({
               plan={plan}
               busy={busy}
               composerDisabled={!canWrite}
+              emptyStateAction={projectSelect("empty")}
               error={error}
               repo={repo}
               status={status}
@@ -555,6 +658,7 @@ export function ChatPage({
               onReset={onReset}
               controls={
                 <>
+                  {projectSelect("composer")}
                   <PlannerPicker
                     ghost
                     subject="Chat"
@@ -615,7 +719,6 @@ export function ChatPage({
                   Start a new thread to talk to the planner — acting on {pendingLabel}.
                 </p>
                 <div className="mx-auto mt-4 w-full max-w-[260px] space-y-2 text-left">
-                  {projectPicker()}
                   <button
                     type="button"
                     onClick={onNewThread}

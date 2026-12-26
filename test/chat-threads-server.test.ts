@@ -48,6 +48,35 @@ describe("orchestrator thread routes", () => {
     expect(homeBody.conversation.repo).toBeNull();
   });
 
+  it("re-dedicates a fresh thread through meta, and locks the project once started", async () => {
+    const { db, post } = setup();
+    db.addRepo({ name: "cloud", root: "/tmp/cloud" });
+    const thread = db.newConversation();
+    const bad = await post("/api/orchestrator/threads/meta", {
+      conversationId: thread.id,
+      repo: "nope",
+    });
+    expect(bad.status).toBe(400);
+    const blank = await post("/api/orchestrator/threads/meta", {
+      conversationId: thread.id,
+      repo: "  ",
+    });
+    expect(blank.status).toBe(400);
+    const moved = await post("/api/orchestrator/threads/meta", {
+      conversationId: thread.id,
+      repo: "cloud",
+    });
+    expect(moved.status).toBe(200);
+    const movedBody = (await moved.json()) as { conversation: { repo: string | null } };
+    expect(movedBody.conversation.repo).toBe("cloud");
+    db.appendMessage("user", "hello", "message", thread.id);
+    const locked = await post("/api/orchestrator/threads/meta", {
+      conversationId: thread.id,
+      repo: null,
+    });
+    expect(locked.status).toBe(400);
+  });
+
   it("reads one thread by id and 404s an unknown id", async () => {
     const { db, get } = setup();
     const thread = db.newConversation();

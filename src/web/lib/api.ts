@@ -1585,6 +1585,7 @@ export function createApi(token: string) {
         pinned?: boolean;
         archived?: boolean;
         environment?: "local" | "worktree";
+        repo?: string | null;
       },
     ): Promise<ThreadSummary> {
       const response = await write("/api/orchestrator/threads/meta", {

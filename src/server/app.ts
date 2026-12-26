@@ -3167,6 +3167,7 @@ export function createApp({
       pinned?: boolean;
       archived?: boolean;
       environment?: "local" | "worktree";
+      repo?: string | null;
     } = {};
     if (body.title !== undefined) {
       if (typeof body.title !== "string" || !body.title.trim()) {
@@ -3184,6 +3185,23 @@ export function createApp({
         return c.json({ error: "environment must be local or worktree" }, 400);
       }
       patch.environment = body.environment;
+    }
+    if (body.repo !== undefined) {
+      // Re-pointing a fresh thread at another project, before its first
+      // message: the name must be an attached repo (null = home folder),
+      // and a thread that has started is dedicated for good.
+      if (body.repo !== null && (typeof body.repo !== "string" || !body.repo.trim())) {
+        return c.json({ error: "repo must be a repository name or null" }, 400);
+      }
+      const repo = typeof body.repo === "string" ? body.repo.trim() : null;
+      if (repo !== null && !db.listRepos().some((item) => item.name === repo)) {
+        return c.json({ error: `no such repository: ${repo}` }, 400);
+      }
+      const existing = db.listThreads().find((thread) => thread.id === id);
+      if (existing && existing.messages > 0) {
+        return c.json({ error: "project is locked once the thread starts" }, 400);
+      }
+      patch.repo = repo;
     }
     if (body.archived !== undefined) {
       if (typeof body.archived !== "boolean") {

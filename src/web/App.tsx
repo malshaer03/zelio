@@ -309,8 +309,18 @@ export function App() {
         pinned?: boolean;
         archived?: boolean;
         environment?: "local" | "worktree";
+        repo?: string | null;
       },
     ) => {
+      if (patch.repo !== undefined) {
+        // Re-dedicating a fresh thread: reflect it now, confirm on reply.
+        chooseChatProject(patch.repo);
+        setThreads((current) =>
+          current.map((thread) =>
+            thread.id === id ? { ...thread, repo: patch.repo ?? null } : thread,
+          ),
+        );
+      }
       if (patch.environment) {
         window.localStorage.setItem("zelio.chatEnvironment", patch.environment);
         if (id === activeThreadId) setActiveEnvironment(patch.environment);
@@ -335,7 +345,7 @@ export function App() {
         })
         .catch(() => undefined);
     },
-    [api, activeThreadId, selectThread, threads],
+    [api, activeThreadId, chooseChatProject, selectThread, threads],
   );
   const [planning, setPlanning] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);

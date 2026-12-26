@@ -63,6 +63,7 @@ export function PlanPanel({
   title = "Orchestrator",
   composerDisabled = false,
   controls,
+  emptyStateAction,
 }: {
   messages: ChatMessage[];
   plan: Plan | null;
@@ -87,6 +88,8 @@ export function PlanPanel({
   composerDisabled?: boolean;
   /** Composer controls (model picker, thinking, context) rendered above the box. */
   controls?: ReactNode;
+  /** Replaces the empty state's call-to-action pill (Chat puts Pick project there). */
+  emptyStateAction?: ReactNode;
 }) {
   const draftKey = threadId ? `zelio.chatDraft.${threadId}` : null;
   const [draft, setDraft] = useState(() =>
@@ -313,12 +316,12 @@ export function PlanPanel({
           className="h-full overflow-y-auto"
         >
           {messages.length === 0 && !plan && !busy ? (
-            <EmptyState onStart={() => input.current?.focus()} />
+            <EmptyState onStart={() => input.current?.focus()} action={emptyStateAction} />
           ) : (
             <div
               data-chat-column={fluid || undefined}
               className={
-                fluid ? "mx-auto w-full max-w-3xl space-y-5 px-4 py-6" : "space-y-5 px-3 py-4"
+                fluid ? "mx-auto w-full max-w-3xl space-y-5 px-4 py-8" : "space-y-5 px-3 py-5"
               }
             >
               {messages.map((message, index) => (
@@ -641,7 +644,7 @@ export function DraftReview({
   );
 }
 
-function EmptyState({ onStart }: { onStart: () => void }) {
+function EmptyState({ onStart, action }: { onStart: () => void; action?: ReactNode }) {
   return (
     <div className="flex h-full flex-col items-center justify-center px-8 text-center">
       <span className="grid size-14 place-items-center rounded-full bg-picked">
@@ -651,13 +654,15 @@ function EmptyState({ onStart }: { onStart: () => void }) {
       <p className="mt-1.5 text-[13px] leading-relaxed text-ink-soft">
         I read the repo, ask what I need, and draft tickets you can edit before anything runs.
       </p>
-      <button
-        type="button"
-        onClick={onStart}
-        className="mt-4 rounded-full border border-line px-3.5 py-1.5 text-[13px] font-medium text-ink hover:bg-picked"
-      >
-        Describe what to build
-      </button>
+      {action ?? (
+        <button
+          type="button"
+          onClick={onStart}
+          className="mt-4 rounded-full border border-line px-3.5 py-1.5 text-[13px] font-medium text-ink hover:bg-picked"
+        >
+          Describe what to build
+        </button>
+      )}
     </div>
   );
 }

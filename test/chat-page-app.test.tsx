@@ -312,8 +312,8 @@ describe("chat mode, through App at #/chat", () => {
     expect(requests.some((r) => r.includes("conversationId=thread-b"))).toBe(true);
     expect(window.localStorage.getItem("zelio.activeThread")).toBe("thread-b");
 
-    // Pick project: threads group under their project, and a new thread is
-    // created dedicated to the project picked in the dropdown.
+    // Pick project: threads group under their project. On a started thread
+    // the composer picker is locked, showing the project it acts on.
     const projectPick = container.querySelector<HTMLSelectElement>(
       'select[aria-label="Pick project"]',
     );
@@ -321,10 +321,92 @@ describe("chat mode, through App at #/chat", () => {
     expect([...(projectPick?.options ?? [])].map((o) => o.textContent)).toContain("cloud");
     // The active thread here is thread-b, dedicated to the cloud project.
     expect(container.querySelector("[data-active-project]")?.textContent).toContain("cloud");
+    expect(projectPick?.disabled).toBe(true);
+    expect(projectPick?.value).toBe("cloud");
+    // The picker hugs the selected project name instead of stretching to
+    // the longest option: an invisible mirror label sizes the pill.
+    expect(container.querySelector('[data-project-picker-label=""]')?.textContent).toBe("cloud");
+    expect(projectPick?.className).toContain("[field-sizing:content]");
+    expect(projectPick?.className).not.toContain("min-w-");
+    // Clicking a project heading collapses its threads, and expands them
+    // again: the whole title row is the toggle, with the chevron at the
+    // end of the container.
+    const collapseCloud = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Collapse cloud threads"]',
+    );
+    expect(collapseCloud).not.toBeNull();
+    expect(collapseCloud?.className).toContain("w-full");
+    expect(collapseCloud?.lastElementChild?.className).toContain("ml-auto");
+    // Click the title text itself, not just anywhere on the button.
+    const cloudTitle = [...(collapseCloud?.querySelectorAll("span") ?? [])].find(
+      (span) => span.textContent === "cloud",
+    );
+    expect(cloudTitle).toBeTruthy();
     await act(async () => {
-      if (projectPick) projectPick.value = "cloud";
-      projectPick?.dispatchEvent(new Event("change", { bubbles: true }));
+      cloudTitle?.click();
     });
+    await vi.waitFor(() => {
+      if (container.textContent?.includes("Landing page copy")) {
+        throw new Error("cloud group did not collapse");
+      }
+    });
+    const expandCloud = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Expand cloud threads"]',
+    );
+    expect(expandCloud?.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => {
+      expandCloud?.click();
+    });
+    await vi.waitFor(() => {
+      if (!container.textContent?.includes("Landing page copy")) {
+        throw new Error("cloud group did not expand");
+      }
+    });
+    // Opening a new thread puts the picker where "Describe what to build"
+    // was: a rounded pill in the empty state. Picking there re-dedicates
+    // the fresh thread before its first message.
+    const opener = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("New thread"),
+    );
+    await act(async () => {
+      opener?.click();
+    });
+    await vi.waitFor(
+      () => {
+        const picks = container.querySelectorAll<HTMLSelectElement>(
+          'select[aria-label="Pick project"]',
+        );
+        if (picks.length < 2 || picks[0]?.disabled) {
+          throw new Error("fresh thread project pill has not rendered");
+        }
+      },
+      { timeout: 15_000 },
+    );
+    expect(container.textContent).not.toContain("Describe what to build");
+    const emptyPick = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Pick project"]',
+    );
+    expect(emptyPick?.className).toContain("rounded-full");
+    expect(emptyPick?.className).not.toContain("min-w-[230px]");
+    await act(async () => {
+      if (emptyPick) emptyPick.value = "cloud";
+      emptyPick?.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(
+      () => {
+        if (
+          !requests.some(
+            (r) =>
+              r.includes("/api/orchestrator/threads/meta") &&
+              r.includes('"repo":"cloud"') &&
+              r.includes('"conversationId":"thread-new"'),
+          )
+        ) {
+          throw new Error("fresh thread was not re-dedicated to the picked project");
+        }
+      },
+      { timeout: 15_000 },
+    );
     const dedicated = [...container.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("New thread"),
     );

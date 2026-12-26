@@ -2112,6 +2112,8 @@ export class ZelioDb {
       pinned?: boolean;
       archived?: boolean;
       environment?: ThreadEnvironment;
+      /** Project this thread acts on; null re-points it at the home folder. */
+      repo?: string | null;
     },
   ): ThreadSummary | null {
     const row = this.db
@@ -2131,6 +2133,10 @@ export class ZelioDb {
     if (patch.environment !== undefined) {
       sets.push("environment = ?");
       values.push(patch.environment);
+    }
+    if (patch.repo !== undefined) {
+      sets.push("repo = ?");
+      values.push(patch.repo);
     }
     if (patch.archived !== undefined) {
       sets.push("archived_at = ?");
