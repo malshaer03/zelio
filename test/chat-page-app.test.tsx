@@ -188,6 +188,11 @@ describe("chat mode, through App at #/chat", () => {
     const context = container.querySelector('[aria-label^="Estimated context"]');
     expect(context).not.toBeNull();
     expect(context?.getAttribute("aria-label")).toContain("tokens");
+    // The composer agrees with the server's cap: it stops at the limit and
+    // shows the count, instead of accepting text the route then refuses.
+    const composer = container.querySelector("textarea");
+    expect(composer?.getAttribute("maxlength")).toBe("4000");
+    expect(container.textContent).toContain("0/4000");
     // Local/Worktree environment pick: Local is assumed until the user chooses.
     const localBtn = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Local environment"]',

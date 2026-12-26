@@ -17,6 +17,7 @@ import type {
   PlanAnswer,
   PlanningQuestion,
 } from "../../orchestrator/types.js";
+import { MAX_MESSAGE_CHARS } from "../../limits.js";
 import { checkSpecGaps, type RepoStatus, type TurnStatus } from "../lib/api";
 import { answerPayload, SKIP_ANSWER } from "../lib/capture";
 import { ActionList, TurnLine, useNow } from "./turn-line";
@@ -341,6 +342,7 @@ export function PlanPanel({
           <textarea
             ref={input}
             disabled={composerDisabled}
+            maxLength={MAX_MESSAGE_CHARS}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
@@ -365,6 +367,14 @@ export function PlanPanel({
             </span>
             <span className="min-w-0 truncate text-[11.5px] text-ink-faint">
               Enter to send · Shift+Enter for a new line
+            </span>
+            <span
+              aria-label={`${draft.length} of ${MAX_MESSAGE_CHARS} characters`}
+              className={`shrink-0 text-[11px] tabular-nums ${
+                draft.length >= MAX_MESSAGE_CHARS ? "text-warning-ink" : "text-ink-faint"
+              }`}
+            >
+              {draft.length}/{MAX_MESSAGE_CHARS}
             </span>
 
             <div className="ml-auto flex shrink-0 items-center gap-1.5">

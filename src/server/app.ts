@@ -3683,7 +3683,8 @@ export function createApp({
     if (!text) return c.json({ error: "text is required" }, 400);
     if (thinking === null) return c.json({ error: "unknown thinking level" }, 400);
     if (badHarness) return c.json({ error: `unknown harness: ${badHarness}` }, 400);
-    if (text.length > MAX_MESSAGE_CHARS) return c.json({ error: "message too long" }, 400);
+    if (text.length > MAX_MESSAGE_CHARS)
+      return c.json({ error: `message is limited to ${MAX_MESSAGE_CHARS} characters` }, 400);
     const attachments = attachmentPaths(body.attachments);
     if (!attachments) return c.json({ error: "those screenshots are not the board's" }, 400);
 
