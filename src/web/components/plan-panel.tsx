@@ -210,6 +210,17 @@ export function PlanPanel({
     save(next);
   };
 
+  const charCounter = (
+    <span
+      aria-label={`${draft.length} of ${MAX_MESSAGE_CHARS} characters`}
+      className={`shrink-0 text-[11px] tabular-nums ${
+        draft.length >= MAX_MESSAGE_CHARS ? "text-warning-ink" : "text-ink-faint"
+      }`}
+    >
+      {draft.length}/{MAX_MESSAGE_CHARS}
+    </span>
+  );
+
   const send = () => {
     const text = draft.trim();
     if (!text || composerDisabled) return;
@@ -321,27 +332,29 @@ export function PlanPanel({
           aria-label="Queued follow-ups"
           className="max-h-28 shrink-0 overflow-y-auto border-t border-line bg-canvas px-3 py-2"
         >
-          <p className="pb-1 text-[11px] font-medium text-ink-faint">
-            Queued — sends when the current turn settles
-          </p>
-          <ul className="space-y-1">
-            {queued.map((item, index) => (
-              <li
-                key={`${index}-${item.slice(0, 24)}`}
-                className="flex items-center gap-2 rounded-md border border-line bg-surface px-2 py-1 text-[12.5px] text-ink-soft"
-              >
-                <span className="min-w-0 flex-1 truncate">{item}</span>
-                <button
-                  type="button"
-                  aria-label={`Remove queued message: ${item}`}
-                  onClick={() => setQueued((current) => current.filter((_, i) => i !== index))}
-                  className="grid size-5 shrink-0 place-items-center rounded text-ink-faint hover:bg-picked hover:text-ink"
+          <div className={fluid ? "mx-auto w-full max-w-3xl" : undefined}>
+            <p className="pb-1 text-[11px] font-medium text-ink-faint">
+              Queued — sends when the current turn settles
+            </p>
+            <ul className="space-y-1">
+              {queued.map((item, index) => (
+                <li
+                  key={`${index}-${item.slice(0, 24)}`}
+                  className="flex items-center gap-2 rounded-md border border-line bg-surface px-2 py-1 text-[12.5px] text-ink-soft"
                 >
-                  <X className="size-3.5" />
-                </button>
-              </li>
-            ))}
-          </ul>
+                  <span className="min-w-0 flex-1 truncate">{item}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove queued message: ${item}`}
+                    onClick={() => setQueued((current) => current.filter((_, i) => i !== index))}
+                    className="grid size-5 shrink-0 place-items-center rounded text-ink-faint hover:bg-picked hover:text-ink"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
       )}
 
@@ -350,10 +363,17 @@ export function PlanPanel({
           data-chat-column={fluid || undefined}
           className={fluid ? "mx-auto w-full max-w-3xl" : undefined}
         >
-          {controls && (
+          {controls && !fluid && (
             <div className="flex flex-wrap items-center gap-2 px-1 pb-2">{controls}</div>
           )}
-          <div className="rounded-2xl border border-line bg-surface p-2 transition-colors focus-within:border-ink-faint">
+          <div
+            data-composer-box=""
+            className={
+              fluid
+                ? "rounded-3xl border border-line bg-surface p-2 shadow-[0_10px_36px_-16px_rgb(0_0_0/0.18)] transition-colors focus-within:border-ink-faint"
+                : "rounded-2xl border border-line bg-surface p-2 transition-colors focus-within:border-ink-faint"
+            }
+          >
             <textarea
               ref={input}
               disabled={composerDisabled}
@@ -374,25 +394,29 @@ export function PlanPanel({
                     ? "Answer the questions…"
                     : "Tell me what should be built…"
               }
-              className="w-full resize-none bg-transparent px-1 py-1 text-[13.5px] text-ink outline-none placeholder:text-ink-faint"
+              className={
+                fluid
+                  ? "w-full resize-none bg-transparent px-3 pt-2 text-[13.5px] text-ink outline-none placeholder:text-ink-faint"
+                  : "w-full resize-none bg-transparent px-1 py-1 text-[13.5px] text-ink outline-none placeholder:text-ink-faint"
+              }
             />
-            <div className="flex items-center gap-2 px-1 pt-1">
-              <span className="shrink-0 whitespace-nowrap rounded-full bg-picked px-1.5 py-0.5 text-[11px] font-medium text-ink-soft">
-                {repo?.name ?? "repo"}
-              </span>
-              <span className="min-w-0 truncate text-[11.5px] text-ink-faint">
-                Enter to send · Shift+Enter for a new line
-              </span>
-              <span
-                aria-label={`${draft.length} of ${MAX_MESSAGE_CHARS} characters`}
-                className={`shrink-0 text-[11px] tabular-nums ${
-                  draft.length >= MAX_MESSAGE_CHARS ? "text-warning-ink" : "text-ink-faint"
-                }`}
-              >
-                {draft.length}/{MAX_MESSAGE_CHARS}
-              </span>
+            <div className="flex flex-wrap items-center gap-2 px-1.5 pt-1.5">
+              {fluid ? (
+                controls
+              ) : (
+                <>
+                  <span className="shrink-0 whitespace-nowrap rounded-full bg-picked px-1.5 py-0.5 text-[11px] font-medium text-ink-soft">
+                    {repo?.name ?? "repo"}
+                  </span>
+                  <span className="min-w-0 truncate text-[11.5px] text-ink-faint">
+                    Enter to send · Shift+Enter for a new line
+                  </span>
+                </>
+              )}
+              {!fluid && charCounter}
 
               <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                {fluid && charCounter}
                 {!chatMode && (
                   <DraftsButton
                     count={cards.length}
@@ -806,7 +830,7 @@ export function Turn({ message }: { message: ChatMessage }) {
 
   const worked = message.durationMs ? workedFor(message.durationMs) : null;
   return (
-    <div className="space-y-1">
+    <div className="space-y-1 text-[13px] leading-relaxed">
       <Markdown text={message.content} />
       {worked && <p className="text-[11px] text-ink-faint">Worked for {worked}</p>}
     </div>

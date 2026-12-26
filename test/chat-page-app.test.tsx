@@ -205,6 +205,13 @@ describe("chat mode, through App at #/chat", () => {
       expect(column.classList.contains("mx-auto")).toBe(true);
       expect(column.classList.contains("max-w-3xl")).toBe(true);
     }
+    // The model picker lives inside the composer box (pi-gui shape), and
+    // agent prose is the same size as the user's own messages.
+    const picker = container.querySelector('button[aria-label^="Chat:"]');
+    expect(picker?.closest("[data-composer-box]")).not.toBeNull();
+    expect(
+      container.querySelector("[data-markdown]")?.parentElement?.classList.contains("text-[13px]"),
+    ).toBe(true);
     // Assistant prose renders as Markdown, not raw asterisks.
     expect(container.querySelector("strong")?.textContent).toBe("bold");
     await vi.waitFor(() => expect(container.textContent).toContain("reply in thread-a"), {
