@@ -301,6 +301,9 @@ export function resolvePlannerBudget(
   hasResearch = false,
 ): number {
   if (mode === "intake") return DEFAULT_INTAKE_TOOL_BUDGET;
+  // Chat codes: no tool budget — the wall clock (timeout) is the bound, and a
+  // budget-stop here would interrupt real work mid-edit.
+  if (mode === "chat") return 0;
   if (configured !== undefined) return configured;
   if (mode === "new-task") {
     return resolveToolBudget(
@@ -619,11 +622,11 @@ ${lines.join("\n")}
 export function renderMode(mode?: PlanMode): string {
   if (mode === "chat") {
     return `<chat>
-This thread is a standalone conversation, separate from the board. There is no draft on the table and no ticket list behind you, by design.
+This thread is a standalone coding chat, separate from the board. There is no draft on the table and no ticket list behind you, by design.
 
-- Just reply. No json block, no cards, no questions-as-options, no draft to confirm.
-- Use Markdown. Read a file only when it helps the answer.
-- If the person wants board work, talk it through here; the board is reached elsewhere, not from this thread.
+- Reply in Markdown. No json block, no cards, no questions-as-options, no draft to confirm.
+- When asked to build or fix something, DO it: edit files directly, run the relevant checks, and say what changed and how you verified it.
+- Board work is reached elsewhere; your work here is the conversation and the code.
 </chat>`;
   }
   if (mode === "intake") {
@@ -1130,7 +1133,12 @@ export async function runPlannerSession(
           steered = true;
           session.steer(BUDGET_STEER);
           report("Budget spent — writing the card", null);
-        } else if (budget > 0 && !stopped && toolCalls > budget + BUDGET_OVERTUN) {
+        } else if (
+          options.mode !== "chat" &&
+          budget > 0 &&
+          !stopped &&
+          toolCalls > budget + BUDGET_OVERTUN
+        ) {
           stopped = true;
           session.interrupt();
           report("Stopping the turn", null);
@@ -1209,6 +1217,7 @@ async function runHarness(options: HarnessOptions): Promise<string> {
     images: options.images,
     timeoutMs: options.timeoutMs,
     noTools: options.mode === "intake",
+    mode: options.mode,
   };
   const session = options.planner
     ? options.planner(request)

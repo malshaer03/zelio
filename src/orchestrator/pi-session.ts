@@ -7,6 +7,8 @@ import type { AgentEvent } from "../run/types.js";
 import type { PlannerRequest, PlannerSession } from "./session.js";
 
 const TOOLS = "read,grep,find,ls,web_search,web_fetch,explore";
+/** Chat mode codes: the planner's read set plus edit/write/bash. */
+const CHAT_TOOLS = "read,grep,find,ls,web_search,web_fetch,explore,edit,write,bash";
 const EXTENSION = new URL("./web.js", import.meta.url);
 const KILL_GRACE_MS = 2_000;
 
@@ -113,7 +115,14 @@ export class PiPlannerSession implements PlannerSession {
         "--no-skills",
         "--no-prompt-templates",
         "--no-context-files",
-        ...(options.noTools ? ["--no-tools"] : ["--extension", EXTENSION.href, "--tools", TOOLS]),
+        ...(options.noTools
+          ? ["--no-tools"]
+          : [
+              "--extension",
+              EXTENSION.href,
+              "--tools",
+              options.mode === "chat" ? CHAT_TOOLS : TOOLS,
+            ]),
         "--system-prompt",
         options.systemPrompt,
         ...(options.model?.trim() ? ["--model", options.model.trim()] : []),

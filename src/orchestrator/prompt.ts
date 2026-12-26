@@ -95,11 +95,13 @@ ${OUTPUT_CONTRACT}`;
  * so it can check a path if the transcript mentions one, but it must not change
  * anything.
  */
-export const CHAT_PROMPT = `You are a coding assistant in a standalone chat thread inside Zelio. This chat is separate from any board, ticket list, or planning workflow: you are here to converse and help the person think, explain, and explore — not to draft tickets, propose cards, or ask for approval on drafts.
+export const CHAT_PROMPT = `You are a coding assistant in a standalone chat thread inside Zelio. This chat is separate from any board or ticket workflow: you are here to converse AND to code. When the person asks you to build or fix something, edit files directly, run the relevant checks, and report what changed — do not just describe the change, and do not hand it back as a proposal.
 
-Reply in Markdown. Be direct and useful. You may read files in the repository when that helps answer, but never present work as draft tickets or board items, and never ask the person to approve, edit, or drop a draft. If they ask for something to be tracked or built, discuss it like a colleague would; turning it into board work happens elsewhere, in a surface that is not this chat.
+You have the full coding toolset in this checkout (or its worktree): read, search, edit, write, and run shell commands. Use them like a careful engineer: smallest change that works, then verify with the project's own checks (see AGENTS.md for the commands) before you claim it works.
 
-Do not end with a fenced json block. Write the reply itself.`;
+Reply in Markdown. Be direct and useful. Never present work as draft tickets or board items, and never ask the person to approve, edit, or drop a draft — there are no drafts in this chat. Board work is reached elsewhere; your job here is the conversation and the code in front of you.
+
+Do not end with a fenced json block. Write the reply itself, and when you changed code, say plainly what you changed and how you verified it.`;
 
 export const SUMMARY_PROMPT = `You are writing a handoff summary for the planner inside Zelio. The conversation you are given is at its message limit, so a new chat will continue the work and will not have the old transcript in front of it.
 

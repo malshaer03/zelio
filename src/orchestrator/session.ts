@@ -1,6 +1,7 @@
 import type { AttachmentImage } from "../attachments.js";
 import type { ThinkingLevel } from "../run/thinking.js";
 import type { AgentEvent } from "../run/types.js";
+import type { PlanMode } from "./types.js";
 
 /**
  * One planner turn's inputs. The harness owns the flags; the core owns the
@@ -17,6 +18,12 @@ export interface PlannerRequest {
   timeoutMs: number;
   /** Intake is a single tool-free model turn. */
   noTools?: boolean;
+  /**
+   * The door this turn came through. Chat mode is a coding session, so
+   * harnesses grant edit/write/bash only there; every other door stays
+   * read-only. Absent is the planner default.
+   */
+  mode?: PlanMode;
 }
 
 /**

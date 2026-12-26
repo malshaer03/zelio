@@ -8,6 +8,8 @@ const KILL_GRACE_MS = 2_000;
 
 /** Read and search only: the planner never edits files or runs a shell. */
 const PLANNER_TOOLS = ["Read", "Grep", "Glob", "WebSearch", "WebFetch"];
+/** Chat mode codes: the read set plus edit/write/bash. */
+const CHAT_TOOLS = [...PLANNER_TOOLS, "Edit", "Write", "Bash"];
 
 class EventQueue {
   private readonly items: AgentEvent[] = [];
@@ -83,7 +85,7 @@ export class ClaudePlannerSession implements PlannerSession {
         model: options.model?.trim() || undefined,
         thinking: options.thinking,
         systemPrompt: options.systemPrompt,
-        tools: options.noTools ? [] : PLANNER_TOOLS,
+        tools: options.noTools ? [] : options.mode === "chat" ? CHAT_TOOLS : PLANNER_TOOLS,
         persist: false,
       }),
       { cwd: options.cwd, stdio: ["pipe", "pipe", "pipe"] },

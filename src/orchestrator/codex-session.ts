@@ -14,6 +14,9 @@ const CODEX_NOTE =
   "On Codex you have a read-only shell and a native web_search. Use web_search for " +
   "discovery and a read-only shell curl for a public page. There is no explore tool. " +
   "Zelio's role and read-only rules win over unrelated global guidance.";
+const CODEX_CHAT_NOTE =
+  "On Codex in chat mode you can edit workspace files and run shell commands. " +
+  "Make the change yourself, verify it, then report. There is no explore tool.";
 const CODEX_NO_TOOLS_NOTE =
   "This turn has no shell, web search, MCP servers, apps, plugins, image viewer, or multi-agent tools. Answer without tools.";
 
@@ -160,9 +163,15 @@ export class CodexPlannerSession implements PlannerSession {
         ephemeral: true,
         cwd: options.cwd,
         baseInstructions:
-          options.systemPrompt + "\n\n" + (options.noTools ? CODEX_NO_TOOLS_NOTE : CODEX_NOTE),
+          options.systemPrompt +
+          "\n\n" +
+          (options.noTools
+            ? CODEX_NO_TOOLS_NOTE
+            : options.mode === "chat"
+              ? CODEX_CHAT_NOTE
+              : CODEX_NOTE),
         model: options.model?.trim() || undefined,
-        sandbox: "read-only",
+        sandbox: options.mode === "chat" ? "workspace-write" : "read-only",
         approvalPolicy: "never",
         config,
       })) as { thread?: { id?: string } };
@@ -240,7 +249,10 @@ export class CodexPlannerSession implements PlannerSession {
       input,
       model: this.options.model?.trim() || undefined,
       effort: effort(thinking),
-      sandboxPolicy: { type: "readOnly", networkAccess: true },
+      sandboxPolicy:
+        this.options.mode === "chat"
+          ? { type: "workspaceWrite", networkAccess: true }
+          : { type: "readOnly", networkAccess: true },
     })) as { turn?: { id?: string } };
     this.turnId = started.turn?.id ?? null;
   }

@@ -63,7 +63,7 @@ export class OpencodePlannerSession implements PlannerSession {
       ...process.env,
       ...opencodeAgentEnv({
         systemPrompt: options.systemPrompt,
-        access: options.noTools ? "none" : "read",
+        access: options.noTools ? "none" : options.mode === "chat" ? "write" : "read",
         inherited: process.env.OPENCODE_CONFIG_CONTENT,
       }),
     };
