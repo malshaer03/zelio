@@ -53,8 +53,22 @@ describe("personal pi packages", () => {
     const args = piPackageExtensionArgs("fake-pi-packages-exists", {
       list: () => LIST_OUTPUT,
       exists: (dir) => dir.endsWith("kilo-pi-provider"),
+      agentDir: () => "/nonexistent-agent",
     });
     expect(args).toEqual(["-e", "/home/u/.pi/agent/git/github.com/Kilo-Org/kilo-pi-provider"]);
+  });
+
+  it("also loads personal extension files, whose hooks providers depend on", () => {
+    const args = piPackageExtensionArgs("fake-pi-personal-extensions", {
+      list: () => LIST_OUTPUT,
+      exists: () => true,
+      agentDir: () => "/home/u/.pi/agent",
+      readDir: () => ["commandcode-session.ts", "notes.txt", "plan-mode"],
+    });
+    expect(args).toContain("-e");
+    expect(args).toContain("/home/u/.pi/agent/extensions/commandcode-session.ts");
+    expect(args.some((arg) => arg.endsWith("notes.txt"))).toBe(false);
+    expect(args.some((arg) => arg.endsWith("plan-mode"))).toBe(false);
   });
 
   it("ignores a harness that cannot list its packages", () => {
