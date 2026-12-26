@@ -279,7 +279,12 @@ export function PlanPanel({
         {messages.length === 0 && !plan && !busy ? (
           <EmptyState onStart={() => input.current?.focus()} />
         ) : (
-          <div className="space-y-5 px-3 py-4">
+          <div
+            data-chat-column={fluid || undefined}
+            className={
+              fluid ? "mx-auto w-full max-w-3xl space-y-5 px-4 py-6" : "space-y-5 px-3 py-4"
+            }
+          >
             {messages.map((message, index) => (
               <Turn key={index} message={message} />
             ))}
@@ -341,69 +346,76 @@ export function PlanPanel({
       )}
 
       <footer className="shrink-0 border-t border-line p-2.5">
-        {controls && <div className="flex flex-wrap items-center gap-2 px-1 pb-2">{controls}</div>}
-        <div className="rounded-2xl border border-line bg-surface p-2 transition-colors focus-within:border-ink-faint">
-          <textarea
-            ref={input}
-            disabled={composerDisabled}
-            maxLength={MAX_MESSAGE_CHARS}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
-                event.preventDefault();
-                send();
+        <div
+          data-chat-column={fluid || undefined}
+          className={fluid ? "mx-auto w-full max-w-3xl" : undefined}
+        >
+          {controls && (
+            <div className="flex flex-wrap items-center gap-2 px-1 pb-2">{controls}</div>
+          )}
+          <div className="rounded-2xl border border-line bg-surface p-2 transition-colors focus-within:border-ink-faint">
+            <textarea
+              ref={input}
+              disabled={composerDisabled}
+              maxLength={MAX_MESSAGE_CHARS}
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  send();
+                }
+              }}
+              rows={2}
+              placeholder={
+                composerDisabled
+                  ? "Read-only while the board is unreachable"
+                  : plan?.questions?.length
+                    ? "Answer the questions…"
+                    : "Tell me what should be built…"
               }
-            }}
-            rows={2}
-            placeholder={
-              composerDisabled
-                ? "Read-only while the board is unreachable"
-                : plan?.questions?.length
-                  ? "Answer the questions…"
-                  : "Tell me what should be built…"
-            }
-            className="w-full resize-none bg-transparent px-1 py-1 text-[13.5px] text-ink outline-none placeholder:text-ink-faint"
-          />
-          <div className="flex items-center gap-2 px-1 pt-1">
-            <span className="shrink-0 whitespace-nowrap rounded-full bg-picked px-1.5 py-0.5 text-[11px] font-medium text-ink-soft">
-              {repo?.name ?? "repo"}
-            </span>
-            <span className="min-w-0 truncate text-[11.5px] text-ink-faint">
-              Enter to send · Shift+Enter for a new line
-            </span>
-            <span
-              aria-label={`${draft.length} of ${MAX_MESSAGE_CHARS} characters`}
-              className={`shrink-0 text-[11px] tabular-nums ${
-                draft.length >= MAX_MESSAGE_CHARS ? "text-warning-ink" : "text-ink-faint"
-              }`}
-            >
-              {draft.length}/{MAX_MESSAGE_CHARS}
-            </span>
-
-            <div className="ml-auto flex shrink-0 items-center gap-1.5">
-              {!chatMode && (
-                <DraftsButton
-                  count={cards.length}
-                  unseen={unseen}
-                  version={draftSignature}
-                  onOpen={() => setReviewing(true)}
-                />
-              )}
-              <button
-                type="button"
-                onClick={send}
-                disabled={!draft.trim() || composerDisabled}
-                aria-label={busy && draft.trim() ? "Queue follow-up" : "Send"}
-                title={busy && draft.trim() ? "Queue follow-up" : undefined}
-                className="grid size-7 place-items-center rounded-full bg-ink text-on-ink disabled:opacity-30"
+              className="w-full resize-none bg-transparent px-1 py-1 text-[13.5px] text-ink outline-none placeholder:text-ink-faint"
+            />
+            <div className="flex items-center gap-2 px-1 pt-1">
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-picked px-1.5 py-0.5 text-[11px] font-medium text-ink-soft">
+                {repo?.name ?? "repo"}
+              </span>
+              <span className="min-w-0 truncate text-[11.5px] text-ink-faint">
+                Enter to send · Shift+Enter for a new line
+              </span>
+              <span
+                aria-label={`${draft.length} of ${MAX_MESSAGE_CHARS} characters`}
+                className={`shrink-0 text-[11px] tabular-nums ${
+                  draft.length >= MAX_MESSAGE_CHARS ? "text-warning-ink" : "text-ink-faint"
+                }`}
               >
-                {busy && !draft.trim() ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <ArrowUp className="size-4" />
+                {draft.length}/{MAX_MESSAGE_CHARS}
+              </span>
+
+              <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                {!chatMode && (
+                  <DraftsButton
+                    count={cards.length}
+                    unseen={unseen}
+                    version={draftSignature}
+                    onOpen={() => setReviewing(true)}
+                  />
                 )}
-              </button>
+                <button
+                  type="button"
+                  onClick={send}
+                  disabled={!draft.trim() || composerDisabled}
+                  aria-label={busy && draft.trim() ? "Queue follow-up" : "Send"}
+                  title={busy && draft.trim() ? "Queue follow-up" : undefined}
+                  className="grid size-7 place-items-center rounded-full bg-ink text-on-ink disabled:opacity-30"
+                >
+                  {busy && !draft.trim() ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <ArrowUp className="size-4" />
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>

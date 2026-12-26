@@ -198,6 +198,13 @@ describe("chat mode, through App at #/chat", () => {
     await vi.waitFor(() => expect(container.textContent).toContain("Worked for 1m 6s"), {
       timeout: 15_000,
     });
+    // The transcript and composer sit in a centered column, pi-gui style.
+    const columns = container.querySelectorAll("[data-chat-column]");
+    expect(columns.length).toBeGreaterThanOrEqual(2);
+    for (const column of columns) {
+      expect(column.classList.contains("mx-auto")).toBe(true);
+      expect(column.classList.contains("max-w-3xl")).toBe(true);
+    }
     // Assistant prose renders as Markdown, not raw asterisks.
     expect(container.querySelector("strong")?.textContent).toBe("bold");
     await vi.waitFor(() => expect(container.textContent).toContain("reply in thread-a"), {
