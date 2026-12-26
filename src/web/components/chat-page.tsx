@@ -442,6 +442,7 @@ export function ChatPage({
             <PlanPanel
               key={activeThreadId}
               fluid
+              chatMode
               threadId={activeThreadId}
               title="Chat"
               messages={messages}

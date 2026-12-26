@@ -623,6 +623,76 @@ export function App() {
   };
 
   /**
+   * Chat mode's turn: streams into the transcript as the agent writes, in chat
+   * mode (board-free). The placeholder assistant message is replaced by the
+   * stored conversation when the stream lands; switching threads abandons the
+   * old stream's writes via the load generation.
+   */
+  const sendChat = (text: string, _answers?: PlanAnswer[]) => {
+    const harness = plannerPick ?? initialPlannerHarness;
+    const model = plannerModelPick ?? settings?.plannerModel ?? "";
+    const thinking = plannerThinkingPick ?? settings?.plannerThinking ?? undefined;
+    const generation = threadLoadGeneration.current;
+    const threadId = activeThreadId ?? undefined;
+    setMessages((current) => [
+      ...current,
+      { role: "user", content: text, kind: "message" },
+      { role: "assistant", content: "", kind: "message" },
+    ]);
+    setPlanning(true);
+    setPlanError(null);
+    let buffered = "";
+    let lastFlush = 0;
+    const flush = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastFlush < 50) return;
+      lastFlush = now;
+      if (generation !== threadLoadGeneration.current) return;
+      const reply = buffered;
+      setMessages((current) =>
+        current.map((message, index) =>
+          index === current.length - 1 && message.role === "assistant"
+            ? { ...message, content: reply }
+            : message,
+        ),
+      );
+    };
+    void api
+      .streamChat(text, {
+        conversationId: threadId,
+        thinking,
+        model: model || undefined,
+        harness: harness || undefined,
+        onDelta: (delta) => {
+          buffered += delta;
+          flush();
+        },
+      })
+      .then((conversation) => {
+        if (generation !== threadLoadGeneration.current) return;
+        flush(true);
+        setMessages(conversation.messages);
+        setPlan(conversation.plan);
+        refreshThreads();
+      })
+      .catch((cause: unknown) => {
+        if (generation !== threadLoadGeneration.current) return;
+        setPlanError(cause instanceof Error ? cause.message : "the chat turn failed");
+        if (!buffered) {
+          setMessages((current) =>
+            current.filter(
+              (message, index) =>
+                !(index === current.length - 1 && message.role === "assistant" && !message.content),
+            ),
+          );
+        }
+      })
+      .finally(() => {
+        if (generation === threadLoadGeneration.current) setPlanning(false);
+      });
+  };
+
+  /**
    * The new-task wizard's turns, and the whole reason they are separate: they
    * run in their own conversation, so nothing here touches `messages`, `plan` or
    * the panel. Drafting a ticket is not a conversation with the orchestrator,
@@ -1378,7 +1448,7 @@ export function App() {
                 onNewThread={() => void newThread()}
                 onThreadMeta={threadMeta}
                 onForkThread={forkThread}
-                onSend={send}
+                onSend={sendChat}
                 onConfirm={confirm}
                 onSavePlan={savePlan}
                 onReset={() => void reset()}

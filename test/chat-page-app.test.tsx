@@ -46,7 +46,12 @@ function conversation(id: string) {
     id,
     messages: [
       { role: "user", content: "hello there", kind: "message" },
-      { role: "assistant", content: `reply in ${id}`, kind: "message", durationMs: 66_000 },
+      {
+        role: "assistant",
+        content: `reply in ${id} **bold**`,
+        kind: "message",
+        durationMs: 66_000,
+      },
     ],
     plan: null,
   };
@@ -135,6 +140,14 @@ describe("chat mode, through App at #/chat", () => {
               }),
             );
           }
+          case "/api/orchestrator/chat/stream":
+            return Promise.resolve(
+              new Response(
+                `data: ${JSON.stringify({ type: "delta", text: "streamed hi" })}\n\n` +
+                  `data: ${JSON.stringify({ type: "done", conversation: conversation("thread-new") })}\n\n`,
+                { status: 200, headers: { "content-type": "text/event-stream" } },
+              ),
+            );
           case "/api/workflows":
             return Promise.resolve(json({ workflows: {} }));
           case "/api/settings":
@@ -185,6 +198,8 @@ describe("chat mode, through App at #/chat", () => {
     await vi.waitFor(() => expect(container.textContent).toContain("Worked for 1m 6s"), {
       timeout: 15_000,
     });
+    // Assistant prose renders as Markdown, not raw asterisks.
+    expect(container.querySelector("strong")?.textContent).toBe("bold");
     await vi.waitFor(() => expect(container.textContent).toContain("reply in thread-a"), {
       timeout: 15_000,
     });
@@ -289,7 +304,7 @@ describe("chat mode, through App at #/chat", () => {
         if (
           !requests.some(
             (r) =>
-              r.includes("/api/orchestrator/messages") &&
+              r.includes("/api/orchestrator/chat/stream") &&
               r.includes('"harness":"pi"') &&
               r.includes('"conversationId":"thread-new"'),
           )

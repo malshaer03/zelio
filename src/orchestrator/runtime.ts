@@ -12,7 +12,7 @@ import {
   MAX_CONTEXT_CHARS,
   acceptanceChecks,
 } from "./contract.js";
-import { ORCHESTRATOR_PROMPT, SUMMARY_PROMPT } from "./prompt.js";
+import { CHAT_PROMPT, ORCHESTRATOR_PROMPT, SUMMARY_PROMPT } from "./prompt.js";
 import { PiPlannerSession } from "./pi-session.js";
 import type { PlannerFactory, PlannerRequest, PlannerSession } from "./session.js";
 import type {
@@ -183,6 +183,8 @@ export interface RunOptions {
   onStatus?: (status: TurnStatus) => void;
   /** Everything the turn cost, reported once when the harness exits. */
   onStats?: (stats: TurnStats) => void;
+  /** Reply text as it arrives, for surfaces that stream (chat mode). */
+  onText?: (delta: string) => void;
 }
 
 export interface SummaryOptions {
@@ -418,6 +420,16 @@ export function buildPrompt(
           .map((message) => `${message.role === "user" ? "Person" : "You"}: ${message.content}`)
           .join("\n\n")}\n\nRespond to the last message. Keep every earlier constraint.`;
 
+  // Chat is deliberately board-free: no index brief, no ticket list, no draft,
+  // no workflow or developer brief. What connects chat to the board later is a
+  // tool surface (MCP), not this prompt.
+  if (mode === "chat") {
+    const parts = [transcript, renderMode(mode)];
+    const clock = renderClock(clockMs);
+    if (clock) parts.push(clock);
+    return parts.join("\n\n");
+  }
+
   const parts: string[] = [];
   const carried = renderHandoff(
     typeof handoff === "string" ? { summary: handoff, conversationId: "earlier" } : handoff,
@@ -603,6 +615,15 @@ ${lines.join("\n")}
 }
 
 export function renderMode(mode?: PlanMode): string {
+  if (mode === "chat") {
+    return `<chat>
+This thread is a standalone conversation, separate from the board. There is no draft on the table and no ticket list behind you, by design.
+
+- Just reply. No json block, no cards, no questions-as-options, no draft to confirm.
+- Use Markdown. Read a file only when it helps the answer.
+- If the person wants board work, talk it through here; the board is reached elsewhere, not from this thread.
+</chat>`;
+  }
   if (mode === "intake") {
     return `<intake>
 The person described the work in one box and has not left it. That description is the whole context.
@@ -982,6 +1003,7 @@ interface HarnessOptions {
   mode?: PlanMode;
   onStatus?: (status: TurnStatus) => void;
   onStats?: (stats: TurnStats) => void;
+  onText?: (delta: string) => void;
 }
 
 export interface PlannerLoopOptions {
@@ -995,6 +1017,8 @@ export interface PlannerLoopOptions {
   timeoutMs: number;
   onStatus?: (status: TurnStatus) => void;
   onStats?: (stats: TurnStats) => void;
+  /** Reply deltas as they arrive; chat mode streams these to the person. */
+  onText?: (delta: string) => void;
 }
 
 /** One session, one prompt, and the text it produced. */
@@ -1055,7 +1079,7 @@ export async function runPlannerSession(
   // The warning the prompt promised. It only asks the model to write the block;
   // the abort above is still the ceiling, and neither moves the other.
   const warning =
-    options.mode === "intake"
+    options.mode === "intake" || options.mode === "chat"
       ? null
       : setTimeout(() => {
           if (hasPlanBlock(text)) return;
@@ -1067,6 +1091,7 @@ export async function runPlannerSession(
   // stops one, and asked for the block without tools. The time it takes comes
   // out of the deadline: the person is waiting on the deadline, not after it.
   const stop = setTimeout(() => {
+    if (options.mode === "chat") return;
     if (hasPlanBlock(text) || stopped || wrapped) return;
     clockStopped = true;
     session.interrupt();
@@ -1078,6 +1103,7 @@ export async function runPlannerSession(
       if (event.type === "text") {
         spoken();
         text += event.text;
+        options.onText?.(event.text);
       } else if (event.type === "tool_start") {
         spoken();
         toolCalls += 1;
@@ -1093,7 +1119,7 @@ export async function runPlannerSession(
           session.abort();
           throw new OrchestratorError("output", "the intake attempted a tool call");
         }
-        if (budget > 0 && !steered && toolCalls >= budget) {
+        if (options.mode !== "chat" && budget > 0 && !steered && toolCalls >= budget) {
           steered = true;
           session.steer(BUDGET_STEER);
           report("Budget spent — writing the card", null);
@@ -1190,6 +1216,7 @@ async function runHarness(options: HarnessOptions): Promise<string> {
     timeoutMs: options.timeoutMs,
     onStatus: options.onStatus,
     onStats: options.onStats,
+    onText: options.onText,
   });
 }
 /** The dedicated compression pass, isolated from planning so it can fail safely. */
@@ -1218,6 +1245,7 @@ export async function summarizeConversation(options: SummaryOptions): Promise<st
 function promptFor(mode: PlanMode | undefined): string {
   if (mode === "intake") return NEW_TASK_INTAKE_PROMPT;
   if (mode === "new-task") return NEW_TASK_PROMPT;
+  if (mode === "chat") return CHAT_PROMPT;
   return ORCHESTRATOR_PROMPT;
 }
 
@@ -1260,7 +1288,14 @@ export async function runOrchestrator(options: RunOptions): Promise<Plan> {
     id: "plan-1",
     onStatus: options.onStatus,
     onStats: options.onStats,
+    onText: options.onText,
   });
+
+  if (options.mode === "chat") {
+    const reply = chatReply(text);
+    if (!reply) throw new OrchestratorError("output", "the orchestrator returned nothing");
+    return { reply, questions: [], cards: [] };
+  }
 
   const plan = parsePlan(text);
   return keepKnownSkills(
@@ -1294,6 +1329,16 @@ const UNREADABLE_PLAN =
  * under "not enough to go on", which was true of the parser, not of the
  * description. That is a failed turn, and it is reported as one.
  */
+export function chatReply(text: string): string {
+  try {
+    const plan = parsePlan(text);
+    if (plan.reply) return plan.reply;
+  } catch {
+    // fall through to the stripped prose below
+  }
+  return text.replace(/```[^\n]*\n[\s\S]*?```/g, "").trim();
+}
+
 export function parsePlan(text: string): Plan {
   const blocks = fencedBlocks(text);
   for (const candidate of candidates(text)) {

@@ -95,7 +95,7 @@ export interface PlanningQuestion {
  * `intake` is the dialog's first, short pass: questions, a card for a small
  * change, or the reading the draft will need. `new-task` drafts the card.
  */
-export type PlanMode = "new-task" | "intake";
+export type PlanMode = "new-task" | "intake" | "chat";
 
 /**
  * One thing the intake wants read before the draft: a question a read-only

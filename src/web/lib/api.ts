@@ -1703,6 +1703,63 @@ export function createApi(token: string) {
     },
 
     /** An edit made in the review sheet, so the next turn sees the person's wording. */
+    /**
+     * Chat mode's streaming turn: reply deltas arrive as SSE `delta` events
+     * (each a raw text chunk), then one `done` carries the stored conversation
+     * — the same record the non-streaming route returns.
+     */
+    async streamChat(
+      text: string,
+      options: {
+        conversationId?: string;
+        thinking?: ThinkingLevel;
+        model?: string;
+        harness?: string;
+        onDelta: (delta: string) => void;
+      },
+    ): Promise<Conversation> {
+      const response = await write("/api/orchestrator/chat/stream", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({
+          text,
+          ...(options.conversationId ? { conversationId: options.conversationId } : {}),
+          ...(options.thinking ? { thinking: options.thinking } : {}),
+          ...(options.model ? { model: options.model } : {}),
+          ...(options.harness ? { harness: options.harness } : {}),
+        }),
+      });
+      if (!response.ok || !response.body) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not start the chat turn (${response.status})`,
+          response.status,
+        );
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const chunks = buffer.split("\n\n");
+        buffer = chunks.pop() ?? "";
+        for (const chunk of chunks) {
+          const line = chunk.split("\n").find((entry) => entry.startsWith("data:"));
+          if (!line) continue;
+          const event = JSON.parse(line.slice("data:".length).trim()) as
+            | { type: "delta"; text: string }
+            | { type: "done"; conversation: Conversation }
+            | { type: "error"; error: string };
+          if (event.type === "delta") options.onDelta(event.text);
+          else if (event.type === "done") return event.conversation;
+          else if (event.type === "error") throw new BoardError(event.error, response.status);
+        }
+      }
+      throw new BoardError("the chat stream ended without a reply", response.status);
+    },
+
     async savePlan(cards: DraftCard[], conversationId?: string): Promise<Conversation> {
       const response = await write("/api/orchestrator/plan", {
         method: "PUT",

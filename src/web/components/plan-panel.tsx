@@ -20,6 +20,7 @@ import type {
 import { MAX_MESSAGE_CHARS } from "../../limits.js";
 import { checkSpecGaps, type RepoStatus, type TurnStatus } from "../lib/api";
 import { answerPayload, SKIP_ANSWER } from "../lib/capture";
+import { Markdown } from "./markdown";
 import { ActionList, TurnLine, useNow } from "./turn-line";
 import { cn } from "../lib/utils";
 import { SpecDocument } from "./spec-document";
@@ -55,6 +56,7 @@ export function PlanPanel({
   onReset,
   onMinimize,
   fluid = false,
+  chatMode = false,
   threadId,
   title = "Orchestrator",
   composerDisabled = false,
@@ -74,6 +76,8 @@ export function PlanPanel({
   onMinimize?: () => void;
   /** Full-page chat surface instead of the 400px docked panel. */
   fluid?: boolean;
+  /** Standalone chat: no draft questions, no drafts button — board work lives elsewhere. */
+  chatMode?: boolean;
   /** Chat thread this panel shows; namespaces the persisted composer draft. */
   threadId?: string;
   title?: string;
@@ -292,7 +296,7 @@ export function PlanPanel({
         )}
       </div>
 
-      {questions.length > 0 && (
+      {!chatMode && questions.length > 0 && (
         <div className="shrink-0 border-t border-line bg-canvas p-2.5">
           {/*
            * Keyed by the questions themselves: a new turn can reuse q1 for a
@@ -378,12 +382,14 @@ export function PlanPanel({
             </span>
 
             <div className="ml-auto flex shrink-0 items-center gap-1.5">
-              <DraftsButton
-                count={cards.length}
-                unseen={unseen}
-                version={draftSignature}
-                onOpen={() => setReviewing(true)}
-              />
+              {!chatMode && (
+                <DraftsButton
+                  count={cards.length}
+                  unseen={unseen}
+                  version={draftSignature}
+                  onOpen={() => setReviewing(true)}
+                />
+              )}
               <button
                 type="button"
                 onClick={send}
@@ -789,7 +795,7 @@ export function Turn({ message }: { message: ChatMessage }) {
   const worked = message.durationMs ? workedFor(message.durationMs) : null;
   return (
     <div className="space-y-1">
-      <p className="whitespace-pre-wrap text-[13.5px] leading-[1.65] text-ink">{message.content}</p>
+      <Markdown text={message.content} />
       {worked && <p className="text-[11px] text-ink-faint">Worked for {worked}</p>}
     </div>
   );

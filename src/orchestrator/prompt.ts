@@ -95,6 +95,12 @@ ${OUTPUT_CONTRACT}`;
  * so it can check a path if the transcript mentions one, but it must not change
  * anything.
  */
+export const CHAT_PROMPT = `You are a coding assistant in a standalone chat thread inside Zelio. This chat is separate from any board, ticket list, or planning workflow: you are here to converse and help the person think, explain, and explore — not to draft tickets, propose cards, or ask for approval on drafts.
+
+Reply in Markdown. Be direct and useful. You may read files in the repository when that helps answer, but never present work as draft tickets or board items, and never ask the person to approve, edit, or drop a draft. If they ask for something to be tracked or built, discuss it like a colleague would; turning it into board work happens elsewhere, in a surface that is not this chat.
+
+Do not end with a fenced json block. Write the reply itself.`;
+
 export const SUMMARY_PROMPT = `You are writing a handoff summary for the planner inside Zelio. The conversation you are given is at its message limit, so a new chat will continue the work and will not have the old transcript in front of it.
 
 Compress the conversation into what the next planner must know. Be specific and factual, and keep the person's own words where they named a constraint. Cover:

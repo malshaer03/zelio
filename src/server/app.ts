@@ -1725,6 +1725,7 @@ export function createApp({
       linked?: LinkedBoardBrief[],
       turnModel?: string,
       turnHarness?: string,
+      onText?: (delta: string) => void,
     ) => {
       const choice = plannerChoice(turnHarness, turnModel);
       return runOrchestrator({
@@ -1750,6 +1751,7 @@ export function createApp({
         workflow: db.getStageWorkflow("in_progress"),
         onStatus,
         onStats,
+        onText,
         research: findings,
         timeoutMs,
         linkedBoards: linked,
@@ -3310,6 +3312,8 @@ export function createApp({
       model?: string;
       /** This turn's planner harness, when the dialog picked one. Absent means the board's. */
       harness?: string;
+      /** Chat mode only: reply deltas as they arrive, for the streaming route. */
+      onDelta?: (delta: string) => void;
     } = {},
   ): Promise<Conversation> => {
     // Read before the turn takes the lock: a screenshot that vanished is this
@@ -3486,9 +3490,12 @@ export function createApp({
       // checkout that just changed — the build is minutes of silence with no
       // harness to report anything, so the turn says what it is waiting for.
       const indexStarted = Date.now();
-      const index = await ensureIndex(false, () =>
-        publish({ label: "Indexing the repo", tool: "index" }),
-      );
+      // Chat is board-free: no repo index brief, no ticket list. It starts
+      // answering immediately; the board connection arrives later via MCP.
+      const index =
+        mode === "chat"
+          ? null
+          : await ensureIndex(false, () => publish({ label: "Indexing the repo", tool: "index" }));
       indexMs = Date.now() - indexStarted;
       const brief = index ? renderBrief(index) : "";
 
@@ -3521,6 +3528,7 @@ export function createApp({
           repoBriefs,
           turnChoice.model,
           turnChoice.command,
+          options.onDelta,
         );
         conversation = db.setConversationPlannerChoice(
           conversation.id,
@@ -3715,6 +3723,73 @@ export function createApp({
     } catch (cause) {
       return turnRefusal(c, cause);
     }
+  });
+
+  /**
+   * Chat mode's streaming door: the same turn as /messages, but in chat mode
+   * (board-free doctrine, no draft) with reply deltas pushed as SSE so the
+   * words arrive as the agent writes them, not all at once at the end.
+   */
+  app.post("/api/orchestrator/chat/stream", async (c) => {
+    const body = await c.req
+      .json<{
+        text?: unknown;
+        conversationId?: unknown;
+        thinking?: unknown;
+        model?: unknown;
+        harness?: unknown;
+      }>()
+      .catch(
+        () =>
+          ({}) as {
+            text?: unknown;
+            conversationId?: unknown;
+            thinking?: unknown;
+            model?: unknown;
+            harness?: unknown;
+          },
+      );
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    const thinking = asThinking(body.thinking);
+    const badHarness = unknownHarness(body.harness);
+    if (!text) return c.json({ error: "text is required" }, 400);
+    if (thinking === null) return c.json({ error: "unknown thinking level" }, 400);
+    if (badHarness) return c.json({ error: `unknown harness: ${badHarness}` }, 400);
+    if (text.length > MAX_MESSAGE_CHARS)
+      return c.json({ error: `message is limited to ${MAX_MESSAGE_CHARS} characters` }, 400);
+
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const send = (event: Record<string, unknown>) =>
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+        try {
+          const conversation = await planTurn(text, {
+            mode: "chat",
+            conversationId: asConversationId(body.conversationId),
+            thinking: thinking ?? undefined,
+            model: typeof body.model === "string" ? body.model.trim() : undefined,
+            harness:
+              typeof body.harness === "string" ? body.harness.trim() || undefined : undefined,
+            onDelta: (delta) => send({ type: "delta", text: delta }),
+          });
+          send({ type: "done", conversation });
+        } catch (cause) {
+          send({
+            type: "error",
+            error: cause instanceof Error ? cause.message : "the orchestrator failed",
+          });
+        }
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      headers: {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+        connection: "keep-alive",
+      },
+    });
   });
 
   /**
