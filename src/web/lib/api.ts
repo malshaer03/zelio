@@ -119,6 +119,7 @@ export interface ThreadSummary {
   pinned: boolean;
   archived_at: string | null;
   environment: "local" | "worktree";
+  pr_url: string | null;
   created_at: string;
   updated_at: string;
   messages: number;
@@ -1549,6 +1550,22 @@ export function createApi(token: string) {
       });
       if (!response.ok) {
         throw new BoardError(`could not start a new thread (${response.status})`, response.status);
+      }
+      return ((await response.json()) as { conversation: Conversation }).conversation;
+    },
+
+    async forkThread(conversationId: string): Promise<Conversation> {
+      const response = await write("/api/orchestrator/threads/fork", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ conversationId }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new BoardError(
+          body.error ?? `could not fork the thread (${response.status})`,
+          response.status,
+        );
       }
       return ((await response.json()) as { conversation: Conversation }).conversation;
     },

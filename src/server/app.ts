@@ -3000,7 +3000,10 @@ export function createApp({
       return c.json({ error: "depends_on must list tickets on this board" }, 400);
     }
 
+    const sourceConversation =
+      typeof draft.conversationId === "string" ? db.getConversation(draft.conversationId) : null;
     const ticket = db.createTicket({
+      conversation_id: sourceConversation?.id ?? null,
       depends_on: dependsOn,
       title: body.title.trim(),
       goal,
@@ -3130,6 +3133,15 @@ export function createApp({
       return c.json({ error: "environment must be local or worktree" }, 400);
     }
     return c.json({ conversation: db.newConversation(undefined, "panel", environment) });
+  });
+
+  app.post("/api/orchestrator/threads/fork", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const id = asConversationId(body.conversationId);
+    if (!id) return c.json({ error: "conversationId is required" }, 400);
+    const conversation = db.forkConversation(id);
+    if (!conversation) return c.json({ error: "no such thread" }, 404);
+    return c.json({ conversation });
   });
 
   app.post("/api/orchestrator/threads/meta", async (c) => {
@@ -3566,7 +3578,8 @@ export function createApp({
               ].join(", ")}: that repository is not on this board.)`.trim()
             : next.reply;
         // The assistant turn is the prose. Questions live in `plan` and are drawn as cards.
-        if (reply) db.appendMessage("assistant", reply, "message", conversation.id);
+        if (reply)
+          db.appendMessage("assistant", reply, "message", conversation.id, Date.now() - startedAt);
         const saved = db.setPlan(
           {
             reply,

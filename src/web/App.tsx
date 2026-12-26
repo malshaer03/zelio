@@ -277,6 +277,18 @@ export function App() {
       // The chat surface shows the failure on the next send; nothing to select yet.
     }
   }, [api, refreshThreads]);
+  const forkThread = useCallback(
+    (id: string) => {
+      void api
+        .forkThread(id)
+        .then((conversation) => {
+          refreshThreads();
+          selectThread(conversation.id);
+        })
+        .catch(() => undefined);
+    },
+    [api, refreshThreads, selectThread],
+  );
   const threadMeta = useCallback(
     (
       id: string,
@@ -768,7 +780,9 @@ export function App() {
       // otherwise in the order the cards appear, and each confirm is a separate
       // write to the same database.
       // oxlint-disable-next-line no-await-in-loop
-      const ticket = await createTicket(withTicketIds(forBoard(card), ids));
+      const ticket = await createTicket(withTicketIds(forBoard(card), ids), [], {
+        conversationId: activeThreadId ?? undefined,
+      });
       ids.set(card.id, ticket.id);
       // oxlint-disable-next-line no-await-in-loop
       if (items.find((item) => item.card === card)?.checked) await api.confirmTicket(ticket.id);
@@ -1347,6 +1361,7 @@ export function App() {
                 onSelectThread={selectThread}
                 onNewThread={() => void newThread()}
                 onThreadMeta={threadMeta}
+                onForkThread={forkThread}
                 onSend={send}
                 onConfirm={confirm}
                 onSavePlan={savePlan}

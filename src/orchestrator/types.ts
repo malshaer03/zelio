@@ -176,6 +176,8 @@ export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   kind?: "message" | "note";
+  /** How long the turn that produced this worked, when the server recorded it. */
+  durationMs?: number;
 }
 
 /**

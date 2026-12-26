@@ -78,6 +78,14 @@ describe("orchestrator thread routes", () => {
     });
     const envBody = (await env.json()) as { conversation: { environment: string } };
     expect(envBody.conversation.environment).toBe("worktree");
+    const forked = await post("/api/orchestrator/threads/fork", {
+      conversationId: thread.id,
+    });
+    expect(forked.status).toBe(200);
+    const forkBody = (await forked.json()) as { conversation: { id: string } };
+    expect(forkBody.conversation.id).not.toBe(thread.id);
+    const forkMissing = await post("/api/orchestrator/threads/fork", { conversationId: "nope" });
+    expect(forkMissing.status).toBe(404);
     const blank = await post("/api/orchestrator/threads/meta", {
       conversationId: thread.id,
       title: "   ",

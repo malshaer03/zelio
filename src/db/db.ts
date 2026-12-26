@@ -146,6 +146,8 @@ export interface Ticket extends SpecFields {
    * fact about this ticket.
    */
   pr_url?: string | null;
+  /** The conversation this ticket was confirmed from, when it was. */
+  conversation_id?: string | null;
   /**
    * The branch its checkout was created on, written once. A checkout made before
    * title branches is recorded as the name it already carries, and a restart
@@ -633,6 +635,8 @@ export interface ThreadSummary {
   pinned: boolean;
   archived_at: string | null;
   environment: ThreadEnvironment;
+  /** Latest PR opened by a ticket confirmed from this thread, if any. */
+  pr_url: string | null;
   created_at: string;
   updated_at: string;
   messages: number;
@@ -720,6 +724,8 @@ function toTicket(row: Row): Ticket {
     quick: Number(row.quick) === 1,
     prepare_error: row.prepare_error === null ? null : String(row.prepare_error),
     pr_url: row.pr_url === null || row.pr_url === undefined ? null : String(row.pr_url),
+    conversation_id:
+      typeof row.conversation_id === "string" && row.conversation_id ? row.conversation_id : null,
     branch: row.branch === null || row.branch === undefined ? null : String(row.branch),
     archived_at:
       row.archived_at === null || row.archived_at === undefined ? null : String(row.archived_at),
@@ -936,6 +942,8 @@ export interface NewTicket {
   repo?: string | null;
   /** Ids of the tickets that must be merged before this one is queued. */
   depends_on?: string[];
+  /** Chat thread the ticket was confirmed from; stamps the PR link back to it. */
+  conversation_id?: string | null;
 }
 
 /**
@@ -986,6 +994,7 @@ export class ZelioDb {
     this.ensureColumn("tickets", "skills", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("tickets", "prepare_error", "TEXT");
     this.ensureColumn("tickets", "pr_url", "TEXT");
+    this.ensureColumn("tickets", "conversation_id", "TEXT");
     this.ensureColumn("tickets", "branch", "TEXT");
     this.ensureColumn("tickets", "archived_at", "TEXT");
     this.ensureColumn("tickets", "verify", "TEXT NOT NULL DEFAULT '[]'");
@@ -1006,6 +1015,7 @@ export class ZelioDb {
     this.ensureColumn("conversations", "archived_at", "TEXT");
     this.ensureColumn("conversations", "environment", "TEXT NOT NULL DEFAULT 'local'");
     this.ensureColumn("orchestrator_messages", "kind", "TEXT NOT NULL DEFAULT 'message'");
+    this.ensureColumn("orchestrator_messages", "duration_ms", "INTEGER");
     this.ensureColumn("comments", "blocker_kind", "TEXT");
     this.ensureColumn("comments", "reply_to", "TEXT");
     this.ensureColumn("comments", "run_id", "TEXT");
@@ -1301,6 +1311,7 @@ export class ZelioDb {
       quick: input.quick === true,
       prepare_error: null,
       pr_url: null,
+      conversation_id: input.conversation_id?.trim() || null,
       branch: null,
       archived_at: null,
       repo: input.repo?.trim() || null,
@@ -1315,8 +1326,8 @@ export class ZelioDb {
       .prepare(
         `INSERT INTO tickets (id, title, goal, out_of_scope, acceptance, likely_files, context, plan, attachments,
            verify, state, profile, thinking, model, planner_harness, developer_harness, skills, blocker_kind, blocker_reason, blocker_unblock,
-           quick, prepare_error, repo, depends_on, created_at, updated_at, confirmed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           quick, prepare_error, repo, depends_on, conversation_id, created_at, updated_at, confirmed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         ticket.id,
@@ -1343,6 +1354,7 @@ export class ZelioDb {
         null,
         ticket.repo ?? null,
         JSON.stringify(ticket.depends_on),
+        ticket.conversation_id ?? null,
         ticket.created_at,
         ticket.updated_at,
         ticket.confirmed_at,
@@ -1841,15 +1853,17 @@ export class ZelioDb {
     content: string,
     kind: NonNullable<ChatMessage["kind"]> = "message",
     conversationId?: string,
+    /** How long the turn that produced this message worked, when known. */
+    durationMs?: number | null,
   ): Conversation {
     const id = conversationId ?? this.activeConversation().id;
     const now = new Date().toISOString();
     this.db
       .prepare(
-        `INSERT INTO orchestrator_messages (id, conversation_id, role, content, kind, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO orchestrator_messages (id, conversation_id, role, content, kind, duration_ms, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(randomUUID(), id, role, content, kind, now);
+      .run(randomUUID(), id, role, content, kind, durationMs ?? null, now);
     // The first user message titles a thread (pi-gui titles on read; storing it
     // means a rename is just an UPDATE, and older threads title the same way).
     if (role === "user") {
@@ -1906,13 +1920,69 @@ export class ZelioDb {
     this.db.prepare("UPDATE conversations SET updated_at = ? WHERE id = ?").run(at, id);
   }
 
+  /**
+   * Fork a panel thread: same transcript (durations included), same draft plan,
+   * same environment — but a new thread the person can take another way.
+   * Wizard sessions are one-shot intakes and never fork. Null for unknown ids.
+   */
+  forkConversation(id: string): Conversation | null {
+    const row = this.db
+      .prepare("SELECT * FROM conversations WHERE id = ? AND kind = 'panel'")
+      .get(id) as Row | undefined;
+    if (!row) return null;
+    const source = this.readConversation(id);
+    const now = new Date().toISOString();
+    const forkId = randomUUID();
+    const title = source.title?.trim() ? `${source.title.trim()} (fork)` : null;
+    this.db.exec("BEGIN");
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO conversations (id, plan, summary, summary_from, kind, planner_harness, planner_model, title, pinned, environment, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'panel', ?, ?, ?, 0, ?, ?, ?)`,
+        )
+        .run(
+          forkId,
+          row.plan ? String(row.plan) : null,
+          source.summary ?? null,
+          source.summaryFrom ?? null,
+          source.plannerHarness ?? null,
+          source.plannerModel ?? null,
+          title,
+          source.environment ?? "local",
+          now,
+          now,
+        );
+      const insert = this.db.prepare(
+        `INSERT INTO orchestrator_messages (id, conversation_id, role, content, kind, duration_ms, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const message of source.messages) {
+        insert.run(
+          randomUUID(),
+          forkId,
+          message.role,
+          message.content,
+          message.kind ?? "message",
+          message.durationMs ?? null,
+          now,
+        );
+      }
+      this.db.exec("COMMIT");
+    } catch (cause) {
+      this.db.exec("ROLLBACK");
+      throw cause;
+    }
+    return this.readConversation(forkId);
+  }
+
   private readConversation(id: string): Conversation {
     const row = this.db.prepare("SELECT * FROM conversations WHERE id = ?").get(id) as Row;
     const messages = this.db
       .prepare(
-        "SELECT role, content, kind FROM orchestrator_messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC",
+        "SELECT role, content, kind, duration_ms FROM orchestrator_messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC",
       )
-      .all(id) as { role: string; content: string; kind: string }[];
+      .all(id) as { role: string; content: string; kind: string; duration_ms: number | null }[];
 
     return {
       id,
@@ -1920,6 +1990,7 @@ export class ZelioDb {
         role: message.role === "user" ? "user" : "assistant",
         content: message.content,
         kind: message.kind === "note" ? "note" : "message",
+        ...(typeof message.duration_ms === "number" ? { durationMs: message.duration_ms } : {}),
       })),
       plan: this.readPlan(row.plan),
       kind: row.kind === "task" ? "task" : "panel",
@@ -1950,7 +2021,9 @@ export class ZelioDb {
   listThreads(): ThreadSummary[] {
     const rows = this.db
       .prepare(
-        `SELECT c.id, c.title, c.pinned, c.archived_at, c.environment, c.created_at, c.updated_at,
+        `SELECT c.id, c.title, c.pinned, c.archived_at, c.environment,
+                (SELECT pr_url FROM tickets t WHERE t.conversation_id = c.id AND t.pr_url IS NOT NULL ORDER BY t.updated_at DESC LIMIT 1) AS pr_url,
+                c.created_at, c.updated_at,
                 (SELECT COUNT(*) FROM orchestrator_messages m WHERE m.conversation_id = c.id) AS messages
          FROM conversations c
          WHERE c.kind = 'panel'
@@ -1970,6 +2043,7 @@ export class ZelioDb {
         archived_at:
           typeof row.archived_at === "string" && row.archived_at ? row.archived_at : null,
         environment: row.environment === "worktree" ? "worktree" : "local",
+        pr_url: typeof row.pr_url === "string" && row.pr_url ? row.pr_url : null,
         created_at: String(row.created_at),
         updated_at: String(row.updated_at),
         messages: Number(row.messages ?? 0),

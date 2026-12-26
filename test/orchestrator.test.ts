@@ -400,7 +400,12 @@ describe("planning over HTTP", () => {
     expect(body.conversation.plan.cards[0]!.title).toBe("Add title search");
     expect(body.conversation.messages).toEqual([
       { role: "user", content: "search by title", kind: "message" },
-      { role: "assistant", content: "One card.", kind: "message" },
+      {
+        role: "assistant",
+        content: "One card.",
+        kind: "message",
+        durationMs: expect.any(Number),
+      },
     ]);
   });
 

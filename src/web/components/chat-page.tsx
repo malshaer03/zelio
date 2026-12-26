@@ -1,5 +1,14 @@
 import { useMemo, useState } from "react";
-import { Archive, ArchiveRestore, MessageSquarePlus, Pin, PinOff, Search } from "lucide-react";
+import {
+  Archive,
+  ArchiveRestore,
+  GitFork,
+  GitPullRequest,
+  MessageSquarePlus,
+  Pin,
+  PinOff,
+  Search,
+} from "lucide-react";
 
 import type {
   ChatMessage,
@@ -96,6 +105,7 @@ export function ChatPage({
   onSelectThread,
   onNewThread,
   onThreadMeta,
+  onForkThread,
   onSend,
   onConfirm,
   onSavePlan,
@@ -123,6 +133,7 @@ export function ChatPage({
   canWrite: boolean;
   onSelectThread: (id: string) => void;
   onNewThread: () => void;
+  onForkThread: (id: string) => void;
   onThreadMeta: (
     id: string,
     patch: {
@@ -206,6 +217,28 @@ export function ChatPage({
             </span>
           </button>
           <span className="flex shrink-0 items-center">
+            {thread.pr_url && (
+              <a
+                href={thread.pr_url}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Pull request for thread ${thread.title}`}
+                title={thread.pr_url}
+                data-thread-pr
+                className="rounded p-1 text-ink-faint hover:bg-surface hover:text-ink"
+              >
+                <GitPullRequest className="size-3.5" />
+              </a>
+            )}
+            <button
+              type="button"
+              aria-label={`Fork thread ${thread.title}`}
+              title="Fork thread"
+              onClick={() => onForkThread(thread.id)}
+              className="hidden rounded p-1 text-ink-faint hover:bg-surface hover:text-ink group-hover:block"
+            >
+              <GitFork className="size-3.5" />
+            </button>
             <button
               type="button"
               aria-label={`${thread.pinned ? "Unpin" : "Pin"} thread ${thread.title}`}

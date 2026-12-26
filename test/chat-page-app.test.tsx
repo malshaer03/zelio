@@ -27,6 +27,7 @@ const threads = [
     updated_at: "2026-12-25T01:00:00.000Z",
     messages: 2,
     environment: "local",
+    pr_url: "https://github.com/o/r/pull/42",
   },
   {
     id: "thread-b",
@@ -45,7 +46,7 @@ function conversation(id: string) {
     id,
     messages: [
       { role: "user", content: "hello there", kind: "message" },
-      { role: "assistant", content: `reply in ${id}`, kind: "message" },
+      { role: "assistant", content: `reply in ${id}`, kind: "message", durationMs: 66_000 },
     ],
     plan: null,
   };
@@ -173,6 +174,17 @@ describe("chat mode, through App at #/chat", () => {
       { timeout: 15_000 },
     );
     expect(container.textContent).toContain("Landing page copy");
+    // The thread whose ticket opened a PR carries the PR icon/link.
+    const prLink = container.querySelector<HTMLAnchorElement>('a[aria-label^="Pull request"]');
+    expect(prLink?.getAttribute("href")).toBe("https://github.com/o/r/pull/42");
+    // Fork is offered per thread row.
+    expect(
+      container.querySelector('button[aria-label="Fork thread Fix the auth timeout"]'),
+    ).not.toBeNull();
+    // A completed turn reports how long it worked, pi-gui style.
+    await vi.waitFor(() => expect(container.textContent).toContain("Worked for 1m 6s"), {
+      timeout: 15_000,
+    });
     await vi.waitFor(() => expect(container.textContent).toContain("reply in thread-a"), {
       timeout: 15_000,
     });

@@ -44,4 +44,42 @@ describe("chat threads", () => {
     expect(restored?.archived_at).toBeNull();
     expect(db.setThreadMeta("nope", { pinned: true })).toBeNull();
   });
+
+  it("links a ticket to its thread and surfaces the ticket's PR on the thread", () => {
+    const db = new ZelioDb(":memory:");
+    const thread = db.newConversation();
+    const ticket = db.createTicket({ title: "Fix auth", conversation_id: thread.id });
+    expect(ticket.conversation_id).toBe(thread.id);
+    expect(db.listThreads()[0]?.pr_url).toBeNull();
+    db.setPullRequest(ticket.id, "https://github.com/o/r/pull/42");
+    expect(db.listThreads()[0]?.pr_url).toBe("https://github.com/o/r/pull/42");
+  });
+
+  it("stores how long a turn worked on its assistant message", () => {
+    const db = new ZelioDb(":memory:");
+    const thread = db.newConversation();
+    db.appendMessage("user", "hello", "message", thread.id);
+    db.appendMessage("assistant", "done", "message", thread.id, 66_000);
+    const messages = db.getConversation(thread.id)?.messages ?? [];
+    expect(messages[1]?.durationMs).toBe(66_000);
+    expect(messages[0]?.durationMs).toBeUndefined();
+  });
+
+  it("forks a thread: same transcript, new thread, never pinned", () => {
+    const db = new ZelioDb(":memory:");
+    const thread = db.newConversation();
+    db.appendMessage("user", "Fix the auth", "message", thread.id);
+    db.appendMessage("assistant", "On it", "message", thread.id, 5_000);
+    db.setThreadMeta(thread.id, { pinned: true, environment: "worktree" });
+    const fork = db.forkConversation(thread.id);
+    expect(fork).not.toBeNull();
+    expect(fork?.id).not.toBe(thread.id);
+    expect(fork?.title).toBe("Fix the auth (fork)");
+    expect(fork?.pinned).toBe(false);
+    expect(fork?.environment).toBe("worktree");
+    expect(fork?.messages.map((m) => m.content)).toEqual(["Fix the auth", "On it"]);
+    expect(db.forkConversation("nope")).toBeNull();
+    const wizard = db.newTaskConversation();
+    expect(db.forkConversation(wizard.id)).toBeNull();
+  });
 });

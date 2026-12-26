@@ -786,9 +786,21 @@ export function Turn({ message }: { message: ChatMessage }) {
     );
   }
 
+  const worked = message.durationMs ? workedFor(message.durationMs) : null;
   return (
-    <p className="whitespace-pre-wrap text-[13.5px] leading-[1.65] text-ink">{message.content}</p>
+    <div className="space-y-1">
+      <p className="whitespace-pre-wrap text-[13.5px] leading-[1.65] text-ink">{message.content}</p>
+      {worked && <p className="text-[11px] text-ink-faint">Worked for {worked}</p>}
+    </div>
   );
+}
+
+/** pi-gui's turn footer: `45s`, `1m 6s`, `2m 3s` — compact enough to sit under prose. */
+function workedFor(durationMs: number): string {
+  const totalSeconds = Math.max(1, Math.round(durationMs / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`;
 }
 
 /**
