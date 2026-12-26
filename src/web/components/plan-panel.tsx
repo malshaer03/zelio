@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertCircle,
+  ArrowDown,
   ArrowUp,
   ChevronRight,
   ChevronsRight,
@@ -128,11 +129,26 @@ export function PlanPanel({
     if (next) onSend(next);
   }, [busy, queued, onSend]);
 
-  // A chat that does not follow its own tail is a chat you scroll by hand.
-  useEffect(() => {
+  // Autoscroll, the usual chat contract: follow the tail while the person is
+  // at (or near) the bottom; once they scroll up to read, stop — new tokens
+  // must not yank the view away. They get a jump-to-latest pill instead.
+  const [following, setFollowing] = useState(true);
+  const scrollToBottom = useCallback(() => {
     const element = scroller.current;
     if (element) element.scrollTop = element.scrollHeight;
-  }, [messages.length, plan, busy]);
+  }, []);
+  useEffect(() => {
+    if (following) scrollToBottom();
+  }, [messages, plan, busy, following, scrollToBottom]);
+  const onScrollerScroll = () => {
+    const element = scroller.current;
+    if (!element) return;
+    setFollowing(isNearBottom(element.scrollTop, element.clientHeight, element.scrollHeight));
+  };
+  const jumpToLatest = () => {
+    setFollowing(true);
+    scrollToBottom();
+  };
 
   // The server owns the draft. An edit that has already been saved comes back
   // identical, so this only replaces the local copy when the agent changed it.
@@ -225,6 +241,8 @@ export function PlanPanel({
   const send = () => {
     const text = draft.trim();
     if (!text || composerDisabled) return;
+    // Sending re-follows the tail: the person's own turn lands at the bottom.
+    setFollowing(true);
     setDraft("");
     if (busy) {
       // pi-gui's Enter-mid-run: queue it, visibly, above the composer.
@@ -287,29 +305,47 @@ export function PlanPanel({
 
       <RepoStrip repo={repo} />
 
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
-        {messages.length === 0 && !plan && !busy ? (
-          <EmptyState onStart={() => input.current?.focus()} />
-        ) : (
-          <div
-            data-chat-column={fluid || undefined}
-            className={
-              fluid ? "mx-auto w-full max-w-3xl space-y-5 px-4 py-6" : "space-y-5 px-3 py-4"
-            }
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={scroller}
+          data-chat-scroller=""
+          onScroll={onScrollerScroll}
+          className="h-full overflow-y-auto"
+        >
+          {messages.length === 0 && !plan && !busy ? (
+            <EmptyState onStart={() => input.current?.focus()} />
+          ) : (
+            <div
+              data-chat-column={fluid || undefined}
+              className={
+                fluid ? "mx-auto w-full max-w-3xl space-y-5 px-4 py-6" : "space-y-5 px-3 py-4"
+              }
+            >
+              {messages.map((message, index) => (
+                <Turn key={index} message={message} />
+              ))}
+
+              {busy && <Working indexing={Boolean(repo?.indexing)} status={status} />}
+
+              {error && (
+                <p className="flex items-start gap-2 rounded-md border border-danger-line bg-danger-soft px-2.5 py-2 text-[12.5px] text-danger-ink">
+                  <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                  {error}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+        {!following && (
+          <button
+            type="button"
+            data-chat-jump=""
+            onClick={jumpToLatest}
+            className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full border border-line bg-surface px-3 py-1.5 text-[12px] font-medium text-ink shadow-md hover:bg-picked"
           >
-            {messages.map((message, index) => (
-              <Turn key={index} message={message} />
-            ))}
-
-            {busy && <Working indexing={Boolean(repo?.indexing)} status={status} />}
-
-            {error && (
-              <p className="flex items-start gap-2 rounded-md border border-danger-line bg-danger-soft px-2.5 py-2 text-[12.5px] text-danger-ink">
-                <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-                {error}
-              </p>
-            )}
-          </div>
+            <ArrowDown className="size-3.5" />
+            Latest
+          </button>
         )}
       </div>
 
@@ -857,6 +893,16 @@ export function Turn({ message }: { message: ChatMessage }) {
       {worked && <p className="text-[11px] text-ink-faint">Worked for {worked}</p>}
     </div>
   );
+}
+
+/** Within `threshold` px of the bottom counts as following the tail. */
+export function isNearBottom(
+  scrollTop: number,
+  clientHeight: number,
+  scrollHeight: number,
+  threshold = 80,
+): boolean {
+  return scrollHeight - scrollTop - clientHeight <= threshold;
 }
 
 /** pi-gui's turn footer: `45s`, `1m 6s`, `2m 3s` — compact enough to sit under prose. */

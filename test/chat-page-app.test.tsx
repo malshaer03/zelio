@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../src/web/App.js";
+import { isNearBottom } from "../src/web/components/plan-panel.js";
 import type { Snapshot } from "../src/web/lib/api.js";
 
 const snapshot: Snapshot = {
@@ -74,6 +75,15 @@ function json(body: unknown): Response {
 function headers() {
   return {};
 }
+
+describe("chat autoscroll geometry", () => {
+  it("is near the bottom within the threshold, and not above it", () => {
+    expect(isNearBottom(800, 200, 1000)).toBe(true);
+    expect(isNearBottom(750, 200, 1000)).toBe(true);
+    expect(isNearBottom(700, 200, 1000)).toBe(false);
+    expect(isNearBottom(0, 200, 1000)).toBe(false);
+  });
+});
 
 describe("chat mode, through App at #/chat", () => {
   let container: HTMLDivElement;
@@ -226,6 +236,28 @@ describe("chat mode, through App at #/chat", () => {
     expect(
       container.querySelector("[data-markdown]")?.parentElement?.classList.contains("text-[13px]"),
     ).toBe(true);
+    // Autoscroll: following by default; scrolling up stops the follow and
+    // offers a jump-to-latest pill instead of yanking the view back down.
+    expect(container.querySelector("[data-chat-jump]")).toBeNull();
+    const scrollerEl = container.querySelector("[data-chat-scroller]");
+    expect(scrollerEl).not.toBeNull();
+    Object.defineProperties(scrollerEl as HTMLElement, {
+      scrollHeight: { value: 1000, configurable: true },
+      clientHeight: { value: 200, configurable: true },
+    });
+    (scrollerEl as HTMLElement).scrollTop = 0;
+    await act(async () => {
+      scrollerEl?.dispatchEvent(new Event("scroll"));
+    });
+    await vi.waitFor(() => expect(container.querySelector("[data-chat-jump]")).not.toBeNull(), {
+      timeout: 15_000,
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-chat-jump]")?.click();
+    });
+    await vi.waitFor(() => expect(container.querySelector("[data-chat-jump]")).toBeNull(), {
+      timeout: 15_000,
+    });
     // Assistant prose renders as Markdown, not raw asterisks.
     expect(container.querySelector("strong")?.textContent).toBe("bold");
     // Ghost composer chips (pi-gui shape), a context ring, and the expandable
