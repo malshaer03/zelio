@@ -26,6 +26,7 @@ const threads = [
     created_at: "2026-12-25T00:00:00.000Z",
     updated_at: "2026-12-25T01:00:00.000Z",
     messages: 2,
+    environment: "local",
   },
   {
     id: "thread-b",
@@ -35,6 +36,7 @@ const threads = [
     created_at: "2026-12-25T00:00:00.000Z",
     updated_at: "2026-12-25T00:30:00.000Z",
     messages: 2,
+    environment: "local",
   },
 ];
 
@@ -79,9 +81,11 @@ describe("chat mode, through App at #/chat", () => {
     requests = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn((input: RequestInfo | URL) => {
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
         const raw = String(input);
-        requests.push(raw);
+        requests.push(
+          `${init?.method ?? "GET"} ${raw} ${typeof init?.body === "string" ? init.body : ""}`,
+        );
         const url = new URL(raw, window.location.href);
         switch (url.pathname) {
           case "/api/me":
@@ -93,10 +97,42 @@ describe("chat mode, through App at #/chat", () => {
           case "/api/profiles":
             return Promise.resolve(json({ profiles: [] }));
           case "/api/orchestrator/threads":
+            if (init?.method === "POST") {
+              return Promise.resolve(
+                json({
+                  conversation: {
+                    id: "thread-new",
+                    messages: [],
+                    plan: null,
+                    environment: "local",
+                  },
+                }),
+              );
+            }
             return Promise.resolve(json({ conversations: threads }));
           case "/api/orchestrator": {
             const id = url.searchParams.get("conversationId") ?? "thread-a";
             return Promise.resolve(json({ conversation: conversation(id) }));
+          }
+          case "/api/orchestrator/threads/meta": {
+            const body = JSON.parse(String(init?.body ?? "{}")) as {
+              conversationId?: string;
+              environment?: string;
+            };
+            return Promise.resolve(
+              json({
+                conversation: {
+                  id: body.conversationId ?? "thread-a",
+                  title: "Thread",
+                  pinned: false,
+                  archived_at: null,
+                  created_at: "2026-12-25T00:00:00.000Z",
+                  updated_at: "2026-12-25T01:00:00.000Z",
+                  messages: 0,
+                  environment: body.environment ?? "local",
+                },
+              }),
+            );
           }
           case "/api/workflows":
             return Promise.resolve(json({ workflows: {} }));
@@ -152,6 +188,17 @@ describe("chat mode, through App at #/chat", () => {
     const context = container.querySelector('[aria-label^="Estimated context"]');
     expect(context).not.toBeNull();
     expect(context?.getAttribute("aria-label")).toContain("tokens");
+    // Local/Worktree environment pick: Local is assumed until the user chooses.
+    const localBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Local environment"]',
+    );
+    const worktreeBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Worktree environment"]',
+    );
+    expect(localBtn?.getAttribute("aria-pressed")).toBe("true");
+    expect(worktreeBtn?.getAttribute("aria-pressed")).toBe("false");
+    // A thread that already has messages is locked: the agent started locally.
+    expect(worktreeBtn?.disabled).toBe(true);
 
     const row = [...container.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("Landing page copy"),
@@ -165,5 +212,44 @@ describe("chat mode, through App at #/chat", () => {
     });
     expect(requests.some((r) => r.includes("conversationId=thread-b"))).toBe(true);
     expect(window.localStorage.getItem("zelio.activeThread")).toBe("thread-b");
+
+    // On a fresh thread the pick is open: choose Worktree before anything runs.
+    const fresh = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("New thread"),
+    );
+    await act(async () => {
+      fresh?.click();
+    });
+    await vi.waitFor(
+      () => {
+        const btn = container.querySelector<HTMLButtonElement>(
+          'button[aria-label="Worktree environment"]',
+        );
+        if (!btn || btn.disabled) throw new Error("fresh thread pick is not open");
+      },
+      { timeout: 15_000 },
+    );
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="Worktree environment"]')
+        ?.click();
+    });
+    await vi.waitFor(
+      () => {
+        const btn = container.querySelector<HTMLButtonElement>(
+          'button[aria-label="Worktree environment"]',
+        );
+        if (btn?.getAttribute("aria-pressed") !== "true")
+          throw new Error("worktree pick did not stick");
+      },
+      { timeout: 15_000 },
+    );
+    expect(
+      requests.some(
+        (r) =>
+          r.includes("/api/orchestrator/threads/meta") && r.includes('"environment":"worktree"'),
+      ),
+    ).toBe(true);
+    expect(window.localStorage.getItem("zelio.chatEnvironment")).toBe("worktree");
   });
 });

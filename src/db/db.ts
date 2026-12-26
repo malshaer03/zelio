@@ -623,12 +623,16 @@ export interface PlannerTurn {
   started_at: string;
 }
 
+/** Where a chat thread's agent runs: the user's checkout or its own worktree. */
+export type ThreadEnvironment = "local" | "worktree";
+
 /** One chat thread in the sidebar: a panel conversation plus its list facts. */
 export interface ThreadSummary {
   id: string;
   title: string;
   pinned: boolean;
   archived_at: string | null;
+  environment: ThreadEnvironment;
   created_at: string;
   updated_at: string;
   messages: number;
@@ -1000,6 +1004,7 @@ export class ZelioDb {
     this.ensureColumn("conversations", "title", "TEXT");
     this.ensureColumn("conversations", "pinned", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("conversations", "archived_at", "TEXT");
+    this.ensureColumn("conversations", "environment", "TEXT NOT NULL DEFAULT 'local'");
     this.ensureColumn("orchestrator_messages", "kind", "TEXT NOT NULL DEFAULT 'message'");
     this.ensureColumn("comments", "blocker_kind", "TEXT");
     this.ensureColumn("comments", "reply_to", "TEXT");
@@ -1796,15 +1801,16 @@ export class ZelioDb {
   newConversation(
     handoff?: { summary: string; from: string },
     kind: ConversationKind = "panel",
+    environment: ThreadEnvironment = "local",
   ): Conversation {
     const now = new Date().toISOString();
     const id = randomUUID();
     this.db
       .prepare(
-        `INSERT INTO conversations (id, plan, summary, summary_from, kind, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO conversations (id, plan, summary, summary_from, kind, environment, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, null, handoff?.summary ?? null, handoff?.from ?? null, kind, now, now);
+      .run(id, null, handoff?.summary ?? null, handoff?.from ?? null, kind, environment, now, now);
     return this.readConversation(id);
   }
 
@@ -1933,6 +1939,7 @@ export class ZelioDb {
       title: typeof row.title === "string" && row.title.trim() ? row.title : null,
       pinned: row.pinned === 1 || row.pinned === true,
       archivedAt: typeof row.archived_at === "string" && row.archived_at ? row.archived_at : null,
+      environment: row.environment === "worktree" ? "worktree" : "local",
     };
   }
 
@@ -1943,7 +1950,7 @@ export class ZelioDb {
   listThreads(): ThreadSummary[] {
     const rows = this.db
       .prepare(
-        `SELECT c.id, c.title, c.pinned, c.archived_at, c.created_at, c.updated_at,
+        `SELECT c.id, c.title, c.pinned, c.archived_at, c.environment, c.created_at, c.updated_at,
                 (SELECT COUNT(*) FROM orchestrator_messages m WHERE m.conversation_id = c.id) AS messages
          FROM conversations c
          WHERE c.kind = 'panel'
@@ -1962,6 +1969,7 @@ export class ZelioDb {
         pinned: row.pinned === 1 || row.pinned === true,
         archived_at:
           typeof row.archived_at === "string" && row.archived_at ? row.archived_at : null,
+        environment: row.environment === "worktree" ? "worktree" : "local",
         created_at: String(row.created_at),
         updated_at: String(row.updated_at),
         messages: Number(row.messages ?? 0),
@@ -1972,7 +1980,12 @@ export class ZelioDb {
   /** Rename / pin / archive one thread. Null when the id is not a thread. */
   setThreadMeta(
     id: string,
-    patch: { title?: string; pinned?: boolean; archived?: boolean },
+    patch: {
+      title?: string;
+      pinned?: boolean;
+      archived?: boolean;
+      environment?: ThreadEnvironment;
+    },
   ): ThreadSummary | null {
     const row = this.db
       .prepare("SELECT id FROM conversations WHERE kind = 'panel' AND id = ?")
@@ -1987,6 +2000,10 @@ export class ZelioDb {
     if (patch.pinned !== undefined) {
       sets.push("pinned = ?");
       values.push(patch.pinned ? 1 : 0);
+    }
+    if (patch.environment !== undefined) {
+      sets.push("environment = ?");
+      values.push(patch.environment);
     }
     if (patch.archived !== undefined) {
       sets.push("archived_at = ?");

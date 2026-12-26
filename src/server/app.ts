@@ -3123,13 +3123,25 @@ export function createApp({
   /** Chat mode's thread list: panel conversations only, wizard sessions never list. */
   app.get("/api/orchestrator/threads", (c) => c.json({ conversations: db.listThreads() }));
 
-  app.post("/api/orchestrator/threads", (c) => c.json({ conversation: db.newConversation() }));
+  app.post("/api/orchestrator/threads", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const environment = body.environment === undefined ? "local" : body.environment;
+    if (environment !== "local" && environment !== "worktree") {
+      return c.json({ error: "environment must be local or worktree" }, 400);
+    }
+    return c.json({ conversation: db.newConversation(undefined, "panel", environment) });
+  });
 
   app.post("/api/orchestrator/threads/meta", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
     const id = asConversationId(body.conversationId);
     if (!id) return c.json({ error: "conversationId is required" }, 400);
-    const patch: { title?: string; pinned?: boolean; archived?: boolean } = {};
+    const patch: {
+      title?: string;
+      pinned?: boolean;
+      archived?: boolean;
+      environment?: "local" | "worktree";
+    } = {};
     if (body.title !== undefined) {
       if (typeof body.title !== "string" || !body.title.trim()) {
         return c.json({ error: "title must be a non-empty string" }, 400);
@@ -3140,6 +3152,12 @@ export function createApp({
       if (typeof body.pinned !== "boolean")
         return c.json({ error: "pinned must be a boolean" }, 400);
       patch.pinned = body.pinned;
+    }
+    if (body.environment !== undefined) {
+      if (body.environment !== "local" && body.environment !== "worktree") {
+        return c.json({ error: "environment must be local or worktree" }, 400);
+      }
+      patch.environment = body.environment;
     }
     if (body.archived !== undefined) {
       if (typeof body.archived !== "boolean") {

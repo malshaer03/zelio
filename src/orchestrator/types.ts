@@ -1,5 +1,5 @@
 import type { AgentAction } from "../run/types.js";
-import type { VerifyCheck } from "../db/db.js";
+import type { ThreadEnvironment, VerifyCheck } from "../db/db.js";
 import type { CardSkill, SkillBrief } from "../run/skills.js";
 import type { ThinkingLevel } from "../run/thinking.js";
 
@@ -240,4 +240,6 @@ export interface Conversation {
   title?: string | null;
   pinned?: boolean;
   archivedAt?: string | null;
+  /** Where this thread's agent runs: the user's checkout, or its own worktree. */
+  environment?: ThreadEnvironment;
 }

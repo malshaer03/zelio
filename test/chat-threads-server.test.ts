@@ -67,6 +67,17 @@ describe("orchestrator thread routes", () => {
       pinned: true,
     });
     expect(missing.status).toBe(404);
+    const badEnv = await post("/api/orchestrator/threads/meta", {
+      conversationId: thread.id,
+      environment: "sideways",
+    });
+    expect(badEnv.status).toBe(400);
+    const env = await post("/api/orchestrator/threads/meta", {
+      conversationId: thread.id,
+      environment: "worktree",
+    });
+    const envBody = (await env.json()) as { conversation: { environment: string } };
+    expect(envBody.conversation.environment).toBe("worktree");
     const blank = await post("/api/orchestrator/threads/meta", {
       conversationId: thread.id,
       title: "   ",

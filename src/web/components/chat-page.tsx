@@ -109,6 +109,8 @@ export function ChatPage({
   onHarnessChange,
   onModelChange,
   onThinkingChange,
+  environment,
+  onEnvironmentChange,
 }: {
   threads: ThreadSummary[];
   activeThreadId: string | null;
@@ -123,7 +125,12 @@ export function ChatPage({
   onNewThread: () => void;
   onThreadMeta: (
     id: string,
-    patch: { title?: string; pinned?: boolean; archived?: boolean },
+    patch: {
+      title?: string;
+      pinned?: boolean;
+      archived?: boolean;
+      environment?: ThreadSummary["environment"];
+    },
   ) => void;
   onSend: (text: string, answers?: PlanAnswer[]) => void;
   onConfirm: (cards: { card: DraftCard; checked: boolean }[]) => Promise<void>;
@@ -139,6 +146,9 @@ export function ChatPage({
   onHarnessChange: (harness: string) => void;
   onModelChange: (model: string) => void;
   onThinkingChange: (level: ThinkingLevel) => void;
+  /** Assumed local until the user picks otherwise; locked once the thread starts. */
+  environment: ThreadSummary["environment"];
+  onEnvironmentChange: (environment: ThreadSummary["environment"]) => void;
 }) {
   const [query, setQuery] = useState("");
   const [railOpen, setRailOpen] = useState(false);
@@ -432,6 +442,34 @@ export function ChatPage({
                     onChange={onThinkingChange}
                     disabled={busy || !canWrite}
                   />
+                  <span
+                    role="group"
+                    aria-label="Environment"
+                    title={
+                      messages.length > 0
+                        ? "Environment is locked once the agent starts — it keeps coding where it started"
+                        : "Where the agent runs: this checkout (Local) or a fresh worktree"
+                    }
+                    className="inline-flex items-center gap-0.5 rounded-lg border border-line bg-muted p-0.5"
+                  >
+                    {(["local", "worktree"] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-label={`${mode === "local" ? "Local" : "Worktree"} environment`}
+                        aria-pressed={environment === mode}
+                        disabled={messages.length > 0 || busy || !canWrite}
+                        onClick={() => onEnvironmentChange(mode)}
+                        className={`rounded-md px-2 py-1 text-[11.5px] font-semibold capitalize transition-colors disabled:opacity-50 ${
+                          environment === mode
+                            ? "bg-surface text-ink shadow-sm"
+                            : "text-ink-faint hover:text-ink"
+                        }`}
+                      >
+                        {mode === "local" ? "Local" : "Worktree"}
+                      </button>
+                    ))}
+                  </span>
                   <ContextIndicator messages={messages} />
                 </>
               }

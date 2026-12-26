@@ -233,6 +233,9 @@ export function App() {
     window.localStorage.getItem("zelio.activeThread"),
   );
   const threadLoadGeneration = useRef(0);
+  // The active thread's environment, from its loaded conversation; the thread
+  // list summary is the fallback before a load lands.
+  const [activeEnvironment, setActiveEnvironment] = useState<"local" | "worktree">("local");
   const refreshThreads = useCallback(() => {
     void api
       .threads()
@@ -252,6 +255,7 @@ export function App() {
           if (generation !== threadLoadGeneration.current) return;
           setMessages(conversation.messages);
           setPlan(conversation.plan);
+          setActiveEnvironment(conversation.environment ?? "local");
         })
         .catch(() => undefined);
     },
@@ -259,19 +263,34 @@ export function App() {
   );
   const newThread = useCallback(async () => {
     try {
-      const conversation = await api.newThread();
+      const lastEnvironment =
+        window.localStorage.getItem("zelio.chatEnvironment") === "worktree" ? "worktree" : "local";
+      const conversation = await api.newThread(lastEnvironment);
       threadLoadGeneration.current += 1;
       setActiveThreadId(conversation.id);
       window.localStorage.setItem("zelio.activeThread", conversation.id);
       setMessages(conversation.messages);
       setPlan(conversation.plan);
+      setActiveEnvironment(conversation.environment ?? lastEnvironment);
       refreshThreads();
     } catch {
       // The chat surface shows the failure on the next send; nothing to select yet.
     }
   }, [api, refreshThreads]);
   const threadMeta = useCallback(
-    (id: string, patch: { title?: string; pinned?: boolean; archived?: boolean }) => {
+    (
+      id: string,
+      patch: {
+        title?: string;
+        pinned?: boolean;
+        archived?: boolean;
+        environment?: "local" | "worktree";
+      },
+    ) => {
+      if (patch.environment) {
+        window.localStorage.setItem("zelio.chatEnvironment", patch.environment);
+        if (id === activeThreadId) setActiveEnvironment(patch.environment);
+      }
       void api
         .threadMeta(id, patch)
         .then((summary) => {
@@ -720,7 +739,9 @@ export function App() {
     setPlan(null);
     setPlanError(null);
     try {
-      const conversation = await api.newThread();
+      const lastEnvironment =
+        window.localStorage.getItem("zelio.chatEnvironment") === "worktree" ? "worktree" : "local";
+      const conversation = await api.newThread(lastEnvironment);
       threadLoadGeneration.current += 1;
       setActiveThreadId(conversation.id);
       window.localStorage.setItem("zelio.activeThread", conversation.id);
@@ -1350,6 +1371,12 @@ export function App() {
                     plannerHarness: plannerPick ?? initialPlannerHarness,
                     plannerModel: model,
                   });
+                }}
+                environment={
+                  threads.find((t) => t.id === activeThreadId)?.environment ?? activeEnvironment
+                }
+                onEnvironmentChange={(environment) => {
+                  if (activeThreadId) threadMeta(activeThreadId, { environment });
                 }}
                 onThinkingChange={(level) => {
                   setPlannerThinkingPick(level);

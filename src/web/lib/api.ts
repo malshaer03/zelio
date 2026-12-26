@@ -118,6 +118,7 @@ export interface ThreadSummary {
   title: string;
   pinned: boolean;
   archived_at: string | null;
+  environment: "local" | "worktree";
   created_at: string;
   updated_at: string;
   messages: number;
@@ -1540,8 +1541,12 @@ export function createApi(token: string) {
       return ((await response.json()) as { conversations: ThreadSummary[] }).conversations;
     },
 
-    async newThread(): Promise<Conversation> {
-      const response = await write("/api/orchestrator/threads", { method: "POST", headers });
+    async newThread(environment?: "local" | "worktree"): Promise<Conversation> {
+      const response = await write("/api/orchestrator/threads", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify(environment ? { environment } : {}),
+      });
       if (!response.ok) {
         throw new BoardError(`could not start a new thread (${response.status})`, response.status);
       }
@@ -1550,7 +1555,12 @@ export function createApi(token: string) {
 
     async threadMeta(
       conversationId: string,
-      patch: { title?: string; pinned?: boolean; archived?: boolean },
+      patch: {
+        title?: string;
+        pinned?: boolean;
+        archived?: boolean;
+        environment?: "local" | "worktree";
+      },
     ): Promise<ThreadSummary> {
       const response = await write("/api/orchestrator/threads/meta", {
         method: "POST",

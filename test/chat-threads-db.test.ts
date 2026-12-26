@@ -11,6 +11,7 @@ describe("chat threads", () => {
     expect(threads.map((t) => t.id)).toEqual([panel.id]);
     expect(threads[0]?.title).toBe("New thread");
     expect(threads[0]?.pinned).toBe(false);
+    expect(threads[0]?.environment).toBe("local");
     expect(threads[0]?.archived_at).toBeNull();
   });
 
@@ -37,6 +38,8 @@ describe("chat threads", () => {
     const archived = db.setThreadMeta(thread.id, { archived: true });
     expect(archived?.archived_at).not.toBeNull();
     expect(db.listThreads().map((t) => t.id)).toEqual([thread.id]);
+    const scoped = db.setThreadMeta(thread.id, { environment: "worktree" });
+    expect(scoped?.environment).toBe("worktree");
     const restored = db.setThreadMeta(thread.id, { archived: false });
     expect(restored?.archived_at).toBeNull();
     expect(db.setThreadMeta("nope", { pinned: true })).toBeNull();
