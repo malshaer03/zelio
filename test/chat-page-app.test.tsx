@@ -268,5 +268,36 @@ describe("chat mode, through App at #/chat", () => {
       ),
     ).toBe(true);
     expect(window.localStorage.getItem("zelio.chatEnvironment")).toBe("worktree");
+
+    // A send from chat carries the composer's own harness choice explicitly,
+    // so the thread does not silently fall back to board planner defaults.
+    const composerBox = container.querySelector<HTMLTextAreaElement>("textarea");
+    const setter = Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      "value",
+    )?.set;
+    await act(async () => {
+      setter?.call(composerBox, "hello independent thread");
+      composerBox?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const sendButton = container.querySelector<HTMLButtonElement>('button[aria-label="Send"]');
+    await act(async () => {
+      sendButton?.click();
+    });
+    await vi.waitFor(
+      () => {
+        if (
+          !requests.some(
+            (r) =>
+              r.includes("/api/orchestrator/messages") &&
+              r.includes('"harness":"pi"') &&
+              r.includes('"conversationId":"thread-new"'),
+          )
+        ) {
+          throw new Error("chat send did not carry harness + thread id");
+        }
+      },
+      { timeout: 15_000 },
+    );
   });
 });

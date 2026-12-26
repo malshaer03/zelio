@@ -66,6 +66,7 @@ interface RpcRecord {
   args?: unknown;
   result?: unknown;
   isError?: boolean;
+  message?: { errorMessage?: unknown; stopReason?: unknown };
 }
 
 export interface PiPlannerOptions extends PlannerRequest {
@@ -89,6 +90,8 @@ export class PiPlannerSession implements PlannerSession {
   private finished = false;
   private wasAborted = false;
   private stderr = "";
+  /** The provider's own error (402, auth, …) from an assistant message that produced no text. */
+  private providerError: string | null = null;
   private killTimer: NodeJS.Timeout | undefined;
   readonly events: AsyncIterable<AgentEvent>;
 
@@ -157,7 +160,10 @@ export class PiPlannerSession implements PlannerSession {
 
     this.child.on("exit", (code) => {
       clearTimeout(this.killTimer);
-      this.finish({ type: "exit", code, stderr: this.stderr.trim(), timedOut: false });
+      const stderr = [this.stderr.trim(), this.providerError ? `error: ${this.providerError}` : ""]
+        .filter(Boolean)
+        .join("\n");
+      this.finish({ type: "exit", code, stderr, timedOut: false });
     });
 
     this.child.stdin.write(
@@ -171,6 +177,16 @@ export class PiPlannerSession implements PlannerSession {
   }
 
   private read(record: RpcRecord): void {
+    // A refused turn (dead balance, bad model) ends the assistant message in
+    // an error with no text at all. Keep the provider's words: without them
+    // the loop can only report that nothing came back.
+    if (
+      record.type === "message_end" &&
+      typeof record.message?.errorMessage === "string" &&
+      record.message.errorMessage
+    ) {
+      this.providerError = record.message.errorMessage;
+    }
     if (record.type === "message_update" && record.assistantMessageEvent?.type === "text_delta") {
       this.push({ type: "text", text: record.assistantMessageEvent.delta ?? "" });
     }

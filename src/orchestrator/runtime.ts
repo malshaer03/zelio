@@ -1137,6 +1137,21 @@ export async function runPlannerSession(
   if (timedOut && !hasPlanBlock(text)) {
     throw new OrchestratorError("timeout", "the orchestrator timed out", text || undefined);
   }
+  // A provider refusal (402, auth) settles cleanly with no text and exit 0:
+  // the session forwards the provider's own words on its error line, and they
+  // are the failure — "returned nothing" would only send the person hunting
+  // for a bug that is actually a billing or credentials problem.
+  const providerError = exitStderr
+    .split("\n")
+    .find((line) => line.startsWith("error: "))
+    ?.slice("error: ".length);
+  if (!text.trim() && providerError) {
+    throw new OrchestratorError(
+      "harness",
+      `${options.command ?? "pi"}: ${providerError}`,
+      text || undefined,
+    );
+  }
   if (exitCode !== 0 && !text.trim()) {
     const tail = exitStderr.trim().split("\n").slice(-3).join(" ");
     const command = options.command ?? "pi";

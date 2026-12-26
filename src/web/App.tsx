@@ -601,7 +601,23 @@ export function App() {
   };
 
   const send = (text: string, answers?: PlanAnswer[]) => {
-    void runTurn(text, () => api.send(text, answers, activeThreadId ?? undefined))
+    // A chat turn carries the composer's own choice explicitly: the thread is
+    // independent of the board's planner defaults, so changing the picker
+    // changes the next turn even when the board setting says otherwise.
+    const harness = plannerPick ?? initialPlannerHarness;
+    const model = plannerModelPick ?? settings?.plannerModel ?? "";
+    const thinking = plannerThinkingPick ?? settings?.plannerThinking ?? undefined;
+    void runTurn(text, () =>
+      api.send(
+        text,
+        answers,
+        activeThreadId ?? undefined,
+        [],
+        thinking,
+        model || undefined,
+        harness || undefined,
+      ),
+    )
       .then(() => refreshThreads())
       .catch(() => undefined);
   };
