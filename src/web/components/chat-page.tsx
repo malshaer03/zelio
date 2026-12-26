@@ -358,38 +358,44 @@ export function ChatPage({
       </section>
     ) : null;
 
+  // Shared by the rail and the no-thread empty state, so picking a project
+  // is possible wherever the New thread button is.
+  const projectPicker = () => (
+    <label className="block">
+      <span className="pb-1 block text-[11px] font-bold tracking-wide text-ink-faint uppercase">
+        Pick project
+      </span>
+      <select
+        aria-label="Pick project"
+        value={project ?? ""}
+        disabled={!canWrite}
+        onChange={(event) => {
+          if (event.target.value === NEW_FOLDER) {
+            void onNewFolder?.();
+            return;
+          }
+          onProjectChange(event.target.value ? event.target.value : null);
+        }}
+        className="h-9 w-full rounded-lg border border-line bg-surface px-2 text-[13px] text-ink outline-none focus:border-line-strong disabled:opacity-50"
+      >
+        {projects.length > 0 ? (
+          projects.map((option) => (
+            <option key={option.label} value={option.repo ?? ""}>
+              {option.label}
+            </option>
+          ))
+        ) : (
+          <option value="">{homeLabel}</option>
+        )}
+        {onNewFolder && <option value={NEW_FOLDER}>New folder…</option>}
+      </select>
+    </label>
+  );
+
   const rail = (
     <div className="flex h-full flex-col">
       <div className="shrink-0 space-y-2 border-b border-line p-3">
-        <label className="block">
-          <span className="pb-1 block text-[11px] font-bold tracking-wide text-ink-faint uppercase">
-            Pick project
-          </span>
-          <select
-            aria-label="Pick project"
-            value={project ?? ""}
-            disabled={!canWrite}
-            onChange={(event) => {
-              if (event.target.value === NEW_FOLDER) {
-                void onNewFolder?.();
-                return;
-              }
-              onProjectChange(event.target.value ? event.target.value : null);
-            }}
-            className="h-9 w-full rounded-lg border border-line bg-surface px-2 text-[13px] text-ink outline-none focus:border-line-strong disabled:opacity-50"
-          >
-            {projects.length > 0 ? (
-              projects.map((option) => (
-                <option key={option.label} value={option.repo ?? ""}>
-                  {option.label}
-                </option>
-              ))
-            ) : (
-              <option value="">{homeLabel}</option>
-            )}
-            {onNewFolder && <option value={NEW_FOLDER}>New folder…</option>}
-          </select>
-        </label>
+        {projectPicker()}
         <button
           type="button"
           onClick={() => {
@@ -608,14 +614,17 @@ export function ChatPage({
                 <p className="mt-1 text-[12.5px] text-ink-faint">
                   Start a new thread to talk to the planner — acting on {pendingLabel}.
                 </p>
-                <button
-                  type="button"
-                  onClick={onNewThread}
-                  className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-lg bg-ink px-4 text-[13px] font-semibold text-on-ink hover:opacity-85"
-                >
-                  <MessageSquarePlus className="size-4" />
-                  New thread
-                </button>
+                <div className="mx-auto mt-4 w-full max-w-[260px] space-y-2 text-left">
+                  {projectPicker()}
+                  <button
+                    type="button"
+                    onClick={onNewThread}
+                    className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-ink px-4 text-[13px] font-semibold text-on-ink hover:opacity-85"
+                  >
+                    <MessageSquarePlus className="size-4" />
+                    New thread
+                  </button>
+                </div>
               </div>
             </div>
           )}
