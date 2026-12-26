@@ -3146,7 +3146,9 @@ export function createApp({
     if (repo !== null && !db.listRepos().some((item) => item.name === repo)) {
       return c.json({ error: `no such repository: ${repo}` }, 400);
     }
-    return c.json({ conversation: db.newConversation(undefined, "panel", environment, repo) });
+    // Reuses an untouched draft instead of stacking another empty thread;
+    // see ZelioDb.newThread.
+    return c.json({ conversation: db.newThread(environment, repo) });
   });
 
   app.post("/api/orchestrator/threads/fork", async (c) => {

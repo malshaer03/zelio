@@ -19,17 +19,31 @@ function setup() {
 }
 
 describe("orchestrator thread routes", () => {
-  it("creates a thread and lists it", async () => {
-    const { post, get } = setup();
+  it("creates a thread that lists only once it has started", async () => {
+    const { db, post, get } = setup();
     const created = await post("/api/orchestrator/threads", {});
     expect(created.status).toBe(200);
     const { conversation } = (await created.json()) as { conversation: { id: string } };
     const listed = await get("/api/orchestrator/threads");
-    const body = (await listed.json()) as {
+    const before = (await listed.json()) as { conversations: { id: string }[] };
+    expect(before.conversations.map((t) => t.id)).not.toContain(conversation.id);
+    db.appendMessage("assistant", "Hi, what should we build?", "message", conversation.id);
+    const after = await get("/api/orchestrator/threads");
+    const body = (await after.json()) as {
       conversations: { id: string; title: string; pinned: boolean }[];
     };
     expect(body.conversations.map((t) => t.id)).toContain(conversation.id);
     expect(body.conversations[0]?.title).toBe("New thread");
+  });
+
+  it("reuses an untouched thread instead of stacking another", async () => {
+    const { db, post } = setup();
+    const first = await post("/api/orchestrator/threads", {});
+    const firstBody = (await first.json()) as { conversation: { id: string } };
+    const second = await post("/api/orchestrator/threads", {});
+    const secondBody = (await second.json()) as { conversation: { id: string } };
+    expect(secondBody.conversation.id).toBe(firstBody.conversation.id);
+    expect(db.listThreads()).toEqual([]);
   });
 
   it("creates a thread dedicated to an attached repo, and refuses other repos", async () => {

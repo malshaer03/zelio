@@ -1864,6 +1864,40 @@ export class ZelioDb {
   }
 
   /**
+   * Start a thread from the New thread button. An untouched draft (see
+   * `threadSummaries`) is reused — repointed at the requested environment
+   * and project — and every other untouched draft is deleted, so clicking
+   * New thread and wandering off never stacks up empty threads. A draft
+   * that was pinned, renamed, planned, or started is a thread already and
+   * is never touched here.
+   */
+  newThread(environment: ThreadEnvironment = "local", repo: string | null = null): Conversation {
+    const pristine = this.threadSummaries()
+      .filter((thread) => thread.pristine)
+      .map((thread) => thread.summary);
+    const reused = pristine[0];
+    if (!reused) return this.newConversation(undefined, "panel", environment, repo);
+    const now = new Date().toISOString();
+    this.db.exec("BEGIN");
+    try {
+      for (const stale of pristine.slice(1)) {
+        this.db
+          .prepare("DELETE FROM orchestrator_messages WHERE conversation_id = ?")
+          .run(stale.id);
+        this.db.prepare("DELETE FROM conversations WHERE id = ?").run(stale.id);
+      }
+      this.db
+        .prepare("UPDATE conversations SET environment = ?, repo = ?, updated_at = ? WHERE id = ?")
+        .run(environment, repo, now, reused.id);
+      this.db.exec("COMMIT");
+    } catch (cause) {
+      this.db.exec("ROLLBACK");
+      throw cause;
+    }
+    return this.readConversation(reused.id);
+  }
+
+  /**
    * A session the client never received — the turn it was created for failed
    * before returning. Nothing ever displayed this row, so nothing can refer to
    * it; that is what makes deleting it safe where discarding a draft is not.
@@ -2067,15 +2101,21 @@ export class ZelioDb {
   }
 
   /**
-   * The sidebar's view of a panel conversation. Wizard (`task`) sessions are
-   * drafts in progress, never threads a person manages, so they never list.
+   * Every panel thread with its sidebar summary, plus whether it is
+   * pristine: never started (no messages, no plan, no summary, no ticket
+   * linked) and never touched on purpose (no stored title, not pinned, not
+   * archived). A pristine thread is a New-click that went nowhere;
+   * `listThreads` hides them and `newThread` reuses and prunes them.
    */
-  listThreads(): ThreadSummary[] {
+  private threadSummaries(): { summary: ThreadSummary; pristine: boolean }[] {
     const rows = this.db
       .prepare(
         `SELECT c.id, c.title, c.pinned, c.archived_at, c.environment, c.repo,
                 (SELECT pr_url FROM tickets t WHERE t.conversation_id = c.id AND t.pr_url IS NOT NULL ORDER BY t.updated_at DESC LIMIT 1) AS pr_url,
                 c.created_at, c.updated_at,
+                (c.plan IS NOT NULL) AS has_plan,
+                (c.summary IS NOT NULL) AS has_summary,
+                (SELECT COUNT(*) FROM tickets t WHERE t.conversation_id = c.id) AS links,
                 (SELECT COUNT(*) FROM orchestrator_messages m WHERE m.conversation_id = c.id) AS messages
          FROM conversations c
          WHERE c.kind = 'panel'
@@ -2088,20 +2128,46 @@ export class ZelioDb {
     return rows.map((row) => {
       const stored = typeof row.title === "string" && row.title.trim() ? row.title.trim() : null;
       const first = firstUser.get(String(row.id)) as { content: string } | undefined;
+      const pinned = row.pinned === 1 || row.pinned === true;
+      const archived_at =
+        typeof row.archived_at === "string" && row.archived_at ? row.archived_at : null;
+      const messages = Number(row.messages ?? 0);
+      const pristine =
+        messages === 0 &&
+        !row.has_plan &&
+        !row.has_summary &&
+        Number(row.links ?? 0) === 0 &&
+        !stored &&
+        !pinned &&
+        !archived_at;
       return {
-        id: String(row.id),
-        title: stored ?? (first ? threadTitleFrom(first.content) : "New thread"),
-        pinned: row.pinned === 1 || row.pinned === true,
-        archived_at:
-          typeof row.archived_at === "string" && row.archived_at ? row.archived_at : null,
-        environment: row.environment === "worktree" ? "worktree" : "local",
-        repo: typeof row.repo === "string" && row.repo ? row.repo : null,
-        pr_url: typeof row.pr_url === "string" && row.pr_url ? row.pr_url : null,
-        created_at: String(row.created_at),
-        updated_at: String(row.updated_at),
-        messages: Number(row.messages ?? 0),
+        summary: {
+          id: String(row.id),
+          title: stored ?? (first ? threadTitleFrom(first.content) : "New thread"),
+          pinned,
+          archived_at,
+          environment: row.environment === "worktree" ? "worktree" : "local",
+          repo: typeof row.repo === "string" && row.repo ? row.repo : null,
+          pr_url: typeof row.pr_url === "string" && row.pr_url ? row.pr_url : null,
+          created_at: String(row.created_at),
+          updated_at: String(row.updated_at),
+          messages,
+        },
+        pristine,
       };
     });
+  }
+
+  /**
+   * The sidebar's view of a panel conversation. Wizard (`task`) sessions are
+   * drafts in progress, never threads a person manages, so they never list;
+   * neither do pristine threads — a thread lists once it has started, or
+   * once a person pins, renames, or archives it on purpose.
+   */
+  listThreads(): ThreadSummary[] {
+    return this.threadSummaries()
+      .filter((thread) => !thread.pristine)
+      .map((thread) => thread.summary);
   }
 
   /** Rename / pin / archive one thread. Null when the id is not a thread. */
@@ -2147,7 +2213,9 @@ export class ZelioDb {
         .prepare(`UPDATE conversations SET ${sets.join(", ")} WHERE id = ?`)
         .run(...values, id as string);
     }
-    return this.listThreads().find((thread) => thread.id === id) ?? null;
+    // Read unfiltered: a repo/environment-only patch on a pristine thread
+    // still owes the caller its summary, even though it does not list yet.
+    return this.threadSummaries().find((thread) => thread.summary.id === id)?.summary ?? null;
   }
 
   /**
